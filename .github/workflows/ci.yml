@@ -82,10 +82,15 @@ jobs:
       - name: DJ analyzer fixture matches JS behaviour
         run: npm run dj:check
 
-      # 分析子进程的协议层 31 条：fn 映射、URL 校验顺序、opts 归一、id 回传、
+      # 分析子进程的协议层 32 条：fn 映射、URL 校验顺序、opts 归一、id 回传、
       # 串行链的回复顺序。改了消息形状就必须重录。
       - name: DJ worker fixture matches JS behaviour
         run: npm run djworker:check
+
+      # Apple Music 搜索/歌单/歌词桥 66 条。除了字段映射，还钉住了两份模块级缓存
+      # （歌单缓存绑 requester、歌词缓存不绑）与每次读时钟的值 —— 改了 TTL 或预算就红。
+      - name: Apple Music API fixture matches JS behaviour
+        run: npm run amapi:check
 
   required-gate:
     if: always()

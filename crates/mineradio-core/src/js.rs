@@ -203,6 +203,30 @@ pub(crate) fn is_js_whitespace(ch: char) -> bool {
     ) || ('\u{2000}'..='\u{200A}').contains(&ch)
 }
 
+/// JS 的 `str.length`：UTF-16 码元数，不是字符数。
+///
+/// 原先在 [`crate::apple_music_lyrics`] 里私有，Apple Music 的搜索接口也要用同一套
+/// 长度语义（`keywords.slice(0, 200)`），搬上来共用。
+pub fn js_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// JS 的 `Math.round`：向 +∞ 取半。
+///
+/// `f64::round` 是「远离零取整」，负半整数上会差 1（`Math.round(-0.5)` 是 `-0`，
+/// `(-0.5f64).round()` 是 `-1`）。原先是 [`crate::apple_music_lyrics`] 的私有函数。
+pub fn js_round(value: f64) -> f64 {
+    if !value.is_finite() {
+        return value;
+    }
+    let floor = value.floor();
+    if value - floor >= 0.5 {
+        floor + 1.0
+    } else {
+        floor
+    }
+}
+
 /// 把 `f64` 放回 `Value`：整数值给整数（`1.0` → `1`），避免 JSON 里出现 `1.0`。
 pub(crate) fn num(value: f64) -> Value {
     if value.is_finite() && value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {

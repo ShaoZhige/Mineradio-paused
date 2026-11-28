@@ -535,7 +535,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 12 | `dj-worker.js` | 64 | 1 | 87 | **已完成**：协议层搬进 `dj_worker.rs`，见 §7.2 第十三刀 |
 | 13 | `dj-analyzer-host.js` | 138 | 1 | 85 | **已完成**：只搬降级策略，`utilityProcess` 外壳不搬（同上） |
 | 14 | `qishui-qr-login.js` | 169 | 1 | 82 | **已完成**：见 §7.2 第十刀 |
-| 15 | `apple-music-api.js` | 386 | 1 | 61 | ready |
+| 15 | `apple-music-api.js` | 386 | 1 | 61 | **已完成**：搜索/歌单/歌词桥，见 §7.2 第十四刀 |
 | 16 | `spotify-cdp.js` | 692 | 1 | 45 | caution |
 | 17 | `qishui-api.js` | 3,702 | 1 | 0 | caution（最大单体之一） |
 | 18 | `spotify-api.js` | 2,439 | 1 | 0 | caution |
@@ -1171,6 +1171,50 @@ fixture 与第十一刀共用（`dj-analyzer-cases.jsonl`，37 条里 15 条属�
 | 去掉 `SerialGate` 的锁 | `#27` 红：`overlaps != 0`（`call` 里的 `yield_now` 让出执行权时，第二个任务挤了进来） |
 
 前两条在同一批里注入，能被各自的用例分别抓到；后两条也是。四轮里没有出现「注入了却不红」的情况。
+
+---
+
+#### P2 进度（2026-11-28，第十四刀：`apple-music-api`）
+
+`crates/mineradio-core/src/apple_music_api.rs` + 回放测试 + **66 条回放**（10 条单测在模块内）。
+fixture 独立（`apple-music-api-cases.jsonl`，66 条 / 72 KB）。
+
+| 项 | 落地 |
+|---|---|
+| 搬进来 | `handleAppleMusicSearch` / `Playlists` / `PlaylistTracks` / `PlaylistCounts` / `Lyric`，外加 `mapAppleMusicSong` / `mapAppleMusicPlaylist` / `dedupeAppleMusicSongs` / `appleMusicArtwork` |
+| 外部依赖 | 两个 trait：`Requester`（`available()` / `request(op, args, budget)`）、`Clock`（`now_ms()`）。`NoRequester` 对应 JS 里 `requester === undefined` 那一态 |
+| 缓存 | 歌单缓存挂在 API 实例上（换 requester = 换实例 = 作废）；歌词缓存是 `Arc<Mutex<LyricCache>>`，可跨实例共享（JS 那边本来就不看 requester） |
+| 新依赖 | **零** —— 歌词转换直接调 `apple_music_lyrics` 已有的 `convert_apple_music_ttml_to_lyric`，不重复实现 |
+| 常驻闸门 | `npm run amapi:check`，已进 CI 的 `test-node` 作业 |
+| 比对强度 | JSON 逐字节（含键序）+ 每个 requester 的 `(op, args)` 序列 + 每次读时钟的值 |
+
+**五处 JS 边角：**
+
+1. **抛异常的去向不同**。`search` / `playlists` / `playlistTracks` 里 `await requester(...)` 没有
+   try/catch，异常**穿出整个 handler**；`playlistCounts` 与 `lyric` 各自吞掉。所以前三个返回
+   `Result<Value, String>`、后两个返回 `Value`。`#26` 钉的就是这条。
+2. **`Number.isFinite` 不转类型**。`durationInMillis: "230000"` 是字符串 → `0`；
+   `nextOffset: "40"` 也落到 `offset + items.length`。只有 JSON 数字才认。
+3. **`Math.max(400, ...)` 会超总预算**。曲目数的预算见底（`deadline - now` 只剩 100 ms）时
+   仍然发一个 400 ms 的请求，所以「总预算 2 秒」是软约束。`#53` 钉住的是实际循环次数。
+4. **歌单缓存的注释是错的**。JS 上方写「20 秒内直接复用同一个 requester + 同一页」，常量是
+   `APPLE_MUSIC_PLAYLISTS_CACHE_TTL_MS = 120000` —— 2 分钟。以常量为准。
+5. **`artists` 数组非空但每项都没名字时，不回退到 `artistName`**。回退只发生在数组**为空**时，
+   所以 `artist` 有值而 `artists` 是 `[]` 是合法组合。`#11` 钉住。
+
+**录制器的两个坑：**
+
+1. **全局 `Date.now` 只能串行**。并行跑用例会互相覆盖恢复，改成 `for ... await`。
+2. **`hang` 用例会让进程提前退出**。handler 的 `Promise.race` 计时器带 `unref()`（生产代码怕它
+   拖住退出），脚本里没有别的活动句柄，事件循环一空就结束 —— fixture 根本没写出去，而旧文件
+   还在，看起来像「每次都失败」。`main()` 里挂一个 `setInterval` 保活才跑得完。
+
+**时钟是「按次读」不是「按时间」**：`ScriptedClock` 按 fixture 记下的序列逐次吐值，读的次数与
+JS 不一致就会错位 → 结果不同 → 红。TTL 判断与预算计算都被它间接钉住，代价是录的时候必须让
+`Date.now` 每读一次就记一次（连续相同的读数压缩成一个，因为回放游标走到底就停在末值）。
+
+**为什么没把 `appleMusicText` 单独导出来录**：它是 `mapAppleMusicSong` 的内部依赖，
+`slice(0, limit)` 的行为通过各个 `map` 用例的字段长度覆盖；单独录反而要再造一套参数。
 
 ---
 

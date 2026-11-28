@@ -401,4 +401,7 @@ module.exports = {
   handleAppleMusicLyric,
   mapAppleMusicSong,
   mapAppleMusicPlaylist,
+  // 下面两个只为录制器/单测能单独调而导出；生产路径走的是上面几个 handler。
+  dedupeAppleMusicSongs,
+  appleMusicArtwork,
 };

@@ -32,6 +32,10 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+// `str.length` 与 `Math.round` 的 JS 语义，原先长在本文件里；Apple Music 的搜索接口
+// 也要用同一套，搬到了 [`crate::js`]。
+use crate::js::{js_len, js_round};
+
 /// 与 companion 的 2 MB 上限对齐：就算上游被换掉，解析端也不会吃掉一份巨大的字符串。
 const MAX_TTML_LENGTH: usize = 2 * 1024 * 1024;
 const MAX_LINES: usize = 4000;
@@ -157,24 +161,6 @@ fn ttml_attr(attrs: &str, name: Attr) -> String {
     match name.pattern().captures(attrs) {
         Some(caps) => caps[1].to_string(),
         None => String::new(),
-    }
-}
-
-/// JS 的 `str.length`：UTF-16 码元数，不是字符数。
-fn js_len(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
-/// JS 的 `Math.round`：向 +∞ 取半（`f64::round` 是远离零，负半整数上会差 1）。
-fn js_round(value: f64) -> f64 {
-    if !value.is_finite() {
-        return value;
-    }
-    let floor = value.floor();
-    if value - floor >= 0.5 {
-        floor + 1.0
-    } else {
-        floor
     }
 }
 
