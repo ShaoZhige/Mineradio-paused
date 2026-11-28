@@ -21,6 +21,9 @@ sha2 = { workspace = true }
 md-5 = { workspace = true }
 # 扫码地址与查询串的拼装（WHATWG URL 语义）。
 url = { workspace = true }
+# 播客分析的串行闸。只用到 sync feature 的 Mutex（FIFO 等待队列），不拉 runtime ——
+# 这一层只提供「排队」的原语，谁开 runtime 由调用方决定（axum / tauri / cargo test）。
+tokio = { workspace = true, features = ["sync"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]

@@ -77,10 +77,15 @@ jobs:
       - name: Qishui QR login fixture matches JS behaviour
         run: npm run qishuiqr:check
 
-      # 播客锁拍的 22 条同理。其中 PCM→能量那三条是逐比特比对，滤波器系数或
+      # 播客锁拍的 37 条同理。其中 PCM→能量那三条是逐比特比对，滤波器系数或
       # 分帧边界一动就必须重录。
       - name: DJ analyzer fixture matches JS behaviour
         run: npm run dj:check
+
+      # 分析子进程的协议层 31 条：fn 映射、URL 校验顺序、opts 归一、id 回传、
+      # 串行链的回复顺序。改了消息形状就必须重录。
+      - name: DJ worker fixture matches JS behaviour
+        run: npm run djworker:check
 
   required-gate:
     if: always()

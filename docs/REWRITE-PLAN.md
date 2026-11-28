@@ -1125,6 +1125,55 @@ fixture 与第十一刀共用（`dj-analyzer-cases.jsonl`，37 条里 15 条属�
 
 ---
 
+#### P2 进度（2026-11-27，第十三刀：`dj-worker` 与 `dj-analyzer-host`）
+
+两个文件合为一刀：`crates/mineradio-core/src/dj_worker.rs`（506 行，含 11 条单测）+
+回放测试 200 行 + **32 条回放**。fixture 独立（`dj-worker-cases.jsonl`，11 KB）。
+
+| 项 | 落地 |
+|---|---|
+| 搬进来 | 线协议（`{id, fn, audioUrl, opts}` → `{id, ok, result\|error}`）、fn 名映射、URL 校验、opts 归一、`String(err)` 的四种形态、reply 键序、串行闸、降级状态机 |
+| **不搬** | `utilityProcess` 的 fork / exit / kill / 超时杀进程。Tauri 里分析直接跑在 tokio 上，进程隔离由应用本身提供。只保留三个策略常量（`MAX_START_FAILURES` / `REQUEST_TIMEOUT` / 三个错误码）供 P3 桥接层复用 |
+| 外部依赖 | `Analyzer` trait（生产实现 `PipelineAnalyzer` 转给 `dj_pipeline`）。JS 侧本来就是 `impl = analyzer \|\| loadAnalyzer()`，注入点对得上 |
+| 串行 | `SerialGate`（`tokio::sync::Mutex`）。选它是因为等待队列是 FIFO 的 —— 先 submit 的先开跑；`std::sync::Mutex` 持锁跨 await 会死锁 |
+| 新依赖 | **零**（`tokio::sync` 已由 workspace 的 feature 并集提供） |
+| 常驻闸门 | `npm run djworker:check`，已进 CI 的 `test-node` 作业 |
+
+**三处 JS 边角：**
+
+1. **`String(msg && msg.fn)` 有三个结果**。`msg === null` 时短路成 `null`；对象没有 `fn` 键是
+   `undefined`；非对象一律 `undefined`，除非 `msg` 自己 falsy（`msg === 0` 时得到 `"0"`）。
+   所以 `fn` 缺失与 `fn: null` 报的是**两个不同文案**（`#11` / `#10`）。
+2. **`typeof [] === 'object'`**。`opts: [1,2]` 会原样交给分析函数，而 `null` / `0` / `''` 是 falsy，
+   换成 `{}`。回放 `#7` 钉住了数组原样透传。
+3. **`String(err)` 不是 `err.message`**。`(err && err.message) || String(err)`：字符串原样、
+   对象是 `[object Object]`、`null` 是 `"null"`、`42` 是 `"42"`。四种都在 fixture 里。
+
+**一处只有单测能抓的**：`undefined` 的 `id`。JS 的 postMessage 走结构化克隆，`{id: undefined}`
+会**保留这个键**；到 JSON 里才消失。Rust 侧用 `Option<Value>` 表示「不必写这个键」，
+两种表示在收端等价（`pending.get(undefined)` 一样找不到）。回放比的是 JSON，看不出差别，
+所以 `reply_key_order_matches_the_js_literals` 直接断言序列化后的字节。
+
+**录制器的两个坑：**
+
+1. `startWorker()` 只认 `process.parentPort`，投递形状是 `{ data: msg }`（Electron 的
+   MessageEvent）。假 port 必须按这个包一层，否则 `event && event.data` 取到 undefined。
+2. `throwAt` 最初按 `replies.length` 判定，结果**抛掉的那次不 push、计数不动**，从第二条起
+   每条都抛。改成按「第几次投递」计数（`sent++`）才对。
+
+**负向验证**（改 Rust 侧，增量编译约 19 分钟一轮，两批各注入两处）：
+
+| 注入 | 结果 |
+|---|---|
+| `fn_display` 的 `Value::Null` 分支改成 `"undefined"` | `#32` 红：回复文案变成 `Unknown analyze fn: undefined` |
+| `normalize_opts` 把数组也换成 `{}` | `#7` 红：`calls[0]` 的 `opts` 从 `[1,2]` 变 `{}`，`optsType` 从 `array` 变 `object` |
+| 把 URL 校验提到 `fn` 校验之前 | `#12` / `#32` 红：`msg = null` 报成 `Invalid audio url`，说明这两条钉的其实是**顺序** |
+| 去掉 `SerialGate` 的锁 | `#27` 红：`overlaps != 0`（`call` 里的 `yield_now` 让出执行权时，第二个任务挤了进来） |
+
+前两条在同一批里注入，能被各自的用例分别抓到；后两条也是。四轮里没有出现「注入了却不红」的情况。
+
+---
+
 ## 8. 测试策略
 
 四层，各管一段，不重叠：
