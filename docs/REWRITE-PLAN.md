@@ -536,7 +536,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 13 | `dj-analyzer-host.js` | 138 | 1 | 85 | **已完成**：只搬降级策略，`utilityProcess` 外壳不搬（同上） |
 | 14 | `qishui-qr-login.js` | 169 | 1 | 82 | **已完成**：见 §7.2 第十刀 |
 | 15 | `apple-music-api.js` | 386 | 1 | 61 | **已完成**：搜索/歌单/歌词桥，见 §7.2 第十四刀 |
-| 16 | `spotify-cdp.js` | 692 | 1 | 45 | caution |
+| 16 | `spotify-cdp.js` | 692 | 1 | 45 | **拆两刀**：第一刀（表达式 + 曲名比对）已完成，见 §7.2 第十五刀；传输与编排待搬 |
 | 17 | `qishui-api.js` | 3,702 | 1 | 0 | caution（最大单体之一） |
 | 18 | `spotify-api.js` | 2,439 | 1 | 0 | caution |
 | 19 | `server.js` | 6,957 | 2 | 0 | caution（分发层，最后搬） |
@@ -1215,6 +1215,53 @@ JS 不一致就会错位 → 结果不同 → 红。TTL 判断与预算计算都
 
 **为什么没把 `appleMusicText` 单独导出来录**：它是 `mapAppleMusicSong` 的内部依赖，
 `slice(0, limit)` 的行为通过各个 `map` 用例的字段长度覆盖；单独录反而要再造一套参数。
+
+---
+
+#### P2 进度（2026-11-28，第十五刀：`spotify-cdp` 的表达式与比对层）
+
+`server/spotify-cdp.js` 692 行里九成是传输（`fetch /json/list` → WebSocket → pending 表）和
+时间驱动的编排（等页面就绪、点搜索、轮询确认），那部分留给下一刀。这一刀搬的是**两边都不依赖
+网络**的那一层：注入到客户端里执行的 JS 源码，以及"客户端现在放的是不是这一首"。
+
+`crates/mineradio-core/src/spotify_cdp.rs` + 回放测试 + **62 条回放**（9 条单测在模块内）。
+fixture 独立（`spotify-cdp-cases.jsonl`，55 KB）。
+
+| 项 | 落地 |
+|---|---|
+| 搬进来 | `STATE_EXPRESSION`、`commandExpression`、`pickRowExpression`、`bridgeCallExpression`、`normalizeTrackKey`、`trackMatches`、`Object.assign({ name }, payload)` |
+| 外部依赖 | **零** —— 这一层没有时钟也没有网络，入参出参全是纯值 |
+| 新依赖 | **零**（`regex` 已在）；另给 `js.rs` 补了 `js_stringify`（`JSON.stringify` 的等价物） |
+| 常驻闸门 | `npm run spotifycdp:check`，已进 CI 的 `test-node` 作业 |
+| 比对强度 | 表达式**逐字节**（26 行的状态表达式也整段比）；清洗与比对看结果值 |
+
+**为什么整段比而不是只比结构**：这几段字符串要 `Runtime.evaluate` 到 Spotify 客户端里执行。
+少一个转义、把 `\"` 写成 `"`，客户端那边就是语法错误或者选择器选不中 —— 本地 `cargo test`
+全绿也看不出来。所以 fixture 存的是**整段源码**，比的是字节。
+
+**四处 JS 边角：**
+
+1. **`commandExpression(name, payload)` 的 `name` 是死参数**。真正的名字从 `p.name` 读，
+   而 `p` 是调用方 `Object.assign({ name }, payload)` 之后的合并对象。所以 Rust 侧只接
+   `payload`，合并交给 `command_payload(name, payload)`。
+2. **`typeof [] === 'object'`**：数组不会被换成 `{}`，而是原样 `JSON.stringify`；而
+   `Object.assign({ name }, [7, 8])` 又会把它摊成 `"0"`/`"1"` 索引键。更阴的是**键序**：
+   JS 枚举属性时数组下标键永远排在字符串键前面，所以序列化出来是
+   `{"0":7,"1":8,"name":"Play"}`，不是 `name` 打头。`js_stringify` 得自己排（serde 只保插入序）。
+3. **`\b` 的方言**：JS 的 `\b` 只认 ASCII 词字符。`Song - Live版` 里 JS 认为 `e` 与 `版`
+   之间有词界（后缀能去掉），Rust 按 Unicode 判词界则认为没有。`regex` crate 又不支持断言
+   （`(?!)` 直接报 "look-around is not supported"），只好展开成等价的
+   `(?:\z|[^0-9A-Za-z_])`；回放里专门放了一条 `Live版` 盯着。
+4. **`\s` 与 `trim()` 的字符集**：JS 的 `\s` 含 `U+FEFF`、不含 `U+0085`，Rust 正则的 `\s`
+   正相反。`normalizeTrackKey` 里的 `\s+` 因此写死成显式字符类（`JS_WS`），收尾的 `trim()`
+   用既有的 `is_js_whitespace`。
+
+**`js_stringify` 的必要性**：两个表达式生成器把 payload 以 JSON 字面量嵌进源码，JS 那边是
+`JSON.stringify`。`serde_json::to_string` 有两处不一样 —— `1.0` 写成 `"1.0"`（JS 是 `"1"`）、
+`NaN`/`Infinity` 根本写不出来（JS 写 `null`）。键序靠工作区已开的 `preserve_order` 保持一致。
+
+**JS 侧只动了可测性**：把 `bridgeCallExpression` 从闭包里提出来变成带 `nonce` 参数的纯函数
+（实例内部保留同名包装、行为不变），并加进 `module.exports`。
 
 ---
 

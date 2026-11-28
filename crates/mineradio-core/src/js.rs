@@ -71,12 +71,85 @@ pub fn js_truthy(value: &Value) -> bool {
     }
 }
 
+/// JS 的 `JSON.stringify(v)`（无缩进、无 replacer）。
+///
+/// 与 `serde_json::to_string` 的三处差别得自己补：
+/// - **数字**：`JSON.stringify(1.0)` 是 `"1"`，serde 给 `"1.0"`；`NaN` / `Infinity`
+///   在 JS 里是 `"null"`，serde 直接写不出来。
+/// - **键序**：先按「数组下标」升序排（`"0"`、`"1"`、`"42"` 这类），剩下的保持插入序。
+///   JS 引擎枚举属性时就是这个顺序，跟 `Object.assign` 的插入序无关 ——
+///   `Object.assign({ name }, [7, 8])` 序列化出来是 `{"0":7,"1":8,"name":"Play"}`。
+///   serde_json 的 `preserve_order` 只保留插入序，所以这里得自己排。
+/// - 字符串转义两边规则相同（`\"` `\\` `\n` / 控制字符走 `\u00XX`），直接用 serde 的实现；
+///   唯一的差别是落单代理项（JS 写成 `\ud800`），Rust 的 `String` 里不存在这种值。
+pub fn js_stringify(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_string(),
+        Value::Bool(flag) => {
+            if *flag {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }
+        }
+        Value::Number(number) => {
+            let raw = number.as_f64().unwrap_or(f64::NAN);
+            if raw.is_finite() {
+                js_number_to_string(raw)
+            } else {
+                "null".to_string()
+            }
+        }
+        Value::String(text) => quote_json_string(text),
+        Value::Array(items) => {
+            let body: Vec<String> = items.iter().map(js_stringify).collect();
+            format!("[{}]", body.join(","))
+        }
+        Value::Object(map) => {
+            // 数组下标键先、升序；其余保持插入序（`sort_by_key` 是稳定排序）。
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by_key(|(key, _)| match array_index_key(key) {
+                Some(index) => (0u8, index),
+                None => (1u8, 0),
+            });
+            let body: Vec<String> = entries
+                .into_iter()
+                .map(|(key, item)| format!("{}:{}", quote_json_string(key), js_stringify(item)))
+                .collect();
+            format!("{{{}}}", body.join(","))
+        }
+    }
+}
+
+/// `"0"` / `"42"` 这类「数组下标」形式的键 → 数值；`"01"` / `"-1"` / `"1.5"` 一律返回
+/// `None`（它们不是数组下标，按普通字符串键对待）。上限是 `2^32 - 2`。
+fn array_index_key(key: &str) -> Option<u64> {
+    if key.is_empty() || key.len() > 10 {
+        return None;
+    }
+    if key.len() > 1 && key.starts_with('0') {
+        return None;
+    }
+    if !key.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let index: u64 = key.parse().ok()?;
+    if index > 4_294_967_294 {
+        return None;
+    }
+    Some(index)
+}
+
+fn quote_json_string(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string())
+}
+
 /// `Number.prototype.toString()` 的常用区间。
 ///
 /// 整数直接给十进制（`1.0` → `"1"`）。`|x| >= 1e21` 与 `1e-7` 以下 JS 会改用指数
 /// 记法，这里保持 Rust 的默认格式 —— 这个函数只在 uin / 缓存指纹这类整数字段上用，
 /// 那些区间到不了。
-fn js_number_to_string(number: f64) -> String {
+pub(crate) fn js_number_to_string(number: f64) -> String {
     if number.is_nan() {
         return "NaN".to_string();
     }

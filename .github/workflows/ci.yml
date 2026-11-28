@@ -92,6 +92,11 @@ jobs:
       - name: Apple Music API fixture matches JS behaviour
         run: npm run amapi:check
 
+      # Spotify 客户端 CDP 桥 62 条：注入到客户端里执行的源码**逐字节**比对（改一个空格
+      # 或一个转义就可能点不动），外加曲名清洗与「现在放的是不是这一首」的判定。
+      - name: Spotify CDP fixture matches JS behaviour
+        run: npm run spotifycdp:check
+
   required-gate:
     if: always()
     needs: [test-node]

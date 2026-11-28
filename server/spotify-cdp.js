@@ -193,6 +193,22 @@ function trackMatches(song, state) {
   return false;
 }
 
+// nonce 作为第一个实参传进去；它不出现在源码字面量里，
+// 所以 `__MR__.cmd.toString()` 只能看到标识符，看不到值。
+//
+// 名字带 WithNonce 是因为实例内部还有一个同名的小包装（它自己取 nonce）：
+// 带 nonce 的版本是纯函数，录制器要单独调它。
+function bridgeCallExpressionWithNonce(method, argJson, nonce) {
+  const token = JSON.stringify(nonce);
+  return [
+    '(function () {',
+    '  if (!window.__MR__) return JSON.stringify({ ok: false, error: "NO_BRIDGE" });',
+    '  if (typeof window.__MR__.' + method + ' !== "function") return JSON.stringify({ ok: false, error: "NO_BRIDGE" });',
+    '  return window.__MR__.' + method + '(' + token + (argJson ? ', ' + argJson : '') + ');',
+    '})()',
+  ].join('\n');
+}
+
 function createSpotifyCdp(options) {
   options = options || {};
   // 端口不再是常量：客户端每次以随机端口启动，成功后由 server 调 setPort() 同步进来。
@@ -358,14 +374,7 @@ function createSpotifyCdp(options) {
   // nonce 作为第一个实参传进去；它不出现在源码字面量里，
   // 所以 `__MR__.cmd.toString()` 只能看到标识符，看不到值。
   function bridgeCallExpression(method, argJson) {
-    const token = JSON.stringify(ensureBridgeNonce());
-    return [
-      '(function () {',
-      '  if (!window.__MR__) return JSON.stringify({ ok: false, error: "NO_BRIDGE" });',
-      '  if (typeof window.__MR__.' + method + ' !== "function") return JSON.stringify({ ok: false, error: "NO_BRIDGE" });',
-      '  return window.__MR__.' + method + '(' + token + (argJson ? ', ' + argJson : '') + ');',
-      '})()',
-    ].join('\n');
+    return bridgeCallExpressionWithNonce(method, argJson, ensureBridgeNonce());
   }
 
   async function callBridge(method, argJson) {
@@ -746,4 +755,6 @@ module.exports = {
   normalizeTrackKey,
   trackMatches,
   DEFAULT_PORT,
+  // 这座桥的表达式生成器只为录制器/单测导出；生产路径都由 createSpotifyCdp 内部调用。
+  bridgeCallExpressionWithNonce,
 };

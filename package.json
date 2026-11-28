@@ -40,6 +40,8 @@
     "djworker:check": "node scripts/record-dj-worker.js --check",
     "amapi:record": "node scripts/record-apple-music-api.js --write",
     "amapi:check": "node scripts/record-apple-music-api.js --check",
+    "spotifycdp:record": "node scripts/record-spotify-cdp.js --write",
+    "spotifycdp:check": "node scripts/record-spotify-cdp.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",
