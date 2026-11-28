@@ -50,9 +50,10 @@ function xorshift(s) {
 
 // 按 spec 切块。Rust 侧必须用逐字相同的切块方式（chunkFrames 边界会影响
 // frameCount 归零的时机？不会 —— 但会影响 decodedSamples 的累计与 n 的取值）。
-function pcmChunks(spec) {
+//
+// 编排层的用例要喂几十万帧，所以主实现是生成器；一次性数组只在老的 PCM 用例里用。
+function* pcmChunksIter(spec) {
   const kick = spec.kick || null;
-  const chunks = [];
   let s = spec.seed >>> 0;
   for (let start = 0; start < spec.frames; start += spec.chunkFrames) {
     const count = Math.min(spec.chunkFrames, spec.frames - start);
@@ -72,9 +73,12 @@ function pcmChunks(spec) {
         right[i] = Math.max(-1, Math.min(1, w));
       }
     }
-    chunks.push({ samplesDecoded: count, sampleRate: spec.sampleRate, left, right });
+    yield { samplesDecoded: count, sampleRate: spec.sampleRate, left, right };
   }
-  return chunks;
+}
+
+function pcmChunks(spec) {
+  return Array.from(pcmChunksIter(spec));
 }
 
 function runTap(spec) {
@@ -217,7 +221,132 @@ function rangeBeatsCase(note, sampleMaps, duration, contentLength, totals) {
   };
 }
 
-function build() {
+// ---------- 编排层（第二刀）：假 HTTP + 假解码器 ----------
+//
+// 只验「怎么选路径、怎么发请求、decode 统计与 partial/debug 怎么写」。
+// PCM 仍用上面那套整数算法合成，两侧逐样本一致，所以 lowEnergy 之后的一切可以拿 == 比。
+
+function makeReader(count, size, emptyAt) {
+  let i = 0;
+  return {
+    read: async () => {
+      if (i >= count) return { done: true, value: undefined };
+      const idx = i++;
+      if (emptyAt !== null && idx === emptyAt) return { done: false, value: new Uint8Array(0) };
+      const bytes = new Uint8Array(size);
+      for (let k = 0; k < size; k++) bytes[k] = (idx + k) & 0xff;
+      return { done: false, value: bytes };
+    },
+    cancel: async () => {},
+  };
+}
+
+function makeFakeDecoder(pcm) {
+  const it = pcmChunksIter(pcm);
+  return {
+    decode: (bytes) => {
+      // 空块是「挤尾部残留样本」的那次调用：桩里没有残留。
+      if (!bytes || bytes.length === 0) return { samplesDecoded: 0, sampleRate: pcm.sampleRate, channelData: [] };
+      const nxt = it.next();
+      if (nxt.done) return { samplesDecoded: 0, sampleRate: pcm.sampleRate, channelData: [] };
+      const c = nxt.value;
+      return {
+        samplesDecoded: c.samplesDecoded,
+        sampleRate: c.sampleRate,
+        channelData: c.right ? [c.left, c.right] : [c.left],
+      };
+    },
+    free: () => {},
+  };
+}
+
+function makeFakeIo(ioSpec, pcm) {
+  const calls = [];
+  let gets = 0;
+  // 帧数按「块数 × 每块帧数」推，省得每条用例手算。
+  const pcmSpec = Object.assign({}, pcm, {
+    frames: pcm.frames || (ioSpec.chunkCount || 0) * pcm.chunkFrames,
+  });
+  const io = {
+    fetch: async (url, init) => {
+      const method = (init && init.method) || 'GET';
+      const headers = (init && init.headers) || {};
+      calls.push({ method, range: headers.Range || null });
+      if (method === 'HEAD') {
+        if (ioSpec.headFails) throw new Error('head failed');
+        const len = ioSpec.contentLength;
+        return {
+          ok: true,
+          status: 200,
+          headers: {
+            get: (name) => (String(name).toLowerCase() === 'content-length'
+              ? (len === null || len === undefined ? null : String(len))
+              : null),
+          },
+          body: null,
+        };
+      }
+      gets++;
+      const failed = ioSpec.failFirstGet && gets === 1;
+      const status = failed ? (ioSpec.failStatus || 500) : (ioSpec.getStatus || 200);
+      const ok = status >= 200 && status < 300;
+      return {
+        ok,
+        status,
+        headers: { get: () => null },
+        // 真响应是 `resp.body.getReader()`，桩也得长这个形状。
+        body: ioSpec.noBody
+          ? null
+          : { getReader: () => makeReader(ioSpec.chunkCount, ioSpec.chunkBytes || 16, ioSpec.emptyAt) },
+      };
+    },
+    openDecoder: async () => makeFakeDecoder(pcmSpec),
+  };
+  return { io, calls, pcm: pcmSpec };
+}
+
+async function pipelineCase(fn, note, opts, ioSpec, pcm, url) {
+  const { io, calls, pcm: pcmSpec } = makeFakeIo(ioSpec, pcm);
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.map(String).join(' '));
+  const base = {
+    fn,
+    note,
+    url: url || 'https://example.test/podcast.mp3',
+    opts,
+    io: ioSpec,
+    pcm: pcmSpec,
+    calls,
+    warnings,
+  };
+  try {
+    const result = await dj[fn](url || 'https://example.test/podcast.mp3', opts, io);
+    return Object.assign(base, { result, warnings });
+  } catch (err) {
+    return Object.assign(base, { error: err && err.message ? err.message : String(err), warnings });
+  } finally {
+    console.warn = origWarn;
+  }
+}
+
+// 22.05k 单声道：sampleStep=2 → 有效采样率 11025，hop 0.01 → 每 80 个有效样本一帧。
+// chunkFrames=2000 → 每块 0.09 秒，块数与「喂进去多少音频」成正比。
+const PIPE_PCM = {
+  sampleRate: 22050,
+  channels: 1,
+  seed: 424242,
+  chunkFrames: 2000,
+  frames: 0,
+  kick: { everyFrames: 5500, lenFrames: 500, gain: 5 },
+};
+
+function pcmWith(spec) {
+  return Object.assign({}, PIPE_PCM, spec);
+}
+
+
+async function build() {
   const lines = [];
 
   // ---- 窗口规划：三档时长各自对应不同的采样数与窗口长度 ----
@@ -299,11 +428,125 @@ function build() {
   ], 40, 5_000_000, { chunks: 37, decodedSamples: 1_512_000 }));
   lines.push(rangeBeatsCase('一段全废：空 sampleMaps 走空结果', [], 40, 5_000_000, { chunks: 0, decodedSamples: 0 }));
 
+  // ---- 编排层：三档分流 ----
+  // durationSec 只当 hint 用：即便给 10000 秒，实际喂进去的 PCM 仍只有几秒，
+  // 所以 beats 不会随时长爆掉 —— 分流判定与「解码出多少」是两件事。
+  lines.push(await pipelineCase(
+    'analyzePodcastDjStream',
+    '600 秒（≤3300）走整段：单次 GET，无 Range 头',
+    { durationSec: 600 },
+    { chunkCount: 100, chunkBytes: 16, contentLength: 8_000_000 },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjStream',
+    '5000 秒（3300~7200）先试整段高质量：debug 多 fullStreamQuality 与 requestedDurationSec',
+    { durationSec: 5000 },
+    { chunkCount: 100, chunkBytes: 16, contentLength: 8_000_000 },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjStream',
+    '5000 秒但整段 GET 500：warn 一次后回落抽样（HEAD + 8 个 Range）',
+    { durationSec: 5000 },
+    { chunkCount: 8, chunkBytes: 16, contentLength: 8_000_000, failFirstGet: true },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjStream',
+    '10000 秒（>7200）直接抽样：10 个窗口，durationSec>9000 用 88 秒窗',
+    { durationSec: 10000 },
+    { chunkCount: 6, chunkBytes: 16, contentLength: 96_000_000, emptyAt: 1 },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjStream',
+    '3400 秒：刚过 3300 下界就该走高质量（阈值写成 4000 会红）',
+    { durationSec: 3400 },
+    { chunkCount: 100, chunkBytes: 16, contentLength: 8_000_000 },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjStream',
+    '7201 秒：刚过 7200 上界就走抽样，不进高质量分支',
+    { durationSec: 7201 },
+    { chunkCount: 6, chunkBytes: 16, contentLength: 8_000_000 },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjIntro',
+    '响应没有 body：Range 路径的专属文案 Audio response has no body',
+    { durationSec: 1200, introSec: 90 },
+    { noBody: true, chunkCount: 4, chunkBytes: 16 },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjStream',
+    'durationSec 缺失：走整段，duration 由实际解码时长顶替',
+    {},
+    { chunkCount: 100, chunkBytes: 16 },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjStream',
+    '流里夹空块：read 返回零长度时跳过，chunks 不计数',
+    { durationSec: 600 },
+    { chunkCount: 100, chunkBytes: 16, emptyAt: 2 },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjStream',
+    '非 http url：先抛，一个请求都不发',
+    { durationSec: 600 },
+    { chunkCount: 0, chunkBytes: 16 },
+    pcmWith({}),
+    'ftp://example.test/podcast.mp3',
+  ));
+
+  // ---- 编排层：试听 ----
+  lines.push(await pipelineCase(
+    'analyzePodcastDjIntro',
+    '试听 90 秒：partial/partialUntilSec/fullDuration + decode.intro',
+    { durationSec: 1200, introSec: 90 },
+    { chunkCount: 100, chunkBytes: 16, contentLength: 40_000_000 },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjIntro',
+    'introSec=0 走 `|| 180` 而不是夹到下限 90（帧数不够时两者结果一样，靠 requestedDurationSec 分辨）',
+    { durationSec: 0, introSec: 0 },
+    { chunkCount: 20, chunkBytes: 16 },
+    pcmWith({}),
+  ));
+
+  // ---- 编排层：抽样路径直调 ----
+  lines.push(await pipelineCase(
+    'analyzePodcastDjRangeSamples',
+    'HEAD 抛异常：contentLength 归 0，静默回落整段，不抛错',
+    { durationSec: 20000 },
+    { headFails: true, chunkCount: 60, chunkBytes: 16 },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjRangeSamples',
+    'HEAD 成功但没 content-length：同样回落整段',
+    { durationSec: 20000 },
+    { contentLength: null, chunkCount: 60, chunkBytes: 16 },
+    pcmWith({}),
+  ));
+  lines.push(await pipelineCase(
+    'analyzePodcastDjRangeSamples',
+    '没有 durationSec：抛错，一个请求都不发',
+    {},
+    { contentLength: 80_000_000, chunkCount: 4, chunkBytes: 16 },
+    pcmWith({}),
+  ));
+
   return lines;
 }
 
-function main() {
-  const lines = build();
+async function main() {
+  const lines = await build();
   const body = lines.map((line) => JSON.stringify(line)).join('\n') + '\n';
   if (process.argv.includes('--write')) {
     fs.mkdirSync(path.dirname(OUT), { recursive: true });
@@ -338,4 +581,7 @@ function main() {
   process.stdout.write(body);
 }
 
-main();
+main().catch((err) => {
+  console.error(err && err.stack ? err.stack : err);
+  process.exitCode = 1;
+});

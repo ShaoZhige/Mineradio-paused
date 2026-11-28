@@ -529,12 +529,12 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 6 | `qishui-client-bridge.js` | 651 | 0 | 42 | **blocked**：字符串下标 10 处 + 正则方言 3 处 + 动态代码 1 处 |
 | 7 | `spotify-partner.js` | 551 | 0 | 40 | caution |
 | 8 | `qishui-auth-v6.js` | 574 | 0 | 38 | caution |
-| 9 | `dj-analyzer.js` | 813 | 0 | 37 | caution（Float 运算，逐位比对会翻车，见 6.3） |
+| 9 | `dj-analyzer.js` | 813 | 0 | 37 | caution，**已完成**：拆两刀（纯计算层 + 编排层），见 §7.2 第十一/十二刀 |
 | 10 | `kugou-api.js` | 2,166 | 0 | 0 | caution（签名/加密密集） |
 | 11 | `qishui-auth-v6/` | 279 | 0 | 0 | **keep-in-js**：它是渲染层 UI，工具自己判定不该搬 |
-| 12 | `dj-worker.js` | 64 | 1 | 87 | ready |
-| 13 | `dj-analyzer-host.js` | 138 | 1 | 85 | ready（依赖 `utilityProcess`，Rust 侧直接走 rayon 线程池） |
-| 14 | `qishui-qr-login.js` | 169 | 1 | 82 | ready |
+| 12 | `dj-worker.js` | 64 | 1 | 87 | **已完成**：协议层搬进 `dj_worker.rs`，见 §7.2 第十三刀 |
+| 13 | `dj-analyzer-host.js` | 138 | 1 | 85 | **已完成**：只搬降级策略，`utilityProcess` 外壳不搬（同上） |
+| 14 | `qishui-qr-login.js` | 169 | 1 | 82 | **已完成**：见 §7.2 第十刀 |
 | 15 | `apple-music-api.js` | 386 | 1 | 61 | ready |
 | 16 | `spotify-cdp.js` | 692 | 1 | 45 | caution |
 | 17 | `qishui-api.js` | 3,702 | 1 | 0 | caution（最大单体之一） |
@@ -1073,6 +1073,55 @@ Electron API 调用**：开 `BrowserWindow`、挂 `session.webRequest` 四个钩
 第二刀只需要一个 `decode_frames(bytes) -> (samplesDecoded, sampleRate, left, right)` 的 trait，
 再加上 fetch / Range / 三档分流的编排。`plan_intro_trim` 也在这一刀，但只有单测
 （它内联在 `analyzePodcastDjIntro` 里，抽出来会牵动 `introSec` 的 clamp 顺序，不值得）。
+
+#### P2 进度（2026-11-26，第十二刀：`dj-analyzer` 的编排层）
+
+`crates/mineradio-core/src/dj_pipeline.rs`（约 700 行）+ **15 条回放** + 7 条单测。
+fixture 与第十一刀共用（`dj-analyzer-cases.jsonl`，37 条里 15 条属编排层）。
+
+| 项 | 落地 |
+|---|---|
+| 搬进来 | `decodePodcastDjEnergyRange`、`analyzePodcastDjIntro`、`analyzePodcastDjStreamFull`、`analyzePodcastDjRangeSamples`、`analyzePodcastDjStream`（三档分流） |
+| 外部依赖 | 两个 trait：`AudioIo`（`head_content_length` / `fetch`）、`DecoderProvider` + `MpegDecoder`（`decode(&[u8])`，空切片就是「挤尾部残留」那次调用） |
+| 解析器 | `analyzed_at` 由调用方给；`warn` 走 `&mut dyn FnMut(&str)`（JS 里是 `console.warn`） |
+| 新依赖 | **零** |
+| 常驻闸门 | 复用 `npm run dj:check`（同一份 fixture，多出的行由 `fn` 字段分流） |
+| 比对强度 | 1e-9 相对容差；**另外逐条比请求序列**（method + Range 头）与 warn 文案 |
+
+**两处 JS 改动**（都保默认行为）：
+
+1. 抽出 `DEFAULT_IO = { fetch, openDecoder }`，五个 async 函数多接一个**可选**尾参 `io`。
+   生产调用点不传，走的就是真 `fetch` 与真 `MPEGDecoder`。不这么做的话录制器没法把
+   同一串 PCM 灌进三档分流里（`await import('mpg123-decoder')` 走 ESM loader，`Module._load`
+   拦不住，也懒得改源码去塞环境变量）。
+2. 导出 `analyzePodcastDjRangeSamples` / `analyzePodcastDjStreamFull`，只为录制器直调。
+
+**四个坑：**
+
+1. **两处 fetch 的错误文案不同**。Range 路径是「非 2xx 且非 206 → `Audio fetch failed: <status>`」，
+   然后「没有 body → `Audio response has no body`」；整段路径是「`!ok || !body` → 都报
+   `Audio fetch failed: <status>`」，无 body 也走这条。合并成一条会让 `#29` 用例红。
+2. **206 只在 Range 路径合法**。整段路径 `resp.ok` 不含 206 之外的判断，只是 `!ok` ——
+   但 206 是 ok 的，所以两边实际都能过 206，差别只在「非 ok 且等于 206」这个组合不存在。
+   真正要钉的是 Range 路径**允许** 206 而 `!ok` 分支不能误伤它。
+3. **`Number(opts.introSec) || 180` 不是「夹到 90」**。`introSec: 0` / `NaN` 会退回 180，
+   而不是被 `clampRange(..., 90, 240)` 拉成 90。Rust 侧先做 `filter(|v| v != 0.0)` 再 clamp。
+4. **`BeatMap` 的末尾键序要看有没有 debug**。正常结果是
+   `… analyzedAt, debug, partial, partialUntilSec, fullDuration, decode`；空结果没有 debug 键，
+   JS 的 `map.debug = Object.assign({}, {}, {...})` 会在**最末尾**新建一个。所以
+   `BeatMap` 加了有序的 `extra: Vec<(String, Value)>`，空结果时 debug 也走 extra 而不是字段。
+
+**三处负向验证**（改 Rust 侧，增量编译几秒）：
+
+| 注入 | 结果 |
+|---|---|
+| 三档下界 `3300` → `4000` | `#27`（3400 秒）红：`result.debug` 键序不一致 —— 这条用例就是为了这个边界补的 |
+| 整段循环的 `chunks += 1` 换成 `+= 100000` | `#23` 红：`result.decode.chunks` 差 1e7 |
+| intro 的 debug 一律塞 `extra` | `#33` 红：`result` 键序不一致 |
+
+空块计数的覆盖缺口补成了单测 `empty_chunks_are_not_counted_in_either_path`：
+两条路径各有一份 `chunks++`，而 fixture 里 range 那条是空结果（`debug` 里才带 decode 统计，
+空结果没有 debug），光靠回放抓不到。
 
 ---
 

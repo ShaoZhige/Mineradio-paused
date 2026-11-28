@@ -402,6 +402,7 @@ fn beat_map_from_json(v: &Value) -> BeatMap {
         visual_beat_count: v["visualBeatCount"].as_u64().unwrap_or(0) as usize,
         analyzed_at: 0,
         debug: None,
+        extra: Vec::new(),
     }
 }
 

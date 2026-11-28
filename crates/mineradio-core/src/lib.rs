@@ -5,6 +5,7 @@
 
 pub mod apple_music_lyrics;
 pub mod dj_analyzer;
+pub mod dj_pipeline;
 pub mod js;
 pub mod qishui_auth;
 pub mod qishui_decrypt;

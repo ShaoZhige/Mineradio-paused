@@ -1,6 +1,24 @@
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const FULL_STREAM_QUALITY_LIMIT_SEC = 7200;
 
+// 编排层的两个外部依赖：HTTP 与 MP3 解码器。
+//
+// 抽成可注入对象只为一件事：录制器要把**同一串 PCM** 喂进三档分流里去验编排
+// （scripts/record-dj-analyzer.js 的 pipeline 段）。mpg123 是 WASM，Rust 侧换任何
+// 解码器都不可能逐字节一致，所以解码结果本身不在回放范围内 —— 但「怎么选路径、
+// 怎么裁帧、decode 统计怎么写、HEAD 失败怎么回落」这些必须一字不差。
+//
+// 生产调用点不传这个参数，走的就是下面这份真实现，行为与抽取前相同。
+const DEFAULT_IO = {
+  fetch: (url, init) => fetch(url, init),
+  openDecoder: async () => {
+    const { MPEGDecoder } = await import('mpg123-decoder');
+    const decoder = new MPEGDecoder({ enableGapless: false });
+    await decoder.ready;
+    return decoder;
+  },
+};
+
 function clamp01(v) {
   return Math.max(0, Math.min(1, Number(v) || 0));
 }
@@ -464,11 +482,10 @@ function buildBeatMapFromLowEnergy(lowEnergy, hitEnergy, hopSec, durationSec) {
   };
 }
 
-async function decodePodcastDjEnergyRange(audioUrl, opts) {
+async function decodePodcastDjEnergyRange(audioUrl, opts, io) {
   opts = opts || {};
-  const { MPEGDecoder } = await import('mpg123-decoder');
-  const decoder = new MPEGDecoder({ enableGapless: false });
-  await decoder.ready;
+  io = io || DEFAULT_IO;
+  const decoder = await io.openDecoder();
 
   const durationHint = Math.max(0, Number(opts.durationSec) || 0);
   const hopSec = durationHint > 4200 ? 0.0125 : 0.010;
@@ -482,7 +499,7 @@ async function decodePodcastDjEnergyRange(audioUrl, opts) {
       'Referer': 'https://music.163.com/',
     };
     if (opts.range) headers.Range = opts.range;
-    const resp = await fetch(audioUrl, { headers });
+    const resp = await io.fetch(audioUrl, { headers });
     if (!resp.ok && resp.status !== 206) throw new Error('Audio fetch failed: ' + resp.status);
     if (!resp.body) throw new Error('Audio response has no body');
     const reader = resp.body.getReader();
@@ -519,8 +536,9 @@ async function decodePodcastDjEnergyRange(audioUrl, opts) {
   };
 }
 
-async function analyzePodcastDjIntro(audioUrl, opts) {
+async function analyzePodcastDjIntro(audioUrl, opts, io) {
   opts = opts || {};
+  io = io || DEFAULT_IO;
   if (!audioUrl || !/^https?:\/\//i.test(audioUrl)) throw new Error('Invalid audio url');
   const requestedDuration = Math.max(0, Number(opts.durationSec) || 0);
   const introSec = clampRange(Number(opts.introSec) || 180, 90, 240);
@@ -528,7 +546,7 @@ async function analyzePodcastDjIntro(audioUrl, opts) {
     durationSec: introSec,
     userAgent: opts.userAgent,
     limitSec: introSec + 8,
-  });
+  }, io);
   const frameLimit = Math.max(1, Math.min(decoded.lowEnergy.length, Math.ceil((introSec + 2) / Math.max(0.001, decoded.hopSec || 0.010))));
   const lowEnergy = decoded.lowEnergy.slice(0, frameLimit);
   const hitEnergy = decoded.hitEnergy.slice(0, frameLimit);
@@ -750,14 +768,15 @@ function buildRangeBeatsFromMaps(sampleMaps, duration, contentLength, decodeTota
 }
 
 // 抽样分段路径：HEAD 探长度 → 逐窗 Range 解码 → 拼网格。
-async function analyzePodcastDjRangeSamples(audioUrl, opts) {
+async function analyzePodcastDjRangeSamples(audioUrl, opts, io) {
   opts = opts || {};
+  io = io || DEFAULT_IO;
   const duration = Math.max(0, Number(opts.durationSec) || 0);
   if (!duration) throw new Error('Long podcast analysis needs duration');
 
   let contentLength = 0;
   try {
-    const head = await fetch(audioUrl, {
+    const head = await io.fetch(audioUrl, {
       method: 'HEAD',
       headers: {
         'User-Agent': opts.userAgent || DEFAULT_UA,
@@ -769,7 +788,7 @@ async function analyzePodcastDjRangeSamples(audioUrl, opts) {
     contentLength = 0;
   }
   if (!contentLength) {
-    return analyzePodcastDjStreamFull(audioUrl, opts);
+    return analyzePodcastDjStreamFull(audioUrl, opts, io);
   }
 
   const windows = planPodcastDjRangeWindows(duration, contentLength);
@@ -783,7 +802,7 @@ async function analyzePodcastDjRangeSamples(audioUrl, opts) {
       durationSec: w.windowSec,
       userAgent: opts.userAgent,
       range: 'bytes=' + w.startByte + '-' + w.endByte,
-    });
+    }, io);
     totalChunks += decoded.decode.chunks || 0;
     totalDecoded += decoded.decode.decodedSamples || 0;
     const map = buildBeatMapFromLowEnergy(decoded.lowEnergy, decoded.hitEnergy, decoded.hopSec, decoded.duration || w.windowSec);
@@ -798,31 +817,31 @@ async function analyzePodcastDjRangeSamples(audioUrl, opts) {
   });
 }
 
-async function analyzePodcastDjStream(audioUrl, opts) {
+async function analyzePodcastDjStream(audioUrl, opts, io) {
   opts = opts || {};
+  io = io || DEFAULT_IO;
   if (!audioUrl || !/^https?:\/\//i.test(audioUrl)) throw new Error('Invalid audio url');
   const durationSec = Math.max(0, Number(opts.durationSec) || 0);
   if (durationSec > 3300 && durationSec <= FULL_STREAM_QUALITY_LIMIT_SEC) {
     try {
-      const map = await analyzePodcastDjStreamFull(audioUrl, Object.assign({}, opts, { preferQualityFullStream: true }));
+      const map = await analyzePodcastDjStreamFull(audioUrl, Object.assign({}, opts, { preferQualityFullStream: true }), io);
       map.debug = Object.assign({}, map.debug || {}, { fullStreamQuality: true, requestedDurationSec: durationSec });
       return map;
     } catch (err) {
       console.warn('[PodcastDjBeatmap] full-stream quality path failed, falling back to range:', err && err.message ? err.message : err);
-      return analyzePodcastDjRangeSamples(audioUrl, opts);
+      return analyzePodcastDjRangeSamples(audioUrl, opts, io);
     }
   }
   if (durationSec > FULL_STREAM_QUALITY_LIMIT_SEC) {
-    return analyzePodcastDjRangeSamples(audioUrl, opts);
+    return analyzePodcastDjRangeSamples(audioUrl, opts, io);
   }
-  return analyzePodcastDjStreamFull(audioUrl, opts);
+  return analyzePodcastDjStreamFull(audioUrl, opts, io);
 }
 
-async function analyzePodcastDjStreamFull(audioUrl, opts) {
+async function analyzePodcastDjStreamFull(audioUrl, opts, io) {
   opts = opts || {};
-  const { MPEGDecoder } = await import('mpg123-decoder');
-  const decoder = new MPEGDecoder({ enableGapless: false });
-  await decoder.ready;
+  io = io || DEFAULT_IO;
+  const decoder = await io.openDecoder();
 
   const durationHint = Math.max(0, Number(opts.durationSec) || 0);
   const hopSec = durationHint > 9000 ? 0.0125 : 0.010;
@@ -830,7 +849,7 @@ async function analyzePodcastDjStreamFull(audioUrl, opts) {
   let chunks = 0;
 
   try {
-    const resp = await fetch(audioUrl, {
+    const resp = await io.fetch(audioUrl, {
       headers: {
         'User-Agent': opts.userAgent || DEFAULT_UA,
         'Referer': 'https://music.163.com/',
@@ -883,4 +902,7 @@ module.exports = {
   // floor((len-1)*p)、取到 0 也算 0.001）是回放最容易抄错的地方，所以直接暴露出来单测。
   percentile,
   median,
+  // 编排层的两个内部入口，只为录制器暴露（生产走 analyzePodcastDjStream）。
+  analyzePodcastDjRangeSamples,
+  analyzePodcastDjStreamFull,
 };

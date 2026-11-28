@@ -266,6 +266,12 @@ pub struct BeatMap {
     pub visual_beat_count: usize,
     pub analyzed_at: i64,
     pub debug: Option<Value>,
+    /// 调用方追加在末尾的键（`partial` / `decode` 之类）。
+    ///
+    /// JS 里是 `map.decode = {...}` 这种直接赋值，新键落在对象末尾、旧键保持原位，
+    /// 所以这里用有序 Vec 而不是 Map —— `preserve_order` 只保 Map/Value 内部的序，
+    /// 拼不到「已有键 + 后来者」这个层次。
+    pub extra: Vec<(String, Value)>,
 }
 
 impl BeatMap {
@@ -283,6 +289,7 @@ impl BeatMap {
             visual_beat_count: 0,
             analyzed_at,
             debug: None,
+            extra: Vec::new(),
         }
     }
 
@@ -313,19 +320,22 @@ impl BeatMap {
             m.insert("visualBeatCount".into(), json!(self.visual_beat_count));
             m.insert("tempoSource".into(), json!(self.tempo_source));
             m.insert("analyzedAt".into(), json!(self.analyzed_at as f64));
-            return Value::Object(m);
+        } else {
+            // 正常结果：gridStep → sectionSteps → tempoSource → duration → ...
+            m.insert("gridStep".into(), json!(self.grid_step.unwrap_or(0.5)));
+            if let Some(steps) = &self.section_steps {
+                m.insert("sectionSteps".into(), json!(steps));
+            }
+            m.insert("tempoSource".into(), json!(self.tempo_source));
+            m.insert("duration".into(), json!(self.duration));
+            m.insert("visualBeatCount".into(), json!(self.visual_beat_count));
+            m.insert("analyzedAt".into(), json!(self.analyzed_at as f64));
+            if let Some(debug) = &self.debug {
+                m.insert("debug".into(), debug.clone());
+            }
         }
-        // 正常结果：gridStep → sectionSteps → tempoSource → duration → ...
-        m.insert("gridStep".into(), json!(self.grid_step.unwrap_or(0.5)));
-        if let Some(steps) = &self.section_steps {
-            m.insert("sectionSteps".into(), json!(steps));
-        }
-        m.insert("tempoSource".into(), json!(self.tempo_source));
-        m.insert("duration".into(), json!(self.duration));
-        m.insert("visualBeatCount".into(), json!(self.visual_beat_count));
-        m.insert("analyzedAt".into(), json!(self.analyzed_at as f64));
-        if let Some(debug) = &self.debug {
-            m.insert("debug".into(), debug.clone());
+        for (key, value) in &self.extra {
+            m.insert(key.clone(), value.clone());
         }
         Value::Object(m)
     }
@@ -881,6 +891,7 @@ fn assemble_map(
         visual_beat_count,
         analyzed_at,
         debug,
+        extra: Vec::new(),
     }
 }
 
@@ -1035,6 +1046,11 @@ impl PcmEnergy {
         } else {
             0.0
         }
+    }
+
+    /// 降采样后的有效采样率（未初始化时为 0）。`limitSec` 提前掐断要读它。
+    pub fn effective_sample_rate(&self) -> f64 {
+        self.effective_sr
     }
 
     /// 与 JS 里 `decode: {...}` 的字段顺序一致。
