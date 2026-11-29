@@ -536,7 +536,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 13 | `dj-analyzer-host.js` | 138 | 1 | 85 | **已完成**：只搬降级策略，`utilityProcess` 外壳不搬（同上） |
 | 14 | `qishui-qr-login.js` | 169 | 1 | 82 | **已完成**：见 §7.2 第十刀 |
 | 15 | `apple-music-api.js` | 386 | 1 | 61 | **已完成**：搜索/歌单/歌词桥，见 §7.2 第十四刀 |
-| 16 | `spotify-cdp.js` | 692 | 1 | 45 | **拆两刀**：第一刀（表达式 + 曲名比对）已完成，见 §7.2 第十五刀；传输与编排待搬 |
+| 16 | `spotify-cdp.js` | 692 | 1 | 45 | **已完成**：拆两刀 —— 表达式与比对见第十五刀，传输与编排见第十七刀 |
 | 17 | `qishui-api.js` | 3,702 | 1 | 0 | caution（最大单体之一） |
 | 18 | `spotify-api.js` | 2,439 | 1 | 0 | caution |
 | 19 | `server.js` | 6,957 | 2 | 0 | caution（分发层，最后搬） |
@@ -1287,6 +1287,56 @@ fixture 独立（`spotify-cdp-cases.jsonl`，55 KB）。
 
 **尾行必须拼而不是写死在模板里**：`secret = JSON.stringify(String(nonce || ''))`。
 `nonce` 里有引号/反斜杠时，只有走 JSON 序列化才不会把 IIFE 的实参断开。
+
+---
+
+#### P2 进度（2026-11-28，第十七刀：`spotify-cdp` 的传输与编排层）
+
+上一条刀搬了表达式与曲名比对，这一刀搬剩下那 400 行：`readState` 的三档兜底、
+`command` 的桥→DOM、`playTrack` 的 ready→already→URI→DOM 搜索点击两轮确认、`status`、`setPort`。
+
+`crates/mineradio-core/src/spotify_cdp_session.rs` + 回放测试 + **30 条回放**（7 条单测在模块内）。
+fixture 独立（`spotify-cdp-session-cases.jsonl`，30 条 / 64 KB，第一行是表达式池）。
+
+| 项 | 落地 |
+|---|---|
+| 三个注入 trait | `CdpSession`（`send` / `evaluate` / `close`）、`CdpTransport`（`open`）、`CdpHost`（`now_ms` / `nonce` / `log` / `sleep_ms`） |
+| 为什么不用 `dyn` | `async fn` in trait 不是 object safe。`CdpTransport` 用关联类型 `type Session`，`SpotifyCdp<H, T>` 全泛型，省掉 `Pin<Box<dyn Future>>` 那一套样板 |
+| 可变性 | 所有字段 `Cell` / `RefCell`，方法一律 `&self` —— 这样 `transport.open()` 与 `host.now_ms()` 能同时借用（JS 本来就没有借用检查这一层） |
+| 新依赖 | **零** |
+| 常驻闸门 | `npm run cdpsession:check`，已进 CI |
+| 比对强度 | 返回值 `js_stringify` 逐字节（含键序）+ **每次 sleep 的毫秒按序** + 日志事件 + 会话内每一步的表达式原文与 send 参数 + 会话步骤必须正好用完 |
+
+**时钟改成"虚拟的"而不是"按次读"**：`spotify-cdp.js` 里有 27 处 `Date.now()`。
+上一刀（`apple-music-api`）用的是"每次读数都记进 fixture、回放按次消费"，那在这里既脆
+（要对齐 27 处）又没收益 —— 真正有语义的是"等了多久"。所以 `CdpHost` 只有
+`now_ms` / `sleep_ms`，回放时时钟由 `sleep` 与用例的 `@advance` 推进。
+`@advance` 记在 `calls` 里（用例在两次调用之间推进时间，比如验证 700ms 缓存失效），
+回放时在**同一位置**推进 —— 位置错了分支就会走歪。
+
+**五处 JS 边角：**
+
+1. **`readState` 的失败文案取最后一个**。API 失败、DOM 也失败时，报的是 DOM 的错；
+   API 那个被 `failure` 覆盖掉。Rust 侧用 `_api_failure` 明确表达"丢弃"。
+2. **`channel-miss` 只在错误变化时写**。轮询每 600ms 一次，同一个错误连报会把日志刷成噪声；
+   `channel-ok` 也只在"之前记过 miss"时补一行。两条都是"状态迁移"日志，不是"每次调用"日志。
+3. **`command-failed` 的键是 `命令|错误`**。用户在断连状态下连点暂停，只该出一行。
+4. **`fast` 的成立条件**：`song.fast === true`（严格）+ 有 URI + `bridgeMode === 'api'`。
+   首次接入即使传了 `fast` 也要等页面就绪，否则"还没起来"会被误判成"点播被拒"。
+5. **URI 点播失败不改状态**。只往结果里写 `apiError`，`lastPlay` 记的是失败的那次；
+   调用方（`server.js`）据此决定要不要换源。绝不假装播上了。
+
+**`status()` 的 `available`** 是 `lastSuccessAt && now - lastSuccessAt < 15000` ——
+`lastSuccessAt` 为 0（从没成功过）时是 `false`，别写成 `now - 0 < 15000`。
+
+**回放踩到的两个坑：**
+
+1. **`receivedAt` 对不上**。fixture 里是 `1700000000000`，Rust 侧是 `0` —— 录制器的虚拟时钟
+   从 `BASE_MS` 起，测试的 `ScriptedHost` 从 0 起。修法是把基准时间放进 fixture 表头
+   （`{"kind":"exprs","items":[...],"baseMs":1700000000000}`），测试读它初始化时钟。
+2. **表达式池是必须的**。`STATE_EXPRESSION` 两 KB 一段，一条点播用例会问它二十次；
+   不池化的话单条 fixture 就上百 KB。池化后 30 条总共 64 KB，且步骤里存的是池下标，
+   比对时仍与池里的原文逐字节比。
 
 ---
 

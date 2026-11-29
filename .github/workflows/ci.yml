@@ -101,6 +101,11 @@ jobs:
       - name: Spotify CDP bridge fixture matches JS behaviour
         run: npm run cdpbridge:check
 
+      # 编排层 30 条：调用序列、每次 sleep 的毫秒、日志事件、会话内每一步的求值与参数。
+      # 改了状态缓存窗口、点播的四个预算、或兜底顺序都会红。
+      - name: Spotify CDP session fixture matches JS behaviour
+        run: npm run cdpsession:check
+
   required-gate:
     if: always()
     needs: [test-node]

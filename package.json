@@ -44,6 +44,8 @@
     "spotifycdp:check": "node scripts/record-spotify-cdp.js --check",
     "cdpbridge:record": "node scripts/record-spotify-cdp-bridge.js --write",
     "cdpbridge:check": "node scripts/record-spotify-cdp-bridge.js --check",
+    "cdpsession:record": "node scripts/record-spotify-cdp-session.js --write",
+    "cdpsession:check": "node scripts/record-spotify-cdp-session.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

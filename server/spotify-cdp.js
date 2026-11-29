@@ -209,8 +209,106 @@ function bridgeCallExpressionWithNonce(method, argJson, nonce) {
   ].join('\n');
 }
 
+// 一次连接里跑多步（点搜索框 → 敲字 → 回车 → 点结果），比每步重连省一大截时间。
+// One socket per interaction sequence, so the search flow does not reconnect five times.
+//
+// 提成顶层函数只为可注入：`DEFAULT_IO.openSession` 指向它，录制器换成脚本化的实现，
+// 就能在没有任何 Spotify 客户端的情况下录下整条编排路径。
+function openSessionReal(port, timeout) {
+  return new Promise((resolve, reject) => {
+    let socket;
+    let seq = 0;
+    let settled = false;
+    const pendingById = new Map();
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { socket && socket.close(); } catch (closeErr) { /* 已经关了 */ }
+      reject(new Error('SPOTIFY_CDP_TIMEOUT'));
+    }, timeout);
+
+    const finishOpen = err => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) {
+        try { socket && socket.close(); } catch (closeErr) { /* 已经关了 */ }
+        reject(err);
+      } else {
+        resolve({ send, evaluate, close });
+      }
+    };
+
+    function send(method, params) {
+      return new Promise((res, rej) => {
+        const id = ++seq;
+        pendingById.set(id, { res, rej });
+        socket.send(JSON.stringify({ id, method, params: params || {} }));
+      });
+    }
+
+    async function evaluate(expression) {
+      const answer = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+      if (answer && answer.exceptionDetails) {
+        throw new Error('SPOTIFY_CDP_EVAL_FAILED: ' + String(answer.exceptionDetails.text || '').slice(0, 160));
+      }
+      const result = (answer && answer.result) || {};
+      if (typeof result.value !== 'string') throw new Error('SPOTIFY_CDP_BAD_RESULT');
+      try { return JSON.parse(result.value); } catch (evalErr) { throw new Error('SPOTIFY_CDP_BAD_JSON'); }
+    }
+
+    function close() {
+      settled = true;
+      clearTimeout(timer);
+      try { socket.close(); } catch (closeErr) { /* 已经关了 */ }
+    }
+
+    fetch('http://127.0.0.1:' + port + '/json/list', { signal: AbortSignal.timeout(timeout) })
+      .then(response => {
+        if (!response.ok) throw new Error('SPOTIFY_CDP_HTTP_' + response.status);
+        return response.json();
+      })
+      .then(targets => {
+        const list = Array.isArray(targets) ? targets : [];
+        const page = list.find(
+          target => target && target.type === 'page' && /xpui\.app\.spotify\.com|spotify\.com/i.test(String(target.url || ''))
+        ) || list.find(target => target && target.type === 'page');
+        if (!page || !page.webSocketDebuggerUrl) throw new Error('SPOTIFY_CDP_NO_TARGET');
+        socket = new WebSocket(page.webSocketDebuggerUrl);
+        socket.onopen = () => finishOpen(null);
+        socket.onmessage = event => {
+          let message;
+          try { message = JSON.parse(String(event.data)); } catch (parseErr) { return; }
+          const entry = pendingById.get(message.id);
+          if (!entry) return;
+          pendingById.delete(message.id);
+          if (message.error) entry.rej(new Error('SPOTIFY_CDP_ERROR: ' + String(message.error.message || '').slice(0, 160)));
+          else entry.res(message.result || {});
+        };
+        socket.onerror = () => finishOpen(new Error('SPOTIFY_CDP_WS_ERROR'));
+        socket.onclose = () => {
+          if (!settled) finishOpen(new Error('SPOTIFY_CDP_WS_CLOSED'));
+          else pendingById.forEach(entry => entry.rej(new Error('SPOTIFY_CDP_WS_CLOSED')));
+          pendingById.clear();
+        };
+      })
+      .catch(err => finishOpen(err));
+  });
+}
+
+// 可注入的 IO。生产用这一份；录制时换成脚本化的 now / sleep / log / nonce / openSession，
+// 「先问哪一步、等了多久、记了什么日志」才能逐条比对。
+const DEFAULT_IO = {
+  now: () => Date.now(),
+  sleep: ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms))),
+  log: (event, fields) => spotifyClientLog(event, fields),
+  nonce: () => crypto.randomBytes(16).toString('hex'),
+  openSession: openSessionReal,
+};
+
 function createSpotifyCdp(options) {
   options = options || {};
+  const io = options.io || DEFAULT_IO;
   // 端口不再是常量：客户端每次以随机端口启动，成功后由 server 调 setPort() 同步进来。
   // 初始值优先取"上次记住的端口"（MR 退出后客户端不退出，下次要连回同一个实例）。
   let port = Number(options.initialPort || options.port || process.env.MINERADIO_SPOTIFY_CDP_PORT || DEFAULT_PORT);
@@ -235,7 +333,7 @@ function createSpotifyCdp(options) {
   let bridgeNonce = '';
 
   function ensureBridgeNonce() {
-    if (!bridgeNonce) bridgeNonce = crypto.randomBytes(16).toString('hex');
+    if (!bridgeNonce) bridgeNonce = io.nonce();
     return bridgeNonce;
   }
 
@@ -243,92 +341,13 @@ function createSpotifyCdp(options) {
   // A recovery line is only written when a miss was logged before, so steady state stays quiet.
   function noteChannelBack(mode) {
     if (!loggedChannelMiss) return;
-    spotifyClientLog('channel-ok', { port, mode, after: loggedChannelMiss });
+    io.log('channel-ok', { port, mode, after: loggedChannelMiss });
     loggedChannelMiss = '';
   }
 
-  // 一次连接里跑多步（点搜索框 → 敲字 → 回车 → 点结果），比每步重连省一大截时间。
-  // One socket per interaction sequence, so the search flow does not reconnect five times.
+  // 会话打开交给 io：生产是真实 fetch + WebSocket，回放时换成脚本。
   function openSession() {
-    return new Promise((resolve, reject) => {
-      let socket;
-      let seq = 0;
-      let settled = false;
-      const pendingById = new Map();
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        try { socket && socket.close(); } catch (closeErr) { /* 已经关了 */ }
-        reject(new Error('SPOTIFY_CDP_TIMEOUT'));
-      }, timeout);
-
-      const finishOpen = err => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (err) {
-          try { socket && socket.close(); } catch (closeErr) { /* 已经关了 */ }
-          reject(err);
-        } else {
-          resolve({ send, evaluate, close });
-        }
-      };
-
-      function send(method, params) {
-        return new Promise((res, rej) => {
-          const id = ++seq;
-          pendingById.set(id, { res, rej });
-          socket.send(JSON.stringify({ id, method, params: params || {} }));
-        });
-      }
-
-      async function evaluate(expression) {
-        const answer = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
-        if (answer && answer.exceptionDetails) {
-          throw new Error('SPOTIFY_CDP_EVAL_FAILED: ' + String(answer.exceptionDetails.text || '').slice(0, 160));
-        }
-        const result = (answer && answer.result) || {};
-        if (typeof result.value !== 'string') throw new Error('SPOTIFY_CDP_BAD_RESULT');
-        try { return JSON.parse(result.value); } catch (evalErr) { throw new Error('SPOTIFY_CDP_BAD_JSON'); }
-      }
-
-      function close() {
-        settled = true;
-        clearTimeout(timer);
-        try { socket.close(); } catch (closeErr) { /* 已经关了 */ }
-      }
-
-      fetch('http://127.0.0.1:' + port + '/json/list', { signal: AbortSignal.timeout(timeout) })
-        .then(response => {
-          if (!response.ok) throw new Error('SPOTIFY_CDP_HTTP_' + response.status);
-          return response.json();
-        })
-        .then(targets => {
-          const list = Array.isArray(targets) ? targets : [];
-          const page = list.find(
-            target => target && target.type === 'page' && /xpui\.app\.spotify\.com|spotify\.com/i.test(String(target.url || ''))
-          ) || list.find(target => target && target.type === 'page');
-          if (!page || !page.webSocketDebuggerUrl) throw new Error('SPOTIFY_CDP_NO_TARGET');
-          socket = new WebSocket(page.webSocketDebuggerUrl);
-          socket.onopen = () => finishOpen(null);
-          socket.onmessage = event => {
-            let message;
-            try { message = JSON.parse(String(event.data)); } catch (parseErr) { return; }
-            const entry = pendingById.get(message.id);
-            if (!entry) return;
-            pendingById.delete(message.id);
-            if (message.error) entry.rej(new Error('SPOTIFY_CDP_ERROR: ' + String(message.error.message || '').slice(0, 160)));
-            else entry.res(message.result || {});
-          };
-          socket.onerror = () => finishOpen(new Error('SPOTIFY_CDP_WS_ERROR'));
-          socket.onclose = () => {
-            if (!settled) finishOpen(new Error('SPOTIFY_CDP_WS_CLOSED'));
-            else pendingById.forEach(entry => entry.rej(new Error('SPOTIFY_CDP_WS_CLOSED')));
-            pendingById.clear();
-          };
-        })
-        .catch(err => finishOpen(err));
-    });
+    return io.openSession(port, timeout);
   }
 
   async function withSession(task) {
@@ -383,7 +402,7 @@ function createSpotifyCdp(options) {
     // 两种情况都重注入一次：注入源码自己会判断现有桥认不认当前 nonce，认就复用、不认就重建。
     if (answer && (answer.error === 'NO_BRIDGE' || answer.error === 'E_TOKEN')) {
       const injected = await evaluate(buildBridgeSource(ensureBridgeNonce()));
-      lastBridgeInjectAt = Date.now();
+      lastBridgeInjectAt = io.now();
       if (!injected || injected.ok !== true) {
         throw new Error(String((injected && injected.error) || 'SPOTIFY_CDP_NO_BRIDGE'));
       }
@@ -401,15 +420,15 @@ function createSpotifyCdp(options) {
   }
 
   function rememberState(state) {
-    cachedState = Object.assign({}, state, { receivedAt: Date.now() });
-    cachedAt = Date.now();
+    cachedState = Object.assign({}, state, { receivedAt: io.now() });
+    cachedAt = io.now();
     lastSuccessAt = cachedAt;
     lastError = '';
     return cachedState;
   }
 
   async function readState(force) {
-    const now = Date.now();
+    const now = io.now();
     if (!force && cachedState && now - cachedAt < STATE_CACHE_MS) {
       return { ok: true, available: true, cached: true, mode: bridgeMode, state: cachedState };
     }
@@ -443,10 +462,10 @@ function createSpotifyCdp(options) {
     lastError = String((failure && failure.message) || failure);
     if (lastError !== loggedChannelMiss) {
       loggedChannelMiss = lastError;
-      spotifyClientLog('channel-miss', { port, error: lastError });
+      io.log('channel-miss', { port, error: lastError });
     }
     // 短暂的断连不该让 UI 立刻闪成"未接入"；缓存还能用就继续给旧状态。
-    if (cachedState && Date.now() - cachedAt < 10000) {
+    if (cachedState && io.now() - cachedAt < 10000) {
       return { ok: true, available: true, cached: true, stale: true, error: lastError, state: cachedState };
     }
     return { ok: false, available: false, error: lastError, state: null };
@@ -465,7 +484,7 @@ function createSpotifyCdp(options) {
       if (answer && answer.ok === true) {
         bridgeMode = 'api';
         lastCommand = name;
-        lastCommandAt = Date.now();
+        lastCommandAt = io.now();
         cachedAt = 0;
         loggedCommandFailure = '';
         return { ok: true, name, mode: 'api' };
@@ -483,7 +502,7 @@ function createSpotifyCdp(options) {
       }
       bridgeMode = 'dom';
       lastCommand = name;
-      lastCommandAt = Date.now();
+      lastCommandAt = io.now();
       cachedAt = 0;
       loggedCommandFailure = '';
       return { ok: true, name, mode: 'dom' };
@@ -495,14 +514,10 @@ function createSpotifyCdp(options) {
       const failureKey = name + '|' + lastError;
       if (failureKey !== loggedCommandFailure) {
         loggedCommandFailure = failureKey;
-        spotifyClientLog('command-failed', { name, port, error: lastError });
+        io.log('command-failed', { name, port, error: lastError });
       }
       return { ok: false, name, error: lastError };
     }
-  }
-
-  function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
   }
 
   // 点搜索框：坐标点击（trusted），不是 dispatchEvent —— React 的受控输入只认真事件。
@@ -531,8 +546,8 @@ function createSpotifyCdp(options) {
   // 刚拉起的客户端要几秒才渲染出搜索框；这段时间里点播必然失败，先等它。
   // A freshly started client needs a few seconds before the shell has any DOM.
   async function waitForPageReady() {
-    const deadline = Date.now() + PLAY_READY_TIMEOUT_MS;
-    while (Date.now() < deadline) {
+    const deadline = io.now() + PLAY_READY_TIMEOUT_MS;
+    while (io.now() < deadline) {
       try {
         const answer = await evaluate([
           '(() => JSON.stringify({',
@@ -541,7 +556,7 @@ function createSpotifyCdp(options) {
         ].join('\n'));
         if (answer && answer.ok) return true;
       } catch (waitErr) { /* 还没起来，继续等 */ }
-      await sleep(500);
+      await io.sleep(500);
     }
     return false;
   }
@@ -570,7 +585,7 @@ function createSpotifyCdp(options) {
       const answer = await callBridge('play', JSON.stringify(uri));
       if (!answer || answer.ok !== true) {
         result.error = String((answer && answer.error) || 'SPOTIFY_CDP_PLAY_REJECTED');
-        result.elapsedMs = Date.now() - started;
+        result.elapsedMs = io.now() - started;
         lastPlay = Object.assign({ at: started }, result);
         return result;
       }
@@ -578,25 +593,25 @@ function createSpotifyCdp(options) {
         bridgeMode = 'api';
         result.ok = true;
         result.pending = true;
-        result.elapsedMs = Date.now() - started;
+        result.elapsedMs = io.now() - started;
         lastPlay = Object.assign({ at: started }, result);
         lastCommand = 'PlayTrack';
-        lastCommandAt = Date.now();
+        lastCommandAt = io.now();
         return result;
       }
       // play() 是异步的：必须等客户端真的换过去，不能"发出去了就当成功"。
-      const deadline = Date.now() + PLAY_CONFIRM_TIMEOUT_MS;
-      while (Date.now() < deadline) {
-        await sleep(PLAY_POLL_MS);
+      const deadline = io.now() + PLAY_CONFIRM_TIMEOUT_MS;
+      while (io.now() < deadline) {
+        await io.sleep(PLAY_POLL_MS);
         const state = await readState(true);
         if (state.available && trackIsTarget(song, uri, state.state)) {
           bridgeMode = 'api';
           result.ok = true;
           result.state = state.state;
-          result.elapsedMs = Date.now() - started;
+          result.elapsedMs = io.now() - started;
           lastPlay = Object.assign({ at: started }, result);
           lastCommand = 'PlayTrack';
-          lastCommandAt = Date.now();
+          lastCommandAt = io.now();
           return result;
         }
       }
@@ -605,7 +620,7 @@ function createSpotifyCdp(options) {
       result.error = String((err && err.message) || err);
     }
 
-    result.elapsedMs = Date.now() - started;
+    result.elapsedMs = io.now() - started;
     lastPlay = Object.assign({ at: started }, result);
     return result;
   }
@@ -616,7 +631,7 @@ function createSpotifyCdp(options) {
     const title = String(song.title || song.name || '').trim();
     const artist = String(song.artist || '').trim();
     const uri = String(song.uri || song.spotifyUri || '').trim();
-    const started = Date.now();
+    const started = io.now();
     // 只有"有 URI + 桥已经可用"才走 fast：前者是精确点播，后者说明页面早就好了。
     // 首次接入（桥还没注过）仍要等页面就绪，否则会把"还没起来"错判成"点播被拒"。
     // fast needs a URI (precise play) and a bridge that already worked once; the very first
@@ -632,7 +647,7 @@ function createSpotifyCdp(options) {
 
     if (!fast && !(await waitForPageReady())) {
       result.error = 'SPOTIFY_CDP_PAGE_NOT_READY';
-      result.elapsedMs = Date.now() - started;
+      result.elapsedMs = io.now() - started;
       lastPlay = Object.assign({ at: started }, result);
       return result;
     }
@@ -646,7 +661,7 @@ function createSpotifyCdp(options) {
         already: true,
         mode: current.mode,
         state: current.state,
-        elapsedMs: Date.now() - started,
+        elapsedMs: io.now() - started,
       });
     }
 
@@ -662,18 +677,18 @@ function createSpotifyCdp(options) {
     try {
       await withSession(async session => {
         await clickSearchInput(session);
-        await sleep(220);
+        await io.sleep(220);
         // 清空上一次的搜索词，否则会拼成 "旧的新的"。
         await pressKey(session, 'a', 'KeyA', 65, 2);
-        await sleep(80);
+        await io.sleep(80);
         await session.send('Input.insertText', { text: query });
-        await sleep(240);
+        await io.sleep(240);
         await pressKey(session, 'Enter', 'Enter', 13);
 
-        const deadline = Date.now() + PLAY_SEARCH_TIMEOUT_MS;
+        const deadline = io.now() + PLAY_SEARCH_TIMEOUT_MS;
         let picked = null;
-        while (Date.now() < deadline && !picked) {
-          await sleep(PLAY_POLL_MS);
+        while (io.now() < deadline && !picked) {
+          await io.sleep(PLAY_POLL_MS);
           const answer = await session.evaluate(pickRowExpression(title, artist));
           if (answer && answer.ok) picked = answer;
         }
@@ -685,9 +700,9 @@ function createSpotifyCdp(options) {
         result.label = picked.label;
         result.candidates = picked.count;
 
-        const confirmBy = Date.now() + PLAY_CONFIRM_TIMEOUT_MS;
-        while (Date.now() < confirmBy) {
-          await sleep(PLAY_POLL_MS);
+        const confirmBy = io.now() + PLAY_CONFIRM_TIMEOUT_MS;
+        while (io.now() < confirmBy) {
+          await io.sleep(PLAY_POLL_MS);
           const state = await session.evaluate(STATE_EXPRESSION);
           if (trackMatches(song, state)) {
             result.ok = true;
@@ -703,7 +718,7 @@ function createSpotifyCdp(options) {
       lastError = result.error;
     }
 
-    result.elapsedMs = Date.now() - started;
+    result.elapsedMs = io.now() - started;
     if (!result.ok) {
       result.state = null;
       lastPlay = Object.assign({ at: started }, result);
@@ -711,7 +726,7 @@ function createSpotifyCdp(options) {
     }
     lastPlay = Object.assign({ at: started }, result);
     lastCommand = 'PlayTrack';
-    lastCommandAt = Date.now();
+    lastCommandAt = io.now();
     return result;
   }
 
@@ -721,7 +736,7 @@ function createSpotifyCdp(options) {
       port,
       // 'api' = 注入桥可用（精确点播 / 真进度）；'dom' = 退回到点击界面；'unknown' = 还没连上过。
       mode: bridgeMode,
-      available: !!(lastSuccessAt && Date.now() - lastSuccessAt < 15000),
+      available: !!(lastSuccessAt && io.now() - lastSuccessAt < 15000),
       lastSuccessAt,
       lastError,
       lastCommand,
