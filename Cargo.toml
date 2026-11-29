@@ -39,6 +39,9 @@ sha2 = "0.10"
 # 汽水登录的请求体要 `x-ss-stub: md5(body).toUpperCase()`。挑 0.10 是为了和 sha2 共用
 # digest 0.10，不额外多出一套 trait。
 md-5 = "0.10"
+# 汽水客户端桥的缓存目录名是 `sha1(安装路径).slice(0, 12)`：同一个安装只 stage 一份。
+# 与 md-5 同一个 digest 0.10，不额外多一套 trait。
+sha1 = "0.10"
 # 汽水登录要在 Node 的 `new URL` / `URLSearchParams` 语义上拼扫码地址与查询串。
 # WHATWG URL 的百分号编码规则极其琐碎（`+`、`%`、`~` 各不相同），手写必错。
 url = "2"

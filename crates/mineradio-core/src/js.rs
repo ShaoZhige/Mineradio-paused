@@ -276,6 +276,44 @@ pub(crate) fn is_js_whitespace(ch: char) -> bool {
     ) || ('\u{2000}'..='\u{200A}').contains(&ch)
 }
 
+/// JS 的 `String.prototype.trim()`。
+///
+/// **不能用 `str::trim()`**：Rust 按 Unicode `White_Space` 属性判空白，那个集合里有
+/// `U+0085`（NEL），而 JS 的 `WhiteSpace` 生产式里没有它 —— `"\u{85}abc"` 在 JS 里
+/// 原样保留 `NEL`，Rust 会削掉。反过来 `U+FEFF` 只在 JS 侧才算空白。两边的差集正好
+/// 由 [`is_js_whitespace`] 表达。
+pub(crate) fn js_trim(text: &str) -> &str {
+    text.trim_matches(is_js_whitespace)
+}
+
+/// `Object.keys(v)` 的枚举顺序：先「数组下标」形式的键按数值升序，其余保持插入序。
+///
+/// 这个顺序是 JS 对象规范的一部分（`OrdinaryOwnPropertyKeys`），与插入先后无关：
+/// `obj['b'] = 1; obj['10'] = 2` 枚举出来是 `['10', 'b']`。数组则是 `"0"`、`"1"`…
+/// 标量与 `null` 没有自有属性，给空表。
+pub(crate) fn js_object_keys(value: &Value) -> Vec<String> {
+    match value {
+        Value::Object(map) => {
+            let mut indexed: Vec<(u64, &String)> = Vec::new();
+            let mut plain: Vec<&String> = Vec::new();
+            for key in map.keys() {
+                match array_index_key(key) {
+                    Some(index) => indexed.push((index, key)),
+                    None => plain.push(key),
+                }
+            }
+            indexed.sort_by_key(|(index, _)| *index);
+            indexed
+                .into_iter()
+                .map(|(_, key)| key.clone())
+                .chain(plain.into_iter().cloned())
+                .collect()
+        }
+        Value::Array(items) => (0..items.len()).map(|index| index.to_string()).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// JS 的 `str.length`：UTF-16 码元数，不是字符数。
 ///
 /// 原先在 [`crate::apple_music_lyrics`] 里私有，Apple Music 的搜索接口也要用同一套

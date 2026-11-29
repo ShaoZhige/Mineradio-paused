@@ -10,6 +10,7 @@ pub mod dj_pipeline;
 pub mod dj_worker;
 pub mod js;
 pub mod qishui_auth;
+pub mod qishui_client_bridge;
 pub mod qishui_decrypt;
 pub mod qishui_qr_login;
 pub mod qq_vip;

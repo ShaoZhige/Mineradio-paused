@@ -19,6 +19,8 @@ futures-util = { workspace = true }
 sha2 = { workspace = true }
 # 登录请求体的 x-ss-stub。
 md-5 = { workspace = true }
+# 汽水客户端桥的缓存目录名（sha1 前 12 位）。
+sha1 = { workspace = true }
 # 扫码地址与查询串的拼装（WHATWG URL 语义）。
 url = { workspace = true }
 # 播客分析的串行闸。只用到 sync feature 的 Mutex（FIFO 等待队列），不拉 runtime ——

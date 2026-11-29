@@ -526,7 +526,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 3 | `qishui-audio-decryptor/` | 333 | 0 | 81 | ready（解密是纯算法，录得最干净） |
 | 4 | `apple-music-lyrics.js` | 233 | 0 | 68 | ready |
 | 5 | `qq-vip-api.js` | 753 | 0 | 59 | ready |
-| 6 | `qishui-client-bridge.js` | 651 | 0 | 42 | **blocked**：字符串下标 10 处 + 正则方言 3 处 + 动态代码 1 处 |
+| 6 | `qishui-client-bridge.js` | 689 | 0 | 42 | **拆两刀**：纯逻辑层已完成，见 §7.2 第十八刀；宿主 IO / 状态机层待搬 |
 | 7 | `spotify-partner.js` | 551 | 0 | 40 | caution |
 | 8 | `qishui-auth-v6.js` | 574 | 0 | 38 | caution |
 | 9 | `dj-analyzer.js` | 813 | 0 | 37 | caution，**已完成**：拆两刀（纯计算层 + 编排层），见 §7.2 第十一/十二刀 |
@@ -1337,6 +1337,60 @@ fixture 独立（`spotify-cdp-session-cases.jsonl`，30 条 / 64 KB，第一行�
 2. **表达式池是必须的**。`STATE_EXPRESSION` 两 KB 一段，一条点播用例会问它二十次；
    不池化的话单条 fixture 就上百 KB。池化后 30 条总共 64 KB，且步骤里存的是池下标，
    比对时仍与池里的原文逐字节比。
+
+---
+
+#### P2 进度（2026-11-29，第十八刀：`qishui-client-bridge` 的纯逻辑层）
+
+这个单元原来标的是 **blocked**（字符串下标 10 处 + 正则方言 3 处 + 动态代码 1 处）。
+实际读下来，它 689 行里真正"搬不动"的只有三样东西：`require(bdms.node)` 加载原生模块、
+`childProcess.spawn` 拉起客户端、以及真实的 `fs` 读写。**其余全是纯函数**。
+
+`crates/mineradio-core/src/qishui_client_bridge.rs`（~600 行，24 条单测）+
+`tests/qishui_bridge_recorded.rs` + **63 条回放** + `scripts/record-qishui-bridge.js`。
+新依赖一个：`sha1`（缓存目录名是 `sha1(安装路径).slice(0, 12)`，与 `md-5` 共用 digest 0.10）。
+
+| 项 | 落地 |
+|---|---|
+| 抽象 | `DirLister` trait：只回答"这个目录里有什么"。搬过来的函数全都不碰 `std::fs` |
+| 为什么这样切 | 路径分隔符的方言（Windows `\` vs POSIX `/`）留在宿主；`DirEntry.path` 由宿主拼好，这一层只当不透明字符串往下传 |
+| 搬过来的 | `normalizeText` / `isUsableDeviceId` / `cacheDirFor` / `buildHeaderLinePayload` / `parseHeaderLinePayload` / `findNativeModuleDir` / `nativeFilesIn` / `findClientExecutable` |
+| 留在宿主 | `require()` 加载 `.node`、`spawn`、真实 `fs.statSync` / `copyFileSync`、`normalizeBinding`（它要调 `loaded()`，属于动态代码） |
+| 常驻闸门 | `npm run qishuibridge:check`，已进 CI |
+| 跨平台 | 回放只比字符串，不碰磁盘 —— 换台机器（甚至换平台）结果一样 |
+
+**六处 JS 边角：**
+
+1. **`String.prototype.trim()` 不是 `str::trim()`**。Rust 按 Unicode `White_Space` 判空白，
+   那个集合含 `U+0085`（NEL）而 JS 的 `WhiteSpace` 生产式不含；反过来 `U+FEFF` 只在 JS
+   侧算空白。所以 `"\u{85}abc"` 在 JS 里原样保留 NEL，Rust 会削掉。已经在 `js.rs` 里提出
+   `js_trim`（复用 `is_js_whitespace`），这是第二个模块需要它了。
+2. **`Object.keys` 的枚举序与插入序无关**。`"12345"` 这种纯数字的**头名**会被排到最前，
+   哪怕它是最后插入的。`buildHeaderLinePayload` 的输出字节序、`parseHeaderLinePayload`
+   的返回对象都受影响。`js.rs` 里补了 `js_object_keys`（复用 `array_index_key`）。
+3. **`String(headers[name]) !== ''` 只看字符串化结果**：`0` 与 `false` 是"有值"，
+   会输出 `"0"` / `"false"`；只有 `null` / `undefined` / `''` 被丢掉。
+4. **`text == null ? '' : String(text)`**（不是 `||`）：传 `0` 会变成 `"0"`。
+5. **`findNativeModuleDir` 的 `visited` 在深度检查之前递增**，所以超深目录也占配额；
+   内层 `break` 只跳出 `for`，靠外层 `visited < MAX` 收尾。
+6. **`nativeFilesIn` 先判限额再累加**：第 25 个文件不入列，但已收下的 24 个不回退。
+   `.exe` 过滤是"包含即排除"，所以 `Setup.exe`（大写 S）也被 `setup` 命中。
+
+**录制器的做法**：在 `<tmp>/mineradio-qishui-bridge-fixture` 下**建一棵真实的目录树**
+（bdms.node 在根 / 在两层 / 大写 / 只差一个字母 / 超过深度上限 / 30 个文件 / 64 MiB 稀疏文件 /
+混着卸载器的客户端目录 / `.app` 包），然后调 JS 侧真实函数 —— 录的是真实代码路径，不是模拟。
+输出前把临时目录前缀换成 `{{ROOT}}` 占位符，Rust 侧换成一个虚拟根，所以 fixture 跨机器一致。
+`QISHUI_NATIVE_CACHE_DIR` 必须**在 `require` 之前**设好：`CACHE_ROOT` 是模块加载时求值的，
+晚一步就会把录制者的用户目录写进 fixture。
+
+**变异测试抓到了一个用例缺陷（这次最值得记的事）**：把 `pop_front` 改成 `pop_back`
+（BFS → DFS）时，回放**没红**。原因是"广度优先"那条用例里，深路径的目录名是 `a`、
+浅路径是 `top`，`readdirSync` 按字典序给出 `[a, top]` —— 浅路径反而**最后**入队，
+于是 LIFO 恰好也先弹出它，两种遍历同结果。把深路径改成 `zzz/yyy/xxx`、浅路径改成 `aaa`
+之后，BFS 命中 `bfs\aaa`、DFS 命中 `bfs\zzz\yyy\xxx`，变异立刻变红。
+**结论**：变异测试不只在验证实现，它还在验证用例本身有没有区分力。
+
+另一个变异（`js_trim` → `str::trim()`）当场变红，报的是 `text / trim 掉 U+FEFF` 那条。
 
 ---
 
