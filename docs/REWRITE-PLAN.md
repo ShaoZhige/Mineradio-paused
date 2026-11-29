@@ -526,7 +526,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 3 | `qishui-audio-decryptor/` | 333 | 0 | 81 | ready（解密是纯算法，录得最干净） |
 | 4 | `apple-music-lyrics.js` | 233 | 0 | 68 | ready |
 | 5 | `qq-vip-api.js` | 753 | 0 | 59 | ready |
-| 6 | `qishui-client-bridge.js` | 689 | 0 | 42 | **拆两刀**：纯逻辑层已完成，见 §7.2 第十八刀；宿主 IO / 状态机层待搬 |
+| 6 | `qishui-client-bridge.js` | 689 | 0 | 42 | **已完成（拆两刀）**：纯逻辑层见 §7.2 第十八刀，宿主 IO / 状态机层见第十九刀；真实 fs 与 `require(.node)` 由 `BridgeHost` 实现方提供 |
 | 7 | `spotify-partner.js` | 551 | 0 | 40 | caution |
 | 8 | `qishui-auth-v6.js` | 574 | 0 | 38 | caution |
 | 9 | `dj-analyzer.js` | 813 | 0 | 37 | caution，**已完成**：拆两刀（纯计算层 + 编排层），见 §7.2 第十一/十二刀 |
@@ -1391,6 +1391,64 @@ fixture 独立（`spotify-cdp-session-cases.jsonl`，30 条 / 64 KB，第一行�
 **结论**：变异测试不只在验证实现，它还在验证用例本身有没有区分力。
 
 另一个变异（`js_trim` → `str::trim()`）当场变红，报的是 `text / trim 掉 U+FEFF` 那条。
+
+---
+
+#### P2 进度（2026-11-29，第十九刀：`qishui-client-bridge` 的宿主 IO 与状态机层）
+
+第十八刀把纯函数剥完之后，剩下的 300 多行全是"碰系统"的：扫候选安装目录、把原生库复制到
+缓存目录、读写设备号与授权记录、`spawn` 客户端、`require` 那个 `.node`。看着像薄壳，
+但用户真正会撞上的问题全在这一层 —— **7 种 reason 的区分**（`disabled` / `client_not_found` /
+`native_module_missing` / `binding_unsupported` / `native_load_failed` / `native_init_failed` /
+`signer_unavailable`）、**失败也会被缓存**、**授权记录会自己失效**、以及 `sign` 的降级顺序
+（`client_not_authorized` ≠ `signer_unavailable`，前者是没授权，后者是授权了但模块坏了）。
+
+`crates/mineradio-core/src/qishui_client_state.rs`（~700 行）+ `tests/qishui_state_recorded.rs`
+（5 条测试）+ **28 个场景回放** + `scripts/record-qishui-state.js`。**零新依赖**。
+
+| 项 | 落地 |
+|---|---|
+| 抽象 | `BridgeHost: DirLister`，18 个方法，每个对着 JS 里一处具体调用（`statSync` / `mkdirSync` / `copyFileSync` / `chmodSync` / `rmSync` / `readFileSync` / `writeFileSync` / `randomInt` / `spawn` / `require` / `init` / `generateHttpSignatureHeaders`） |
+| 主体 | `QishuiClientBridge<H>`，状态全在 `RefCell` / `Cell` 里，方法一律 `&self`（JS 没有借用检查这一层） |
+| 为什么不用 `dyn` | 与 `CdpHost` / `DirLister` 一致：泛型单态化，回放时换实现不需要 trait 对象 |
+| 覆盖 | 28 个场景：装好/未装/禁用/形状不支持/工厂函数/require 抛错/缺 node/模块被移走/记录指向不存在的目录/首次授权/拒绝拉起/拉起失败/init 失败/空签名/签名抛错/空 URL/7 种设备号路径/环境变量覆盖/浅扫/缓存命中/reset/撤销/macOS/Linux |
+| 常驻闸门 | `npm run qishuistate:check`，已进 CI |
+
+**录制器怎么让"碰系统"的代码变得可回放**：用 `new Function` 把源码包起来，把
+`require` / `process` / `Buffer` / `setTimeout` / `Date` 当参数注入（源码里没有一处
+`globalThis`，所以注入是完整的），`require('fs')` 返回一台内存文件系统。**录的是真实源码
+路径**，不是照抄一份逻辑。两个注意点：
+
+- `os` **不能**当参数名 —— 源码顶部有 `const os = require('os')`，同一个函数作用域里
+  形参与 `const` 同名会 `SyntaxError`。`os` 只能从假 `require` 里给。
+- darwin / linux 场景注入 `path.posix`，win32 注入 `path.win32`。否则源码里写死的
+  `/Applications` 在 win32 的 `path.join` 下会变成 `\Applications`，再被 `path.resolve`
+  补上录制机的盘符 —— 那既不是 macOS 的样子，回放侧也没法在不碰真盘的前提下复现。
+
+**五处只有读源码才看得见的边角（改之前先读）：**
+
+1. **总开关是 `process.env.QISHUI_CLIENT_BRIDGE !== '0'`**，不是某个可传的 option。
+   `head.enabled` 只是录制器的写法糖，最终落成 env。Rust 侧 `bridge_enabled()` 照这个判。
+2. **`readOrCreateDeviceId` 的 try 范围**：`readFileSync` 抛错（文件不存在）会中断整个
+   `try`，所以**不会顺手把首选值写进文件**；只有"读到了但内容不同"才写。这条在真实使用中
+   看不出来（下次还走同一分支），但回放能看见 —— 有一条专门的用例钉住它。
+3. **`status` 对象是共享引用的**：`ensureSigner` 里 init 失败会**改**缓存里的那个 status
+   （`available=false` / `ready=false` / `reason='native_init_failed'`），之后 `getStatus()`
+   必须能看到改后的值。JS 靠对象别名，Rust 靠 `RefCell<Option<Probe>>`。
+4. **`launchClient` 的 400ms 是假的**：`spawn` 成功后挂个定时器就当成功（客户端是否真起来
+   由用户判断）。所以 `BridgeHost::launch` 同步返回"spawn 有没有抛错"即可。差别只在
+   "spawn 后立刻 error 事件"：JS 要等事件，同步实现当场返回失败 —— 更严格，不影响成功路径。
+5. **`path.join` 的中间值不必逐字一致**：所有候选路径都要先过 `existingDirectory` 才可能
+   进结果，结果里存的是 resolve 之后的规范值。所以回放侧按归一化后的键查表即可，
+   但 **`cacheDirFor` 的 sha1 输入必须是规范值** —— 差一个分隔符就换缓存目录。
+
+**三个变异全部变红**（这条用例集有区分力）：
+
+| 变异 | 结果 |
+|---|---|
+| `if cached.ready \|\| !cached.available` → `if cached.ready` | 单测「失败必须被缓存」+ 回放同时红 |
+| 未授权时返回 `signer_unavailable` 而不是 `client_not_authorized` | 「win32 未安装」第 4 步红 |
+| 设备号文件不存在时也补写首选值 | 「装好 + 已授权」第 5 步 `files` 红 |
 
 ---
 

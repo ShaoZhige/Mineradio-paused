@@ -48,6 +48,8 @@
     "cdpsession:check": "node scripts/record-spotify-cdp-session.js --check",
     "qishuibridge:record": "node scripts/record-qishui-bridge.js --write",
     "qishuibridge:check": "node scripts/record-qishui-bridge.js --check",
+    "qishuistate:record": "node scripts/record-qishui-state.js --write",
+    "qishuistate:check": "node scripts/record-qishui-state.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

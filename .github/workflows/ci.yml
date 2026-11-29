@@ -111,6 +111,11 @@ jobs:
       - name: Qishui client bridge fixture matches JS behaviour
         run: npm run qishuibridge:check
 
+      # 汽水客户端桥的宿主 IO / 状态机 28 个场景：内存文件系统 + 假 process/os/crypto，
+      # 覆盖 7 种探测失败原因、授权记录自失效、设备号生成与「失败也缓存」的语义。
+      - name: Qishui client state fixture matches JS behaviour
+        run: npm run qishuistate:check
+
   required-gate:
     if: always()
     needs: [test-node]
