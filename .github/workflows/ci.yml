@@ -97,6 +97,10 @@ jobs:
       - name: Spotify CDP fixture matches JS behaviour
         run: npm run spotifycdp:check
 
+      # 注入源码本体 8 条（不同 nonce 形状，含引号/反斜杠/控制字符/emoji）。
+      - name: Spotify CDP bridge fixture matches JS behaviour
+        run: npm run cdpbridge:check
+
   required-gate:
     if: always()
     needs: [test-node]

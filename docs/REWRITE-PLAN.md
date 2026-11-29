@@ -522,7 +522,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | # | 单元 | LOC | wave | readiness | 结论 |
 |---|---|---|---|---|---|
 | 1 | `static-assets.js` | 89 | 0 | 96 | **ready**，纯 MIME/路径拼接，第一块下手的对象 |
-| 2 | `spotify-cdp-bridge.js` | 238 | 0 | 92 | ready |
+| 2 | `spotify-cdp-bridge.js` | 238 | 0 | 92 | **已完成**：注入源码逐字节，见 §7.2 第十六刀 |
 | 3 | `qishui-audio-decryptor/` | 333 | 0 | 81 | ready（解密是纯算法，录得最干净） |
 | 4 | `apple-music-lyrics.js` | 233 | 0 | 68 | ready |
 | 5 | `qq-vip-api.js` | 753 | 0 | 59 | ready |
@@ -1262,6 +1262,31 @@ fixture 独立（`spotify-cdp-cases.jsonl`，55 KB）。
 
 **JS 侧只动了可测性**：把 `bridgeCallExpression` 从闭包里提出来变成带 `nonce` 参数的纯函数
 （实例内部保留同名包装、行为不变），并加进 `module.exports`。
+
+---
+
+#### P2 进度（2026-11-28，第十六刀：`spotify-cdp-bridge`）
+
+`server/spotify-cdp-bridge.js` 243 行，只有一件事：按 nonce 拼出注入到客户端主世界的 IIFE。
+它本来是 §7.1.1 排第二的单元（readiness 92），一直跳过的原因是"没有可录的输入"——
+它的输入只有一个 nonce，输出是 200 行源码。
+
+| 项 | 落地 |
+|---|---|
+| 搬进来 | `build_bridge_source(nonce)`，模板 `BRIDGE_LINES` 199 行 + 尾行 `})(<nonce JSON>)` |
+| 外部依赖 | **零**（用 `js_stringify` 处理 nonce 的 JSON 转义） |
+| 新依赖 | **零** |
+| 行模板来源 | `ztest/gen-cdp-bridge.js` 从 JS 侧真实输出生成，**不手抄** |
+| 常驻闸门 | `npm run cdpbridge:check`，已进 CI |
+| 比对强度 | 整段源码逐字节（8 条：32-hex / 空 / 短 / 含引号 / 含反斜杠 / 含控制字符 / emoji / 静态样张） |
+
+**为什么用生成器而不是手抄**：那 200 行里全是 `\\"`、`\\n`、`\\\\` 这种转义，手抄必然错一处，
+而错的那一处正好是"本地编译全绿、注入到客户端里语法错误"。生成器的输入是
+`buildBridgeSource('__NONCE__').split('\n')`，输出是 Rust raw string 字面量
+（`r##"..."##`，因为行里含 `"`）。
+
+**尾行必须拼而不是写死在模板里**：`secret = JSON.stringify(String(nonce || ''))`。
+`nonce` 里有引号/反斜杠时，只有走 JSON 序列化才不会把 IIFE 的实参断开。
 
 ---
 
