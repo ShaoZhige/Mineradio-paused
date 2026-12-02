@@ -50,6 +50,8 @@
     "qishuibridge:check": "node scripts/record-qishui-bridge.js --check",
     "qishuistate:record": "node scripts/record-qishui-state.js --write",
     "qishuistate:check": "node scripts/record-qishui-state.js --check",
+    "kugoucreds:record": "node scripts/record-kugou-credentials.js --write",
+    "kugoucreds:check": "node scripts/record-kugou-credentials.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

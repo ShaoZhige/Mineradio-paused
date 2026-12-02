@@ -530,7 +530,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 7 | `spotify-partner.js` | 551 | 0 | 40 | caution |
 | 8 | `qishui-auth-v6.js` | 574 | 0 | 38 | caution |
 | 9 | `dj-analyzer.js` | 813 | 0 | 37 | caution，**已完成**：拆两刀（纯计算层 + 编排层），见 §7.2 第十一/十二刀 |
-| 10 | `kugou-api.js` | 2,166 | 0 | 0 | caution（签名/加密密集） |
+| 10 | `kugou-api.js` | 2,276 | 0 | 0 | **拆三刀**：凭据 / 签名（§7.2 第二十刀）已完成；会员判定 / 权益 / 音质与网关编排待搬 |
 | 11 | `qishui-auth-v6/` | 279 | 0 | 0 | **keep-in-js**：它是渲染层 UI，工具自己判定不该搬 |
 | 12 | `dj-worker.js` | 64 | 1 | 87 | **已完成**：协议层搬进 `dj_worker.rs`，见 §7.2 第十三刀 |
 | 13 | `dj-analyzer-host.js` | 138 | 1 | 85 | **已完成**：只搬降级策略，`utilityProcess` 外壳不搬（同上） |
@@ -1449,6 +1449,66 @@ fixture 独立（`spotify-cdp-session-cases.jsonl`，30 条 / 64 KB，第一行�
 | `if cached.ready \|\| !cached.available` → `if cached.ready` | 单测「失败必须被缓存」+ 回放同时红 |
 | 未授权时返回 `signer_unavailable` 而不是 `client_not_authorized` | 「win32 未安装」第 4 步红 |
 | 设备号文件不存在时也补写首选值 | 「装好 + 已授权」第 5 步 `files` 红 |
+
+---
+
+#### P2 进度（2026-11-29，第二十刀：`kugou-api` 的凭据 / 签名 / 响应解析层）
+
+`server/kugou-api.js` 2,276 行，计划里标的是 caution（签名/加密密集）。读下来真正
+不能搬的只有两样：`http`/`https` 的请求，和模块级的 TTL 缓存（有状态、跟宿主生命周期绑）。
+其余大头是纯函数，这一刀先搬**跟"谁在请求"有关**的那一半 —— 之后还剩会员判定
+（`normalizeKugouVipPayloadV2` 那条 500 行的链路）与网关编排两层。
+
+`crates/mineradio-core/src/kugou_credentials.rs`（约 900 行，8 条单测）+
+`tests/kugou_credentials_recorded.rs` + **122 条回放** + `scripts/record-kugou-credentials.js`。
+**零新依赖**（`md-5` 上一批已有）。
+
+| 项 | 落地 |
+|---|---|
+| 搬进来的 | cookie 三种形状的规范化与解析、`KuGoo` 复合串、`extractKugouAuth` 与会员信号扫描、两套 md5 签名契约、`signKey` / `kg_mid` / `kgcloud`、显示文本清洗、播放地址挑选、受限分类、列表 id |
+| 留在宿主 | `requestText` / `requestJson` 与所有 `handle*`；TTL 缓存（`createKugouTtlCache`） |
+| 时钟与随机 | 需要"现在"的地方把时间当参数传；`createKugouMid` 额外收一个随机数 —— 这一层不许自己取随机源 |
+| 常驻闸门 | `npm run kugoucreds:check`，已进 CI |
+
+**录制器怎么录到没导出的函数**：把 `server/kugou-api.js` 的源码**原样**写进 tmpdir 的
+临时文件，末尾追加一行 `module.exports.__probe = { … }`，再 `require` 那个临时文件。
+源码里没有相对 `require`，临时文件放哪都能加载；录的仍然是真实源码路径。
+`createKugouMid` 读 `Date.now()` 与 `Math.random()`，所以在**顶层那些立即求值的用例之前**
+就把两个全局钉住 —— 放文件末尾改就晚了（第一版就是这么错的）。
+
+**九处只有读源码才看得见的边角：**
+
+1. **`parseCookieString` 不做规范化**。它一进来就是 `String(cookie || '')`，所以传对象
+   得到的是 `"[object Object]"`，一个键都拆不出来。先规范化再拆的是 `kugouCookieObject`。
+   第一版把两步合并成一个函数，回放里"对象输入先规范化"那条当场变红。
+2. **`[obj, kugoo].some(kugouObjectHasMembershipSignal)` 的第二个实参是下标**。
+   `some` 会把 index 传进去，于是 `allowWebSignals === true` 永远不成立 —— `role` /
+   `producttype` 这些 web 信号在 `extractKugouAuth` 里**不参与**判定。Rust 侧显式传
+   `false` 并加了单测，免得以后有人"顺手修好"它。
+3. **两套签名契约别搞混**：安卓版对对象值走 `JSON.stringify`（`typeof null === 'object'`，
+   所以 `null` 变字面量 `null`），H5 版一律 `ToString`（对象退化成 `[object Object]`）。
+   参数都按键名排序，前后各夹一次不同的盐。
+4. **`decodeKugouDisplayText` 有 CJK 守卫**：串里已经有 `[\u3400-\u9fff]` 时**不解**百分号。
+   否则歌名里的 `%xx` 会被 `decodeURIComponent` 吃掉（`中文 %20 x` 会变成 `中文   x`）。
+5. **`%uXXXX` 里的代理项录不进来**。JS 的 `String.fromCharCode(0xD800)` 产出孤立代理项，
+   `JSON.stringify` 能写、`serde_json` 拒收（`lone leading surrogate`）。录制器现在写盘前
+   直接报错，Rust 侧约定**保持原文**（不换成 U+FFFD、也不拼成真字符，两者都会改变长度）。
+6. **`buildKugouRequestCookie` 是先拼再拆**：`parts.join('; ').split(';')` 合并一遍，
+   键序取**首次出现的位置**、值取**最后一次**。所以 `a=1; a=2` 出来是 `a=2` 且仍排第一。
+7. **`resolveKugouAlbumAudioId` 先 trim 再判 `/^\d+$/`**：`" 123 "` 能过，`"1e3"` 不行，
+   转出来是 `Number(text)` 而不是整数解析。
+8. **`parseKugouListId` 有两条路**：先按 `_` 拆（长度 ≥ 5 且第 4 段非空），不中才落到
+   `collection_\d+_\d+_(\d+)_\d+` —— 那个正则**不锚定开头**，所以 `xxcollection_1_2_3_4` 也中。
+9. **`upstreamCode` 在 `code === 0` 时不存在**：JS 写的是 `code || undefined`，
+   `JSON.stringify` 会把这个键整个丢掉。Rust 侧同样不插这个键，比对才逐字节一致。
+
+**变异三处全红**（用例集有区分力）：
+
+| 变异 | 结果 |
+|---|---|
+| 去掉"已含汉字就不解百分号"的守卫 | `display / 已含汉字时不解百分号` 红 |
+| 安卓签名里对象值也走 `ToString` | `sig-android / 对象值走 JSON.stringify` 红 |
+| 付费文案忽略 `playbackReady` | `restriction / 付费文案：未登录` 红 |
 
 ---
 

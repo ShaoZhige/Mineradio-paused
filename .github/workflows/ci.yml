@@ -116,6 +116,11 @@ jobs:
       - name: Qishui client state fixture matches JS behaviour
         run: npm run qishuistate:check
 
+      # 酷狗凭据 / 签名 / 响应解析 122 条：cookie 三形状、KuGoo 复合串、两套 md5 契约、
+      # 文本清洗（%uXXXX / 百分号 / HTML 标签）、受限分类与列表 id。
+      - name: Kugou credentials fixture matches JS behaviour
+        run: npm run kugoucreds:check
+
   required-gate:
     if: always()
     needs: [test-node]
