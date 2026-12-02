@@ -530,7 +530,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 7 | `spotify-partner.js` | 551 | 0 | 40 | caution |
 | 8 | `qishui-auth-v6.js` | 574 | 0 | 38 | caution |
 | 9 | `dj-analyzer.js` | 813 | 0 | 37 | caution，**已完成**：拆两刀（纯计算层 + 编排层），见 §7.2 第十一/十二刀 |
-| 10 | `kugou-api.js` | 2,276 | 0 | 0 | **拆三刀**：凭据 / 签名（§7.2 第二十刀）已完成；会员判定 / 权益 / 音质与网关编排待搬 |
+| 10 | `kugou-api.js` | 2,276 | 0 | 0 | **拆三刀**：凭据 / 签名（§7.2 第二十刀）与会员判定 / 权益 / 音质（第二十一刀）已完成；网关编排与 TTL 缓存待搬 |
 | 11 | `qishui-auth-v6/` | 279 | 0 | 0 | **keep-in-js**：它是渲染层 UI，工具自己判定不该搬 |
 | 12 | `dj-worker.js` | 64 | 1 | 87 | **已完成**：协议层搬进 `dj_worker.rs`，见 §7.2 第十三刀 |
 | 13 | `dj-analyzer-host.js` | 138 | 1 | 85 | **已完成**：只搬降级策略，`utilityProcess` 外壳不搬（同上） |
@@ -1509,6 +1509,56 @@ fixture 独立（`spotify-cdp-session-cases.jsonl`，30 条 / 64 KB，第一行�
 | 去掉"已含汉字就不解百分号"的守卫 | `display / 已含汉字时不解百分号` 红 |
 | 安卓签名里对象值也走 `ToString` | `sig-android / 对象值走 JSON.stringify` 红 |
 | 付费文案忽略 `playbackReady` | `restriction / 付费文案：未登录` 红 |
+
+---
+
+#### P2 进度（2026-11-29，第二十一刀：`kugou-api` 的会员判定 / 权益 / 音质层）
+
+`crates/mineradio-core/src/kugou_membership.rs`（约 1,060 行，7 条单测）+
+`tests/kugou_membership_recorded.rs`（4 条测试）+ **113 条回放** +
+`scripts/record-kugou-membership.js`。**零新依赖**（`sha2` 早就有）。
+
+| 项 | 落地 |
+|---|---|
+| 搬进来的 | `kugouTimeState` / `kugouNumberFieldState` / `kugouMembershipRecordState` / `collectKugouVipObjects` / `normalizeKugouVipPayloadV2` / `kugouMembershipRights` / `kugouEffectiveQuality` / 音质三函数 / `kugouPlaybackParamsRequireVip` / 两个缓存键 / `stabilizeKugouVipProbe` / `attachKugouPlaybackStatus` |
+| 留在宿主 | `handleKugou*`、`requestText` / `requestJson`、`kugouSongUrlCache` / `kugouSearchCache` 的 TTL |
+| 有状态的部分 | `kugouVerifiedVipHistory` 抽成 [`VipHistoryStore`]，默认实现 [`InMemoryVipHistory`]（保插入序的 `Vec`，上限 24） |
+| 时钟 | 一律 `now_ms` 参数；`stabilizeKugouVipProbe` 的 `Number(now) \|\| Date.now()` 语义由调用方决定 |
+| 常驻闸门 | `npm run kugoumembership:check`，已进 CI |
+
+**录制器的两个前置钉子**：`Date.now` 与 `TZ=UTC`。前者不钉住，"未来/过去"会随录制时刻漂；
+后者不钉住，`Date.parse('2026-01-02T03:04')` 在不同机器上算出不同毫秒数（V8 对无时区的
+ISO date-time 按**本地时区**解释）。
+
+🔴 **`module.exports.__probe` 要拿 `require(temp).__probe`，不是 `require(temp)`**：
+源码自己的 `module.exports = {…}` 只导了一部分，整体拿不到这些内部函数。
+
+**五处只有读源码才看得见的边角：**
+
+1. **`kugouTimeState` 一次调用只取一次钟**：`nowSec` / `nowMs` 在函数开头算好，之后每个字段
+   复用。写成"每字段读一次"会在跨秒边界上与 JS 分叉。
+2. **`kugouNumberFieldState` 把数组当对象**（`typeof [] === 'object'`），所以 `arr['0']`
+   要能取到 —— serde_json 的 `get(&str)` 对数组返回 `None`，得单独按索引取。
+   这与 `kugouObjectUserId` 明确排除数组的写法**相反**，两处都照抄。
+3. **`kugouEffectiveQuality` 不看 `canPlayMusicPackageTracks`**：只有音乐包的用户拿到的仍是
+   `standard`。变异验证里专门有一条钉它，别"顺手修好"。
+4. **`attachKugouPlaybackStatus` 的五个字段是原样透传**：`vipType` / `svipType` / `vipLevel` /
+   `isVip` / `isSvip` 直接取自 `vip`，值不存在时 `Object.assign` 写入 `undefined`，
+   `JSON.stringify` 会把整个键丢掉。Rust 侧必须"没有就不插"，插 `null` 就多出键。
+5. **`normalizeKugouVipPayloadV2` 的 webRole 分支是替换而不是合并**：只要来源是
+   `kugou-web-roleinfo` 且存在 `webRoleKnown` 的记录，`apiStates` 整个换成那几条，
+   原先的 vip-api 记录被丢弃。且该分支里 `expiresAt` 只读 `vipExpiry`，`svip_expire` 不参与。
+
+**变异三处全红**（用例集有区分力）：
+
+| 变异 | 结果 |
+|---|---|
+| 音乐包用户也放行高音质 | `effective-quality / 只有音乐包` 红 |
+| 秒/毫秒分界从 `1e11` 改成 `1e10` | `time-state / 五万亿以内按秒算` 红（**这条用例是补的**，第一轮没红） |
+| 遍历深度 `> 6` 改成 `>= 6` | `collect / 深度超过 6 层就停` 红 |
+
+> 中间那条值得记：第一轮变异**没红**，说明 1e10~1e11 区间没有样本，补了 5e10 之后才立住。
+> 变异测试的价值就在这里 —— 它证伪的是用例，不是实现。
 
 ---
 

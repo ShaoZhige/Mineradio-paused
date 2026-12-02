@@ -121,6 +121,11 @@ jobs:
       - name: Kugou credentials fixture matches JS behaviour
         run: npm run kugoucreds:check
 
+      # 酷狗会员判定 / 权益折算 / 音质降级 113 条：时间状态的秒毫秒判定、
+      # webRole 分支、历史表淘汰、`attach` 的"原样透传丢键"语义。
+      - name: Kugou membership fixture matches JS behaviour
+        run: npm run kugoumembership:check
+
   required-gate:
     if: always()
     needs: [test-node]

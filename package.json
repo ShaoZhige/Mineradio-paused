@@ -52,6 +52,8 @@
     "qishuistate:check": "node scripts/record-qishui-state.js --check",
     "kugoucreds:record": "node scripts/record-kugou-credentials.js --write",
     "kugoucreds:check": "node scripts/record-kugou-credentials.js --check",
+    "kugoumembership:record": "node scripts/record-kugou-membership.js --write",
+    "kugoumembership:check": "node scripts/record-kugou-membership.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

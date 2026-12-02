@@ -10,6 +10,7 @@ pub mod dj_pipeline;
 pub mod dj_worker;
 pub mod js;
 pub mod kugou_credentials;
+pub mod kugou_membership;
 pub mod qishui_auth;
 pub mod qishui_client_bridge;
 pub mod qishui_client_state;
