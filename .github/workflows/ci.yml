@@ -146,6 +146,11 @@ jobs:
       - name: Qishui media fixture matches JS behaviour
         run: npm run qishuimedia:check
 
+      # Spotify 映射 195 条：查询串用 form-urlencoded（空格是 `+`）、403 含 premium
+      # 换成专属错误码、mapPartnerSong 不规范化字段（上游不给就整键消失）。
+      - name: Spotify mapping fixture matches JS behaviour
+        run: npm run spotifymapping:check
+
   required-gate:
     if: always()
     needs: [test-node]

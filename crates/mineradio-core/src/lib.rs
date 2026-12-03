@@ -24,5 +24,6 @@ pub mod qq_vip;
 pub mod spotify_cdp;
 pub mod spotify_cdp_bridge;
 pub mod spotify_cdp_session;
+pub mod spotify_mapping;
 pub mod spotify_partner;
 pub mod static_assets;

@@ -62,6 +62,8 @@
     "qishuistream:check": "node scripts/record-qishui-stream.js --check",
     "qishuimedia:record": "node scripts/record-qishui-media.js --write",
     "qishuimedia:check": "node scripts/record-qishui-media.js --check",
+    "spotifymapping:record": "node scripts/record-spotify-mapping.js --write",
+    "spotifymapping:check": "node scripts/record-spotify-mapping.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

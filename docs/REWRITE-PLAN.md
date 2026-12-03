@@ -538,7 +538,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 15 | `apple-music-api.js` | 386 | 1 | 61 | **已完成**：搜索/歌单/歌词桥，见 §7.2 第十四刀 |
 | 16 | `spotify-cdp.js` | 692 | 1 | 45 | **已完成**：拆两刀 —— 表达式与比对见第十五刀，传输与编排见第十七刀 |
 | 17 | `qishui-api.js` | 3,702 | 1 | 0 | **拆三刀，三刀均已完成**：资料 / 歌词 / 会员归一化（第二十三刀）、音质 / 流候选 / 播放限制（第二十四刀）、媒体条目 / 歌单 / 评论 / 歌词抽取（第二十五刀） |
-| 18 | `spotify-api.js` | 2,439 | 1 | 0 | caution |
+| 18 | `spotify-api.js` | 2,439 | 1 | 0 | **拆两刀**：配置 / URL / 错误 / 曲目歌单资料映射（第二十六刀）已完成；限流状态机与 OAuth 编排待搬 |
 | 19 | `server.js` | 6,957 | 2 | 0 | caution（分发层，最后搬） |
 
 **与方案第 3 章的差异**：`server.js` 自己就是最大的一块（6,957 行），说明"先搬 Top30 路由"这个切法不对 ——
@@ -1779,6 +1779,43 @@ HTTP trait 的纯逻辑**；真正难的是上游 JSON 怎么变成应用内的 
 
 > 这一轮没有出现"变异不红"，与前几刀不同 —— 因为录制器是照着源码的边界一条条写的，
 > 而不是先写完实现再补用例。代价是录制器本身长（921 行），可它同时也是这份行为文档。
+
+---
+
+#### P2 进度（2026-12-04，第二十六刀：`spotify-api` 的配置 / URL / 错误 / 映射层）
+
+`crates/mineradio-core/src/spotify_mapping.rs`（1,638 行，23 条单测）+
+`tests/spotify_mapping_recorded.rs`（115 行）+ **195 条回放** +
+`scripts/record-spotify-mapping.js`（494 行）。零新 `crate`：`base64` 从
+`dev-dependencies` 提升到正式依赖（`spotifyTokenHeaders` 要拼 `Basic`），
+`url` / `serde_json` 都是现成的。
+
+覆盖：文本与 scope 归一化、Client ID 校验、回调地址体检、文件配置折叠、
+`spotifyUrl` 的查询串、令牌头、错误映射、图片挑选、pathfinder 与 Web API
+两套曲目 / 歌单映射、账号转资料、喜欢歌单卡片、曲目数补齐、库 URI、LRC 时间戳、
+等待文案。
+
+| 变异 | 让哪条用例红 |
+|---|---|
+| 查询串空格编码成 `%20`（`url` crate 的写法） | `spotify-url / 空格与符号` 红 |
+| 403 的 premium 分支失效 | `error-details / 403 premium JSON` 红 |
+| `artist` 无条件插入（缺键变 `""`） | `partner-song / 最小` 红 |
+| `typeof [] === 'object'` 改回「只认 map」 | `file-config / spotify 是数组` 红 |
+| 去重键不做 `toLowerCase` | `dedupe / 大小写不同算重复` 红 |
+
+> 这轮五处变异**全部当场红**，没有补用例。原因不是实现写得好，而是录制器照着
+> 源码的分支逐条铺用例；代价是录制器 494 行，收益是发布前不需要靠"看代码"发现偏差。
+
+三条只有回放才能抓到、读代码很难看出来的语义：
+
+1. **`mapPartnerSong` 与 `mapSpotifyTrack` 的字段处理不一致**：前者
+   `artist: entry.artist` 原样带出（缺失就整键消失），后者逐个 `normalizeText`。
+   第一版把 `artist` 无条件插成 `""`，`partner-song / 最小` 当场红。
+2. **`typeof [] === 'object'`**：`normalizeSpotifyFileConfig` 里 `spotify: []`
+   会被当成"有 spotify 块"，配置字段全部取不到；按 Rust 的 `is_object()` 判会
+   错误地回落到顶层字段。
+3. **`spotifyUrl` 的查询串是 form-urlencoded**：`URLSearchParams.set` 把空格写成
+   `+`，`url` crate 写 `%20`。为了字节一致，查询串自己拼再整体塞回。
 
 ---
 

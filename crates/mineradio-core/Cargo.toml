@@ -30,10 +30,11 @@ serde_json = { workspace = true }
 # 汽水公开搜索的排序键（`qishuiSearchComparable`）要先做 NFKC：全角与兼容字符的
 # 折叠表无法手写，且搜索命中率直接依赖它。
 unicode-normalization = { workspace = true }
+# Spotify 的 `spotifyTokenHeaders` 要拼 `Basic base64(clientId:secret)`；
+# 测试侧解 fixture 里的二进制也用它，所以从 dev-dependencies 提上来。
+base64 = "0.22"
 
 [dev-dependencies]
 # resolve_qq_vip_from_probes 是 async，回放要在运行时里跑。
 tokio = { workspace = true, features = ["macros", "rt"] }
 serde_json = { workspace = true }
-# 录制 fixture 里的二进制一律以 base64 存，测试侧解回来。
-base64 = "0.22"

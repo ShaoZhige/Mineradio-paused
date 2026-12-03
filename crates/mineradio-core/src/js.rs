@@ -276,6 +276,30 @@ pub(crate) fn is_js_whitespace(ch: char) -> bool {
     ) || ('\u{2000}'..='\u{200A}').contains(&ch)
 }
 
+/// `text.replace(/\s+/g, ' ')`：把每段连续空白压成一个半角空格，**不 trim**。
+///
+/// 首尾若有空白会留下单个空格，调用方自己接 [`js_trim`]。汽水的 `normalizeText` 与
+/// Spotify 的 `normalizeText` 都是先压、再 trim，共用这一份实现。
+pub(crate) fn collapse_whitespace(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_run = false;
+    for ch in text.chars() {
+        if is_js_whitespace(ch) {
+            in_run = true;
+        } else {
+            if in_run {
+                out.push(' ');
+                in_run = false;
+            }
+            out.push(ch);
+        }
+    }
+    if in_run {
+        out.push(' ');
+    }
+    out
+}
+
 /// JS 的 `String.prototype.trim()`。
 ///
 /// **不能用 `str::trim()`**：Rust 按 Unicode `White_Space` 属性判空白，那个集合里有

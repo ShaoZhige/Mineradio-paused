@@ -35,8 +35,8 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::js::{
-    is_js_whitespace, js_len, js_number, js_number_to_string, js_object_keys, js_string, js_trim,
-    js_truthy, num,
+    collapse_whitespace, is_js_whitespace, js_len, js_number, js_number_to_string, js_object_keys,
+    js_string, js_trim, js_truthy, num,
 };
 use crate::qq_vip::js_date_parse;
 
@@ -52,27 +52,6 @@ pub fn normalize_text(value: &Value) -> String {
     }
     let raw = js_string(value);
     js_trim(&collapse_whitespace(&raw)).to_string()
-}
-
-/// 把连续的 JS 空白压成一个空格（`\s+` → `' '`）。
-fn collapse_whitespace(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut in_run = false;
-    for ch in text.chars() {
-        if is_js_whitespace(ch) {
-            in_run = true;
-        } else {
-            if in_run {
-                out.push(' ');
-                in_run = false;
-            }
-            out.push(ch);
-        }
-    }
-    if in_run {
-        out.push(' ');
-    }
-    out
 }
 
 /// `normalizeLyricBody`：只统一换行，**不压空格**，末尾 `trim()`。
