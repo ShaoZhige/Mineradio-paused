@@ -131,6 +131,11 @@ jobs:
       - name: Kugou mapping fixture matches JS behaviour
         run: npm run kugoumapping:check
 
+      # 汽水资料 / 歌词 / 会员归一化 206 条：空白压缩与换行统一的差别、逐字歌词
+      # `<` 与 `(` 的锚点语义、图片后缀守卫、会员扫描的 6 层 / 600 节点上限。
+      - name: Qishui profile fixture matches JS behaviour
+        run: npm run qishuiprofile:check
+
   required-gate:
     if: always()
     needs: [test-node]

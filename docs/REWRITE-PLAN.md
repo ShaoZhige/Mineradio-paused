@@ -537,7 +537,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 14 | `qishui-qr-login.js` | 169 | 1 | 82 | **已完成**：见 §7.2 第十刀 |
 | 15 | `apple-music-api.js` | 386 | 1 | 61 | **已完成**：搜索/歌单/歌词桥，见 §7.2 第十四刀 |
 | 16 | `spotify-cdp.js` | 692 | 1 | 45 | **已完成**：拆两刀 —— 表达式与比对见第十五刀，传输与编排见第十七刀 |
-| 17 | `qishui-api.js` | 3,702 | 1 | 0 | caution（最大单体之一） |
+| 17 | `qishui-api.js` | 3,702 | 1 | 0 | **拆三刀**：资料 / 歌词 / 会员归一化（第二十三刀）已完成；音质与流候选、媒体映射待搬 |
 | 18 | `spotify-api.js` | 2,439 | 1 | 0 | caution |
 | 19 | `server.js` | 6,957 | 2 | 0 | caution（分发层，最后搬） |
 
@@ -1615,6 +1615,64 @@ HTTP trait 的纯逻辑**；真正难的是上游 JSON 怎么变成应用内的 
 
 > 另外还有一次**真被抓到**的：第一版 `resolveKugouFavoriteListIdFromItem` 漏了 `list_id`
 > 这一级，是回放的 `favorite-list-id / list_id 第三` 直接报出来的。这比事后看代码可靠。
+
+---
+
+#### P2 进度（2026-12-03，第二十三刀：`qishui-api` 的资料 / 歌词 / 会员归一化层）
+
+`crates/mineradio-core/src/qishui_profile.rs`（1,268 行，10 条单测）+
+`tests/qishui_profile_recorded.rs`（104 行）+ **212 条回放** +
+`scripts/record-qishui-profile.js`（408 行）。**零新依赖**。
+
+`qishui-api` 按三刀搬：这一刀是**纯函数层**（上游 JSON → 应用内 profile / membership，
+外加歌词转换与图片地址），后两刀分别是音质与流选择、媒体条目映射。`handleQishui*`
+的编排（`await requestJson` + TTL 缓存 + 凭据读写）留在宿主，理由与 `kugou-api` 相同。
+
+| 项 | 落地 |
+|---|---|
+| 搬进来的 | `normalizeText` / `normalizeLyricBody`、`qishuiLyricTimestamp` / `qishuiConvertLyric`、`firstUrl` / `qishuiImageUrl` / `qishuiFirstImageUrl` / `pickObject`、`qishuiProfileFromUser` / `qishuiProfileFromMeData`、`qishuiNormalizedFieldKey` / `qishuiExplicitPositive` / `qishuiExplicitNegative`、`qishuiMembershipLevelValue` / `qishuiMembershipExpiryMillis` / `qishuiMembershipObjectState` / `qishuiMembershipFromData` / `qishuiPlaybackMembershipFromPayload` |
+| 留在宿主 | `handleQishui*` 全部、`qishuiWebRequestJson` / `qishuiPcPostJson`、`createTtlCache`、access token 读写 |
+| 时钟 | `now_ms` 一律显式传参（`membership_object_state` / `membership_from_data` / `playback_membership_from_payload` / `profile_from_me_data`） |
+| 常驻闸门 | `npm run qishuiprofile:check`，已进 CI |
+
+**录制器有个与酷狗不同的坑**：`qishui-api.js` 顶部 `require('./qishui-client-bridge')` 与
+`require('../desktop/credential-crypto')` 是**相对路径**，临时文件放 `os.tmpdir()` 会直接解析失败。
+所以临时文件写在 `server/` 下（`.probe-qishui-profile-<pid>.js`），`finally` 里删掉。
+
+**十处只有读源码才看得见的边角：**
+
+1. **`normalizeText` 与 `normalizeLyricBody` 不是一回事**：前者把空白压成单个空格再 trim，
+   后者只统一 `\r\n` / `\r`，**不压空格** —— `"a\n\nb"` 在后者里还是两行。
+2. **歌词一行都没转成功时 `lyric` 返回规范化原文**（不是空串），`yrc` 才是空串。
+3. **逐字时间戳 `<` 与 `(` 语义不同**：`<` 一律 `lineStart + rawStart`；`(` 开头时若
+   `rawStart >= max(0, lineStart-500)` 用**绝对值**，否则才相加。
+4. **`firstUrl` 用真值选字段**：`url_list || urls || url || …` 里空数组 `[]` 是真值，
+   会被先选中再递归出空串，**不会**落到后面的 `url`。
+5. **`imageUrl` 的 `suffix` 只在地址不含 `~` 时追加**；已经带七牛缩略参数的地址原样返回。
+6. **会员对象状态按层级取过期字段**：查 `vip` 时 SVIP 的过期字段被忽略（反之亦然），
+   这样"SVIP 已过期、VIP 仍有效"不会互相取消。通用过期字段只在**本层级没有过期字段**时兜底。
+7. **扫描有硬上限**：深度 6 层、最多 600 个节点、每层最多 160 个键，超出的键不参与判定。
+   用例「超过 160 个键」把 `is_vip` 放在第 201 个键上，正是为了钉这条。
+8. **`status: ''` 既不是正也不是负**：`explicitPositive('')` 与 `explicitNegative('')`
+   都是 false，对象状态只会得到 `known: false`。
+9. **`membership` / `membership_info` 读了但不用**：`playbackMembershipFromPayload` 只认
+   `user_membership` / `account_membership` 这类账号级字段，泛化块在 `track_v2` 里可能是
+   曲目自己的限制，正负值都不能改账号权益。
+10. **`Date.parse` 只用子集**：V8 对 `"0"` / `"-5"` 这类纯数字串走 legacy 解析（给出
+    2000/2001 年），没复刻 —— 两边都落在"早已过期"，业务结果一致。这条**没有录 fixture**，
+    写在这里免得下次有人把它当 bug。
+
+**变异四处全红**：
+
+| 变异 | 结果 |
+|---|---|
+| `normalizeText` 不压空白（只 trim） | `normalize-text / 连续空白压成一个空格` 红 |
+| 括号逐字时间戳一律 `lineStart + rawStart` | `convert-lyric / 绝对时间戳贴着行首就用绝对值` 红 |
+| 层级过期字段与通用字段混用（`math.max` + 或） | 第一轮**没红** → 补「通用过期但层级仍有效」用例后才红 |
+| 去掉每层 160 键上限 | `membership / 超过 160 个键` 红 |
+
+> 第三个是这轮最有价值的一条：原用例里"SVIP 过期 / VIP 有效"根本走不到通用字段与层级
+> 字段**同时存在**的分支，所以实现被改坏了测试也不响。补样本，而不是改实现。
 
 ---
 

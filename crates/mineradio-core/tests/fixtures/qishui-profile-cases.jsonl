@@ -1,0 +1,213 @@
+{"shape":"qishui-profile/1","fixedNow":1780000000000,"generatedBy":"scripts/record-qishui-profile.js"}
+{"kind":"normalize-text","note":"普通句子","args":[" hello world "],"expected":"hello world"}
+{"kind":"normalize-text","note":"连续空白压成一个空格","args":["a \n\n\t b"],"expected":"a b"}
+{"kind":"normalize-text","note":"只有空白","args":["   \n "],"expected":""}
+{"kind":"normalize-text","note":"空串","args":[""],"expected":""}
+{"kind":"normalize-text","note":"null","args":[null],"expected":""}
+{"kind":"normalize-text","note":"数字","args":[12],"expected":"12"}
+{"kind":"normalize-text","note":"对象","args":[{"a":1}],"expected":"[object Object]"}
+{"kind":"normalize-text","note":"数组","args":[[1,2]],"expected":"1,2"}
+{"kind":"normalize-text","note":"BOM 是空白","args":["﻿ x ﻿"],"expected":"x"}
+{"kind":"normalize-text","note":"NEL 不是空白","args":["ab"],"expected":"ab"}
+{"kind":"normalize-text","note":"全角空格","args":["a　b"],"expected":"a b"}
+{"kind":"normalize-text","note":"假值与空串等价","args":[false],"expected":"false"}
+{"kind":"lyric-body","note":"CRLF 归一","args":["a\r\n\r\nb"],"expected":"a\n\nb"}
+{"kind":"lyric-body","note":"单独 CR 归一","args":["a\rb"],"expected":"a\nb"}
+{"kind":"lyric-body","note":"保留中间空格","args":[" a  b "],"expected":"a  b"}
+{"kind":"lyric-body","note":"空串","args":[""],"expected":""}
+{"kind":"lyric-body","note":"null","args":[null],"expected":""}
+{"kind":"lyric-timestamp","note":"零","args":[0],"expected":"[00:00.00]"}
+{"kind":"lyric-timestamp","note":"一千米秒","args":[1234],"expected":"[00:01.23]"}
+{"kind":"lyric-timestamp","note":"六十一秒","args":[61234],"expected":"[01:01.23]"}
+{"kind":"lyric-timestamp","note":"负数夹到零","args":[-5],"expected":"[00:00.00]"}
+{"kind":"lyric-timestamp","note":"非数字串","args":["abc"],"expected":"[00:00.00]"}
+{"kind":"lyric-timestamp","note":"浮点毫秒","args":[1500.7],"expected":"[00:01.50]"}
+{"kind":"lyric-timestamp","note":"差一毫秒到一分钟","args":[59999],"expected":"[00:59.99]"}
+{"kind":"lyric-timestamp","note":"整分钟","args":[60000],"expected":"[01:00.00]"}
+{"kind":"lyric-timestamp","note":"空串","args":[""],"expected":"[00:00.00]"}
+{"kind":"lyric-timestamp","note":"null","args":[null],"expected":"[00:00.00]"}
+{"kind":"lyric-timestamp","note":"超出两位数分钟","args":[6000000],"expected":"[100:00.00]"}
+{"kind":"convert-lyric","note":"逐字歌词","args":["[1000,500]<0,100,0>你<100,100,0>好"],"expected":{"lyric":"[00:01.00]你好","yrc":"[1000,500](1000,100,0)你(1100,100,0)好"}}
+{"kind":"convert-lyric","note":"圆括号逐字","args":["[2000,800](1000,200,0)前(1200,200,0)后"],"expected":{"lyric":"[00:02.00]前后","yrc":"[2000,800](3000,200,0)前(3200,200,0)后"}}
+{"kind":"convert-lyric","note":"没有时间戳的整段","args":["普通歌词\n没有时间戳"],"expected":{"lyric":"普通歌词\n没有时间戳","yrc":""}}
+{"kind":"convert-lyric","note":"空串","args":[""],"expected":{"lyric":"","yrc":""}}
+{"kind":"convert-lyric","note":"只有时间戳没有内容","args":["[1000,500]"],"expected":{"lyric":"[1000,500]","yrc":""}}
+{"kind":"convert-lyric","note":"混合：只有一行有效","args":["前言\n[1000,500]<0,100,0>词"],"expected":{"lyric":"[00:01.00]词","yrc":"[1000,500](1000,100,0)词"}}
+{"kind":"convert-lyric","note":"逐字标记被整体剥掉","args":["[3000,600]<0,100,0><100,100,0>"],"expected":{"lyric":"[3000,600]<0,100,0><100,100,0>","yrc":""}}
+{"kind":"convert-lyric","note":"绝对时间戳与行首距离超过 500 走相加","args":["[10000,600](500,100,0)甲(600,100,0)乙"],"expected":{"lyric":"[00:10.00]甲乙","yrc":"[10000,600](10500,100,0)甲(10600,100,0)乙"}}
+{"kind":"convert-lyric","note":"绝对时间戳贴着行首就用绝对值","args":["[10000,600](9900,100,0)甲"],"expected":{"lyric":"[00:10.00]甲","yrc":"[10000,600](9900,100,0)甲"}}
+{"kind":"convert-lyric","note":"多行都有效","args":["[0,500]<0,100,0>a\n[600,500]<0,100,0>b"],"expected":{"lyric":"[00:00.00]a\n[00:00.60]b","yrc":"[0,500](0,100,0)a\n[600,500](600,100,0)b"}}
+{"kind":"convert-lyric","note":"CRLF 输入","args":["[0,500]<0,100,0>a\r\n[600,500]<0,100,0>b"],"expected":{"lyric":"[00:00.00]a\n[00:00.60]b","yrc":"[0,500](0,100,0)a\n[600,500](600,100,0)b"}}
+{"kind":"convert-lyric","note":"汉字正文带空格","args":["[0,500]<0,100,0>你 <200,100,0>好 "],"expected":{"lyric":"[00:00.00]你 好","yrc":"[0,500](0,100,0)你 (200,100,0)好"}}
+{"kind":"first-url","note":"字符串","args":["https://a/b.jpg"],"expected":"https://a/b.jpg"}
+{"kind":"first-url","note":"数组取第一个非空","args":[["","https://a/b.jpg","https://a/c.jpg"]],"expected":"https://a/b.jpg"}
+{"kind":"first-url","note":"数组全空","args":[["",""]],"expected":""}
+{"kind":"first-url","note":"对象 url_list 优先","args":[{"url_list":["https://a/1.jpg"],"url":"https://a/2.jpg"}],"expected":"https://a/1.jpg"}
+{"kind":"first-url","note":"空数组是真值，不落到 url","args":[{"url_list":[],"url":"https://a/2.jpg"}],"expected":""}
+{"kind":"first-url","note":"嵌套对象","args":[{"url":{"uri":"https://a/3.jpg"}}],"expected":"https://a/3.jpg"}
+{"kind":"first-url","note":"空对象","args":[{}],"expected":""}
+{"kind":"first-url","note":"数字","args":[42],"expected":""}
+{"kind":"first-url","note":"null","args":[null],"expected":""}
+{"kind":"first-url","note":"空串","args":[""],"expected":""}
+{"kind":"image-url","note":"字符串加后缀","args":["https://a/b.jpg","~c5_300x300.jpg"],"expected":"https://a/b.jpg~c5_300x300.jpg"}
+{"kind":"image-url","note":"带波浪线不加后缀","args":["https://a/b.jpg~tplv-x","~c5_300x300.jpg"],"expected":"https://a/b.jpg~tplv-x"}
+{"kind":"image-url","note":"相对路径丢弃","args":["/b.jpg","~c5_300x300.jpg"],"expected":""}
+{"kind":"image-url","note":"两侧空白","args":[" https://a/b.jpg ","~c5_300x300.jpg"],"expected":"https://a/b.jpg~c5_300x300.jpg"}
+{"kind":"image-url","note":"数组","args":[["","https://a/b.jpg"],"~c5_300x300.jpg"],"expected":"https://a/b.jpg~c5_300x300.jpg"}
+{"kind":"image-url","note":"对象：urls 数组 + uri","args":[{"urls":["https://cdn/x/"],"uri":"cover.jpg"},"~c5_300x300.jpg"],"expected":"https://cdn/x/cover.jpg~c5_300x300.jpg"}
+{"kind":"image-url","note":"对象：url 与 uri 相同不重复拼","args":[{"url":"https://cdn/cover.jpg","uri":"cover.jpg"},"~c5_300x300.jpg"],"expected":"https://cdn/cover.jpg~c5_300x300.jpg"}
+{"kind":"image-url","note":"对象：只有 uri 且是完整地址","args":[{"uri":"https://cdn/cover.jpg"},"~c5_300x300.jpg"],"expected":"https://cdn/cover.jpg~c5_300x300.jpg"}
+{"kind":"image-url","note":"对象：空","args":[{},"~c5_300x300.jpg"],"expected":""}
+{"kind":"image-url","note":"数字","args":[7,"~c5_300x300.jpg"],"expected":""}
+{"kind":"first-image-url","note":"取第一个能出图的","args":["~s",null,"/x.jpg","https://a/b.jpg"],"expected":"https://a/b.jpg~s"}
+{"kind":"first-image-url","note":"都没有","args":["~s",null,"",{}],"expected":""}
+{"kind":"pick-object","note":"跳过数组与标量","args":[[1],"x",{"a":1}],"expected":{"a":1}}
+{"kind":"pick-object","note":"都没有","args":[],"expected":{}}
+{"kind":"profile-user","note":"完整资料","args":[{"nickname":"小汽","id":"u1","larger_avatar_url":"https://cdn/a.jpg","douyin_id":"dy123"}],"expected":{"userId":"u1","nickname":"小汽","avatar":"https://cdn/a.jpg~c5_300x300.jpg","douyinId":"dy123","profileReady":true}}
+{"kind":"profile-user","note":"空对象","args":[{}],"expected":{"userId":"","nickname":"","avatar":"","douyinId":"","profileReady":false}}
+{"kind":"profile-user","note":"数组按空对象处理","args":[[{"nickname":"x"}]],"expected":{"userId":"","nickname":"","avatar":"","douyinId":"","profileReady":false}}
+{"kind":"profile-user","note":"只有一个字段","args":[{"nick_name":" 汽 水 "}],"expected":{"userId":"","nickname":"汽 水","avatar":"","douyinId":"","profileReady":true}}
+{"kind":"profile-user","note":"头像是数组","args":[{"avatar_url":["","https://cdn/a.jpg"]}],"expected":{"userId":"","nickname":"","avatar":"https://cdn/a.jpg~c5_300x300.jpg","douyinId":"","profileReady":true}}
+{"kind":"profile-user","note":"全是假值","args":[{"nickname":"","id":0}],"expected":{"userId":"","nickname":"","avatar":"","douyinId":"","profileReady":false}}
+{"kind":"profile-user","note":"非对象","args":["str"],"expected":{"userId":"","nickname":"","avatar":"","douyinId":"","profileReady":false}}
+{"kind":"field-key","note":"普通键","args":["VIPType"],"expected":"viptype"}
+{"kind":"field-key","note":"带下划线与连字符","args":["vip_type-name"],"expected":"viptypename"}
+{"kind":"field-key","note":"中文键","args":["会员状态"],"expected":"会员状态"}
+{"kind":"field-key","note":"数字","args":[12],"expected":"12"}
+{"kind":"field-key","note":"对象","args":[{"a":1}],"expected":"objectobject"}
+{"kind":"field-key","note":"null","args":[null],"expected":""}
+{"kind":"field-key","note":"空串","args":[""],"expected":""}
+{"kind":"field-key","note":"表情符号被丢掉","args":["a😀b"],"expected":"ab"}
+{"kind":"explicit-positive","note":"true","args":[true],"expected":true}
+{"kind":"explicit-negative","note":"true","args":[true],"expected":false}
+{"kind":"explicit-positive","note":"false","args":[false],"expected":false}
+{"kind":"explicit-negative","note":"false","args":[false],"expected":true}
+{"kind":"explicit-positive","note":"数字 2","args":[2],"expected":true}
+{"kind":"explicit-negative","note":"数字 2","args":[2],"expected":false}
+{"kind":"explicit-positive","note":"数字 0","args":[0],"expected":false}
+{"kind":"explicit-negative","note":"数字 0","args":[0],"expected":true}
+{"kind":"explicit-positive","note":"数字 -1","args":[-1],"expected":false}
+{"kind":"explicit-negative","note":"数字 -1","args":[-1],"expected":true}
+{"kind":"explicit-positive","note":"null","args":[null],"expected":false}
+{"kind":"explicit-negative","note":"null","args":[null],"expected":true}
+{"kind":"explicit-positive","note":"字符串 1.5","args":["1.5"],"expected":true}
+{"kind":"explicit-negative","note":"字符串 1.5","args":["1.5"],"expected":false}
+{"kind":"explicit-positive","note":"字符串 0.0","args":["0.0"],"expected":false}
+{"kind":"explicit-negative","note":"字符串 0.0","args":["0.0"],"expected":true}
+{"kind":"explicit-positive","note":"字符串 0012","args":["0012"],"expected":true}
+{"kind":"explicit-negative","note":"字符串 0012","args":["0012"],"expected":false}
+{"kind":"explicit-positive","note":"字符串 yes","args":["yes"],"expected":true}
+{"kind":"explicit-negative","note":"字符串 yes","args":["yes"],"expected":false}
+{"kind":"explicit-positive","note":"字符串 已开通","args":["已开通"],"expected":true}
+{"kind":"explicit-negative","note":"字符串 已开通","args":["已开通"],"expected":false}
+{"kind":"explicit-positive","note":"字符串 未开通","args":["未开通"],"expected":false}
+{"kind":"explicit-negative","note":"字符串 未开通","args":["未开通"],"expected":true}
+{"kind":"explicit-positive","note":"字符串 VIP","args":["VIP"],"expected":true}
+{"kind":"explicit-negative","note":"字符串 VIP","args":["VIP"],"expected":false}
+{"kind":"explicit-positive","note":"字符串 abc","args":["abc"],"expected":false}
+{"kind":"explicit-negative","note":"字符串 abc","args":["abc"],"expected":false}
+{"kind":"explicit-positive","note":"对象","args":[{"a":1}],"expected":false}
+{"kind":"explicit-negative","note":"对象","args":[{"a":1}],"expected":false}
+{"kind":"member-level","note":"svip","args":["SVIP"],"expected":"svip"}
+{"kind":"member-level","note":"super vip 带空格","args":["super vip"],"expected":"svip"}
+{"kind":"member-level","note":"超级会员","args":["超级会员"],"expected":"svip"}
+{"kind":"member-level","note":"vip","args":["vip"],"expected":"vip"}
+{"kind":"member-level","note":"会员","args":["会员"],"expected":"vip"}
+{"kind":"member-level","note":"none","args":["none"],"expected":"none"}
+{"kind":"member-level","note":"未开通","args":["未开通"],"expected":"none"}
+{"kind":"member-level","note":"空串","args":[""],"expected":""}
+{"kind":"member-level","note":"看不懂","args":["platinum"],"expected":""}
+{"kind":"member-level","note":"数字","args":[3],"expected":""}
+{"kind":"member-expiry","note":"秒级时间戳","args":[1780000000],"expected":1780000000000}
+{"kind":"member-expiry","note":"毫秒级时间戳","args":[1780000000000],"expected":1780000000000}
+{"kind":"member-expiry","note":"空串","args":[""],"expected":0}
+{"kind":"member-expiry","note":"null","args":[null],"expected":0}
+{"kind":"member-expiry","note":"ISO 日期","args":["2026-05-29T08:26:40Z"],"expected":1780043200000}
+{"kind":"member-expiry","note":"无时区日期","args":["2026-05-29 08:26:40"],"expected":1780043200000}
+{"kind":"member-expiry","note":"看不懂的串","args":["not-a-date"],"expected":0}
+{"kind":"member-expiry","note":"true","args":[true],"expected":1000}
+{"kind":"member-expiry","note":"数字串","args":["1780000000"],"expected":1780000000000}
+{"kind":"object-state","note":"只有 status=1 / level=vip","args":[{"status":1},"vip"],"expected":{"known":true,"active":true,"expiresAt":0}}
+{"kind":"object-state","note":"只有 status=1 / level=svip","args":[{"status":1},"svip"],"expected":{"known":true,"active":true,"expiresAt":0}}
+{"kind":"object-state","note":"只有 status=1 / level=空","args":[{"status":1},""],"expected":{"known":true,"active":true,"expiresAt":0}}
+{"kind":"object-state","note":"只有 status=0 / level=vip","args":[{"status":0},"vip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"只有 status=0 / level=svip","args":[{"status":0},"svip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"只有 status=0 / level=空","args":[{"status":0},""],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"status 是字符串 true / level=vip","args":[{"status":"true"},"vip"],"expected":{"known":true,"active":true,"expiresAt":0}}
+{"kind":"object-state","note":"status 是字符串 true / level=svip","args":[{"status":"true"},"svip"],"expected":{"known":true,"active":true,"expiresAt":0}}
+{"kind":"object-state","note":"status 是字符串 true / level=空","args":[{"status":"true"},""],"expected":{"known":true,"active":true,"expiresAt":0}}
+{"kind":"object-state","note":"status 是空串 / level=vip","args":[{"status":""},"vip"],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"status 是空串 / level=svip","args":[{"status":""},"svip"],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"status 是空串 / level=空","args":[{"status":""},""],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"过期时间在未来 / level=vip","args":[{"expire_time":1780086400000},"vip"],"expected":{"known":true,"active":true,"expiresAt":1780086400000}}
+{"kind":"object-state","note":"过期时间在未来 / level=svip","args":[{"expire_time":1780086400000},"svip"],"expected":{"known":true,"active":true,"expiresAt":1780086400000}}
+{"kind":"object-state","note":"过期时间在未来 / level=空","args":[{"expire_time":1780086400000},""],"expected":{"known":true,"active":true,"expiresAt":1780086400000}}
+{"kind":"object-state","note":"过期时间在过去 / level=vip","args":[{"expire_time":1779913600000},"vip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"过期时间在过去 / level=svip","args":[{"expire_time":1779913600000},"svip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"过期时间在过去 / level=空","args":[{"expire_time":1779913600000},""],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"过期时间为零 / level=vip","args":[{"expire_time":0},"vip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"过期时间为零 / level=svip","args":[{"expire_time":0},"svip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"过期时间为零 / level=空","args":[{"expire_time":0},""],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"过期时间是空串 / level=vip","args":[{"expire_time":""},"vip"],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"过期时间是空串 / level=svip","args":[{"expire_time":""},"svip"],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"过期时间是空串 / level=空","args":[{"expire_time":""},""],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"没有可识别字段 / level=vip","args":[{"foo":"bar"},"vip"],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"没有可识别字段 / level=svip","args":[{"foo":"bar"},"svip"],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"没有可识别字段 / level=空","args":[{"foo":"bar"},""],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"数组 / level=vip","args":[[1,2],"vip"],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"数组 / level=svip","args":[[1,2],"svip"],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"数组 / level=空","args":[[1,2],""],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"标量 / level=vip","args":["x","vip"],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"标量 / level=svip","args":["x","svip"],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"标量 / level=空","args":["x",""],"expected":{"known":false,"active":null,"expiresAt":0}}
+{"kind":"object-state","note":"SVIP 过期但 VIP 有效 / level=vip","args":[{"svip_expire_time":1779913600000,"vip_expire_time":1780086400000},"vip"],"expected":{"known":true,"active":true,"expiresAt":1780086400000}}
+{"kind":"object-state","note":"SVIP 过期但 VIP 有效 / level=svip","args":[{"svip_expire_time":1779913600000,"vip_expire_time":1780086400000},"svip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"SVIP 过期但 VIP 有效 / level=空","args":[{"svip_expire_time":1779913600000,"vip_expire_time":1780086400000},""],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"VIP 过期但 SVIP 有效 / level=vip","args":[{"vip_expire_time":1779913600000,"svip_expire_time":1780086400000},"vip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"VIP 过期但 SVIP 有效 / level=svip","args":[{"vip_expire_time":1779913600000,"svip_expire_time":1780086400000},"svip"],"expected":{"known":true,"active":true,"expiresAt":1780086400000}}
+{"kind":"object-state","note":"VIP 过期但 SVIP 有效 / level=空","args":[{"vip_expire_time":1779913600000,"svip_expire_time":1780086400000},""],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"通用过期 + status / level=vip","args":[{"expire_time":1780086400000,"status":0},"vip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"通用过期 + status / level=svip","args":[{"expire_time":1780086400000,"status":0},"svip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"通用过期 + status / level=空","args":[{"expire_time":1780086400000,"status":0},""],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"两个未来时间取远的 / level=vip","args":[{"expire_time":1780086400000,"valid_until":1780259200000},"vip"],"expected":{"known":true,"active":true,"expiresAt":1780259200000}}
+{"kind":"object-state","note":"两个未来时间取远的 / level=svip","args":[{"expire_time":1780086400000,"valid_until":1780259200000},"svip"],"expected":{"known":true,"active":true,"expiresAt":1780259200000}}
+{"kind":"object-state","note":"两个未来时间取远的 / level=空","args":[{"expire_time":1780086400000,"valid_until":1780259200000},""],"expected":{"known":true,"active":true,"expiresAt":1780259200000}}
+{"kind":"object-state","note":"通用过期但层级仍有效 / level=vip","args":[{"expire_time":1779913600000,"vip_expire_time":1780086400000},"vip"],"expected":{"known":true,"active":true,"expiresAt":1780086400000}}
+{"kind":"object-state","note":"通用过期但层级仍有效 / level=svip","args":[{"expire_time":1779913600000,"vip_expire_time":1780086400000},"svip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"通用过期但层级仍有效 / level=空","args":[{"expire_time":1779913600000,"vip_expire_time":1780086400000},""],"expected":{"known":true,"active":true,"expiresAt":1780086400000}}
+{"kind":"object-state","note":"通用有效但层级已过期 / level=vip","args":[{"expire_time":1780086400000,"vip_expire_time":1779913600000},"vip"],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"object-state","note":"通用有效但层级已过期 / level=svip","args":[{"expire_time":1780086400000,"vip_expire_time":1779913600000},"svip"],"expected":{"known":true,"active":true,"expiresAt":1780086400000}}
+{"kind":"object-state","note":"通用有效但层级已过期 / level=空","args":[{"expire_time":1780086400000,"vip_expire_time":1779913600000},""],"expected":{"known":true,"active":false,"expiresAt":0}}
+{"kind":"membership","note":"顶层 is_vip","args":[{"is_vip":true}],"expected":{"membershipKnown":true,"vipType":1,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","expiresAt":0}}
+{"kind":"membership","note":"顶层 is_vip false","args":[{"is_vip":false}],"expected":{"membershipKnown":true,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"membership","note":"vip_type 数字","args":[{"vip_type":3}],"expected":{"membershipKnown":true,"vipType":3,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","expiresAt":0}}
+{"kind":"membership","note":"svip_type 数字","args":[{"svip_type":2}],"expected":{"membershipKnown":true,"vipType":2,"vipLevel":"svip","isVip":true,"isSvip":true,"vipLabel":"SVIP","expiresAt":0}}
+{"kind":"membership","note":"svip 标记","args":[{"is_svip":true}],"expected":{"membershipKnown":true,"vipType":1,"vipLevel":"svip","isVip":true,"isSvip":true,"vipLabel":"SVIP","expiresAt":0}}
+{"kind":"membership","note":"标签字段","args":[{"vip_level_name":"超级会员"}],"expected":{"membershipKnown":true,"vipType":1,"vipLevel":"svip","isVip":true,"isSvip":true,"vipLabel":"SVIP","expiresAt":0}}
+{"kind":"membership","note":"容器字段 active","args":[{"vip_info":{"status":1,"expire_time":1780086400000}}],"expected":{"membershipKnown":true,"vipType":1,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","expiresAt":1780086400000}}
+{"kind":"membership","note":"容器字段过期","args":[{"svip_info":{"status":1,"expire_time":1779913600000}}],"expected":{"membershipKnown":true,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"membership","note":"嵌套两层","args":[{"data":{"membership":{"is_vip":true,"vip_expire_time":1780086400000}}}],"expected":{"membershipKnown":true,"vipType":1,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","expiresAt":1780086400000}}
+{"kind":"membership","note":"数组里的对象","args":[{"list":[{"is_vip":true}]}],"expected":{"membershipKnown":true,"vipType":1,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","expiresAt":0}}
+{"kind":"membership","note":"空对象","args":[{}],"expected":{"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"membership","note":"null","args":[null],"expected":{"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"membership","note":"字符串","args":["x"],"expected":{"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"membership","note":"混合大小写键","args":[{"IsVip":"yes"}],"expected":{"membershipKnown":true,"vipType":1,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","expiresAt":0}}
+{"kind":"membership","note":"中文字段名","args":[{"会员":true}],"expected":{"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"membership","note":"VIP 与 SVIP 并存","args":[{"is_vip":true,"is_svip":true}],"expected":{"membershipKnown":true,"vipType":1,"vipLevel":"svip","isVip":true,"isSvip":true,"vipLabel":"SVIP","expiresAt":0}}
+{"kind":"membership","note":"过期时间已过","args":[{"is_vip":true,"vip_expire_time":1779913600000}],"expected":{"membershipKnown":true,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"membership","note":"超过 160 个键","args":[{"k0":0,"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15,"k16":16,"k17":17,"k18":18,"k19":19,"k20":20,"k21":21,"k22":22,"k23":23,"k24":24,"k25":25,"k26":26,"k27":27,"k28":28,"k29":29,"k30":30,"k31":31,"k32":32,"k33":33,"k34":34,"k35":35,"k36":36,"k37":37,"k38":38,"k39":39,"k40":40,"k41":41,"k42":42,"k43":43,"k44":44,"k45":45,"k46":46,"k47":47,"k48":48,"k49":49,"k50":50,"k51":51,"k52":52,"k53":53,"k54":54,"k55":55,"k56":56,"k57":57,"k58":58,"k59":59,"k60":60,"k61":61,"k62":62,"k63":63,"k64":64,"k65":65,"k66":66,"k67":67,"k68":68,"k69":69,"k70":70,"k71":71,"k72":72,"k73":73,"k74":74,"k75":75,"k76":76,"k77":77,"k78":78,"k79":79,"k80":80,"k81":81,"k82":82,"k83":83,"k84":84,"k85":85,"k86":86,"k87":87,"k88":88,"k89":89,"k90":90,"k91":91,"k92":92,"k93":93,"k94":94,"k95":95,"k96":96,"k97":97,"k98":98,"k99":99,"k100":100,"k101":101,"k102":102,"k103":103,"k104":104,"k105":105,"k106":106,"k107":107,"k108":108,"k109":109,"k110":110,"k111":111,"k112":112,"k113":113,"k114":114,"k115":115,"k116":116,"k117":117,"k118":118,"k119":119,"k120":120,"k121":121,"k122":122,"k123":123,"k124":124,"k125":125,"k126":126,"k127":127,"k128":128,"k129":129,"k130":130,"k131":131,"k132":132,"k133":133,"k134":134,"k135":135,"k136":136,"k137":137,"k138":138,"k139":139,"k140":140,"k141":141,"k142":142,"k143":143,"k144":144,"k145":145,"k146":146,"k147":147,"k148":148,"k149":149,"k150":150,"k151":151,"k152":152,"k153":153,"k154":154,"k155":155,"k156":156,"k157":157,"k158":158,"k159":159,"k160":160,"k161":161,"k162":162,"k163":163,"k164":164,"k165":165,"k166":166,"k167":167,"k168":168,"k169":169,"k170":170,"k171":171,"k172":172,"k173":173,"k174":174,"k175":175,"k176":176,"k177":177,"k178":178,"k179":179,"k180":180,"k181":181,"k182":182,"k183":183,"k184":184,"k185":185,"k186":186,"k187":187,"k188":188,"k189":189,"k190":190,"k191":191,"k192":192,"k193":193,"k194":194,"k195":195,"k196":196,"k197":197,"k198":198,"k199":199,"is_vip":true}],"expected":{"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"playback-membership","note":"账号级字段","args":[{"data":{"user_membership":{"is_vip":true,"vip_type":2}}}],"expected":{"membershipKnown":true,"vipType":2,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","expiresAt":0}}
+{"kind":"playback-membership","note":"嵌套 user.membership","args":[{"data":{"user":{"membership":{"is_vip":true}}}}],"expected":{"membershipKnown":true,"vipType":1,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","expiresAt":0}}
+{"kind":"playback-membership","note":"只有泛化 membership → 不可信","args":[{"data":{"membership":{"is_vip":true}}}],"expected":{"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"playback-membership","note":"泛化 + 账号级 → 用账号级","args":[{"data":{"membership":{"is_svip":true},"account_membership":{"is_vip":true}}}],"expected":{"membershipKnown":true,"vipType":1,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","expiresAt":0}}
+{"kind":"playback-membership","note":"账号级但看不出真假","args":[{"data":{"user_membership":{"foo":1}}}],"expected":{"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"playback-membership","note":"直接是 payload","args":[{"user_membership":{"is_svip":true}}],"expected":{"membershipKnown":true,"vipType":1,"vipLevel":"svip","isVip":true,"isSvip":true,"vipLabel":"SVIP","expiresAt":0}}
+{"kind":"playback-membership","note":"空 payload","args":[{}],"expected":{"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"playback-membership","note":"null","args":[null],"expected":{"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"profile-me","note":"标准 /me 返回","args":[{"data":{"my_info":{"nickname":"小汽","id":"u1","avatar_url":"https://cdn/a.jpg"},"is_vip":true}}],"expected":{"userId":"u1","nickname":"小汽","avatar":"https://cdn/a.jpg~c5_300x300.jpg","douyinId":"","profileReady":true,"membershipKnown":true,"vipType":1,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","expiresAt":0}}
+{"kind":"profile-me","note":"顶层兜底字段","args":[{"data":{"user_id":"u2","nickname":"汽水","pic":"https://cdn/b.jpg"}}],"expected":{"userId":"u2","nickname":"汽水","avatar":"https://cdn/b.jpg~c5_300x300.jpg","douyinId":"","profileReady":true,"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"profile-me","note":"没有 data 包装","args":[{"nickname":"x","uid":"u3"}],"expected":{"userId":"u3","nickname":"x","avatar":"","douyinId":"","profileReady":true,"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"profile-me","note":"空对象","args":[{}],"expected":{"userId":"","nickname":"","avatar":"","douyinId":"","profileReady":false,"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"profile-me","note":"null","args":[null],"expected":{"userId":"","nickname":"","avatar":"","douyinId":"","profileReady":false,"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"profile-me","note":"数组","args":[[1,2]],"expected":{"userId":"","nickname":"","avatar":"","douyinId":"","profileReady":false,"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
+{"kind":"profile-me","note":"字段都是空白","args":[{"data":{"nickname":"  ","user_id":" "}}],"expected":{"userId":"","nickname":"","avatar":"","douyinId":"","profileReady":false,"membershipKnown":false,"vipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","expiresAt":0}}
