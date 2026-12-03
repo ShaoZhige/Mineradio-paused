@@ -537,7 +537,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 14 | `qishui-qr-login.js` | 169 | 1 | 82 | **已完成**：见 §7.2 第十刀 |
 | 15 | `apple-music-api.js` | 386 | 1 | 61 | **已完成**：搜索/歌单/歌词桥，见 §7.2 第十四刀 |
 | 16 | `spotify-cdp.js` | 692 | 1 | 45 | **已完成**：拆两刀 —— 表达式与比对见第十五刀，传输与编排见第十七刀 |
-| 17 | `qishui-api.js` | 3,702 | 1 | 0 | **拆三刀**：资料 / 歌词 / 会员归一化（第二十三刀）与音质 / 流候选 / 播放限制（第二十四刀）已完成；媒体映射待搬 |
+| 17 | `qishui-api.js` | 3,702 | 1 | 0 | **拆三刀，三刀均已完成**：资料 / 歌词 / 会员归一化（第二十三刀）、音质 / 流候选 / 播放限制（第二十四刀）、媒体条目 / 歌单 / 评论 / 歌词抽取（第二十五刀） |
 | 18 | `spotify-api.js` | 2,439 | 1 | 0 | caution |
 | 19 | `server.js` | 6,957 | 2 | 0 | caution（分发层，最后搬） |
 
@@ -1721,6 +1721,64 @@ HTTP trait 的纯逻辑**；真正难的是上游 JSON 怎么变成应用内的 
 
 > 又一个"用例没覆盖到"的例子：原来那条"三层引号"其实只有两层嵌套（手写转义数错了），
 > 改成脚本里用 `JSON.stringify` 循环构造才有区分力。
+
+---
+
+#### P2 进度（2026-12-03，第二十五刀：`qishui-api` 的媒体条目 / 歌单 / 评论 / 歌词抽取层）
+
+`crates/mineradio-core/src/qishui_media.rs`（2,140 行，13 条单测）+
+`tests/qishui_media_recorded.rs`（252 行）+ **189 条回放** +
+`scripts/record-qishui-media.js`（921 行）。**唯一新依赖**：`unicode-normalization`
+（全工作区至此第一次加新 dep，理由见下）。
+
+`qishui-api` 到此**整条搬完**：`handleQishui*` 的编排（`await requestJson` + TTL 缓存 +
+凭据读写）留给宿主，与 `kugou-api` 同一口径；所有"上游 JSON → 应用内结构"的纯映射都在这里。
+
+| 项 | 落地 |
+|---|---|
+| 搬进来的 | `extractQishuiMediaList` / `extractQishuiPlaylistCards` / `extractQishuiPcSearchItems` / `extractQishuiCommentList` / `extractQishuiLyrics` 五个扫描器、`qishuiArtists`、`qishuiLyricPayload` / `cacheQishuiLyric`、`mapQishuiMedia` / `mapQishuiMediaList` / `dedupeQishuiSongs`、`mapQishuiPublicItem`、歌单的两个 like-name 判定与四个 from-item 取值、`buildQishuiVirtualPlaylist` / `buildQishuiFeedPlaylist`、`qishuiSearchComparable` / `qishuiPublicSearchScore` / `rankQishuiPublicSongs`、`qishuiCollectionIds` / `qishuiWriteEnabled`、`mapQishuiComment`、`qishuiLyricTextFromNode`、`qishuiPrimaryTrackFromV2` / `qishuiTrackPlayerFromV2` / `collectQishuiTrackV2Streams`、`qishuiSeoVipOnlySignal`、`qishuiUrlWithAuth` / `qishuiVipClientHint` / `qishuiSeoPlaybackResult`、`qishuiRestriction` / `qishuiUnknownMembership` |
+| 留在宿主 | 网络与缓存编排、`createTtlCache` 本体、`qishuiPersistedDeviceId`（读加密凭据文件）、`buildQishuiTrackV2Request`（要读客户端桥状态并签名） |
+| 外部状态 | 只有 `Date.now()`（歌词缓存的 `cachedAt` 与 TTL 判定），录制器在顶层用例求值前钉住 |
+| 常驻闸门 | `npm run qishuimedia:check`，已进 CI |
+
+**十处只有读源码才看得见的边角：**
+
+1. **`qishuiLyricPayload` 返回的是"没转换过"的歌词**：函数里那份 `lyric` 是
+   `normalizeLyricBody` 的结果，`cacheQishuiLyric` 内部把**参数**重新赋值成
+   `qishuiConvertLyric` 的输出再落缓存。同名变量遮蔽 —— 一个进缓存、一个进返回值。
+2. **`mapQishuiMedia` 的 `fee` 走真值判断**：上游给字符串 `"0"` 也算收费（非空即真），
+   与 `explicitPositive` 的词表是两套规则。
+3. **媒体列表的候选替换是严格大于**：只有"像曲目的元素更多"的那组才顶掉前一组，
+   相等时保留先找到的。
+4. **歌单卡片把 `node` 自己也算候选**：一个节点会被检查两遍（一次作为 `playlist` 字段，
+   一次作为自身），靠 `id|name` 去重。
+5. **公开目录的时长阈值是 `> 10000`**（不是 `>=`），且 `Number('abc')` 是 NaN → `|| 0`。
+6. **搜索比较器是 NFKC → 小写 → 去掉 `\s` / `\p{P}` / `\p{S}`**：全角字母与连字要折叠，
+   否则「Ｔｅｓｔ」搜不到「Test」。`name.length >= 2` 是 UTF-16 码元数。
+7. **`qishuiLyricTextFromNode` 把 http(s) 链接当"没有歌词"**：上游会把歌词字段塞成一个
+   下载地址，不当空处理的话 OSS 地址会变成歌词正文。
+8. **判翻译看的是"路径任意一段"**：`/translat|tlyric|lang_translation|translated/`，
+   不是只看当前键名 —— 所以 `data.translation.lyric` 算翻译，`data.track.lyric` 不算。
+9. **`qishuiUrlWithAuth` 幂等**：URL 里已经有 `#auth=` 就不再追加。
+10. **`limited_free_info` 的判据是"存在"不是"非空"**：`{}`（空对象）不算，
+    `{ expire_time: 0 }` 就算 —— 免费曲给 `null`，受限曲给一个字段都为空的记录。
+
+**唯一新增依赖的理由**：`qishuiSearchComparable` 的 `normalize('NFKC')` 无法手写，
+而它直接决定公开搜索的命中率。`unicode-normalization` 0.1 是纯 Rust 小 crate，
+无 build script；`\p{P}` / `\p{S}` 则直接用现有的 `regex`（默认开了 `unicode-gencat`）。
+
+**变异五处全红：**
+
+| 变异 | 结果 |
+|---|---|
+| 缓存歌词不转换（直接存 `normalizeLyricBody`） | `lyric-payload / 带逐字歌词与翻译` 红 |
+| `fee` 改走 `explicit_positive` 词表 | `fee 走真值：字符串 "0" 也算收费` 红 |
+| 候选替换 `>` 改 `>=` | `两组候选元素相同：保留先找到的` 红 |
+| 评论时间分界 `1e10` 改 `1e9` | `map-comment / 秒级时间戳乘 1000` 红 |
+| 去掉 NFKC | `search-comparable / Ｔｅｓｔ` 红 |
+
+> 这一轮没有出现"变异不红"，与前几刀不同 —— 因为录制器是照着源码的边界一条条写的，
+> 而不是先写完实现再补用例。代价是录制器本身长（921 行），可它同时也是这份行为文档。
 
 ---
 

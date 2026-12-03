@@ -16,6 +16,7 @@ pub mod qishui_auth;
 pub mod qishui_client_bridge;
 pub mod qishui_client_state;
 pub mod qishui_decrypt;
+pub mod qishui_media;
 pub mod qishui_profile;
 pub mod qishui_qr_login;
 pub mod qishui_stream;

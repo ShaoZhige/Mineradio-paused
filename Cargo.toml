@@ -45,6 +45,9 @@ sha1 = "0.10"
 # 汽水登录要在 Node 的 `new URL` / `URLSearchParams` 语义上拼扫码地址与查询串。
 # WHATWG URL 的百分号编码规则极其琐碎（`+`、`%`、`~` 各不相同），手写必错。
 url = "2"
+# 汽水公开搜索的排序键要 `normalize('NFKC')`：全角字母/数字/连字都要先折叠成兼容形式，
+# 否则「Ｔｅｓｔ」搜不到「Test」。NFKC 的折叠表没法手写，用 unicode-normalization。
+unicode-normalization = "0.1"
 
 # 首次 cargo build 会把 tauri 全量编一遍，debug 也要几分种；发布版务必加 --release。
 [profile.dev.package."*"]

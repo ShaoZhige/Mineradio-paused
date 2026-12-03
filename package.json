@@ -60,6 +60,8 @@
     "qishuiprofile:check": "node scripts/record-qishui-profile.js --check",
     "qishuistream:record": "node scripts/record-qishui-stream.js --write",
     "qishuistream:check": "node scripts/record-qishui-stream.js --check",
+    "qishuimedia:record": "node scripts/record-qishui-media.js --write",
+    "qishuimedia:check": "node scripts/record-qishui-media.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

@@ -141,6 +141,11 @@ jobs:
       - name: Qishui stream fixture matches JS behaviour
         run: npm run qishuistream:check
 
+      # 汽水媒体映射 189 条：歌词 payload 返回原文但缓存转换后的 LRC、fee 走真值
+      # （字符串 "0" 也算收费）、媒体列表候选替换是严格大于、搜索键要 NFKC 后再去标点。
+      - name: Qishui media fixture matches JS behaviour
+        run: npm run qishuimedia:check
+
   required-gate:
     if: always()
     needs: [test-node]
