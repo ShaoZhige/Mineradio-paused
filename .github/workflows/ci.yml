@@ -151,6 +151,28 @@ jobs:
       - name: Spotify mapping fixture matches JS behaviour
         run: npm run spotifymapping:check
 
+      # Spotify OAuth / 限流 53 条：旧版自定义 Client ID 要回退内置客户端、授权 URL 的
+      # 查询串是 form-urlencoded、429 连续碰撞按 30/60/120 秒翻倍、QUOTA_EXCEEDED 直接半小时。
+      - name: Spotify auth fixture matches JS behaviour
+        run: npm run spotifyauth:check
+
+      # server.js 基座 77 条：入参先试 JSON 再退表单、`code: 0` 要继续往下找、
+      # `normalizeApiMessage` 返回原值、`{...extra}` 连字符串的下标键也要铺出来。
+      - name: Server common fixture matches JS behaviour
+        run: npm run servercommon:check
+
+      # 网易云加密 169 条：weapi 的 secretKey 用固定随机序列复算、encSecKey 是裸 RSA
+      # （无填充）+ 左侧补零到 128 字节、PKCS#7 反填充不校验只按最后一字节截断、
+      # 解密时末尾不足一整块的字节直接丢弃。
+      - name: Netease crypto fixture matches JS behaviour
+        run: npm run neteasecrypto:check
+
+      # 网易云请求构造 38 条：真的把 request.js require 进来（axios 换桩），比的是
+      # SDK 算出来的 url / headers / body。`deviceId=undefined` 要进 Cookie 头但不进
+      # data.header；`data.e_r = ''` 时 JSON 里是空串而不是 false。
+      - name: Netease request fixture matches JS behaviour
+        run: npm run neteaserequest:check
+
   required-gate:
     if: always()
     needs: [test-node]

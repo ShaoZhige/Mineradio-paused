@@ -1,0 +1,77 @@
+{"kind":"request-body","note":"空 body","args":[""],"expected":{}}
+{"kind":"request-body","note":"JSON 对象","args":["{\"a\":1,\"b\":\"x\"}"],"expected":{"a":1,"b":"x"}}
+{"kind":"request-body","note":"JSON 裸 null","args":["null"],"expected":null}
+{"kind":"request-body","note":"JSON 数字","args":["123"],"expected":123}
+{"kind":"request-body","note":"JSON 字符串","args":["\"abc\""],"expected":"abc"}
+{"kind":"request-body","note":"JSON 数组","args":["[1,2]"],"expected":[1,2]}
+{"kind":"request-body","note":"表单两键","args":["a=1&b=2"],"expected":{"a":"1","b":"2"}}
+{"kind":"request-body","note":"表单加号与百分号","args":["a=1&b=x+y&c=%E4%B8%AD&d"],"expected":{"a":"1","b":"x y","c":"中","d":""}}
+{"kind":"request-body","note":"表单重复键","args":["k=1&k=2"],"expected":{"k":"2"}}
+{"kind":"request-body","note":"表单带分号","args":["a=1;b=2"],"expected":{"a":"1;b=2"}}
+{"kind":"request-body","note":"非法 JSON 退表单","args":["{\"a\":1"],"expected":{"{\"a\":1":""}}
+{"kind":"api-code","note":"直接 code","args":[{"code":200}],"expected":200}
+{"kind":"api-code","note":"body 包一层","args":[{"body":{"code":200}}],"expected":200}
+{"kind":"api-code","note":"双层 body","args":[{"body":{"body":{"code":200}}}],"expected":200}
+{"kind":"api-code","note":"code 为 0 时往下找","args":[{"body":{"code":0,"body":{"code":200}}}],"expected":200}
+{"kind":"api-code","note":"字符串 \"0\" 是真值","args":[{"body":{"code":"0","body":{"code":200}}}],"expected":0}
+{"kind":"api-code","note":"只给 status","args":[{"status":403}],"expected":403}
+{"kind":"api-code","note":"空对象","args":[{}],"expected":0}
+{"kind":"api-code","note":"null","args":[null],"expected":0}
+{"kind":"api-code","note":"code 为字符串数字","args":[{"code":"301"}],"expected":301}
+{"kind":"api-message","note":"直接 message","args":[{"message":"boom"}],"expected":"boom"}
+{"kind":"api-message","note":"msg 兜底","args":[{"msg":"提示"}],"expected":"提示"}
+{"kind":"api-message","note":"error 对象原样返回","args":[{"error":{"code":1}}],"expected":{"code":1}}
+{"kind":"api-message","note":"body 内层 message","args":[{"body":{"message":"内层"}}],"expected":"内层"}
+{"kind":"api-message","note":"body 双层","args":[{"body":{"body":{"msg":"双"}}}],"expected":"双"}
+{"kind":"api-message","note":"都没有","args":[{}],"expected":""}
+{"kind":"api-message","note":"空串不算","args":[{"message":"","msg":"后面的"}],"expected":"后面的"}
+{"kind":"playback-restriction","note":"最小","args":["netease","login_required","请先登录","login",null],"expected":{"provider":"netease","category":"login_required","action":"login","message":"请先登录"}}
+{"kind":"playback-restriction","note":"带 extra","args":["netease","url_unavailable","音源不可用","retry",{"code":"E1","fee":1}],"expected":{"provider":"netease","category":"url_unavailable","action":"retry","message":"音源不可用","code":"E1","fee":1}}
+{"kind":"playback-restriction","note":"action 空","args":["qq","x","m","",{}],"expected":{"provider":"qq","category":"x","action":"","message":"m"}}
+{"kind":"playback-restriction","note":"extra 是字符串","args":["qq","x","m","a","ab"],"expected":{"0":"a","1":"b","provider":"qq","category":"x","action":"a","message":"m"}}
+{"kind":"playback-restriction","note":"extra 是数组","args":["qq","x","m","a",[7,8]],"expected":{"0":7,"1":8,"provider":"qq","category":"x","action":"a","message":"m"}}
+{"kind":"quality-preference","note":"svip 系","args":["jymaster"],"expected":"jymaster"}
+{"kind":"quality-preference","note":"master","args":["master"],"expected":"jymaster"}
+{"kind":"quality-preference","note":"studio","args":["studio"],"expected":"jymaster"}
+{"kind":"quality-preference","note":"SVIP","args":["svip"],"expected":"jymaster"}
+{"kind":"quality-preference","note":"hires","args":["hires"],"expected":"hires"}
+{"kind":"quality-preference","note":"hi-res","args":["hi-res"],"expected":"hires"}
+{"kind":"quality-preference","note":"空间音频","args":["spatial"],"expected":"hires"}
+{"kind":"quality-preference","note":"无损","args":["flac"],"expected":"lossless"}
+{"kind":"quality-preference","note":"sq","args":["sq"],"expected":"lossless"}
+{"kind":"quality-preference","note":"320","args":["320"],"expected":"exhigh"}
+{"kind":"quality-preference","note":"320k","args":["320k"],"expected":"exhigh"}
+{"kind":"quality-preference","note":"hq","args":["hq"],"expected":"exhigh"}
+{"kind":"quality-preference","note":"128","args":["128"],"expected":"standard"}
+{"kind":"quality-preference","note":"std","args":["std"],"expected":"standard"}
+{"kind":"quality-preference","note":"normal","args":["normal"],"expected":"standard"}
+{"kind":"quality-preference","note":"带空格大写","args":["  FLAC  "],"expected":"lossless"}
+{"kind":"quality-preference","note":"未知词","args":["lossless-plus"],"expected":"hires"}
+{"kind":"quality-preference","note":"空串","args":[""],"expected":"hires"}
+{"kind":"quality-preference","note":"数字","args":[320],"expected":"exhigh"}
+{"kind":"quality-preference","note":"null","args":[null],"expected":"hires"}
+{"kind":"quality-candidates","note":"从 hires 开始","args":["hires",[{"level":"jymaster","url":"a"},{"level":"hires","url":"b"},{"level":"lossless","url":"c"},{"level":"exhigh","url":"d"},{"level":"standard","url":"e"}]],"expected":[{"level":"hires","url":"b"},{"level":"lossless","url":"c"},{"level":"exhigh","url":"d"},{"level":"standard","url":"e"}]}
+{"kind":"quality-candidates","note":"从 lossless 开始","args":["lossless",[{"level":"jymaster","url":"a"},{"level":"hires","url":"b"},{"level":"lossless","url":"c"},{"level":"exhigh","url":"d"},{"level":"standard","url":"e"}]],"expected":[{"level":"lossless","url":"c"},{"level":"exhigh","url":"d"},{"level":"standard","url":"e"}]}
+{"kind":"quality-candidates","note":"从 standard 开始","args":["standard",[{"level":"jymaster","url":"a"},{"level":"hires","url":"b"},{"level":"lossless","url":"c"},{"level":"exhigh","url":"d"},{"level":"standard","url":"e"}]],"expected":[{"level":"standard","url":"e"}]}
+{"kind":"quality-candidates","note":"档位不存在","args":["unknown",[{"level":"jymaster","url":"a"},{"level":"hires","url":"b"},{"level":"lossless","url":"c"},{"level":"exhigh","url":"d"},{"level":"standard","url":"e"}]],"expected":[{"level":"hires","url":"b"},{"level":"lossless","url":"c"},{"level":"exhigh","url":"d"},{"level":"standard","url":"e"}]}
+{"kind":"quality-candidates","note":"用别名 flac","args":["flac",[{"level":"jymaster","url":"a"},{"level":"hires","url":"b"},{"level":"lossless","url":"c"},{"level":"exhigh","url":"d"},{"level":"standard","url":"e"}]],"expected":[{"level":"lossless","url":"c"},{"level":"exhigh","url":"d"},{"level":"standard","url":"e"}]}
+{"kind":"has-svip","note":"isSvip","args":[{"loggedIn":true,"isSvip":true}],"expected":true}
+{"kind":"has-svip","note":"vipLevel=svip","args":[{"loggedIn":true,"vipLevel":"svip"}],"expected":true}
+{"kind":"has-svip","note":"未登录但有标记","args":[{"loggedIn":false,"isSvip":true}],"expected":false}
+{"kind":"has-svip","note":"普通 vip","args":[{"loggedIn":true,"vipLevel":"vip"}],"expected":false}
+{"kind":"has-svip","note":"空对象","args":[{}],"expected":false}
+{"kind":"clamp-number","note":"普通数字","args":[12,1,50,20],"expected":12}
+{"kind":"clamp-number","note":"字符串数字","args":["12",1,50,20],"expected":12}
+{"kind":"clamp-number","note":"空串走 fallback","args":["",1,50,20],"expected":20}
+{"kind":"clamp-number","note":"null 走 fallback","args":[null,1,50,20],"expected":20}
+{"kind":"clamp-number","note":"NaN 走 fallback","args":["abc",1,50,20],"expected":20}
+{"kind":"clamp-number","note":"超过上限","args":[999,1,50,20],"expected":50}
+{"kind":"clamp-number","note":"低于下限","args":[0,1,50,20],"expected":1}
+{"kind":"clamp-number","note":"min>max 时给 min","args":[5,10,3,20],"expected":10}
+{"kind":"clamp-number","note":"布尔 true","args":[true,1,50,20],"expected":1}
+{"kind":"parse-json-text","note":"callback 壳","args":["callback({\"a\":1})"],"expected":{"ok":true,"value":{"a":1}}}
+{"kind":"parse-json-text","note":"带分号与空格","args":[" callback({\"a\":1}); "],"expected":{"ok":true,"value":{"a":1}}}
+{"kind":"parse-json-text","note":"裸 JSON","args":["{\"a\":1}"],"expected":{"ok":true,"value":{"a":1}}}
+{"kind":"parse-json-text","note":"数组","args":["callback([1,2])"],"expected":{"ok":true,"value":[1,2]}}
+{"kind":"parse-json-text","note":"嵌套右括号","args":["callback({\"a\":{\"b\":1}})"],"expected":{"ok":true,"value":{"a":{"b":1}}}}
+{"kind":"parse-json-text","note":"非法","args":["oops"],"expected":{"ok":false}}

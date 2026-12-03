@@ -538,14 +538,64 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 15 | `apple-music-api.js` | 386 | 1 | 61 | **已完成**：搜索/歌单/歌词桥，见 §7.2 第十四刀 |
 | 16 | `spotify-cdp.js` | 692 | 1 | 45 | **已完成**：拆两刀 —— 表达式与比对见第十五刀，传输与编排见第十七刀 |
 | 17 | `qishui-api.js` | 3,702 | 1 | 0 | **拆三刀，三刀均已完成**：资料 / 歌词 / 会员归一化（第二十三刀）、音质 / 流候选 / 播放限制（第二十四刀）、媒体条目 / 歌单 / 评论 / 歌词抽取（第二十五刀） |
-| 18 | `spotify-api.js` | 2,439 | 1 | 0 | **拆两刀**：配置 / URL / 错误 / 曲目歌单资料映射（第二十六刀）已完成；限流状态机与 OAuth 编排待搬 |
-| 19 | `server.js` | 6,957 | 2 | 0 | caution（分发层，最后搬） |
+| 18 | `spotify-api.js` | 2,439 | 1 | 0 | **拆两刀，均已完成**：配置 / URL / 错误 / 曲目歌单资料映射（第二十六刀）、OAuth 配置与 429 冷却状态机（第二十七刀）；`handle*` 编排、令牌文件与网络留宿主 |
+| 19 | `server.js` | 7,222 | 2 | 0 | **拆 10 刀**（见 §7.1.2）：请求基座（28）、网易云加密层（29）、请求构造（30）已完成；网易云映射 / QQ 纯函数 / 播客天气 / 更新杂项 / 凭据文件 / axum 分发 待搬 |
 
 **与方案第 3 章的差异**：`server.js` 自己就是最大的一块（6,957 行），说明"先搬 Top30 路由"这个切法不对 ——
 路由的处理体大量内联在 `server.js` 里，按文件切比按路由切更合理。P2 的第一刀改成
 **`static-assets.js` → `qishui-audio-decryptor` → `apple-music-lyrics` → `qq-vip-api`** 这四块
 （实际执行时 qishui 与 apple-music 对调了，理由见 §7.2「第二刀」的表头）。
 
+### 7.1.2 `server.js` 调研结论与切分（2026-12-04）
+
+`server.js` 涨到 **7,222 行**。它不是一块均质的巨石：
+
+| 组成 | 行数 | 性质 |
+|---|---|---|
+| 路由分发（127 条精确路由 + 14 处方法校验） | 2,387 | 宿主（axum） |
+| 网易云业务 | 约 990 | 纯映射 358 / 网络编排 632 |
+| QQ 业务 | 1,308 | 纯 495 / 编排 813 |
+| 更新检查 | 587 | 解析为主（4 条下载/补丁路由已 410） |
+| 天气电台 | 371 | 打分 + 一次 fetch |
+| 凭据与 cookie store | 268 | 宿主（文件） |
+| 听歌上报 journal | 190 | 半纯 |
+| 播客 / 音频代理 / beatmap / api utils | 142 / 104 / 65 / 63 | 混合 |
+
+三个必须知道的耦合点：
+
+1. **`NeteaseCloudMusicApi`（9.5 MB npm 包）是最大的外部依赖**：`server.js` 解构了它
+   44 个接口，加密在 `util/crypto.js`（weapi 两次 AES-CBC + RSA、eapi AES-ECB + md5、
+   linuxapi）+ `util/request.js`。**决定用 Rust 复刻**（用户 2026-12-04 拍板），
+   复刻成功后可以整个删掉这个依赖。
+2. **127 条路由里只有 14 条校验 HTTP 方法**，其余 GET / POST 通吃 —— axum 必须用
+   `any()` 注册，按 `get()` / `post()` 分会改变行为。
+3. **完全不碰 Electron**（零 `BrowserWindow` / `ipcMain`），只有两个注入点
+   `setCustomSourceResolver` / `setAppleMusicRequester`。它本来就是干净的 HTTP 服务。
+
+原计划 8 刀，第 1、2 刀各拆成两半，实际 10 刀：
+
+| # | 内容 | 规模 | 状态 |
+|---|---|---|---|
+| 1 | 请求基座 + api utils（`server_common.rs`） | 365 | ✅ 第二十八刀 |
+| 2 | 网易云加密层（`netease_crypto.rs`） | 496 | ✅ 第二十九刀 |
+| 2b | 网易云请求构造（`netease_request.rs`） | 845 | ✅ 第三十刀 |
+| 3 | 网易云映射与源匹配（`mapSongRecord` / 源匹配打分 / VIP / 登录归一化 / 歌词组装） | ~360 | 待做 |
+| 4 | QQ 纯函数（签名 / 映射 / cookie / VIP 合并 / 歌词解码 / 音源探测头） | ~495 | 待做 |
+| 5 | 播客 + 天气 | ~510 | 待做 |
+| 6 | 更新 + beatmap 缓存 + 听歌上报 | ~840 | 待做 |
+| 7 | 凭据与文件落盘（cookie store / journal） | ~460 | 待做 |
+| 8 | axum 路由分发 + 各平台 handler 粘合 + 音频流 | ~2,800 | 待做 |
+
+第 2 刀是整个 P2 风险最高的一刀：签名或参数写错时，网易云常见表现是「HTTP 200 但
+`result` 为空」，不会报错。执行时把它拆成两半：**先做纯算法（`crypto.js`）**，用
+「同一明文 + 同一密钥 → 逐字节同一密文」的单向回放钉死，再往上叠 `request.js` 的
+请求构造。两层都已搬完（第二十九、三十刀）。
+
+依赖也随之下调：原计划要 `cbc` / `rsa` / `flate2` 三个，实际只用了 `cbc` + `num-bigint`。
+`rsa` 表达不了 node-forge 的裸 RSA（`encrypt(str, 'NONE')` 完全不填充），而裸 RSA 就是
+一次 `m^e mod n`，借 `num-bigint` 更直接；`flate2` 是 `eapiResDecrypt` 的 `aeapi` 分支
+（服务器 gzip 压缩响应）才需要，而 `APP_CONF.encryptResponse` 是 `false`，`use_e_r` 恒假，
+Mineradio 永远走不到那条分支。
 
 ### 7.2 P1 的"第一刀"（唯一目标：证明能渲染）
 
@@ -1816,6 +1866,148 @@ HTTP trait 的纯逻辑**；真正难的是上游 JSON 怎么变成应用内的 
    错误地回落到顶层字段。
 3. **`spotifyUrl` 的查询串是 form-urlencoded**：`URLSearchParams.set` 把空格写成
    `+`，`url` crate 写 `%20`。为了字节一致，查询串自己拼再整体塞回。
+
+---
+
+#### P2 进度（2026-12-04，第二十七刀：`spotify-api` 的 OAuth 配置与 429 冷却状态机）
+
+`crates/mineradio-core/src/spotify_auth.rs`（约 720 行，19 条单测）+
+`tests/spotify_auth_recorded.rs`（约 130 行）+ **53 条回放** +
+`scripts/record-spotify-auth.js`（约 430 行）。零新依赖。
+
+覆盖面分三块：
+
+| 块 | 搬了什么 | 留宿主的部分 |
+|---|---|---|
+| OAuth 配置 | `firstEnv`、`getSpotifyOAuthConfig` 的折叠逻辑（env / 文件 / 内置默认值、旧版自定义 Client ID 回退） | 读配置文件、`fs.existsSync`、`configSource` 的文件来源 |
+| 授权与令牌 | `buildSpotifyOAuthAuthorizeUrl`、`Object.assign({client_id})+URLSearchParams`、`spotifyInvalidGrant`、`tokenExpiresIn` | 发 HTTPS、写 `.spotify-token.json`、refresh 失败时清令牌 |
+| 429 冷却 | `RateLimitState`（until / strikes / 指数退避 / QUOTA_EXCEEDED 直上半小时）、`snapshot`、`gate`、`assertAllowed`、`rateLimitError`、`isRateLimited`、`isTransient` | `console.warn` 与频道日志文件（Rust 把日志行作为返回值交回宿主） |
+
+| 变异 | 让哪条用例红 |
+|---|---|
+| 旧版自定义 Client ID 不回退内置客户端 | `oauth-config / 自定义 Client ID + 内置回调 = 旧配置回退` 红 |
+| 退避不按 strikes 翻倍 | `rate-limit / 连续 429 翻倍 30/60/120` 红 |
+| `client_id` 被追加到末尾而不是占首位 | `token-body / 授权码兑换` 红 |
+| `isTransient` 漏掉 503 | `is-transient / 503` 红 |
+
+四处变异全部当场红，没有补用例。
+
+两条只有回放才能守住的语义：
+
+1. **`spotifyRateLimitGate()` 不只是 `if (partnerUsable)`**：它内部调
+   `spotifyPartnerUsable()`，而那个函数读模块级 partner 状态、不可注入。录制时观察到的
+   恒是「通道可用」，所以回放只覆盖这一支；`false` 分支改由 Rust 单测守。
+2. **`Error.message` 不在 `JSON.stringify` 里**：`spotifyRateLimitError()` 的 `message`
+   是非枚举属性，fixture 必须显式摊平，否则宿主拿到的错误对象会少一个字段。
+
+> 录制器带一条保险：配置用例写的是 `ztest/` 下的临时文件，若某条用例的字段全空，
+> `readSpotifyFileConfig` 会跳过它并回落到仓库根的 `.spotify-credentials.json` ——
+> 那会读到真实凭据。`assertFixtureFile` 会在这种事发生前直接报错退出。
+
+---
+
+#### P2 进度（2026-12-04，第二十八刀：`server.js` 的请求基座）
+
+`server.js` 开工前做了一次完整调研，结论写在 §7.1.2。这一刀搬的是它最底层的
+`crates/mineradio-core/src/server_common.rs`（365 行，13 条单测）+
+`tests/server_common_recorded.rs`（76 行）+ **77 条回放** +
+`scripts/record-server-common.js`（291 行）。零新依赖。
+
+覆盖：`readRequestBody` 的「先 JSON 后表单」、`normalizeApiCode` / `normalizeApiMessage`
+的逐级真值、`playbackRestriction` 的对象展开、音质偏好与候选裁剪、`hasNeteaseSvip`、
+`clampNumber`、`parseJSONText` 的 JSONP 剥壳。另外把 `Object.assign` 语义从
+`kugou_mapping` 提升到 `js::js_assign_into`，两处共用。
+
+| 变异 | 让哪条用例红 |
+|---|---|
+| `code: 0` 不再往下找 | `api-code / code 为 0 时往下找` 红 |
+| `{...extra}` 只展开对象 | `playback-restriction / extra 是字符串` 红 |
+| `clampNumber` 夹取顺序反过来 | `clamp-number / min>max 时给 min` 红 |
+| 入参不先试 JSON | `request-body / JSON 对象` 红 |
+
+🔴 **录制器绝对不能 `require('server.js')`**：它顶层第 419 行就执行
+`refreshConfiguredCookieStores(true)`，会读仓库根的四份 cookie；而读凭据在 Windows 上
+要走 `safeStorage` 解密，开发版解不开时会**静默重建主密钥并覆盖**，同目录凭据当场全部
+作废（2026-11-19 真踩过）。所以录制器按函数名从源码里**切片**（花括号配平），只拼出
+需要的函数体，完全不执行顶层代码。
+
+#### P2 进度（2026-12-04，第二十九刀：网易云加密层 `netease_crypto.rs`）
+
+`crates/mineradio-core/src/netease_crypto.rs`（约 480 行，10 条单测）+
+`tests/netease_crypto_recorded.rs` + **169 条回放** + `scripts/record-netease-crypto.js`。
+新依赖两个：`cbc`（AES-128-CBC）与 `num-bigint`（裸 RSA 的模幂）。
+
+覆盖 `util/crypto.js` 的六个活函数：`aesEncrypt`（CBC/ECB × base64/hex × 128/192/256 位密钥
+× 空串/1/15/16/17 字节/中文/emoji）、`aesDecrypt`、`weapi`、`linuxapi`、`eapi`、
+`eapiResDecrypt`、`eapiReqDecrypt`。`decrypt(cipher)` 不移植 —— 它在 SDK 里就是坏的
+（key 以字符串传入会触发 CryptoJS 的 OpenSSL KDF 并按随机 salt 派生，永远解不出原文），
+Mineradio 也没调用。
+
+三个必须照抄的点（错一个就是「HTTP 200 但内容为空」）：
+
+1. **`encSecKey` 是裸 RSA**：`m^e mod n`，无任何填充，结果**左侧补零到 128 字节**。
+   用 `rsa` crate 的 PKCS#1 v1.5 会多一段 `00 02 <nonzero> 00` 填充，服务端直接判非法。
+2. **PKCS#7 反填充不校验**：CryptoJS 只按最后一字节截断，不检查前面几个字节是不是同一个值。
+   用 cipher 的 `Pkcs7` 严格反填充，遇到坏数据会返回 `Err`，而 JS 会继续往下走。
+3. **解密时末尾不足一整块直接丢弃**：15 字节密文在 CryptoJS 里解出空串，不报错。
+
+| 变异 | 结果 |
+|---|---|
+| PKCS#7 空串不补块 | 红（`k16/cbc/*/empty`） |
+| `encSecKey` 不补零 | 红（`zero-prefix/encSecKey 补零`） |
+| eapi 少 `nobody` 前缀 | 红（全部 `eapi` 用例） |
+| 反填充不裁剪 | 红（`aes-decrypt/*`） |
+| 解密不截断非整块 | 红（`hex/长度非整块整数`） |
+| secretKey 用 62 取模 | 红（全部 `weapi`） |
+| RSA 模数按十进制解析 | 红（全部 `weapi`） |
+
+两条录制侧的坑：
+
+- **`encSecKey` 补零分支的正常覆盖率约 1/256**（`m^e mod n` 首字节为 0），随机跑几百次
+  会话都碰不到那行代码。录制器里用 xorshift32 **确定地**搜索一个能触发补零的 secretKey，
+  再用反解出的随机序列走一遍 `crypto.weapi` 校验，否则 `--check` 每次都会假红。
+  搜索条件必须是 `hex.startsWith('00')`（首**字节**为 0），`'0'` 只代表高 4 位为 0，
+  `to_bytes_be()` 仍是 128 字节，覆盖不到补零。
+- **`Math.random()` 生成的 secretKey 必须可复现**：录制时换成固定序列，fixture 同时存
+  `randoms` 与算出的 `secretKey`，Rust 侧两头都校验（随机数 → key，key → 密文）。
+
+#### P2 进度（2026-12-04，第三十刀：请求构造 `netease_request.rs`）
+
+`crates/mineradio-core/src/netease_request.rs`（845 行，11 条单测）+
+`tests/netease_request_recorded.rs` + **38 条回放** + `scripts/record-netease-request.js`。
+零新依赖（`encode_uri_component` 与 `form_encode` 归到 `js.rs`，Spotify 那边改用共享实现）。
+
+覆盖 `createRequest` 的前半段：`createOption`、`cookieToJson` / `processCookieObject` /
+`createHeaderCookie`、四套 crypto 的 URL 与 header 拼装、`URLSearchParams` 序列化、
+`toBoolean`、`generateRequestId`。axios、代理、重试、响应解密留在宿主。
+
+录制方式是这一刀的关键：**真的 require `request.js`，只把 axios 换成桩**（记录 `settings`
+并 resolve 一个空响应）。被观测的 `url` / `headers` / `data` 是 SDK 自己算的，不是复刻。
+代价是四个随机/时钟源必须在 require **之前**替换 —— `request.js` 顶部就把
+`const now = Date.now`、`const random = Math.random` 缓存成模块级常量，之后再改全局无效；
+`WNMCID` 也是加载时算一次。
+
+三个「看起来像 bug、其实是行为」的点：
+
+1. **`processCookieObject` 里的 `_ntes_nnid` 用的是本次新生成的 nuid**，不是 cookie 里已有的。
+   cookie 只缺 `_ntes_nnid` 时，`_ntes_nuid` 与 `_ntes_nnid` 的前半段会**不一致**。
+2. **`deviceId` 是 `undefined`**：进 `data.header`（JSON）被丢掉，进 Cookie 头写成
+   `deviceId=undefined`（`encodeURIComponent(undefined)`）。同一份数据在两条路上不一样。
+3. **`data.e_r = ''`**：`toBoolean` 遇到空串时原样返回 `''`，所以 JSON 里是 `"e_r":""`
+   而不是 `false`。
+
+| 变异 | 结果 |
+|---|---|
+| `substr(5)` 写成 `skip(4)` | 红 |
+| `cookieToJson` 收三段（值含 `=`） | 红（补了 `weapi/cookie 含坏段` 样本才红） |
+| `_ntes_nnid` 用已有 nuid | 红 |
+| `deviceId` 缺省成空串 | 红 |
+| `osMap` 多认 `iPhone OS` | 红 |
+| `toBoolean` 不认 `'1'` | 红（补了 `e_r="1"` 样本才红） |
+| `use_e_r` 不看 crypto | 红（补了 `api/data 带 e_r=true` 样本才红） |
+| `buildver` 取 13 位 | 红 |
+
+其中三条第一轮是 GREEN —— 都是**用例没覆盖到**，按惯例补样本而不是改实现。
 
 ---
 

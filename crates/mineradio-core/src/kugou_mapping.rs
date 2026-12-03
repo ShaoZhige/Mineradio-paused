@@ -35,7 +35,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::js::{js_number, js_round, js_string, js_trim, js_truthy, num};
+use crate::js::{js_assign_into, js_number, js_round, js_string, js_trim, js_truthy, num};
 use crate::kugou_credentials::{
     cover_url, create_mid, parse_list_id, resolve_album_audio_id, strip_file_name, strip_html,
     KugouAuth,
@@ -152,7 +152,7 @@ pub fn build_h5_params(auth: Option<&KugouAuth>, extra: &Value, now_ms: f64, ran
             num(js_number(&Value::String(userid.to_string())))
         },
     );
-    assign_into(&mut out, extra);
+    js_assign_into(&mut out, extra);
     Value::Object(out)
 }
 
@@ -203,37 +203,8 @@ pub fn build_gateway_params(
             Value::String(userid.to_string())
         },
     );
-    assign_into(&mut out, extra);
+    js_assign_into(&mut out, extra);
     Value::Object(out)
-}
-
-/// `Object.assign(target, extra)` 的映射层语义：键序按 `extra` 的插入序。
-///
-/// 对象之外还有两个**真的会发生**的形态：数组（拷 `"0"`、`"1"` 这些下标键）和字符串
-/// （按 UTF-16 码元逐个铺成下标键）。数字 / 布尔 / `null` 拷不到任何东西。
-/// 孤立代理项没法写进 `serde_json`，那种码元直接跳过（只影响传字符串的退化路径）。
-fn assign_into(target: &mut Map<String, Value>, extra: &Value) {
-    match extra {
-        Value::Object(entries) => {
-            for (key, value) in entries {
-                // IndexMap 的 `insert` 对已有键只换值、不动位置 —— 正是 `Object.assign`。
-                target.insert(key.clone(), value.clone());
-            }
-        }
-        Value::Array(items) => {
-            for (index, value) in items.iter().enumerate() {
-                target.insert(index.to_string(), value.clone());
-            }
-        }
-        Value::String(text) => {
-            for (index, unit) in text.encode_utf16().enumerate() {
-                if let Some(ch) = char::from_u32(u32::from(unit)) {
-                    target.insert(index.to_string(), Value::String(ch.to_string()));
-                }
-            }
-        }
-        _ => {}
-    }
 }
 
 // ---------------------------------------------------------------- 搜索条目

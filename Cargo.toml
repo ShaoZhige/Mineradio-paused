@@ -27,6 +27,13 @@ anyhow = "1"
 regex = "1"
 aes = "0.8"
 ctr = "0.9"
+# 网易云 weapi 的两次 AES-128-CBC。用 cbc 的 Encryptor/Decryptor 而不是手写
+# 链接模式：字节序上 CryptoJS 与 RustCrypto 一致，已由录制回放逐字节验证。
+cbc = "0.1"
+# weapi 的 encSecKey 是 node-forge 的 `encrypt(str, 'NONE')` —— **不做任何填充**
+# 的裸 RSA（m^e mod n），随后左侧补零到 128 字节。RustCrypto 的 rsa 只提供
+# PKCS#1 v1.5 / OAEP 两种填充，没法表达 raw，于是只用 num-bigint 做一次模幂。
+num-bigint = "0.4"
 # HTTP 客户端。feature 组合是刻意挑的，见 crates/mineradio-http/src/client.rs 头部：
 #   native-tls-no-alpn → 走 Windows schannel（信任系统证书库，与 Node 的
 #                        applySystemCertificateAuthorities 意图一致），且不发 ALPN

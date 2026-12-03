@@ -13,6 +13,10 @@ regex = { workspace = true }
 # 汽水音乐的加密音频是 aes-128-ctr；RustCrypto 的实现与 OpenSSL 逐字节一致（录制用例验证）。
 aes = { workspace = true }
 ctr = { workspace = true }
+# 网易云 weapi 的两次 AES-128-CBC。
+cbc = { workspace = true }
+# weapi 的 encSecKey 是裸 RSA（m^e mod n，无填充），rsa crate 表达不了，只借大数模幂。
+num-bigint = { workspace = true }
 # QQ 会员探测的并发聚合（Promise.allSettled 的等价物）。
 futures-util = { workspace = true }
 # 会话缓存键的 sha256 —— 与 JS 的 crypto.createHash('sha256') 必须逐字节一致。

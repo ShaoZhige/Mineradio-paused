@@ -186,21 +186,6 @@ pub fn normalize_file_config(raw: &Value, file: &str) -> Value {
     })
 }
 
-/// `application/x-www-form-urlencoded` 的组件编码：空格 → `+`，保留 `A-Za-z0-9*-._`。
-fn form_encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.as_bytes() {
-        match *byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
-                out.push(*byte as char)
-            }
-            b' ' => out.push('+'),
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-    out
-}
-
 /// `spotifyUrl(pathname, params)`：`new URL(cleanPath, BASE + '/')` 再逐个
 /// `searchParams.set`（跳过 `null` / `undefined` / 空串）。
 pub fn spotify_url(pathname: &str, params: &Value) -> String {
@@ -241,7 +226,13 @@ pub fn spotify_url_with_base(base: &str, pathname: &str, params: &Value) -> Stri
     }
     let query = pairs
         .iter()
-        .map(|(key, value)| format!("{}={}", form_encode(key), form_encode(value)))
+        .map(|(key, value)| {
+            format!(
+                "{}={}",
+                crate::js::form_encode(key),
+                crate::js::form_encode(value)
+            )
+        })
         .collect::<Vec<_>>()
         .join("&");
     url.set_query(Some(&query));

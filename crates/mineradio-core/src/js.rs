@@ -6,7 +6,7 @@
 //!
 //! 公开路径不变：`qq_vip::js_number` 之类仍可用（那边做了 re-export）。
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// JS 的 `Number(v)`。
 ///
@@ -60,6 +60,48 @@ pub(crate) fn js_array_join(items: &[Value]) -> String {
         .join(",")
 }
 
+/// `application/x-www-form-urlencoded` 的组件编码：空格 → `+`，保留 `A-Za-z0-9*-._`。
+///
+/// 对应 `URLSearchParams.toString()` 里逐个键值做的事（Spotify 的查询串、网易云的请求体）。
+pub fn form_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.as_bytes() {
+        match *byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
+                out.push(*byte as char)
+            }
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+/// `encodeURIComponent`：空格是 `%20`（**不是** `+`），另外保留 `` !~*'() `` 六个字符。
+///
+/// 和 [`form_encode`] 的差别只有两处，但混用会让 cookie 头整个变样。
+pub fn encode_uri_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.as_bytes() {
+        match *byte {
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'!'
+            | b'~'
+            | b'*'
+            | b'\''
+            | b'('
+            | b')' => out.push(*byte as char),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
 /// JS 的真值判断。`"0"`、`[]`、`{}` 都是真，只有 `null` / `false` / `0` / `""` 是假。
 pub fn js_truthy(value: &Value) -> bool {
     match value {
@@ -68,6 +110,36 @@ pub fn js_truthy(value: &Value) -> bool {
         Value::Number(number) => number.as_f64().map(|n| n != 0.0).unwrap_or(false),
         Value::String(text) => !text.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+/// `Object.assign(target, extra)` / `{ ...extra }` 的语义：键序按 `extra` 的插入序。
+///
+/// 对象之外还有两个**真的会发生**的形态：数组（拷 `"0"`、`"1"` 这些下标键）和字符串
+/// （按 UTF-16 码元逐个铺成下标键）。数字 / 布尔 / `null` 拷不到任何东西。
+/// 孤立代理项没法写进 `serde_json`，那种码元直接跳过（只影响传字符串的退化路径）。
+///
+/// 对已有键只换值、不动位置 —— 与 `serde_json` `preserve_order` 下的 `Map::insert` 一致。
+pub fn js_assign_into(target: &mut Map<String, Value>, extra: &Value) {
+    match extra {
+        Value::Object(entries) => {
+            for (key, value) in entries {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        Value::Array(items) => {
+            for (index, value) in items.iter().enumerate() {
+                target.insert(index.to_string(), value.clone());
+            }
+        }
+        Value::String(text) => {
+            for (index, unit) in text.encode_utf16().enumerate() {
+                if let Some(ch) = char::from_u32(u32::from(unit)) {
+                    target.insert(index.to_string(), Value::String(ch.to_string()));
+                }
+            }
+        }
+        _ => {}
     }
 }
 
