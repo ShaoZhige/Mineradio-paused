@@ -55,6 +55,10 @@ url = "2"
 # 汽水公开搜索的排序键要 `normalize('NFKC')`：全角字母/数字/连字都要先折叠成兼容形式，
 # 否则「Ｔｅｓｔ」搜不到「Test」。NFKC 的折叠表没法手写，用 unicode-normalization。
 unicode-normalization = "0.1"
+# QQ 昵称 cookie 的值可能是 GBK 百分号编码（`%D6%DC`），JS 侧用
+# `new TextDecoder('gb18030').decode(buf)` 兜底。encoding_rs 就是 WHATWG 编码标准
+# 的 Rust 实现，与浏览器/Node 的 TextDecoder 同一份表。
+encoding_rs = "0.8"
 
 # 首次 cargo build 会把 tauri 全量编一遍，debug 也要几分种；发布版务必加 --release。
 [profile.dev.package."*"]

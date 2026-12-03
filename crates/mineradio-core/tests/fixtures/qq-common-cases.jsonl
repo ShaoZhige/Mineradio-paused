@@ -1,0 +1,266 @@
+{"kind":"parse-cookie","note":"空","args":[""],"expected":{}}
+{"kind":"parse-cookie","note":"单键","args":["a=1"],"expected":{"a":"1"}}
+{"kind":"parse-cookie","note":"多键","args":["a=1; b=2; c=3"],"expected":{"a":"1","b":"2","c":"3"}}
+{"kind":"parse-cookie","note":"空段与空白","args":[" a = 1 ;; b=2 ;"],"expected":{"a":"1","b":"2"}}
+{"kind":"parse-cookie","note":"无等号段","args":["a=1; junk; b=2"],"expected":{"a":"1","b":"2"}}
+{"kind":"parse-cookie","note":"等号在开头","args":["=x; a=1"],"expected":{"a":"1"}}
+{"kind":"parse-cookie","note":"值含等号","args":["a=b=c"],"expected":{"a":"b=c"}}
+{"kind":"parse-cookie","note":"值含分号（截断）","args":["a=1;2;b=3"],"expected":{"a":"1","b":"3"}}
+{"kind":"parse-cookie","note":"null","args":[null],"expected":{}}
+{"kind":"serialize-cookie","note":"常规","args":[{"a":"1","b":"2"}],"expected":"a=1; b=2"}
+{"kind":"serialize-cookie","note":"过滤 null","args":[{"a":null,"b":"2"}],"expected":"b=2"}
+{"kind":"serialize-cookie","note":"过滤空串","args":[{"a":"","b":"2"}],"expected":"b=2"}
+{"kind":"serialize-cookie","note":"数字 0 保留","args":[{"a":0}],"expected":"a=0"}
+{"kind":"serialize-cookie","note":"空对象","args":[{}],"expected":""}
+{"kind":"serialize-cookie","note":"null","args":[null],"expected":""}
+{"kind":"normalize-uin","note":"","args":[""],"expected":""}
+{"kind":"normalize-uin","note":"null","args":[null],"expected":""}
+{"kind":"normalize-uin","note":"123","args":["123"],"expected":"123"}
+{"kind":"normalize-uin","note":"00123","args":["00123"],"expected":"123"}
+{"kind":"normalize-uin","note":"000","args":["000"],"expected":"000"}
+{"kind":"normalize-uin","note":"o0123456","args":["o0123456"],"expected":"123456"}
+{"kind":"normalize-uin","note":"abc","args":["abc"],"expected":""}
+{"kind":"normalize-uin","note":"12345","args":[12345],"expected":"12345"}
+{"kind":"normalize-uin","note":"x1y2z3","args":["x1y2z3"],"expected":"123"}
+{"kind":"normalize-uin","note":"0123abc","args":["0123abc"],"expected":"123"}
+{"kind":"cookie-uin","note":"普通","args":[{"uin":"123456"}],"expected":"123456"}
+{"kind":"cookie-playback-key","note":"普通","args":[{"uin":"123456"}],"expected":""}
+{"kind":"cookie-uin","note":"前导零","args":[{"uin":"00123456"}],"expected":"123456"}
+{"kind":"cookie-playback-key","note":"前导零","args":[{"uin":"00123456"}],"expected":""}
+{"kind":"cookie-uin","note":"qqmusic_uin 兜底","args":[{"qqmusic_uin":"222"}],"expected":"222"}
+{"kind":"cookie-playback-key","note":"qqmusic_uin 兜底","args":[{"qqmusic_uin":"222"}],"expected":""}
+{"kind":"cookie-uin","note":"p_uin 兜底","args":[{"p_uin":"333"}],"expected":"333"}
+{"kind":"cookie-playback-key","note":"p_uin 兜底","args":[{"p_uin":"333"}],"expected":""}
+{"kind":"cookie-uin","note":"微信 wxopenid 优先 wxuin","args":[{"wxopenid":"wx1","wxuin":"444","uin":"555"}],"expected":"444"}
+{"kind":"cookie-playback-key","note":"微信 wxopenid 优先 wxuin","args":[{"wxopenid":"wx1","wxuin":"444","uin":"555"}],"expected":""}
+{"kind":"cookie-uin","note":"login_type=2 走微信","args":[{"login_type":"2","wxuin":"666","uin":"777"}],"expected":"666"}
+{"kind":"cookie-playback-key","note":"login_type=2 走微信","args":[{"login_type":"2","wxuin":"666","uin":"777"}],"expected":""}
+{"kind":"cookie-uin","note":"全零","args":[{"uin":"0000"}],"expected":"0000"}
+{"kind":"cookie-playback-key","note":"全零","args":[{"uin":"0000"}],"expected":""}
+{"kind":"cookie-uin","note":"空对象","args":[{}],"expected":""}
+{"kind":"cookie-playback-key","note":"空对象","args":[{}],"expected":""}
+{"kind":"cookie-uin","note":"null","args":[null],"expected":""}
+{"kind":"cookie-playback-key","note":"null","args":[null],"expected":""}
+{"kind":"cookie-music-key","note":"qm_keyst","args":[{"qm_keyst":"K1"}],"expected":"K1"}
+{"kind":"cookie-music-key","note":"qqmusic_key","args":[{"qqmusic_key":"K2"}],"expected":"K2"}
+{"kind":"cookie-music-key","note":"music_key","args":[{"music_key":"K3"}],"expected":"K3"}
+{"kind":"cookie-music-key","note":"p_skey","args":[{"p_skey":"K4"}],"expected":"K4"}
+{"kind":"cookie-music-key","note":"skey","args":[{"skey":"K5"}],"expected":"K5"}
+{"kind":"cookie-music-key","note":"psrf 兜底","args":[{"psrf_qqaccess_token":"K6"}],"expected":"K6"}
+{"kind":"cookie-music-key","note":"wxskey 最后","args":[{"wxskey":"K7"}],"expected":"K7"}
+{"kind":"cookie-music-key","note":"优先级","args":[{"skey":"low","qm_keyst":"high"}],"expected":"high"}
+{"kind":"cookie-music-key","note":"全空","args":[{}],"expected":""}
+{"kind":"decode-cookie-value","note":"空","args":[""],"expected":""}
+{"kind":"decode-cookie-value","note":"纯 ASCII","args":["hello"],"expected":"hello"}
+{"kind":"decode-cookie-value","note":"带空格","args":["  hello  "],"expected":"hello"}
+{"kind":"decode-cookie-value","note":"UTF-8 百分号","args":["%E5%91%A8%E6%9D%B0%E4%BC%A6"],"expected":"周杰伦"}
+{"kind":"decode-cookie-value","note":"GBK 百分号","args":["%D6%DC%BD%DC%C2%D7"],"expected":"周杰伦"}
+{"kind":"decode-cookie-value","note":"加号当空格","args":["a+b+c"],"expected":"a+b+c"}
+{"kind":"decode-cookie-value","note":"单加号","args":["+"],"expected":"+"}
+{"kind":"decode-cookie-value","note":"反斜杠 u 转义","args":["\\u5468\\u6770\\u4f26"],"expected":"周杰伦"}
+{"kind":"decode-cookie-value","note":"多个 u 转义","args":["x\\u4e2dy"],"expected":"x中y"}
+{"kind":"decode-cookie-value","note":"UTF-8 hex","args":["e591a8e69db0e4bca6"],"expected":"周杰伦"}
+{"kind":"decode-cookie-value","note":"短 hex","args":["abcd"],"expected":"abcd"}
+{"kind":"decode-cookie-value","note":"latin1 乱码","args":["å¨æ°ä¼¦"],"expected":"周杰伦"}
+{"kind":"decode-cookie-value","note":"混合编码","args":["%E4%B8%ADabc"],"expected":"涓璦bc"}
+{"kind":"decode-cookie-value","note":"双百分号","args":["%2520"],"expected":"%20"}
+{"kind":"decode-cookie-value","note":"非法百分号","args":["%ZZ"],"expected":"%ZZ"}
+{"kind":"decode-cookie-value","note":"坏百分号混好百分号","args":["%E4%B8%AD%ZZ"],"expected":"中%ZZ"}
+{"kind":"decode-cookie-value","note":"结尾裸百分号","args":["abc%"],"expected":"abc%"}
+{"kind":"decode-cookie-value","note":"百分号后一位","args":["%4"],"expected":"%4"}
+{"kind":"decode-cookie-value","note":"中文原文","args":["周杰伦"],"expected":"周杰伦"}
+{"kind":"decode-cookie-value","note":"emoji","args":["%F0%9F%98%80"],"expected":"馃榾"}
+{"kind":"decode-cookie-value","note":"百分号加转义","args":["%E4%B8%AD\\u6587"],"expected":"中文"}
+{"kind":"decode-cookie-value","note":"长文本","args":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"expected":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"kind":"decode-cookie-value","note":"带 U+FFFD","args":["�abc"],"expected":"�abc"}
+{"kind":"decode-cookie-value","note":"控制字符","args":["\u0001abc"],"expected":"\u0001abc"}
+{"kind":"decode-cookie-value","note":"nbsp 百分号","args":["%C2%A0"],"expected":"聽"}
+{"kind":"cookie-nickname","note":"ptnick_<uin>","args":[{"uin":"123","ptnick_123":"周杰伦"},"123"],"expected":"周杰伦"}
+{"kind":"cookie-nickname","note":"ptnick_0<uin> 补零","args":[{"uin":"123","ptnick_0123":"%E5%91%A8"},"123"],"expected":"周"}
+{"kind":"cookie-nickname","note":"ptnick 裸键","args":[{"ptnick":"nick1"},null],"expected":"nick1"}
+{"kind":"cookie-nickname","note":"nick","args":[{"nick":"nick2"},null],"expected":"nick2"}
+{"kind":"cookie-nickname","note":"nickname","args":[{"nickname":"nick3"},null],"expected":"nick3"}
+{"kind":"cookie-nickname","note":"qq_nickname","args":[{"qq_nickname":"nick4"},null],"expected":"nick4"}
+{"kind":"cookie-nickname","note":"优先级 ptnick_uin 最高","args":[{"uin":"1","ptnick_1":"A","ptnick":"B"},"1"],"expected":"A"}
+{"kind":"cookie-nickname","note":"只有别的 uin 的 ptnick","args":[{"uin":"9","ptnick_777":"X"},"9"],"expected":"X"}
+{"kind":"cookie-nickname","note":"空对象","args":[{},null],"expected":""}
+{"kind":"cookie-avatar","note":"qqmusic_avatar","args":[{"qqmusic_avatar":"http://a/1.jpg"},null],"expected":"http://a/1.jpg"}
+{"kind":"cookie-avatar","note":"avatar","args":[{"avatar":"http://a/2.jpg"},null],"expected":"http://a/2.jpg"}
+{"kind":"cookie-avatar","note":"avatarUrl","args":[{"avatarUrl":"http://a/3.jpg"},null],"expected":"http://a/3.jpg"}
+{"kind":"cookie-avatar","note":"headpic","args":[{"headpic":"http://a/4.jpg"},null],"expected":"http://a/4.jpg"}
+{"kind":"cookie-avatar","note":"按 uin 生成","args":[{"uin":"10001"},"10001"],"expected":"https://q1.qlogo.cn/g?b=qq&nk=10001&s=100"}
+{"kind":"cookie-avatar","note":"无 uin 无头像","args":[{},null],"expected":""}
+{"kind":"normalize-cookie-input","note":"普通","args":["a=1; uin=123"],"expected":"a=1; uin=123"}
+{"kind":"normalize-cookie-input","note":"qqmusic_uin 提升为 uin","args":["a=1; qqmusic_uin=456"],"expected":"a=1; qqmusic_uin=456; uin=456"}
+{"kind":"normalize-cookie-input","note":"微信覆盖 uin","args":["wxopenid=w; wxuin=789; uin=111"],"expected":"wxopenid=w; wxuin=789; uin=789"}
+{"kind":"normalize-cookie-input","note":"login_type=2 覆盖","args":["login_type=2; wxuin=222; uin=333"],"expected":"login_type=2; wxuin=222; uin=222"}
+{"kind":"normalize-cookie-input","note":"uin 去前导零","args":["uin=007"],"expected":"uin=7"}
+{"kind":"normalize-cookie-input","note":"空","args":[""],"expected":""}
+{"kind":"qq-restriction","note":"有会话","args":[{"result":0},{"hasSession":true,"hasPlaybackKey":true}],"expected":{"provider":"qq","category":"url_unavailable","action":"switch_source","message":"QQ 音乐没有返回播放地址，可能受版权、会员或官方客户端限制","code":0,"rawMessage":""}}
+{"kind":"qq-restriction","note":"无会话","args":[{"result":0},{"hasSession":false}],"expected":{"provider":"qq","category":"login_required","action":"login","message":"QQ 音乐需要登录或授权后才能获取播放地址","code":0,"rawMessage":""}}
+{"kind":"qq-restriction","note":"缺播放授权 104003","args":[{"result":104003},{"hasSession":true,"hasPlaybackKey":false}],"expected":{"provider":"qq","category":"login_required","action":"login","message":"QQ 音乐当前只拿到了网页登录状态，还缺少播放授权，请重新打开官方 QQ 音乐登录窗口完成授权","code":104003,"rawMessage":"","missingPlaybackKey":true}}
+{"kind":"qq-restriction","note":"104003 有授权","args":[{"result":104003},{"hasSession":true,"hasPlaybackKey":true}],"expected":{"provider":"qq","category":"copyright_unavailable","action":"switch_source","message":"QQ 音乐没有给当前版本返回播放地址，通常是版权、会员或官方版本限制，可以换一个搜索结果或切到网易云源","code":104003,"rawMessage":""}}
+{"kind":"qq-restriction","note":"VIP 文案","args":[{"msg":"需要开通会员"},{"hasSession":true,"hasPlaybackKey":true}],"expected":{"provider":"qq","category":"paid_required","action":"upgrade","message":"QQ 音乐歌曲需要会员、购买或数字专辑权限","code":0,"rawMessage":"需要开通会员"}}
+{"kind":"qq-restriction","note":"英文 pay","args":[{"tips":"please pay"},{"hasSession":true,"hasPlaybackKey":true}],"expected":{"provider":"qq","category":"paid_required","action":"upgrade","message":"QQ 音乐歌曲需要会员、购买或数字专辑权限","code":0,"rawMessage":"please pay"}}
+{"kind":"qq-restriction","note":"其他错误码","args":[{"code":999},{"hasSession":true,"hasPlaybackKey":true}],"expected":{"provider":"qq","category":"copyright_unavailable","action":"switch_source","message":"QQ 音乐版权暂不可播或仅官方客户端可播","code":999,"rawMessage":""}}
+{"kind":"qq-restriction","note":"空信息","args":[{},{"hasSession":true,"hasPlaybackKey":true}],"expected":{"provider":"qq","category":"url_unavailable","action":"switch_source","message":"QQ 音乐没有返回播放地址，可能受版权、会员或官方客户端限制","code":0,"rawMessage":""}}
+{"kind":"qq-restriction","note":"session 是布尔","args":[{"result":0},true],"expected":{"provider":"qq","category":"url_unavailable","action":"switch_source","message":"QQ 音乐没有返回播放地址，可能受版权、会员或官方客户端限制","code":0,"rawMessage":""}}
+{"kind":"qq-restriction","note":"session 是布尔 false","args":[{"result":0},false],"expected":{"provider":"qq","category":"login_required","action":"login","message":"QQ 音乐需要登录或授权后才能获取播放地址","code":0,"rawMessage":""}}
+{"kind":"qq-restriction","note":"info 为 null","args":[null,{"hasSession":true,"hasPlaybackKey":true}],"expected":{"provider":"qq","category":"url_unavailable","action":"switch_source","message":"QQ 音乐没有返回播放地址，可能受版权、会员或官方客户端限制","code":0,"rawMessage":""}}
+{"kind":"truthy-hint","note":"true","args":[true],"expected":true}
+{"kind":"truthy-hint","note":"1","args":["1"],"expected":true}
+{"kind":"truthy-hint","note":"true","args":["true"],"expected":true}
+{"kind":"truthy-hint","note":"yes","args":["yes"],"expected":true}
+{"kind":"truthy-hint","note":"vip","args":["vip"],"expected":true}
+{"kind":"truthy-hint","note":"VIP","args":["VIP"],"expected":true}
+{"kind":"truthy-hint","note":"0","args":["0"],"expected":false}
+{"kind":"truthy-hint","note":"","args":[""],"expected":false}
+{"kind":"truthy-hint","note":"null","args":[null],"expected":false}
+{"kind":"truthy-hint","note":"0","args":[0],"expected":false}
+{"kind":"truthy-hint","note":"1","args":[1],"expected":true}
+{"kind":"truthy-hint","note":"no","args":["no"],"expected":false}
+{"kind":"truthy-hint","note":"undefined","args":[null],"expected":false}
+{"kind":"qq-member-hints","note":"vipRequired","args":[{"vipRequired":true}],"expected":true}
+{"kind":"qq-member-hints","note":"needVip 字符串","args":[{"needVip":"1"}],"expected":true}
+{"kind":"qq-member-hints","note":"onlyVipPlayable","args":[{"onlyVipPlayable":"yes"}],"expected":true}
+{"kind":"qq-member-hints","note":"only_vip_playable","args":[{"only_vip_playable":"true"}],"expected":true}
+{"kind":"qq-member-hints","note":"fee > 0","args":[{"fee":1}],"expected":true}
+{"kind":"qq-member-hints","note":"Fee 大写","args":[{"Fee":2}],"expected":true}
+{"kind":"qq-member-hints","note":"privilege 9","args":[{"privilege":9}],"expected":true}
+{"kind":"qq-member-hints","note":"privilege 8","args":[{"privilege":8}],"expected":false}
+{"kind":"qq-member-hints","note":"mediaPrivilege","args":[{"mediaPrivilege":10}],"expected":true}
+{"kind":"qq-member-hints","note":"空","args":[{}],"expected":false}
+{"kind":"qq-member-hints","note":"全假","args":[{"vipRequired":"no","fee":0,"privilege":0}],"expected":false}
+{"kind":"audio-magic","note":"ID3","args":["4944330300"],"expected":"mp3-id3"}
+{"kind":"audio-magic","note":"fLaC","args":["664c614300"],"expected":"flac"}
+{"kind":"audio-magic","note":"OggS","args":["4f67675300"],"expected":"ogg"}
+{"kind":"audio-magic","note":"RIFF/WAVE","args":["524946460000000057415645"],"expected":"wave"}
+{"kind":"audio-magic","note":"RIFF 但不是 WAVE","args":["524946460000000041564920"],"expected":""}
+{"kind":"audio-magic","note":"ftyp mp4","args":["00000018667479706d703432"],"expected":"mp4"}
+{"kind":"audio-magic","note":"ftyp 不足 12 字节不算","args":["0000001866747970"],"expected":""}
+{"kind":"audio-magic","note":"mpeg 帧同步","args":["fffb9064"],"expected":"mpeg-frame"}
+{"kind":"audio-magic","note":"mpeg 但掩码不对","args":["ff1b9064"],"expected":""}
+{"kind":"audio-magic","note":"空","args":[""],"expected":""}
+{"kind":"audio-magic","note":"太短","args":["49"],"expected":""}
+{"kind":"audio-magic","note":"纯零","args":["00000000"],"expected":""}
+{"kind":"is-liked-playlist","note":"liked","args":["liked"],"expected":true}
+{"kind":"is-liked-playlist","note":"LIKE D","args":["LIKE D"],"expected":false}
+{"kind":"is-liked-playlist","note":"qq-liked","args":["qq-liked"],"expected":true}
+{"kind":"is-liked-playlist","note":"201","args":["201"],"expected":true}
+{"kind":"is-liked-playlist","note":"201","args":[201],"expected":true}
+{"kind":"is-liked-playlist","note":"other","args":["other"],"expected":false}
+{"kind":"is-liked-playlist","note":"","args":[""],"expected":false}
+{"kind":"is-liked-playlist","note":"null","args":[null],"expected":false}
+{"kind":"is-liked-playlist","note":"0","args":[0],"expected":false}
+{"kind":"is-favorite-playlist","note":"id 是 liked","args":[{"id":"liked"}],"expected":true}
+{"kind":"is-favorite-playlist","note":"dirid 201","args":[{"dirid":201}],"expected":true}
+{"kind":"is-favorite-playlist","note":"名字「我喜欢」","args":[{"name":"我喜欢"}],"expected":true}
+{"kind":"is-favorite-playlist","note":"名字带符号「我·喜欢」","args":[{"name":"我·喜欢"}],"expected":true}
+{"kind":"is-favorite-playlist","note":"名字「QQ音乐我的喜欢」","args":[{"diss_name":"QQ音乐我的喜欢"}],"expected":true}
+{"kind":"is-favorite-playlist","note":"不相关","args":[{"name":"每日推荐"}],"expected":false}
+{"kind":"is-favorite-playlist","note":"空","args":[{}],"expected":false}
+{"kind":"is-qzone-playlist","note":"名字含空间","args":[{"name":"空间背景音乐"}],"expected":true}
+{"kind":"is-qzone-playlist","note":"creator 含 qzone","args":[{"name":"x","creator":"QZone"}],"expected":true}
+{"kind":"is-qzone-playlist","note":"不相关","args":[{"name":"普通歌单","creator":"某人"}],"expected":false}
+{"kind":"is-qzone-playlist","note":"空","args":[{}],"expected":false}
+{"kind":"map-qq-playlist","note":"常规","args":[{"dissid":11,"diss_name":"歌单","diss_cover":"c","song_cnt":5,"listen_num":6,"hostname":"H"},"created"],"expected":{"provider":"qq","source":"qq","id":"11","dirid":"","virtual":false,"name":"歌单","cover":"c","trackCount":5,"playCount":6,"creator":"H","subscribed":false,"specialType":0,"requiresPlaybackKey":false}}
+{"kind":"map-qq-playlist","note":"dirid 201 变喜欢","args":[{"dirid":201,"diss_name":"随便"},"created"],"expected":{"provider":"qq","source":"qq","id":"liked","dirid":"201","virtual":true,"name":"QQ 音乐·我的喜欢","cover":"https://y.gtimg.cn/mediastyle/global/img/cover_like.png","trackCount":0,"playCount":0,"creator":"QQ 音乐","subscribed":false,"specialType":5,"requiresPlaybackKey":false}}
+{"kind":"map-qq-playlist","note":"名字像喜欢","args":[{"dissid":12,"diss_name":"我的喜欢"},"collect"],"expected":{"provider":"qq","source":"qq","id":"liked","dirid":"","virtual":true,"name":"QQ 音乐·我的喜欢","cover":"https://y.gtimg.cn/mediastyle/global/img/cover_like.png","trackCount":0,"playCount":0,"creator":"QQ 音乐","subscribed":true,"specialType":5,"requiresPlaybackKey":false}}
+{"kind":"map-qq-playlist","note":"tid 兜底","args":[{"tid":13,"title":"T"},"created"],"expected":{"provider":"qq","source":"qq","id":"13","dirid":"","virtual":false,"name":"T","cover":"","trackCount":0,"playCount":0,"creator":"QQ 音乐","subscribed":false,"specialType":0,"requiresPlaybackKey":false}}
+{"kind":"map-qq-playlist","note":"数字 id","args":[{"id":14,"name":"N"},"created"],"expected":{"provider":"qq","source":"qq","id":"14","dirid":"","virtual":false,"name":"N","cover":"","trackCount":0,"playCount":0,"creator":"QQ 音乐","subscribed":false,"specialType":0,"requiresPlaybackKey":false}}
+{"kind":"map-qq-playlist","note":"空","args":[{},"created"],"expected":{"provider":"qq","source":"qq","id":"","dirid":"","virtual":false,"name":"","cover":"","trackCount":0,"playCount":0,"creator":"QQ 音乐","subscribed":false,"specialType":0,"requiresPlaybackKey":false}}
+{"kind":"map-qq-playlist","note":"null","args":[null,"collect"],"expected":{"provider":"qq","source":"qq","id":"","dirid":"","virtual":false,"name":"","cover":"","trackCount":0,"playCount":0,"creator":"QQ 音乐","subscribed":true,"specialType":0,"requiresPlaybackKey":false}}
+{"kind":"album-cover","note":"有 mid","args":["abc",300],"expected":"https://y.qq.com/music/photo_new/T002R300x300M000abc.jpg?max_age=2592000"}
+{"kind":"singer-avatar","note":"有 mid","args":["abc",300],"expected":"https://y.qq.com/music/photo_new/T001R300x300M000abc.jpg?max_age=2592000"}
+{"kind":"album-cover","note":"默认 300","args":["abc"],"expected":"https://y.qq.com/music/photo_new/T002R300x300M000abc.jpg?max_age=2592000"}
+{"kind":"singer-avatar","note":"默认 300","args":["abc"],"expected":"https://y.qq.com/music/photo_new/T001R300x300M000abc.jpg?max_age=2592000"}
+{"kind":"album-cover","note":"无 mid","args":[""],"expected":""}
+{"kind":"singer-avatar","note":"无 mid","args":[""],"expected":""}
+{"kind":"album-cover","note":"size 为 0 走默认","args":["abc",0],"expected":"https://y.qq.com/music/photo_new/T002R300x300M000abc.jpg?max_age=2592000"}
+{"kind":"singer-avatar","note":"size 为 0 走默认","args":["abc",0],"expected":"https://y.qq.com/music/photo_new/T001R300x300M000abc.jpg?max_age=2592000"}
+{"kind":"map-qq-artists","note":"两条","args":[[{"id":1,"mid":"m1","name":"A"},{"id":2,"mid":"m2","name":"B"}]],"expected":[{"id":1,"mid":"m1","name":"A"},{"id":2,"mid":"m2","name":"B"}]}
+{"kind":"map-qq-artists","note":"title 兜底","args":[[{"mid":"m3","title":"T"}]],"expected":[{"mid":"m3","name":"T"}]}
+{"kind":"map-qq-artists","note":"name 空被滤","args":[[{"id":1,"name":""}]],"expected":[]}
+{"kind":"map-qq-artists","note":"缺 name","args":[[{"id":2}]],"expected":[]}
+{"kind":"map-qq-artists","note":"null 元素","args":[[null,{"name":"C"}]],"expected":[{"name":"C"}]}
+{"kind":"map-qq-artists","note":"空数组","args":[[]],"expected":[]}
+{"kind":"map-qq-artists","note":"null","args":[null],"expected":[]}
+{"kind":"map-qq-smart-song","note":"完整","args":[{"mid":"m1","id":7,"name":"N","singer":"S"}],"expected":{"provider":"qq","source":"qq","type":"qq","id":"m1","qqId":7,"mid":"m1","songmid":"m1","name":"N","artist":"S","artists":[{"name":"S"}],"album":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-smart-song","note":"songmid 兜底","args":[{"songmid":"m2","title":"T"}],"expected":{"provider":"qq","source":"qq","type":"qq","id":"m2","qqId":"","mid":"m2","songmid":"m2","name":"T","artist":"","artists":[],"album":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-smart-song","note":"id 当 mid","args":[{"id":"m3","docid":"d3","name":"N"}],"expected":{"provider":"qq","source":"qq","type":"qq","id":"m3","qqId":"m3","mid":"m3","songmid":"m3","name":"N","artist":"","artists":[],"album":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-smart-song","note":"空","args":[{}],"expected":{"provider":"qq","source":"qq","type":"qq","id":"","qqId":"","mid":"","songmid":"","name":"","artist":"","artists":[],"album":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-smart-song","note":"null","args":[null],"expected":{"provider":"qq","source":"qq","type":"qq","id":"","qqId":"","mid":"","songmid":"","name":"","artist":"","artists":[],"album":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-track","note":"完整","args":[{"id":1,"mid":"m1","name":"N","singer":[{"id":2,"mid":"s1","name":"A"}],"album":{"mid":"al1","name":"AL"},"interval":200,"pay":{"pay_play":1},"file":{"media_mid":"mm"}},null],"expected":{"provider":"qq","source":"qq","type":"qq","id":"m1","qqId":1,"mid":"m1","songmid":"m1","mediaMid":"mm","name":"N","artist":"A","artists":[{"id":2,"mid":"s1","name":"A"}],"artistId":2,"artistMid":"s1","album":"AL","albumMid":"al1","cover":"https://y.qq.com/music/photo_new/T002R300x300M000al1.jpg?max_age=2592000","duration":200000,"fee":1,"playable":false}}
+{"kind":"map-qq-track","note":"fallback 补齐","args":[{},{"mid":"fm","qqId":9,"name":"FN","artist":"FA","album":"FAL","cover":"fc","artists":[{"name":"X"}]}],"expected":{"provider":"qq","source":"qq","type":"qq","id":"fm","qqId":9,"mid":"fm","songmid":"fm","name":"FN","artist":"FA","artists":[{"name":"X"}],"album":"FAL","albumMid":"","cover":"fc","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-track","note":"有艺人优先","args":[{"mid":"m2","singer":[{"name":"B"}]},{"artist":"FA"}],"expected":{"provider":"qq","source":"qq","type":"qq","id":"m2","qqId":"","mid":"m2","songmid":"m2","name":"","artist":"B","artists":[{"name":"B"}],"album":"","albumMid":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-track","note":"pay 为 0","args":[{"mid":"m3","pay":{"pay_play":0}},null],"expected":{"provider":"qq","source":"qq","type":"qq","id":"m3","qqId":"","mid":"m3","songmid":"m3","name":"","artist":"","artists":[],"album":"","albumMid":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-track","note":"interval 缺失","args":[{"mid":"m4"},null],"expected":{"provider":"qq","source":"qq","type":"qq","id":"m4","qqId":"","mid":"m4","songmid":"m4","name":"","artist":"","artists":[],"album":"","albumMid":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-track","note":"空","args":[{},{}],"expected":{"provider":"qq","source":"qq","type":"qq","id":"","qqId":"","mid":"","songmid":"","name":"","artist":"","artists":[],"album":"","albumMid":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-playlist-track","note":"直接是歌曲","args":[{"songmid":"m1","songname":"N","singer":[{"name":"A"}],"album":{"name":"AL","mid":"al1"},"interval":100}],"expected":{"provider":"qq","source":"qq","type":"qq","id":"m1","qqId":"","mid":"m1","songmid":"m1","mediaMid":"","name":"N","artist":"A","artists":[{"name":"A"}],"album":"AL","albumMid":"al1","cover":"https://y.qq.com/music/photo_new/T002R300x300M000al1.jpg?max_age=2592000","duration":100000,"fee":0,"playable":false}}
+{"kind":"map-qq-playlist-track","note":"track_info 包一层","args":[{"track_info":{"mid":"m2","name":"N2"}}],"expected":{"provider":"qq","source":"qq","type":"qq","id":"m2","qqId":"","mid":"m2","songmid":"m2","mediaMid":"","name":"N2","artist":"","artists":[],"album":"","albumMid":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-playlist-track","note":"songInfo 包一层","args":[{"songInfo":{"songmid":"m3","title":"T3"}}],"expected":{"provider":"qq","source":"qq","type":"qq","id":"m3","qqId":"","mid":"m3","songmid":"m3","mediaMid":"","name":"","artist":"","artists":[],"album":"","albumMid":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-playlist-track","note":"空","args":[{}],"expected":{"provider":"qq","source":"qq","type":"qq","id":"","qqId":"","mid":"","songmid":"","mediaMid":"","name":"","artist":"","artists":[],"album":"","albumMid":"","cover":"","duration":0,"fee":0,"playable":false}}
+{"kind":"map-qq-comment","note":"完整","args":[{"commentid":1,"rootcommentcontent":"hi","praisenum":3,"time":1600000000,"encrypt_uin":"u1","nick":"N","avatarurl":"a"}],"expected":{"id":1,"content":"hi","likedCount":3,"time":1600000000000,"user":{"id":"u1","nickname":"N","avatar":"a"}}}
+{"kind":"map-qq-comment","note":"毫秒时间不乘","args":[{"id":2,"content":"c","time":1600000000000}],"expected":{"id":2,"content":"c","likedCount":0,"time":1600000000000,"user":{"id":"","nickname":"QQ 音乐用户","avatar":""}}}
+{"kind":"map-qq-comment","note":"user 对象","args":[{"id":3,"comment":"x","user":{"uin":"u2","nickname":"UN","avatar":"ua"}}],"expected":{"id":3,"content":"x","likedCount":0,"time":0,"user":{"id":"u2","nickname":"UN","avatar":"ua"}}}
+{"kind":"map-qq-comment","note":"空","args":[{}],"expected":{"id":"","content":"","likedCount":0,"time":0,"user":{"id":"","nickname":"QQ 音乐用户","avatar":""}}}
+{"kind":"vip-sync-state","note":"已登录且授权完整","args":[{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true},true],"expected":{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true,"membershipStale":false,"authorizationIncomplete":false,"vipSyncState":"checked","membershipRights":{"level":"none","membershipKnown":true,"verified":true,"syncState":"checked","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state-no-probe","note":"已登录且授权完整","args":[{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true},false],"expected":{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true,"membershipStale":false,"authorizationIncomplete":false,"vipSyncState":"profile","membershipRights":{"level":"none","membershipKnown":true,"verified":true,"syncState":"checked","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state","note":"已登录缺播放授权","args":[{"loggedIn":true,"playbackKeyReady":false,"membershipKnown":true},true],"expected":{"loggedIn":true,"playbackKeyReady":false,"membershipKnown":true,"membershipStale":true,"authorizationIncomplete":true,"vipSyncState":"authorization_incomplete","membershipRights":{"level":"none","membershipKnown":true,"verified":false,"syncState":"stale_positive","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state-no-probe","note":"已登录缺播放授权","args":[{"loggedIn":true,"playbackKeyReady":false,"membershipKnown":true},false],"expected":{"loggedIn":true,"playbackKeyReady":false,"membershipKnown":true,"membershipStale":true,"authorizationIncomplete":true,"vipSyncState":"authorization_incomplete","membershipRights":{"level":"none","membershipKnown":true,"verified":false,"syncState":"stale_positive","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state","note":"会员未知","args":[{"loggedIn":true,"playbackKeyReady":true},true],"expected":{"loggedIn":true,"playbackKeyReady":true,"membershipStale":true,"authorizationIncomplete":false,"vipSyncState":"unknown","membershipRights":{"level":"none","membershipKnown":false,"verified":false,"syncState":"stale_positive","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state-no-probe","note":"会员未知","args":[{"loggedIn":true,"playbackKeyReady":true},false],"expected":{"loggedIn":true,"playbackKeyReady":true,"membershipStale":true,"authorizationIncomplete":false,"vipSyncState":"unknown","membershipRights":{"level":"none","membershipKnown":false,"verified":false,"syncState":"stale_positive","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state","note":"陈旧正向","args":[{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true,"membershipStale":true,"isVip":true},true],"expected":{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true,"membershipStale":true,"isVip":true,"authorizationIncomplete":false,"vipSyncState":"stale_positive","membershipRights":{"level":"vip","membershipKnown":true,"verified":false,"syncState":"stale_positive","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state-no-probe","note":"陈旧正向","args":[{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true,"membershipStale":true,"isVip":true},false],"expected":{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true,"membershipStale":true,"isVip":true,"authorizationIncomplete":false,"vipSyncState":"stale_positive","membershipRights":{"level":"vip","membershipKnown":true,"verified":false,"syncState":"stale_positive","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state","note":"资料不可用","args":[{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true,"profileUnavailable":true},true],"expected":{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true,"profileUnavailable":true,"membershipStale":false,"authorizationIncomplete":false,"vipSyncState":"checked","membershipRights":{"level":"none","membershipKnown":true,"verified":true,"syncState":"checked","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state-no-probe","note":"资料不可用","args":[{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true,"profileUnavailable":true},false],"expected":{"loggedIn":true,"playbackKeyReady":true,"membershipKnown":true,"profileUnavailable":true,"membershipStale":true,"authorizationIncomplete":false,"vipSyncState":"stale","membershipRights":{"level":"none","membershipKnown":true,"verified":false,"syncState":"stale_positive","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state","note":"未登录","args":[{},true],"expected":{"membershipStale":false,"authorizationIncomplete":false,"vipSyncState":"checked","membershipRights":{"level":"none","membershipKnown":false,"verified":false,"syncState":"unknown","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state-no-probe","note":"未登录","args":[{},false],"expected":{"membershipStale":false,"authorizationIncomplete":false,"vipSyncState":"profile","membershipRights":{"level":"none","membershipKnown":false,"verified":false,"syncState":"unknown","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state","note":"null","args":[null,true],"expected":{"membershipStale":false,"authorizationIncomplete":false,"vipSyncState":"checked","membershipRights":{"level":"none","membershipKnown":false,"verified":false,"syncState":"unknown","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"vip-sync-state-no-probe","note":"null","args":[null,false],"expected":{"membershipStale":false,"authorizationIncomplete":false,"vipSyncState":"profile","membershipRights":{"level":"none","membershipKnown":false,"verified":false,"syncState":"unknown","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"merge-vip-status","note":"探针未知","args":[{"loggedIn":true,"playbackKeyReady":true},{"resolved":false},"probe"],"expected":{"loggedIn":true,"playbackKeyReady":true,"vipCheckedAt":1700000000000,"vipProbeAvailable":false,"vipSource":"profile","membershipStale":true,"authorizationIncomplete":false,"vipSyncState":"unknown","membershipRights":{"level":"none","membershipKnown":false,"verified":false,"syncState":"stale_positive","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"merge-vip-status","note":"资料正向但探针否定","args":[{"loggedIn":true,"playbackKeyReady":true,"isVip":true},{"resolved":true,"isVip":false},"probe"],"expected":{"loggedIn":true,"playbackKeyReady":true,"isVip":true,"membershipKnown":true,"vipCheckedAt":1700000000000,"vipProbeAvailable":true,"vipEvidenceConflict":true,"vipSource":"qq-profile-vip","membershipStale":false,"authorizationIncomplete":false,"vipSyncState":"checked","membershipRights":{"level":"vip","membershipKnown":true,"verified":true,"syncState":"checked","canPlayVipTracks":true,"canPlaySvipTracks":false,"maxQuality":"lossless"}}}
+{"kind":"merge-vip-status","note":"资料正向 + 权威否定","args":[{"loggedIn":true,"playbackKeyReady":true,"isVip":true},{"resolved":true,"isVip":false,"authoritativeNegative":true},"probe"],"expected":{"loggedIn":true,"playbackKeyReady":true,"isVip":false,"vipType":0,"svipType":0,"vipLevel":"none","isSvip":false,"vipLabel":"无VIP","membershipKnown":true,"membershipStale":false,"vipEvidenceConflict":false,"probeDecision":"","authoritativeNegative":true,"probeIncomplete":false,"negativeProbeCount":0,"negativeQuorum":0,"staleUntil":0,"expiresAt":0,"vipCheckedAt":1700000000000,"vipProbeAvailable":true,"vipSource":"probe","authorizationIncomplete":false,"vipSyncState":"checked","membershipRights":{"level":"none","membershipKnown":true,"verified":true,"syncState":"checked","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"merge-vip-status","note":"缺授权 + 否定","args":[{"loggedIn":true,"playbackKeyReady":false},{"resolved":true,"isVip":false},"probe"],"expected":{"loggedIn":true,"playbackKeyReady":false,"vipCheckedAt":1700000000000,"vipProbeAvailable":false,"vipSource":"probe","membershipStale":true,"authorizationIncomplete":true,"vipSyncState":"authorization_incomplete","membershipRights":{"level":"none","membershipKnown":false,"verified":false,"syncState":"stale_positive","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"merge-vip-status","note":"探针正向","args":[{},{"resolved":true,"isVip":true,"vipType":1,"vipLevel":"vip"},"probe"],"expected":{"vipType":1,"svipType":0,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","membershipKnown":true,"membershipStale":false,"vipEvidenceConflict":false,"probeDecision":"","authoritativeNegative":false,"probeIncomplete":false,"negativeProbeCount":0,"negativeQuorum":0,"staleUntil":0,"expiresAt":0,"vipCheckedAt":1700000000000,"vipProbeAvailable":true,"vipSource":"probe","authorizationIncomplete":false,"vipSyncState":"checked","membershipRights":{"level":"vip","membershipKnown":true,"verified":true,"syncState":"checked","canPlayVipTracks":true,"canPlaySvipTracks":false,"maxQuality":"lossless"}}}
+{"kind":"merge-vip-status","note":"探针 svip","args":[{},{"resolved":true,"isVip":true,"isSvip":true,"vipType":2,"svipType":2,"vipLevel":"svip"},"probe"],"expected":{"vipType":2,"svipType":2,"vipLevel":"svip","isVip":true,"isSvip":true,"vipLabel":"VIP","membershipKnown":true,"membershipStale":false,"vipEvidenceConflict":false,"probeDecision":"","authoritativeNegative":false,"probeIncomplete":false,"negativeProbeCount":0,"negativeQuorum":0,"staleUntil":0,"expiresAt":0,"vipCheckedAt":1700000000000,"vipProbeAvailable":true,"vipSource":"probe","authorizationIncomplete":false,"vipSyncState":"checked","membershipRights":{"level":"svip","membershipKnown":true,"verified":true,"syncState":"checked","canPlayVipTracks":true,"canPlaySvipTracks":true,"maxQuality":"hires"}}}
+{"kind":"merge-vip-status","note":"vip 为 null","args":[{},null,"probe"],"expected":{"vipCheckedAt":1700000000000,"vipProbeAvailable":false,"vipSource":"profile","membershipStale":false,"authorizationIncomplete":false,"vipSyncState":"profile","membershipRights":{"level":"none","membershipKnown":false,"verified":false,"syncState":"unknown","canPlayVipTracks":false,"canPlaySvipTracks":false,"maxQuality":"standard"}}}
+{"kind":"normalize-qq-profile","note":"完整资料","args":[{"data":{"creator":{"nick":"周杰伦","headpic":"h","vipInfo":{"vipType":1}}}},{"uin":"123","qm_keyst":"k","ptnick_123":"cookieNick"},false],"expected":{"provider":"qq","loggedIn":true,"preview":false,"userId":"123","nickname":"周杰伦","avatar":"h","vipType":1,"svipType":0,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","membershipKnown":true,"expiresAt":0,"hasCookie":false,"playbackKeyReady":true,"profileSource":"qq-profile","vipSource":"qq-profile-vip"}}
+{"kind":"normalize-qq-profile","note":"vipInfo 在顶层","args":[{"data":{"nick":"N","vipInfo":{"viptype":2}}},{"uin":"123","qm_keyst":"k","ptnick_123":"cookieNick"},false],"expected":{"provider":"qq","loggedIn":true,"preview":false,"userId":"123","nickname":"N","avatar":"https://q1.qlogo.cn/g?b=qq&nk=123&s=100","vipType":2,"svipType":0,"vipLevel":"vip","isVip":true,"isSvip":false,"vipLabel":"VIP","membershipKnown":true,"expiresAt":0,"hasCookie":false,"playbackKeyReady":true,"profileSource":"qq-profile","vipSource":"qq-profile-vip"}}
+{"kind":"normalize-qq-profile","note":"profile 包一层","args":[{"profile":{"name":"PN","avatar":"pa"}},{"uin":"123","qm_keyst":"k","ptnick_123":"cookieNick"},false],"expected":{"provider":"qq","loggedIn":true,"preview":false,"userId":"123","nickname":"PN","avatar":"pa","vipType":0,"svipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","membershipKnown":false,"expiresAt":0,"hasCookie":false,"playbackKeyReady":true,"profileSource":"qq-profile","vipSource":"profile"}}
+{"kind":"normalize-qq-profile","note":"result 包一层","args":[{"result":{"title":"RT"}},{"uin":"123","qm_keyst":"k","ptnick_123":"cookieNick"},false],"expected":{"provider":"qq","loggedIn":true,"preview":false,"userId":"123","nickname":"RT","avatar":"https://q1.qlogo.cn/g?b=qq&nk=123&s=100","vipType":0,"svipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","membershipKnown":false,"expiresAt":0,"hasCookie":false,"playbackKeyReady":true,"profileSource":"qq-profile","vipSource":"profile"}}
+{"kind":"normalize-qq-profile","note":"空","args":[{},{"uin":"123","qm_keyst":"k","ptnick_123":"cookieNick"},false],"expected":{"provider":"qq","loggedIn":true,"preview":false,"userId":"123","nickname":"cookieNick","avatar":"https://q1.qlogo.cn/g?b=qq&nk=123&s=100","vipType":0,"svipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","membershipKnown":false,"expiresAt":0,"hasCookie":false,"playbackKeyReady":true,"profileSource":"cookie","vipSource":"profile"}}
+{"kind":"normalize-qq-profile","note":"null","args":[null,{"uin":"123","qm_keyst":"k","ptnick_123":"cookieNick"},false],"expected":{"provider":"qq","loggedIn":true,"preview":false,"userId":"123","nickname":"cookieNick","avatar":"https://q1.qlogo.cn/g?b=qq&nk=123&s=100","vipType":0,"svipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","membershipKnown":false,"expiresAt":0,"hasCookie":false,"playbackKeyReady":true,"profileSource":"cookie","vipSource":"profile"}}
+{"kind":"normalize-qq-profile-cookie","note":"有 cookie","args":[{"data":{}},{"uin":"1","qm_keyst":"k"},true],"expected":{"provider":"qq","loggedIn":true,"preview":false,"userId":"1","nickname":"QQ 1","avatar":"https://q1.qlogo.cn/g?b=qq&nk=1&s=100","vipType":0,"svipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","membershipKnown":false,"expiresAt":0,"hasCookie":true,"playbackKeyReady":true,"profileSource":"cookie","vipSource":"profile"}}
+{"kind":"normalize-qq-profile-cookie","note":"无 cookie","args":[{"data":{}},{"uin":"1","qm_keyst":"k"},false],"expected":{"provider":"qq","loggedIn":true,"preview":false,"userId":"1","nickname":"QQ 1","avatar":"https://q1.qlogo.cn/g?b=qq&nk=1&s=100","vipType":0,"svipType":0,"vipLevel":"none","isVip":false,"isSvip":false,"vipLabel":"无VIP","membershipKnown":false,"expiresAt":0,"hasCookie":false,"playbackKeyReady":true,"profileSource":"cookie","vipSource":"profile"}}
+{"kind":"qq-search-sign","note":"周杰伦","args":["周杰伦"],"expected":"zzc49f0875iejcysg4vwa3gb3rwwb4zvqfdu80185cf1"}
+{"kind":"qq-search-sign","note":"Jay Chou","args":["Jay Chou"],"expected":"zzc4f188e0tjhaifmrbgyylkoppz6dartt8mk85950e89"}
+{"kind":"qq-search-sign","note":"a","args":["a"],"expected":"zzccf36e7d39bxosd3nqbqaaenwaoyb7jxhgse63adaf4"}
+{"kind":"qq-search-sign","note":"","args":[""],"expected":"zzcf0e03e5gx4qeiq5cfgdyqwu7sdqfsb5fro3aa45053"}
+{"kind":"qq-search-sign","note":"稻香","args":["稻香"],"expected":"zzcb3eb1ddjefleslmmihstsabpx70fqyzy14cad328"}
+{"kind":"normalize-qq-song-id","note":"123","args":["123"],"expected":123}
+{"kind":"normalize-qq-song-id","note":"o0123","args":["o0123"],"expected":123}
+{"kind":"normalize-qq-song-id","note":"","args":[""],"expected":0}
+{"kind":"normalize-qq-song-id","note":"abc","args":["abc"],"expected":0}
+{"kind":"normalize-qq-song-id","note":"song-456","args":["song-456"],"expected":456}
+{"kind":"decode-html-entities","note":"普通","args":["abc"],"expected":"abc"}
+{"kind":"decode-html-entities","note":"实体","args":["&lt;a&gt; &amp; &quot;b&quot; &nbsp;c"],"expected":"<a> & \"b\"  c"}
+{"kind":"decode-html-entities","note":"十进制实体","args":["&#20013;&#25991;"],"expected":"中文"}
+{"kind":"decode-html-entities","note":"十六进制实体","args":["&#x4e2d;&#x6587;"],"expected":"中文"}
+{"kind":"decode-html-entities","note":"未知实体","args":["&copy;"],"expected":"&copy;"}
+{"kind":"decode-html-entities","note":"amp 后接 nbsp","args":["&amp;nbsp;"],"expected":" "}
+{"kind":"decode-html-entities","note":"null","args":[null],"expected":""}
+{"kind":"decode-qq-lyric","note":"明文","args":["[00:01]中文歌词"],"expected":"[00:01]中文歌词"}
+{"kind":"decode-qq-lyric","note":"base64","args":["WzAwOjAxXWxpbmUKWzAwOjAyXWxpbmUy"],"expected":"[00:01]line\n[00:02]line2"}
+{"kind":"decode-qq-lyric","note":"base64 带 BOM","args":["77u/WzAwOjAxXXg="],"expected":"[00:01]x"}
+{"kind":"decode-qq-lyric","note":"实体包裹","args":["&lt;[00:01]a&gt;"],"expected":"<[00:01]a>"}
+{"kind":"decode-qq-lyric","note":"CRLF","args":["a\r\nb"],"expected":"a\nb"}
+{"kind":"decode-qq-lyric","note":"空","args":[""],"expected":""}
+{"kind":"decode-qq-lyric","note":"短串不当 base64","args":["abcd"],"expected":"abcd"}
+{"kind":"decode-qq-lyric","note":"base64 但明显是 lrc","args":["WzAwOjAxXXhbMDA6MDJdeQ=="],"expected":"[00:01]x[00:02]y"}
+{"kind":"decode-qq-lyric","note":"null","args":[null],"expected":""}
+{"kind":"first-populated","note":"第一个非空","args":[[{},{"a":1},{"b":2}]],"expected":{"a":1}}
+{"kind":"first-populated","note":"全是空","args":[[{},{},null]],"expected":{}}
+{"kind":"first-populated","note":"数组跳过","args":[[[1],{"c":3}]],"expected":{"c":3}}
+{"kind":"first-populated","note":"null","args":[null],"expected":{}}
+{"kind":"first-populated","note":"字符串跳过","args":[["x",{"d":4}]],"expected":{"d":4}}

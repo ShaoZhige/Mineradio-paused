@@ -1,0 +1,247 @@
+{"kind":"weather-label","note":"code=0","args":[0],"expected":"晴"}
+{"kind":"weather-label","note":"code=1","args":[1],"expected":"少云"}
+{"kind":"weather-label","note":"code=2","args":[2],"expected":"少云"}
+{"kind":"weather-label","note":"code=3","args":[3],"expected":"阴"}
+{"kind":"weather-label","note":"code=45","args":[45],"expected":"雾"}
+{"kind":"weather-label","note":"code=48","args":[48],"expected":"雾"}
+{"kind":"weather-label","note":"code=51","args":[51],"expected":"毛毛雨"}
+{"kind":"weather-label","note":"code=53","args":[53],"expected":"毛毛雨"}
+{"kind":"weather-label","note":"code=55","args":[55],"expected":"毛毛雨"}
+{"kind":"weather-label","note":"code=56","args":[56],"expected":"冻雨"}
+{"kind":"weather-label","note":"code=57","args":[57],"expected":"冻雨"}
+{"kind":"weather-label","note":"code=61","args":[61],"expected":"雨"}
+{"kind":"weather-label","note":"code=63","args":[63],"expected":"雨"}
+{"kind":"weather-label","note":"code=65","args":[65],"expected":"雨"}
+{"kind":"weather-label","note":"code=66","args":[66],"expected":"冻雨"}
+{"kind":"weather-label","note":"code=67","args":[67],"expected":"冻雨"}
+{"kind":"weather-label","note":"code=71","args":[71],"expected":"雪"}
+{"kind":"weather-label","note":"code=73","args":[73],"expected":"雪"}
+{"kind":"weather-label","note":"code=75","args":[75],"expected":"雪"}
+{"kind":"weather-label","note":"code=77","args":[77],"expected":"雪"}
+{"kind":"weather-label","note":"code=80","args":[80],"expected":"阵雨"}
+{"kind":"weather-label","note":"code=81","args":[81],"expected":"阵雨"}
+{"kind":"weather-label","note":"code=82","args":[82],"expected":"阵雨"}
+{"kind":"weather-label","note":"code=85","args":[85],"expected":"阵雪"}
+{"kind":"weather-label","note":"code=86","args":[86],"expected":"阵雪"}
+{"kind":"weather-label","note":"code=95","args":[95],"expected":"雷雨"}
+{"kind":"weather-label","note":"code=96","args":[96],"expected":"雷雨"}
+{"kind":"weather-label","note":"code=99","args":[99],"expected":"雷雨"}
+{"kind":"weather-label","note":"code=4","args":[4],"expected":"天气"}
+{"kind":"weather-label","note":"code=44","args":[44],"expected":"天气"}
+{"kind":"weather-label","note":"code=100","args":[100],"expected":"天气"}
+{"kind":"weather-label","note":"code=-1","args":[-1],"expected":"天气"}
+{"kind":"weather-label","note":"code=3.5","args":[3.5],"expected":"天气"}
+{"kind":"weather-label","note":"code=0","args":[0],"expected":"晴"}
+{"kind":"weather-label","note":"code=3","args":["3"],"expected":"阴"}
+{"kind":"weather-label","note":"code=61","args":["61"],"expected":"雨"}
+{"kind":"weather-label","note":"code=","args":[""],"expected":"晴"}
+{"kind":"weather-label","note":"code=null","args":[null],"expected":"晴"}
+{"kind":"weather-label","note":"code=true","args":[true],"expected":"少云"}
+{"kind":"weather-label","note":"code=false","args":[false],"expected":"晴"}
+{"kind":"weather-label","note":"code=abc","args":["abc"],"expected":"天气"}
+{"kind":"weather-mood","note":"晴·白天中段","args":[{"weatherCode":0,"temperature":20,"apparentTemperature":20,"isDay":1},14],"expected":{"key":"clear","title":"晴朗电台","tagline":"让节奏亮一点，像窗边的光","energy":0.62,"warmth":0.58,"focus":0.48,"melancholy":0.24,"keywords":["轻快 华语","city pop","indie pop","chill pop","阳光 歌单"]}}
+{"kind":"weather-mood","note":"少云","args":[{"weatherCode":1,"temperature":18,"isDay":1},13],"expected":{"key":"clear","title":"晴朗电台","tagline":"让节奏亮一点，像窗边的光","energy":0.62,"warmth":0.58,"focus":0.48,"melancholy":0.24,"keywords":["轻快 华语","city pop","indie pop","chill pop","阳光 歌单"]}}
+{"kind":"weather-mood","note":"阴","args":[{"weatherCode":3,"temperature":15,"isDay":1},13],"expected":{"key":"cloudy","title":"阴天电台","tagline":"不急着明亮，先让声音变软","energy":0.4,"warmth":0.46,"focus":0.58,"melancholy":0.52,"keywords":["阴天 华语","indie rock mellow","neo soul","chillhop","独立 民谣"]}}
+{"kind":"weather-mood","note":"雾","args":[{"weatherCode":45,"temperature":10,"isDay":1},13],"expected":{"key":"cloudy","title":"阴天电台","tagline":"不急着明亮，先让声音变软","energy":0.4,"warmth":0.46,"focus":0.58,"melancholy":0.52,"keywords":["阴天 华语","indie rock mellow","neo soul","chillhop","独立 民谣"]}}
+{"kind":"weather-mood","note":"毛毛雨","args":[{"weatherCode":51,"temperature":12,"isDay":1},13],"expected":{"key":"rain","title":"雨天电台","tagline":"留一点潮湿的空间给旋律","energy":0.38,"warmth":0.42,"focus":0.64,"melancholy":0.66,"keywords":["雨天 R&B","lofi rainy","华语 慢歌","dream pop","雨夜 歌单"]}}
+{"kind":"weather-mood","note":"冻雨(56)","args":[{"weatherCode":56,"temperature":2,"isDay":1},13],"expected":{"key":"rain","title":"雨天电台","tagline":"留一点潮湿的空间给旋律","energy":0.38,"warmth":0.42,"focus":0.64,"melancholy":0.66,"keywords":["雨天 R&B","lofi rainy","华语 慢歌","dream pop","雨夜 歌单"]}}
+{"kind":"weather-mood","note":"雨","args":[{"weatherCode":61,"temperature":12,"isDay":1},13],"expected":{"key":"rain","title":"雨天电台","tagline":"留一点潮湿的空间给旋律","energy":0.38,"warmth":0.42,"focus":0.64,"melancholy":0.66,"keywords":["雨天 R&B","lofi rainy","华语 慢歌","dream pop","雨夜 歌单"]}}
+{"kind":"weather-mood","note":"冻雨(66)","args":[{"weatherCode":66,"temperature":1,"isDay":1},13],"expected":{"key":"rain","title":"雨天电台","tagline":"留一点潮湿的空间给旋律","energy":0.38,"warmth":0.42,"focus":0.64,"melancholy":0.66,"keywords":["雨天 R&B","lofi rainy","华语 慢歌","dream pop","雨夜 歌单"]}}
+{"kind":"weather-mood","note":"雪","args":[{"weatherCode":71,"temperature":-3,"isDay":1},13],"expected":{"key":"snow","title":"冷空气电台","tagline":"干净、慢速、带一点冬天的颗粒感","energy":0.34,"warmth":0.28,"focus":0.72,"melancholy":0.54,"keywords":["冬天 民谣","ambient piano","日系 冬天","indie folk","安静 歌单"]}}
+{"kind":"weather-mood","note":"阵雨","args":[{"weatherCode":80,"temperature":16,"isDay":1},13],"expected":{"key":"rain","title":"雨天电台","tagline":"留一点潮湿的空间给旋律","energy":0.38,"warmth":0.42,"focus":0.64,"melancholy":0.66,"keywords":["雨天 R&B","lofi rainy","华语 慢歌","dream pop","雨夜 歌单"]}}
+{"kind":"weather-mood","note":"阵雪","args":[{"weatherCode":85,"temperature":-1,"isDay":1},13],"expected":{"key":"snow","title":"冷空气电台","tagline":"干净、慢速、带一点冬天的颗粒感","energy":0.34,"warmth":0.28,"focus":0.72,"melancholy":0.54,"keywords":["冬天 民谣","ambient piano","日系 冬天","indie folk","安静 歌单"]}}
+{"kind":"weather-mood","note":"雷雨","args":[{"weatherCode":95,"temperature":22,"isDay":1},13],"expected":{"key":"storm","title":"雷雨电台","tagline":"低频更厚，适合把世界关小一点","energy":0.46,"warmth":0.34,"focus":0.66,"melancholy":0.62,"keywords":["暗色 R&B","trip hop","夜晚 电子","氛围 摇滚","雨夜 歌单"]}}
+{"kind":"weather-mood","note":"雷雨优先于雨","args":[{"weatherCode":99,"temperature":22,"isDay":1},13],"expected":{"key":"storm","title":"雷雨电台","tagline":"低频更厚，适合把世界关小一点","energy":0.46,"warmth":0.34,"focus":0.66,"melancholy":0.62,"keywords":["暗色 R&B","trip hop","夜晚 电子","氛围 摇滚","雨夜 歌单"]}}
+{"kind":"weather-mood","note":"precipitation>0 触发雨","args":[{"weatherCode":0,"temperature":20,"precipitation":1.2,"isDay":1},13],"expected":{"key":"rain","title":"雨天电台","tagline":"留一点潮湿的空间给旋律","energy":0.38,"warmth":0.42,"focus":0.64,"melancholy":0.66,"keywords":["雨天 R&B","lofi rainy","华语 慢歌","dream pop","雨夜 歌单"]}}
+{"kind":"weather-mood","note":"低温触发冷空气","args":[{"weatherCode":0,"temperature":1,"apparentTemperature":2,"isDay":1},13],"expected":{"key":"snow","title":"冷空气电台","tagline":"干净、慢速、带一点冬天的颗粒感","energy":0.34,"warmth":0.28,"focus":0.72,"melancholy":0.54,"keywords":["冬天 民谣","ambient piano","日系 冬天","indie folk","安静 歌单"]}}
+{"kind":"weather-mood","note":"体感低温触发","args":[{"weatherCode":0,"temperature":10,"apparentTemperature":1,"isDay":1},13],"expected":{"key":"snow","title":"冷空气电台","tagline":"干净、慢速、带一点冬天的颗粒感","energy":0.34,"warmth":0.28,"focus":0.72,"melancholy":0.54,"keywords":["冬天 民谣","ambient piano","日系 冬天","indie folk","安静 歌单"]}}
+{"kind":"weather-mood","note":"高温触发闷热","args":[{"weatherCode":0,"temperature":33,"apparentTemperature":33,"isDay":1},13],"expected":{"key":"humid","title":"闷热电台","tagline":"降低密度，留出一点呼吸","energy":0.48,"warmth":0.76,"focus":0.46,"melancholy":0.3,"keywords":["夏日 chill","bossa nova","city pop 夏天","轻电子","海边 歌单"]}}
+{"kind":"weather-mood","note":"高湿触发闷热","args":[{"weatherCode":0,"temperature":20,"apparentTemperature":20,"humidity":80,"isDay":1},13],"expected":{"key":"humid","title":"闷热电台","tagline":"降低密度，留出一点呼吸","energy":0.48,"warmth":0.76,"focus":0.46,"melancholy":0.3,"keywords":["夏日 chill","bossa nova","city pop 夏天","轻电子","海边 歌单"]}}
+{"kind":"weather-mood","note":"大风提升能量","args":[{"weatherCode":0,"temperature":20,"apparentTemperature":20,"windSpeed":30,"isDay":1},13],"expected":{"key":"clear","title":"晴朗电台","tagline":"让节奏亮一点，像窗边的光","energy":0.62,"warmth":0.58,"focus":0.48,"melancholy":0.24,"keywords":["公路 摇滚","windy day playlist","轻快 华语","city pop","indie pop","chill pop"]}}
+{"kind":"weather-mood","note":"大风刚好 28","args":[{"weatherCode":0,"temperature":20,"apparentTemperature":20,"windSpeed":28,"isDay":1},13],"expected":{"key":"clear","title":"晴朗电台","tagline":"让节奏亮一点，像窗边的光","energy":0.62,"warmth":0.58,"focus":0.48,"melancholy":0.24,"keywords":["公路 摇滚","windy day playlist","轻快 华语","city pop","indie pop","chill pop"]}}
+{"kind":"weather-mood","note":"大风 27.9 不够","args":[{"weatherCode":0,"temperature":20,"apparentTemperature":20,"windSpeed":27.9,"isDay":1},13],"expected":{"key":"clear","title":"晴朗电台","tagline":"让节奏亮一点，像窗边的光","energy":0.62,"warmth":0.58,"focus":0.48,"melancholy":0.24,"keywords":["轻快 华语","city pop","indie pop","chill pop","阳光 歌单"]}}
+{"kind":"weather-mood","note":"夜间 isDay=0","args":[{"weatherCode":0,"temperature":20,"isDay":0},14],"expected":{"key":"clear-night","title":"夜色电台","tagline":"音量放低一点，让夜色参与编曲","energy":0.42,"warmth":0.58,"focus":0.68,"melancholy":0.52,"keywords":["夜晚 R&B","late night jazz","ambient","lofi sleep","夜跑 歌单","轻快 华语","city pop"]}}
+{"kind":"weather-mood","note":"夜间 hour=3","args":[{"weatherCode":0,"temperature":20,"isDay":1},3],"expected":{"key":"clear-night","title":"夜色电台","tagline":"音量放低一点，让夜色参与编曲","energy":0.42,"warmth":0.58,"focus":0.68,"melancholy":0.52,"keywords":["夜晚 R&B","late night jazz","ambient","lofi sleep","夜跑 歌单","轻快 华语","city pop"]}}
+{"kind":"weather-mood","note":"夜间 hour=20","args":[{"weatherCode":0,"temperature":20,"isDay":1},20],"expected":{"key":"clear-night","title":"夜色电台","tagline":"音量放低一点，让夜色参与编曲","energy":0.42,"warmth":0.58,"focus":0.68,"melancholy":0.52,"keywords":["夜晚 R&B","late night jazz","ambient","lofi sleep","夜跑 歌单","轻快 华语","city pop"]}}
+{"kind":"weather-mood","note":"夜间 hour=23","args":[{"weatherCode":61,"temperature":12,"isDay":1},23],"expected":{"key":"rain-night","title":"雨天夜听","tagline":"音量放低一点，让夜色参与编曲","energy":0.38,"warmth":0.42,"focus":0.68,"melancholy":0.66,"keywords":["夜晚 R&B","late night jazz","ambient","lofi sleep","夜跑 歌单","雨天 R&B","lofi rainy"]}}
+{"kind":"weather-mood","note":"清晨 hour=5","args":[{"weatherCode":0,"temperature":20,"isDay":1},5],"expected":{"key":"clear-night","title":"夜色电台","tagline":"音量放低一点，让夜色参与编曲","energy":0.42,"warmth":0.58,"focus":0.68,"melancholy":0.52,"keywords":["夜晚 R&B","late night jazz","ambient","lofi sleep","夜跑 歌单","轻快 华语","city pop"]}}
+{"kind":"weather-mood","note":"清晨 hour=10","args":[{"weatherCode":61,"temperature":12,"isDay":1},10],"expected":{"key":"rain","title":"雨晨电台","tagline":"留一点潮湿的空间给旋律","energy":0.52,"warmth":0.42,"focus":0.64,"melancholy":0.66,"keywords":["早晨 通勤","morning acoustic","清晨 indie","轻快 华语","雨天 R&B","lofi rainy","华语 慢歌"]}}
+{"kind":"weather-mood","note":"清晨 hour=11 已过","args":[{"weatherCode":0,"temperature":20,"isDay":1},11],"expected":{"key":"clear","title":"晴朗电台","tagline":"让节奏亮一点，像窗边的光","energy":0.62,"warmth":0.58,"focus":0.48,"melancholy":0.24,"keywords":["轻快 华语","city pop","indie pop","chill pop","阳光 歌单"]}}
+{"kind":"weather-mood","note":"黄昏 hour=17","args":[{"weatherCode":0,"temperature":20,"isDay":1},17],"expected":{"key":"clear","title":"黄昏电台","tagline":"让节奏亮一点，像窗边的光","energy":0.62,"warmth":0.58,"focus":0.48,"melancholy":0.48,"keywords":["黄昏 city pop","日落 歌单","落日飞车","soul pop","轻快 华语","city pop","indie pop"]}}
+{"kind":"weather-mood","note":"黄昏 hour=19","args":[{"weatherCode":61,"temperature":12,"isDay":1},19],"expected":{"key":"rain","title":"黄昏雨声","tagline":"留一点潮湿的空间给旋律","energy":0.38,"warmth":0.42,"focus":0.64,"melancholy":0.66,"keywords":["黄昏 city pop","日落 歌单","落日飞车","soul pop","雨天 R&B","lofi rainy","华语 慢歌"]}}
+{"kind":"weather-mood","note":"白天 hour=12","args":[{"weatherCode":0,"temperature":20,"isDay":1},12],"expected":{"key":"clear","title":"晴朗电台","tagline":"让节奏亮一点，像窗边的光","energy":0.62,"warmth":0.58,"focus":0.48,"melancholy":0.24,"keywords":["轻快 华语","city pop","indie pop","chill pop","阳光 歌单"]}}
+{"kind":"weather-mood","note":"夜间加大风","args":[{"weatherCode":3,"temperature":20,"windSpeed":40,"isDay":0},22],"expected":{"key":"cloudy-night","title":"阴天夜听","tagline":"音量放低一点，让夜色参与编曲","energy":0.56,"warmth":0.46,"focus":0.68,"melancholy":0.52,"keywords":["公路 摇滚","windy day playlist","夜晚 R&B","late night jazz","ambient","lofi sleep"]}}
+{"kind":"weather-mood","note":"空 weather","args":[{},14],"expected":{"key":"clear","title":"晴朗电台","tagline":"让节奏亮一点，像窗边的光","energy":0.62,"warmth":0.58,"focus":0.48,"melancholy":0.24,"keywords":["轻快 华语","city pop","indie pop","chill pop","阳光 歌单"]}}
+{"kind":"weather-mood","note":"weather null","args":[null,14],"expected":{"key":"snow","title":"冷空气电台","tagline":"干净、慢速、带一点冬天的颗粒感","energy":0.34,"warmth":0.28,"focus":0.72,"melancholy":0.54,"keywords":["冬天 民谣","ambient piano","日系 冬天","indie folk","安静 歌单"]}}
+{"kind":"weather-mood","note":"字符串 weather","args":["abc",14],"expected":{"key":"clear","title":"晴朗电台","tagline":"让节奏亮一点，像窗边的光","energy":0.62,"warmth":0.58,"focus":0.48,"melancholy":0.24,"keywords":["轻快 华语","city pop","indie pop","chill pop","阳光 歌单"]}}
+{"kind":"weather-mood","note":"apparent 缺失用 temp","args":[{"weatherCode":0,"temperature":2},14],"expected":{"key":"snow","title":"冷空气电台","tagline":"干净、慢速、带一点冬天的颗粒感","energy":0.34,"warmth":0.28,"focus":0.72,"melancholy":0.54,"keywords":["冬天 民谣","ambient piano","日系 冬天","indie folk","安静 歌单"]}}
+{"kind":"weather-mood","note":"precipitation 为字符串","args":[{"weatherCode":0,"temperature":20,"precipitation":"1.5","isDay":1},14],"expected":{"key":"rain","title":"雨天电台","tagline":"留一点潮湿的空间给旋律","energy":0.38,"warmth":0.42,"focus":0.64,"melancholy":0.66,"keywords":["雨天 R&B","lofi rainy","华语 慢歌","dream pop","雨夜 歌单"]}}
+{"kind":"weather-mood","note":"humidity 为字符串数字","args":[{"weatherCode":0,"temperature":20,"humidity":"80","isDay":1},14],"expected":{"key":"humid","title":"闷热电台","tagline":"降低密度，留出一点呼吸","energy":0.48,"warmth":0.76,"focus":0.46,"melancholy":0.3,"keywords":["夏日 chill","bossa nova","city pop 夏天","轻电子","海边 歌单"]}}
+{"kind":"weather-seed-queries","note":"rain","args":[{"key":"rain"}],"expected":["陈奕迅 阴天快乐","周杰伦 雨下一整晚","孙燕姿 遇见","林宥嘉 说谎","毛不易 消愁"]}
+{"kind":"weather-seed-queries","note":"rain-night","args":[{"key":"rain-night"}],"expected":["陈奕迅 阴天快乐","周杰伦 雨下一整晚","孙燕姿 遇见","林宥嘉 说谎","毛不易 消愁"]}
+{"kind":"weather-seed-queries","note":"storm","args":[{"key":"storm"}],"expected":["陈奕迅 阴天快乐","周杰伦 雨下一整晚","孙燕姿 遇见","林宥嘉 说谎","毛不易 消愁"]}
+{"kind":"weather-seed-queries","note":"storm-night","args":[{"key":"storm-night"}],"expected":["陈奕迅 阴天快乐","周杰伦 雨下一整晚","孙燕姿 遇见","林宥嘉 说谎","毛不易 消愁"]}
+{"kind":"weather-seed-queries","note":"snow","args":[{"key":"snow"}],"expected":["陈奕迅 好久不见","莫文蔚 阴天","李健 贝加尔湖畔","朴树 平凡之路","蔡健雅 达尔文"]}
+{"kind":"weather-seed-queries","note":"cloudy","args":[{"key":"cloudy-night"}],"expected":["陈奕迅 好久不见","莫文蔚 阴天","李健 贝加尔湖畔","朴树 平凡之路","蔡健雅 达尔文"]}
+{"kind":"weather-seed-queries","note":"humid","args":[{"key":"humid"}],"expected":["落日飞车 My Jinji","告五人 爱人错过","夏日入侵企画 想去海边","陈绮贞 旅行的意义","王若琳 Lost in Paradise"]}
+{"kind":"weather-seed-queries","note":"night","args":[{"key":"clear-night"}],"expected":["方大同 特别的人","陶喆 爱很简单","Frank Ocean Pink + White","林忆莲 夜太黑","Norah Jones Don't Know Why"]}
+{"kind":"weather-seed-queries","note":"clear","args":[{"key":"clear"}],"expected":["孙燕姿 天黑黑","周杰伦 晴天","五月天 温柔","陈奕迅 稳稳的幸福","王菲"]}
+{"kind":"weather-seed-queries","note":"fallback","args":[{"key":"fallback"}],"expected":["孙燕姿 天黑黑","周杰伦 晴天","五月天 温柔","陈奕迅 稳稳的幸福","王菲"]}
+{"kind":"weather-seed-queries","note":"空对象","args":[{}],"expected":["孙燕姿 天黑黑","周杰伦 晴天","五月天 温柔","陈奕迅 稳稳的幸福","王菲"]}
+{"kind":"weather-seed-queries","note":"null","args":[null],"expected":["孙燕姿 天黑黑","周杰伦 晴天","五月天 温柔","陈奕迅 稳稳的幸福","王菲"]}
+{"kind":"weather-seed-queries","note":"key 是数字","args":[{"key":5}],"expected":["孙燕姿 天黑黑","周杰伦 晴天","五月天 温柔","陈奕迅 稳稳的幸福","王菲"]}
+{"kind":"weather-fallback-no-error","note":"city","args":[{"city":"北京"},null],"expected":{"provider":"open-meteo","location":{"name":"北京","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-with-error","note":"city","args":[{"city":"北京"},"network down"],"expected":{"provider":"open-meteo","location":{"name":"北京","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"network down","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-no-error","note":"q 兜底","args":[{"q":"杭州"},null],"expected":{"provider":"open-meteo","location":{"name":"杭州","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-with-error","note":"q 兜底","args":[{"q":"杭州"},"network down"],"expected":{"provider":"open-meteo","location":{"name":"杭州","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"network down","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-no-error","note":"location 兜底","args":[{"location":"成都"},null],"expected":{"provider":"open-meteo","location":{"name":"成都","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-with-error","note":"location 兜底","args":[{"location":"成都"},"network down"],"expected":{"provider":"open-meteo","location":{"name":"成都","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"network down","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-no-error","note":"city 为空走默认","args":[{"city":""},null],"expected":{"provider":"open-meteo","location":{"name":"上海","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-with-error","note":"city 为空走默认","args":[{"city":""},"network down"],"expected":{"provider":"open-meteo","location":{"name":"上海","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"network down","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-no-error","note":"city 空白走默认","args":[{"city":"   "},null],"expected":{"provider":"open-meteo","location":{"name":"上海","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-with-error","note":"city 空白走默认","args":[{"city":"   "},"network down"],"expected":{"provider":"open-meteo","location":{"name":"上海","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"network down","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-no-error","note":"timezone 传递","args":[{"city":"深圳","timezone":"Asia/Tokyo"},null],"expected":{"provider":"open-meteo","location":{"name":"深圳","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Tokyo","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-with-error","note":"timezone 传递","args":[{"city":"深圳","timezone":"Asia/Tokyo"},"network down"],"expected":{"provider":"open-meteo","location":{"name":"深圳","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Tokyo","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"network down","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-no-error","note":"空对象","args":[{},null],"expected":{"provider":"open-meteo","location":{"name":"上海","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-with-error","note":"空对象","args":[{},"network down"],"expected":{"provider":"open-meteo","location":{"name":"上海","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"network down","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-no-error","note":"null","args":[null,null],"expected":{"provider":"open-meteo","location":{"name":"上海","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-fallback-with-error","note":"null","args":[null,"network down"],"expected":{"provider":"open-meteo","location":{"name":"上海","country":"","admin1":"","latitude":null,"longitude":null,"timezone":"Asia/Shanghai","fallback":true},"label":"天气暂不可用","weatherCode":null,"temperature":null,"apparentTemperature":null,"humidity":null,"precipitation":null,"cloudCover":null,"windSpeed":null,"windGusts":null,"isDay":null,"time":"","updatedAt":1700000000000,"error":"network down","mood":{"key":"fallback","title":"临时电台","tagline":"天气暂时没有回来，先放一组稳妥的歌","energy":0.54,"warmth":0.55,"focus":0.55,"melancholy":0.35,"keywords":["华语 流行","indie pop","city pop","轻快 歌单","chill pop"]}}}
+{"kind":"weather-low-signal","note":"空对象","args":[{}],"expected":true}
+{"kind":"weather-low-signal","note":"正常歌","args":[{"name":"晴天","artist":"周杰伦","album":"叶惠美"}],"expected":false}
+{"kind":"weather-low-signal","note":"只有名字","args":[{"name":"某某"}],"expected":false}
+{"kind":"weather-low-signal","note":"AI 空格分隔","args":[{"name":"AI 生成曲"}],"expected":true}
+{"kind":"weather-low-signal","note":"小写 ai song","args":[{"name":"ai song"}],"expected":true}
+{"kind":"weather-low-signal","note":"ai 后面直接中文","args":[{"name":"ai歌"}],"expected":true}
+{"kind":"weather-low-signal","note":"Sailor 不命中边界","args":[{"name":"Sailor Song"}],"expected":false}
+{"kind":"weather-low-signal","note":"suno","args":[{"name":"Made by Suno"}],"expected":true}
+{"kind":"weather-low-signal","note":"udio","args":[{"artist":"Udio Bot"}],"expected":true}
+{"kind":"weather-low-signal","note":"人工智能","args":[{"name":"人工智能作品"}],"expected":true}
+{"kind":"weather-low-signal","note":"生成歌曲","args":[{"name":"生成歌曲 01"}],"expected":true}
+{"kind":"weather-low-signal","note":"ai歌曲","args":[{"name":"ai歌曲合集"}],"expected":true}
+{"kind":"weather-low-signal","note":"虚拟歌手","args":[{"artist":"虚拟歌手"}],"expected":true}
+{"kind":"weather-low-signal","note":"测试音频","args":[{"name":"测试音频"}],"expected":true}
+{"kind":"weather-low-signal","note":"demo","args":[{"name":"Demo Track"}],"expected":true}
+{"kind":"weather-low-signal","note":"beat maker","args":[{"name":"beat maker vol1"}],"expected":true}
+{"kind":"weather-low-signal","note":"翻自","args":[{"name":"翻自某某"}],"expected":true}
+{"kind":"weather-low-signal","note":"翻唱","args":[{"name":"翻唱版"}],"expected":true}
+{"kind":"weather-low-signal","note":"cover","args":[{"name":"Cover Song"}],"expected":true}
+{"kind":"weather-low-signal","note":"remix","args":[{"name":"Song (Remix)"}],"expected":true}
+{"kind":"weather-low-signal","note":"伴奏","args":[{"name":"伴奏带"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯音乐","args":[{"name":"纯音乐欣赏"}],"expected":true}
+{"kind":"weather-low-signal","note":"钢琴","args":[{"name":"钢琴曲"}],"expected":true}
+{"kind":"weather-low-signal","note":"dj","args":[{"name":"DJ 混音"}],"expected":true}
+{"kind":"weather-low-signal","note":"live 版","args":[{"name":"live 版现场"}],"expected":true}
+{"kind":"weather-low-signal","note":"live版","args":[{"name":"Live版"}],"expected":true}
+{"kind":"weather-low-signal","note":"唯美钢琴","args":[{"name":"唯美钢琴曲"}],"expected":true}
+{"kind":"weather-low-signal","note":"karaoke","args":[{"name":"Karaoke 版本"}],"expected":true}
+{"kind":"weather-low-signal","note":"instrumental","args":[{"name":"Instrumental Only"}],"expected":true}
+{"kind":"weather-low-signal","note":"白噪音","args":[{"name":"白噪音 雨"}],"expected":true}
+{"kind":"weather-low-signal","note":"雨声","args":[{"name":"雨声 30 分钟"}],"expected":true}
+{"kind":"weather-low-signal","note":"睡眠","args":[{"name":"帮助睡眠"}],"expected":true}
+{"kind":"weather-low-signal","note":"助眠","args":[{"name":"助眠音乐"}],"expected":true}
+{"kind":"weather-low-signal","note":"冥想","args":[{"name":"冥想引导"}],"expected":true}
+{"kind":"weather-low-signal","note":"疗愈频率","args":[{"name":"疗愈频率 528Hz"}],"expected":true}
+{"kind":"weather-low-signal","note":"环境音","args":[{"name":"森林环境音"}],"expected":true}
+{"kind":"weather-low-signal","note":"自然声音","args":[{"name":"自然声音采集"}],"expected":true}
+{"kind":"weather-low-signal","note":"asmr","args":[{"name":"ASMR 轻声"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 r&b","args":[{"name":"夜色 (R&B)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 lofi","args":[{"name":"study (lofi)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 dj","args":[{"name":"party（dj）"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 edm","args":[{"name":"drop (EDM)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 trap","args":[{"name":"beat (trap)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 伴奏","args":[{"name":"歌 (伴奏)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 纯音乐","args":[{"name":"曲（纯音乐）"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 钢琴","args":[{"name":"小曲 (钢琴)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 电子","args":[{"name":"梦 (电子)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 治愈","args":[{"name":"晚 (治愈)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 古风","args":[{"name":"词 (古风)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 女声","args":[{"name":"调 (女声)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 男声","args":[{"name":"调 (男声)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 英文","args":[{"name":"歌 (英文)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 中文版","args":[{"name":"歌 (中文版)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 抖音","args":[{"name":"歌 (抖音)"}],"expected":true}
+{"kind":"weather-low-signal","note":"括号 ai","args":[{"name":"歌 (AI)"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯标题 纯音乐","args":[{"name":"纯音乐"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯标题 轻音乐","args":[{"name":"轻音乐"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯标题 治愈系","args":[{"name":"治愈系"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯标题 放松","args":[{"name":"放松"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯标题 睡眠","args":[{"name":"睡眠"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯标题 雨天","args":[{"name":"雨天"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯标题 阴天","args":[{"name":"阴天"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯标题 夜晚","args":[{"name":"夜晚"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯标题 夏日","args":[{"name":"夏日"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯标题 海边","args":[{"name":"海边"}],"expected":true}
+{"kind":"weather-low-signal","note":"纯标题带空格不命中","args":[{"name":" 雨天 "}],"expected":true}
+{"kind":"weather-low-signal","note":"专辑命中关键词","args":[{"name":"正常","album":"钢琴集"}],"expected":true}
+{"kind":"weather-low-signal","note":"null","args":[null],"expected":true}
+{"kind":"weather-score","note":"空对象·clear","args":[{},{"key":"clear"}],"expected":0}
+{"kind":"weather-score","note":"全字段齐","args":[{"cover":"c","duration":1000,"weatherSource":"daily","name":"晴天","artist":"周杰伦"},{"key":"clear"}],"expected":22}
+{"kind":"weather-score","note":"private 源","args":[{"weatherSource":"private"},{"key":"clear"}],"expected":4}
+{"kind":"weather-score","note":"其它源","args":[{"weatherSource":"other"},{"key":"clear"}],"expected":0}
+{"kind":"weather-score","note":"知名艺人命中","args":[{"name":"歌","artist":"陈奕迅"},{"key":"clear"}],"expected":10}
+{"kind":"weather-score","note":"rain 关键词","args":[{"name":"雨下一整晚","artist":"周杰伦"},{"key":"rain"}],"expected":15}
+{"kind":"weather-score","note":"rain 但无关词","args":[{"name":"晴天","artist":"未知"},{"key":"rain"}],"expected":0}
+{"kind":"weather-score","note":"humid 关键词","args":[{"name":"夏天","artist":"落日飞车"},{"key":"humid"}],"expected":15}
+{"kind":"weather-score","note":"night 关键词","args":[{"name":"夜太黑","artist":"林忆莲"},{"key":"clear-night"}],"expected":5}
+{"kind":"weather-score","note":"cloudy 关键词","args":[{"name":"阴天","artist":"莫文蔚"},{"key":"cloudy"}],"expected":15}
+{"kind":"weather-score","note":"mood null","args":[{"name":"晴天"},null],"expected":0}
+{"kind":"weather-score","note":"mood 空","args":[{"name":"晴天"},{}],"expected":0}
+{"kind":"weather-score","note":"name null","args":[{"name":null,"artist":"陈奕迅"},{"key":"rain"}],"expected":15}
+{"kind":"weather-score","note":"null song","args":[null,{"key":"clear"}],"expected":0}
+{"kind":"weather-score","note":"cover 为空串不加分","args":[{"cover":"","duration":0},{"key":"clear"}],"expected":0}
+{"kind":"weather-score","note":"album 参与匹配","args":[{"album":"雨夜"},{"key":"rain"}],"expected":5}
+{"kind":"weather-artist-key","note":"普通","args":[{"artist":"周杰伦"}],"expected":"周杰伦"}
+{"kind":"weather-artist-key","note":"斜杠取首","args":[{"artist":"A / B"}],"expected":"a"}
+{"kind":"weather-artist-key","note":"顿号取首","args":[{"artist":"A、B"}],"expected":"a"}
+{"kind":"weather-artist-key","note":"逗号取首","args":[{"artist":"A, B"}],"expected":"a"}
+{"kind":"weather-artist-key","note":"与号取首","args":[{"artist":"A & B"}],"expected":"a"}
+{"kind":"weather-artist-key","note":"无 artist 用 name","args":[{"name":"独奏"}],"expected":"独奏"}
+{"kind":"weather-artist-key","note":"大写转小写","args":[{"artist":"ABC"}],"expected":"abc"}
+{"kind":"weather-artist-key","note":"空白 name","args":[{"artist":"   "}],"expected":"unknown"}
+{"kind":"weather-artist-key","note":"空对象","args":[{}],"expected":"unknown"}
+{"kind":"weather-artist-key","note":"null","args":[null],"expected":"unknown"}
+{"kind":"weather-title-key","note":"普通","args":[{"name":"晴天"}],"expected":"晴天"}
+{"kind":"weather-title-key","note":"半角括号移除","args":[{"name":"晴天 (Live)"}],"expected":"晴天"}
+{"kind":"weather-title-key","note":"全角括号移除","args":[{"name":"晴天（Live）"}],"expected":"晴天"}
+{"kind":"weather-title-key","note":"多个括号","args":[{"name":"A (x) B (y)"}],"expected":"ab"}
+{"kind":"weather-title-key","note":"空白移除","args":[{"name":"a b\tc"}],"expected":"abc"}
+{"kind":"weather-title-key","note":"点与下划线","args":[{"name":"a.b_c"}],"expected":"abc"}
+{"kind":"weather-title-key","note":"连字符与间隔号","args":[{"name":"a-b·c"}],"expected":"abc"}
+{"kind":"weather-title-key","note":"引号系列","args":[{"name":"a'b\"c“d”"}],"expected":"abcd"}
+{"kind":"weather-title-key","note":"书名号与括号","args":[{"name":"「a」《b》"}],"expected":"ab"}
+{"kind":"weather-title-key","note":"冒号与斜杠","args":[{"name":"a:b/c\\d"}],"expected":"abcd"}
+{"kind":"weather-title-key","note":"大写","args":[{"name":"ABC"}],"expected":"abc"}
+{"kind":"weather-title-key","note":"空","args":[{"name":""}],"expected":""}
+{"kind":"weather-title-key","note":"null name","args":[{"name":null}],"expected":""}
+{"kind":"weather-title-key","note":"空对象","args":[{}],"expected":""}
+{"kind":"weather-title-key","note":"null","args":[null],"expected":""}
+{"kind":"weather-unique-titles","note":"无重复","args":[[{"name":"a"},{"name":"b"}]],"expected":[{"name":"a"},{"name":"b"}]}
+{"kind":"weather-unique-titles","note":"重复标题保留首个","args":[[{"name":"a"},{"name":"a"}]],"expected":[{"name":"a"}]}
+{"kind":"weather-unique-titles","note":"括号视为同一首","args":[[{"name":"晴天"},{"name":"晴天 (Live)"}]],"expected":[{"name":"晴天"}]}
+{"kind":"weather-unique-titles","note":"大小写视为同一首","args":[[{"name":"ABC"},{"name":"abc"}]],"expected":[{"name":"ABC"}]}
+{"kind":"weather-unique-titles","note":"空标题不参与去重","args":[[{"name":""},{"name":""},{"name":"x"}]],"expected":[{"name":""},{"name":""},{"name":"x"}]}
+{"kind":"weather-unique-titles","note":"null 元素","args":[[null,{"name":"a"}]],"expected":[null,{"name":"a"}]}
+{"kind":"weather-unique-titles","note":"空数组","args":[[]],"expected":[]}
+{"kind":"weather-unique-titles","note":"null","args":[null],"expected":[]}
+{"kind":"weather-diversify","note":"limit 2","args":[[{"name":"a1","artist":"A"},{"name":"a2","artist":"A"},{"name":"a3","artist":"A"},{"name":"b1","artist":"B"},{"name":"b2","artist":"B"},{"name":"b3","artist":"B"},{"name":"c1","artist":"C"},{"name":"c2","artist":"C"},{"name":"d1","artist":"D"}],2],"expected":[{"name":"a1","artist":"A"},{"name":"a2","artist":"A"},{"name":"b1","artist":"B"},{"name":"b2","artist":"B"},{"name":"c1","artist":"C"},{"name":"c2","artist":"C"},{"name":"d1","artist":"D"},{"name":"a3","artist":"A"}]}
+{"kind":"weather-diversify","note":"limit 1","args":[[{"name":"a1","artist":"A"},{"name":"a2","artist":"A"},{"name":"a3","artist":"A"},{"name":"b1","artist":"B"},{"name":"b2","artist":"B"},{"name":"b3","artist":"B"},{"name":"c1","artist":"C"},{"name":"c2","artist":"C"},{"name":"d1","artist":"D"},{"name":"e1","artist":"E"}],1],"expected":[{"name":"a1","artist":"A"},{"name":"b1","artist":"B"},{"name":"c1","artist":"C"},{"name":"d1","artist":"D"},{"name":"e1","artist":"E"},{"name":"a2","artist":"A"},{"name":"a3","artist":"A"},{"name":"b2","artist":"B"}]}
+{"kind":"weather-diversify","note":"limit 0 全进 deferred","args":[[{"name":"a1","artist":"A"},{"name":"b1","artist":"B"}],0],"expected":[{"name":"a1","artist":"A"},{"name":"b1","artist":"B"}]}
+{"kind":"weather-diversify","note":"primary 不足 8 补 deferred","args":[[{"name":"a1","artist":"A"},{"name":"a2","artist":"A"},{"name":"a3","artist":"A"},{"name":"b1","artist":"B"},{"name":"b2","artist":"B"},{"name":"b3","artist":"B"}],2],"expected":[{"name":"a1","artist":"A"},{"name":"a2","artist":"A"},{"name":"b1","artist":"B"},{"name":"b2","artist":"B"},{"name":"a3","artist":"A"},{"name":"b3","artist":"B"}]}
+{"kind":"weather-diversify","note":"deferred 不够补","args":[[{"name":"a1","artist":"A"},{"name":"a2","artist":"A"},{"name":"a3","artist":"A"}],2],"expected":[{"name":"a1","artist":"A"},{"name":"a2","artist":"A"},{"name":"a3","artist":"A"}]}
+{"kind":"weather-diversify","note":"恰好 8 首","args":[[{"name":"a1","artist":"A"},{"name":"b1","artist":"B"},{"name":"c1","artist":"C"},{"name":"d1","artist":"D"},{"name":"e1","artist":"E"},{"name":"f1","artist":"F"},{"name":"g1","artist":"G"},{"name":"h1","artist":"H"}],1],"expected":[{"name":"a1","artist":"A"},{"name":"b1","artist":"B"},{"name":"c1","artist":"C"},{"name":"d1","artist":"D"},{"name":"e1","artist":"E"},{"name":"f1","artist":"F"},{"name":"g1","artist":"G"},{"name":"h1","artist":"H"}]}
+{"kind":"weather-diversify","note":"无 artist 同归 unknown","args":[[{"name":"a"},{"name":"b"},{"name":"c"}],1],"expected":[{"name":"a"},{"name":"b"},{"name":"c"}]}
+{"kind":"weather-diversify","note":"空数组","args":[[],2],"expected":[]}
+{"kind":"weather-diversify","note":"null","args":[null,2],"expected":[]}
+{"kind":"weather-order","note":"基本排序","args":[[{"id":1,"name":"雨下一整晚","artist":"周杰伦"},{"id":2,"name":"晴天","artist":"未知"},{"id":3,"name":"不留名"}],{"key":"rain"}],"expected":[{"id":1,"name":"雨下一整晚","artist":"周杰伦"},{"id":2,"name":"晴天","artist":"未知"},{"id":3,"name":"不留名"}]}
+{"kind":"weather-order","note":"去重按 id","args":[[{"id":1,"name":"a","artist":"A"},{"id":1,"name":"a","artist":"A"},{"id":2,"name":"b","artist":"B"}],{"key":"clear"}],"expected":[{"id":1,"name":"a","artist":"A"},{"id":2,"name":"b","artist":"B"}]}
+{"kind":"weather-order","note":"无 id 用 name|artist 去重","args":[[{"name":"a","artist":"A"},{"name":"a","artist":"A"},{"name":"b","artist":"B"}],{"key":"clear"}],"expected":[]}
+{"kind":"weather-order","note":"id 为 0 被过滤","args":[[{"id":0,"name":"a","artist":"A"},{"id":1,"name":"b","artist":"B"}],{"key":"clear"}],"expected":[{"id":1,"name":"b","artist":"B"}]}
+{"kind":"weather-order","note":"低信号被过滤","args":[[{"id":1,"name":"钢琴曲","artist":"A"},{"id":2,"name":"晴天","artist":"周杰伦"}],{"key":"clear"}],"expected":[{"id":2,"name":"晴天","artist":"周杰伦"}]}
+{"kind":"weather-order","note":"同名不同版只留一个","args":[[{"id":1,"name":"晴天","artist":"周杰伦"},{"id":2,"name":"晴天 (Live)","artist":"周杰伦"},{"id":3,"name":"稻香","artist":"周杰伦"}],{"key":"clear"}],"expected":[{"id":1,"name":"晴天","artist":"周杰伦"},{"id":3,"name":"稻香","artist":"周杰伦"}]}
+{"kind":"weather-order","note":"同分保序","args":[[{"id":1,"name":"a1","artist":"A"},{"id":2,"name":"a2","artist":"A"},{"id":3,"name":"b1","artist":"B"}],{"key":"clear"}],"expected":[{"id":1,"name":"a1","artist":"A"},{"id":2,"name":"a2","artist":"A"},{"id":3,"name":"b1","artist":"B"}]}
+{"kind":"weather-order","note":"daily 源优先","args":[[{"id":1,"name":"a","artist":"A"},{"id":2,"name":"b","artist":"B","weatherSource":"daily"}],{"key":"clear"}],"expected":[{"id":2,"name":"b","artist":"B","weatherSource":"daily"},{"id":1,"name":"a","artist":"A"}]}
+{"kind":"weather-order","note":"空数组","args":[[],{"key":"clear"}],"expected":[]}
+{"kind":"weather-order","note":"null","args":[null,{"key":"clear"}],"expected":[]}
+{"kind":"weather-order","note":"mood null","args":[[{"id":1,"name":"a","artist":"A"}],null],"expected":[{"id":1,"name":"a","artist":"A"}]}
+{"kind":"weather-order","note":"40 首全同分·暴露排序稳定性","args":[[{"id":1000,"name":"同分曲目 0","artist":"歌手 0"},{"id":1001,"name":"同分曲目 1","artist":"歌手 1"},{"id":1002,"name":"同分曲目 2","artist":"歌手 2"},{"id":1003,"name":"同分曲目 3","artist":"歌手 3"},{"id":1004,"name":"同分曲目 4","artist":"歌手 4"},{"id":1005,"name":"同分曲目 5","artist":"歌手 5"},{"id":1006,"name":"同分曲目 6","artist":"歌手 6"},{"id":1007,"name":"同分曲目 7","artist":"歌手 7"},{"id":1008,"name":"同分曲目 8","artist":"歌手 8"},{"id":1009,"name":"同分曲目 9","artist":"歌手 9"},{"id":1010,"name":"同分曲目 10","artist":"歌手 10"},{"id":1011,"name":"同分曲目 11","artist":"歌手 11"},{"id":1012,"name":"同分曲目 12","artist":"歌手 12"},{"id":1013,"name":"同分曲目 13","artist":"歌手 13"},{"id":1014,"name":"同分曲目 14","artist":"歌手 14"},{"id":1015,"name":"同分曲目 15","artist":"歌手 15"},{"id":1016,"name":"同分曲目 16","artist":"歌手 16"},{"id":1017,"name":"同分曲目 17","artist":"歌手 17"},{"id":1018,"name":"同分曲目 18","artist":"歌手 18"},{"id":1019,"name":"同分曲目 19","artist":"歌手 19"},{"id":1020,"name":"同分曲目 20","artist":"歌手 20"},{"id":1021,"name":"同分曲目 21","artist":"歌手 21"},{"id":1022,"name":"同分曲目 22","artist":"歌手 22"},{"id":1023,"name":"同分曲目 23","artist":"歌手 23"},{"id":1024,"name":"同分曲目 24","artist":"歌手 24"},{"id":1025,"name":"同分曲目 25","artist":"歌手 25"},{"id":1026,"name":"同分曲目 26","artist":"歌手 26"},{"id":1027,"name":"同分曲目 27","artist":"歌手 27"},{"id":1028,"name":"同分曲目 28","artist":"歌手 28"},{"id":1029,"name":"同分曲目 29","artist":"歌手 29"},{"id":1030,"name":"同分曲目 30","artist":"歌手 30"},{"id":1031,"name":"同分曲目 31","artist":"歌手 31"},{"id":1032,"name":"同分曲目 32","artist":"歌手 32"},{"id":1033,"name":"同分曲目 33","artist":"歌手 33"},{"id":1034,"name":"同分曲目 34","artist":"歌手 34"},{"id":1035,"name":"同分曲目 35","artist":"歌手 35"},{"id":1036,"name":"同分曲目 36","artist":"歌手 36"},{"id":1037,"name":"同分曲目 37","artist":"歌手 37"},{"id":1038,"name":"同分曲目 38","artist":"歌手 38"},{"id":1039,"name":"同分曲目 39","artist":"歌手 39"}],{"key":"clear"}],"expected":[{"id":1000,"name":"同分曲目 0","artist":"歌手 0"},{"id":1001,"name":"同分曲目 1","artist":"歌手 1"},{"id":1002,"name":"同分曲目 2","artist":"歌手 2"},{"id":1003,"name":"同分曲目 3","artist":"歌手 3"},{"id":1004,"name":"同分曲目 4","artist":"歌手 4"},{"id":1005,"name":"同分曲目 5","artist":"歌手 5"},{"id":1006,"name":"同分曲目 6","artist":"歌手 6"},{"id":1007,"name":"同分曲目 7","artist":"歌手 7"},{"id":1008,"name":"同分曲目 8","artist":"歌手 8"},{"id":1009,"name":"同分曲目 9","artist":"歌手 9"},{"id":1010,"name":"同分曲目 10","artist":"歌手 10"},{"id":1011,"name":"同分曲目 11","artist":"歌手 11"},{"id":1012,"name":"同分曲目 12","artist":"歌手 12"},{"id":1013,"name":"同分曲目 13","artist":"歌手 13"},{"id":1014,"name":"同分曲目 14","artist":"歌手 14"},{"id":1015,"name":"同分曲目 15","artist":"歌手 15"},{"id":1016,"name":"同分曲目 16","artist":"歌手 16"},{"id":1017,"name":"同分曲目 17","artist":"歌手 17"},{"id":1018,"name":"同分曲目 18","artist":"歌手 18"},{"id":1019,"name":"同分曲目 19","artist":"歌手 19"},{"id":1020,"name":"同分曲目 20","artist":"歌手 20"},{"id":1021,"name":"同分曲目 21","artist":"歌手 21"},{"id":1022,"name":"同分曲目 22","artist":"歌手 22"},{"id":1023,"name":"同分曲目 23","artist":"歌手 23"},{"id":1024,"name":"同分曲目 24","artist":"歌手 24"},{"id":1025,"name":"同分曲目 25","artist":"歌手 25"},{"id":1026,"name":"同分曲目 26","artist":"歌手 26"},{"id":1027,"name":"同分曲目 27","artist":"歌手 27"},{"id":1028,"name":"同分曲目 28","artist":"歌手 28"},{"id":1029,"name":"同分曲目 29","artist":"歌手 29"},{"id":1030,"name":"同分曲目 30","artist":"歌手 30"},{"id":1031,"name":"同分曲目 31","artist":"歌手 31"},{"id":1032,"name":"同分曲目 32","artist":"歌手 32"},{"id":1033,"name":"同分曲目 33","artist":"歌手 33"},{"id":1034,"name":"同分曲目 34","artist":"歌手 34"},{"id":1035,"name":"同分曲目 35","artist":"歌手 35"},{"id":1036,"name":"同分曲目 36","artist":"歌手 36"},{"id":1037,"name":"同分曲目 37","artist":"歌手 37"},{"id":1038,"name":"同分曲目 38","artist":"歌手 38"},{"id":1039,"name":"同分曲目 39","artist":"歌手 39"}]}
+{"kind":"weather-order","note":"大量跨艺人","args":[[{"id":1,"name":"a1","artist":"A"},{"id":2,"name":"a2","artist":"A"},{"id":3,"name":"a3","artist":"A"},{"id":4,"name":"b1","artist":"B"},{"id":5,"name":"b2","artist":"B"},{"id":6,"name":"b3","artist":"B"},{"id":7,"name":"c1","artist":"C"},{"id":8,"name":"c2","artist":"C"},{"id":9,"name":"d1","artist":"D"},{"id":10,"name":"e1","artist":"E"}],{"key":"night"}],"expected":[{"id":1,"name":"a1","artist":"A"},{"id":2,"name":"a2","artist":"A"},{"id":4,"name":"b1","artist":"B"},{"id":5,"name":"b2","artist":"B"},{"id":7,"name":"c1","artist":"C"},{"id":8,"name":"c2","artist":"C"},{"id":9,"name":"d1","artist":"D"},{"id":10,"name":"e1","artist":"E"}]}

@@ -34,6 +34,8 @@ serde_json = { workspace = true }
 # 汽水公开搜索的排序键（`qishuiSearchComparable`）要先做 NFKC：全角与兼容字符的
 # 折叠表无法手写，且搜索命中率直接依赖它。
 unicode-normalization = { workspace = true }
+# QQ 昵称 cookie 的 GBK 百分号编码要走 `TextDecoder('gb18030')`，同一份 WHATWG 表。
+encoding_rs = { workspace = true }
 # Spotify 的 `spotifyTokenHeaders` 要拼 `Basic base64(clientId:secret)`；
 # 测试侧解 fixture 里的二进制也用它，所以从 dev-dependencies 提上来。
 base64 = "0.22"

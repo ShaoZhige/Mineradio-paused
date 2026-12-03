@@ -173,6 +173,26 @@ jobs:
       - name: Netease request fixture matches JS behaviour
         run: npm run neteaserequest:check
 
+      # QQ 纯函数 266 条：昵称 cookie 可能同时是原文/hex/百分号/GBK/latin1 乱码，
+      # 解码器把七种候选都解一遍再按惩罚分挑最低；`\b` 换成 ASCII 词边界展开、
+      # `Buffer.from(str,'latin1')` 按 UTF-16 码元截断、签名里 hash[40] 是 undefined
+      # 所以 part1 只有 7 个字符。
+      - name: QQ common fixture matches JS behaviour
+        run: npm run qqcommon:check
+
+      # 网易云映射与源匹配 270 条：`\b` 是 ASCII 词边界（`live现场` 命中、`livehouse` 不命中）、
+      # `\s` 含 U+FEFF 不含 U+0085、NFKC 在 toLowerCase 之前、`Number(undefined)` 是 NaN 而
+      # `Number(null)` 是 0、`song.id && song.name` 会把 id 为 0 的歌滤掉。
+      - name: Netease mapping fixture matches JS behaviour
+        run: npm run neteasemapping:check
+
+      # 播客映射 + 天气电台 342 条：`undefined` 值在 JSON 里整键消失（不是 null）、
+      # `programCount: '88'` 原样保留成字符串、`Number(null)` 是 0 而 `Number(undefined)`
+      # 是 NaN、JS 的 `\s` 含 U+FEFF、`replace('电台','夜听')` 只换第一处、
+      # `Array#sort` 稳定所以同分歌曲保持收集顺序。
+      - name: Podcast mapping and weather radio fixtures match JS behaviour
+        run: npm run podcastweather:check
+
   required-gate:
     if: always()
     needs: [test-node]

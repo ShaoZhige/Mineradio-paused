@@ -434,6 +434,22 @@ pub fn js_round(value: f64) -> f64 {
     }
 }
 
+/// `firstPopulatedObject(list)`：第一个「是对象且有自有键」的候选，没有就给 `{}`。
+///
+/// 数组也算 `typeof 'object'`，但源码专门排除掉了 —— `Array.isArray(item)` 为真时跳过。
+/// 网易云和 QQ 的资料归一化都用它挑 `vipInfo`，空对象不能把后面的真数据挡掉。
+pub fn first_populated_object(candidates: &Value) -> Value {
+    let list = candidates.as_array().cloned().unwrap_or_default();
+    for item in list {
+        if let Value::Object(map) = &item {
+            if !map.is_empty() {
+                return item;
+            }
+        }
+    }
+    Value::Object(Map::new())
+}
+
 /// 把 `f64` 放回 `Value`：整数值给整数（`1.0` → `1`），避免 JSON 里出现 `1.0`。
 pub(crate) fn num(value: f64) -> Value {
     if value.is_finite() && value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {

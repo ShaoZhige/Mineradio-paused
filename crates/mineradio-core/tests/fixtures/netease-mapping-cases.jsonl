@@ -1,0 +1,270 @@
+{"kind":"restriction","note":"未登录","args":[{"code":200,"fee":0},{"loggedIn":false}],"expected":{"provider":"netease","category":"login_required","action":"login","message":"网易云需要登录后尝试获取完整播放地址","code":200,"fee":0}}
+{"kind":"restriction","note":"试听片段","args":[{"fee":0,"code":200,"freeTrialInfo":{"start":0}},{"loggedIn":true}],"expected":{"provider":"netease","category":"trial_only","action":"upgrade","message":"网易云仅返回试听片段，完整播放需要会员或购买","code":200,"fee":0}}
+{"kind":"restriction","note":"fee=1 有 VIP","args":[{"fee":1,"code":200},{"loggedIn":true,"isVip":true}],"expected":{"provider":"netease","category":"copyright_unavailable","action":"switch_source","message":"当前会员状态下仍未取得可播放地址，已尝试在网易云内匹配同一录音版本","code":200,"fee":1}}
+{"kind":"restriction","note":"fee=1 无 VIP","args":[{"fee":1,"code":200},{"loggedIn":true}],"expected":{"provider":"netease","category":"vip_required","action":"upgrade","message":"网易云歌曲需要 VIP 权限，当前无法获取完整播放地址","code":200,"fee":1}}
+{"kind":"restriction","note":"fee=1 vipLevel=svip","args":[{"fee":1},{"loggedIn":true,"vipLevel":"svip"}],"expected":{"provider":"netease","category":"copyright_unavailable","action":"switch_source","message":"当前会员状态下仍未取得可播放地址，已尝试在网易云内匹配同一录音版本","code":null,"fee":1}}
+{"kind":"restriction","note":"fee=1 vipType=1","args":[{"fee":1},{"loggedIn":true,"vipType":"1"}],"expected":{"provider":"netease","category":"copyright_unavailable","action":"switch_source","message":"当前会员状态下仍未取得可播放地址，已尝试在网易云内匹配同一录音版本","code":null,"fee":1}}
+{"kind":"restriction","note":"fee=4 需购买","args":[{"fee":4},{"loggedIn":true,"isVip":true}],"expected":{"provider":"netease","category":"paid_required","action":"purchase","message":"网易云歌曲需要单曲、专辑购买或更高权限","code":null,"fee":4}}
+{"kind":"restriction","note":"fee=8 无音源","args":[{"fee":8},{"loggedIn":true}],"expected":{"provider":"netease","category":"copyright_unavailable","action":"switch_source","message":"当前网易云版本没有返回完整音源，已尝试匹配站内同一录音版本","code":null,"fee":8}}
+{"kind":"restriction","note":"code=404","args":[{"fee":0,"code":404},{"loggedIn":true}],"expected":{"provider":"netease","category":"copyright_unavailable","action":"switch_source","message":"网易云版权暂不可播，换源或稍后重试会更稳","code":404,"fee":0}}
+{"kind":"restriction","note":"code=403","args":[{"code":403},{"loggedIn":true}],"expected":{"provider":"netease","category":"copyright_unavailable","action":"switch_source","message":"网易云版权暂不可播，换源或稍后重试会更稳","code":403,"fee":null}}
+{"kind":"restriction","note":"兜底 url_unavailable","args":[{"fee":0,"code":200},{"loggedIn":true}],"expected":{"provider":"netease","category":"url_unavailable","action":"switch_source","message":"网易云没有返回可播放地址，可能是版权、会员或地区限制","code":200,"fee":0}}
+{"kind":"restriction","note":"lastData 为 null","args":[null,{"loggedIn":true}],"expected":{"provider":"netease","category":"url_unavailable","action":"switch_source","message":"网易云没有返回可播放地址，可能是版权、会员或地区限制","code":0,"fee":0}}
+{"kind":"restriction","note":"loginInfo 为 null","args":[{"fee":0},null],"expected":{"provider":"netease","category":"login_required","action":"login","message":"网易云需要登录后尝试获取完整播放地址","code":null,"fee":0}}
+{"kind":"restriction","note":"code/fee 缺失是 NaN","args":[{},{}],"expected":{"provider":"netease","category":"login_required","action":"login","message":"网易云需要登录后尝试获取完整播放地址","code":null,"fee":null}}
+{"kind":"map-artists","note":"正常两条","args":[[{"id":1,"name":"周杰伦"},{"id":2,"name":"费玉清"}]],"expected":{"ok":true,"value":[{"id":1,"name":"周杰伦"},{"id":2,"name":"费玉清"}]}}
+{"kind":"map-artists","note":"name 空串被滤掉","args":[[{"id":1,"name":""},{"id":2,"name":"A"}]],"expected":{"ok":true,"value":[{"id":2,"name":"A"}]}}
+{"kind":"map-artists","note":"name 缺失","args":[[{"id":1},{"id":2,"name":"B"}]],"expected":{"ok":true,"value":[{"id":2,"name":"B"}]}}
+{"kind":"map-artists","note":"name 是数字 0","args":[[{"id":1,"name":0}]],"expected":{"ok":true,"value":[]}}
+{"kind":"map-artists","note":"name 是对象原样保留","args":[[{"id":1,"name":{"a":1}}]],"expected":{"ok":true,"value":[{"id":1,"name":{"a":1}}]}}
+{"kind":"map-artists","note":"id 为 0 保留","args":[[{"id":0,"name":"Z"}]],"expected":{"ok":true,"value":[{"id":0,"name":"Z"}]}}
+{"kind":"map-artists","note":"id 缺失丢键","args":[[{"name":"Y"}]],"expected":{"ok":true,"value":[{"name":"Y"}]}}
+{"kind":"map-artists","note":"元素是 null","args":[[null,{"id":3,"name":"C"}]],"expected":{"ok":true,"value":[{"id":3,"name":"C"}]}}
+{"kind":"map-artists","note":"空数组","args":[[]],"expected":{"ok":true,"value":[]}}
+{"kind":"map-artists","note":"null","args":[null],"expected":{"ok":true,"value":[]}}
+{"kind":"map-artists","note":"对象非数组","args":[{"id":1,"name":"X"}],"expected":{"ok":false}}
+{"kind":"map-song","note":"标准 ar/al","args":[{"id":100,"name":"七里香","ar":[{"id":1,"name":"周杰伦"}],"al":{"id":9,"name":"七里香","picUrl":"http://p/1.jpg"},"dt":299000,"pop":100,"fee":0}],"expected":{"provider":"netease","source":"netease","type":"song","id":100,"name":"七里香","artist":"周杰伦","artists":[{"id":1,"name":"周杰伦"}],"artistId":1,"album":"七里香","albumId":9,"cover":"http://p/1.jpg","duration":299000,"popularity":100,"searchRank":null,"fee":0}}
+{"kind":"map-song","note":"artists/album 别名","args":[{"id":101,"name":"N","artists":[{"id":2,"name":"A"},{"id":3,"name":"B"}],"album":{"name":"AL","coverUrl":"http://p/2.jpg"},"duration":180000}],"expected":{"provider":"netease","source":"netease","type":"song","id":101,"name":"N","artist":"A / B","artists":[{"id":2,"name":"A"},{"id":3,"name":"B"}],"artistId":2,"album":"AL","albumId":"","cover":"http://p/2.jpg","duration":180000,"popularity":0,"searchRank":null}}
+{"kind":"map-song","note":"rank 为 null","args":[{"id":102,"name":"R","rank":null}],"expected":{"provider":"netease","source":"netease","type":"song","id":102,"name":"R","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}}
+{"kind":"map-song","note":"rank 为 0","args":[{"id":103,"name":"R","rank":0}],"expected":{"provider":"netease","source":"netease","type":"song","id":103,"name":"R","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":0}}
+{"kind":"map-song","note":"rank 为字符串","args":[{"id":104,"name":"R","rank":"7"}],"expected":{"provider":"netease","source":"netease","type":"song","id":104,"name":"R","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":7}}
+{"kind":"map-song","note":"rank 为垃圾","args":[{"id":105,"name":"R","rank":"abc"}],"expected":{"provider":"netease","source":"netease","type":"song","id":105,"name":"R","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}}
+{"kind":"map-song","note":"rank 为空串","args":[{"id":116,"name":"R","rank":""}],"expected":{"provider":"netease","source":"netease","type":"song","id":116,"name":"R","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}}
+{"kind":"map-song","note":"rank 缺失","args":[{"id":106,"name":"R"}],"expected":{"provider":"netease","source":"netease","type":"song","id":106,"name":"R","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}}
+{"kind":"map-song","note":"fee 缺失","args":[{"id":107,"name":"F"}],"expected":{"provider":"netease","source":"netease","type":"song","id":107,"name":"F","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}}
+{"kind":"map-song","note":"fee 为 null","args":[{"id":108,"name":"F","fee":null}],"expected":{"provider":"netease","source":"netease","type":"song","id":108,"name":"F","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null,"fee":null}}
+{"kind":"map-song","note":"fee 为 1","args":[{"id":109,"name":"F","fee":1}],"expected":{"provider":"netease","source":"netease","type":"song","id":109,"name":"F","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null,"fee":1}}
+{"kind":"map-song","note":"dt 为 0 走 duration","args":[{"id":110,"name":"D","dt":0,"duration":12345}],"expected":{"provider":"netease","source":"netease","type":"song","id":110,"name":"D","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":12345,"popularity":0,"searchRank":null}}
+{"kind":"map-song","note":"无 cover","args":[{"id":111,"name":"C"}],"expected":{"provider":"netease","source":"netease","type":"song","id":111,"name":"C","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}}
+{"kind":"map-song","note":"popularity 兜底链","args":[{"id":112,"name":"P","popularity":33}],"expected":{"provider":"netease","source":"netease","type":"song","id":112,"name":"P","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":33,"searchRank":null}}
+{"kind":"map-song","note":"score 兜底","args":[{"id":113,"name":"P","score":44}],"expected":{"provider":"netease","source":"netease","type":"song","id":113,"name":"P","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":44,"searchRank":null}}
+{"kind":"map-song","note":"hotScore 兜底","args":[{"id":114,"name":"P","hotScore":55}],"expected":{"provider":"netease","source":"netease","type":"song","id":114,"name":"P","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":55,"searchRank":null}}
+{"kind":"map-song","note":"id 缺失丢键","args":[{"name":"NoId"}],"expected":{"provider":"netease","source":"netease","type":"song","name":"NoId","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}}
+{"kind":"map-song","note":"空对象","args":[{}],"expected":{"provider":"netease","source":"netease","type":"song","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}}
+{"kind":"map-song","note":"null","args":[null],"expected":{"provider":"netease","source":"netease","type":"song","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}}
+{"kind":"map-playlist","note":"常规字段","args":[{"id":1,"name":"P","coverImgUrl":"c1","trackCount":10,"playCount":20,"creator":{"nickname":"N"},"subscribed":true},"tagA"],"expected":{"provider":"netease","source":"netease","type":"playlist","id":1,"name":"P","cover":"c1","trackCount":10,"playCount":20,"creator":"N","tag":"tagA"}}
+{"kind":"map-playlist","note":"picUrl 优先","args":[{"id":2,"picUrl":"c2","coverImgUrl":"c3"},null],"expected":{"provider":"netease","source":"netease","type":"playlist","id":2,"name":"","cover":"c2","trackCount":0,"playCount":0,"creator":"","tag":""}}
+{"kind":"map-playlist","note":"uiElement 兜底","args":[{"id":3,"name":"U","uiElement":{"image":{"imageUrl":"c4"}}},null],"expected":{"provider":"netease","source":"netease","type":"playlist","id":3,"name":"U","cover":"c4","trackCount":0,"playCount":0,"creator":"","tag":""}}
+{"kind":"map-playlist","note":"user 兜底 creator","args":[{"id":4,"name":"V","user":{"name":"U2"}},null],"expected":{"provider":"netease","source":"netease","type":"playlist","id":4,"name":"V","cover":"","trackCount":0,"playCount":0,"creator":"U2","tag":""}}
+{"kind":"map-playlist","note":"tag 缺失走 alg","args":[{"id":5,"name":"W","alg":"algX"},null],"expected":{"provider":"netease","source":"netease","type":"playlist","id":5,"name":"W","cover":"","trackCount":0,"playCount":0,"creator":"","tag":"algX"}}
+{"kind":"map-playlist","note":"tag 空串走 alg","args":[{"id":6,"name":"W","alg":"algY"},""],"expected":{"provider":"netease","source":"netease","type":"playlist","id":6,"name":"W","cover":"","trackCount":0,"playCount":0,"creator":"","tag":"algY"}}
+{"kind":"map-playlist","note":"resourceId 兜底","args":[{"resourceId":7,"title":"T","songCount":3},null],"expected":{"provider":"netease","source":"netease","type":"playlist","id":7,"name":"T","cover":"","trackCount":3,"playCount":0,"creator":"","tag":""}}
+{"kind":"map-playlist","note":"空对象","args":[{},null],"expected":{"provider":"netease","source":"netease","type":"playlist","name":"","cover":"","trackCount":0,"playCount":0,"creator":"","tag":""}}
+{"kind":"map-playlist","note":"null","args":[null,null],"expected":{"provider":"netease","source":"netease","type":"playlist","name":"","cover":"","trackCount":0,"playCount":0,"creator":"","tag":""}}
+{"kind":"map-daily","note":"两条","args":[[{"id":1,"name":"a"},{"id":2,"name":"b"}]],"expected":[{"provider":"netease","source":"netease","type":"song","id":1,"name":"a","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null},{"provider":"netease","source":"netease","type":"song","id":2,"name":"b","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}]}
+{"kind":"map-daily","note":"缺 name 的被滤掉","args":[[{"id":1},{"id":2,"name":"b"}]],"expected":[{"provider":"netease","source":"netease","type":"song","id":2,"name":"b","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}]}
+{"kind":"map-daily","note":"缺 id 的被滤掉","args":[[{"name":"x"}]],"expected":[]}
+{"kind":"map-daily","note":"id 为 0 的被滤掉","args":[[{"id":0,"name":"zero"},{"id":1,"name":"one"}]],"expected":[{"provider":"netease","source":"netease","type":"song","id":1,"name":"one","artist":"","artists":[],"album":"","albumId":"","cover":"","duration":0,"popularity":0,"searchRank":null}]}
+{"kind":"map-daily","note":"null","args":[null],"expected":[]}
+{"kind":"map-daily","note":"对象非数组","args":[{"id":1,"name":"a"}],"expected":[]}
+{"kind":"map-pl-meta","note":"常规","args":[{"id":1,"name":"P","coverImgUrl":"c","trackCount":5,"playCount":6,"creator":{"nickname":"n"},"subscribed":true,"specialType":3},"fb"],"expected":{"id":1,"name":"P","cover":"c","trackCount":5,"playCount":6,"creator":"n","subscribed":true,"specialType":3}}
+{"kind":"map-pl-meta","note":"用 fallbackId","args":[{"name":"P2"},"fb2"],"expected":{"id":"fb2","name":"P2","cover":"","trackCount":0,"playCount":0,"creator":"","subscribed":false,"specialType":0}}
+{"kind":"map-pl-meta","note":"track_count 别名","args":[{"id":3,"track_count":7,"play_count":8,"creatorNickname":"cn"},"fb3"],"expected":{"id":3,"name":"","cover":"","trackCount":7,"playCount":8,"creator":"cn","subscribed":false,"specialType":0}}
+{"kind":"map-pl-meta","note":"空对象","args":[{},"fb4"],"expected":{"id":"fb4","name":"","cover":"","trackCount":0,"playCount":0,"creator":"","subscribed":false,"specialType":0}}
+{"kind":"match-text","note":"普通","args":["Hello World"],"expected":"helloworld"}
+{"kind":"match-text","note":"括号整段删除","args":["Song (Live)"],"expected":"song"}
+{"kind":"match-text","note":"中文括号","args":["歌曲（现场版）"],"expected":"歌曲"}
+{"kind":"match-text","note":"方括号","args":["Track [Remix]"],"expected":"track"}
+{"kind":"match-text","note":"书名号","args":["曲目【同名曲】"],"expected":"曲目"}
+{"kind":"match-text","note":"多个括号","args":["A(1)B(2)C"],"expected":"abc"}
+{"kind":"match-text","note":"嵌套括号","args":["((a))b"],"expected":")b"}
+{"kind":"match-text","note":"未闭合括号","args":["abc(def"],"expected":"abc(def"}
+{"kind":"match-text","note":"括号含换行不匹配","args":["a(b\nc)d"],"expected":"a(bc)d"}
+{"kind":"match-text","note":"全角字母","args":["Ｔｅｓｔ"],"expected":"test"}
+{"kind":"match-text","note":"连字","args":["㍿"],"expected":"株式会社"}
+{"kind":"match-text","note":"重音字符","args":["café"],"expected":"café"}
+{"kind":"match-text","note":"分隔符批量","args":["a b\tc\nd"],"expected":"abcd"}
+{"kind":"match-text","note":"FEFF 是空白","args":["a﻿b"],"expected":"ab"}
+{"kind":"match-text","note":"U+0085 不是 JS 空白","args":["ab"],"expected":"ab"}
+{"kind":"match-text","note":"U+00A0 是空白","args":["a b"],"expected":"ab"}
+{"kind":"match-text","note":"斜杠","args":["AC/DC"],"expected":"acdc"}
+{"kind":"match-text","note":"反斜杠","args":["a\\b"],"expected":"ab"}
+{"kind":"match-text","note":"竖线感叹问号","args":["a|b!c?d"],"expected":"abcd"}
+{"kind":"match-text","note":"引号家族","args":["‘q’“d”"],"expected":"qd"}
+{"kind":"match-text","note":"中文标点","args":["中文，标点。测试："],"expected":"中文标点测试"}
+{"kind":"match-text","note":"长短横与下划线点","args":["x—y_z.w"],"expected":"xyzw"}
+{"kind":"match-text","note":"间隔号","args":["A·B・C"],"expected":"abc"}
+{"kind":"match-text","note":"空串","args":[""],"expected":""}
+{"kind":"match-text","note":"null","args":[null],"expected":""}
+{"kind":"match-text","note":"数字 0","args":[0],"expected":""}
+{"kind":"match-text","note":"数字 123","args":[123],"expected":"123"}
+{"kind":"match-text","note":"布尔 false","args":[false],"expected":""}
+{"kind":"match-duration","note":"秒级自动乘 1000","args":[299],"expected":299000}
+{"kind":"match-duration","note":"毫秒不乘","args":[299000],"expected":299000}
+{"kind":"match-duration","note":"刚好 10000","args":[10000],"expected":10000}
+{"kind":"match-duration","note":"9999 乘","args":[9999],"expected":9999000}
+{"kind":"match-duration","note":"0","args":[0],"expected":0}
+{"kind":"match-duration","note":"负数","args":[-5],"expected":0}
+{"kind":"match-duration","note":"字符串数字","args":["180"],"expected":180000}
+{"kind":"match-duration","note":"垃圾","args":["abc"],"expected":0}
+{"kind":"match-duration","note":"null","args":[null],"expected":0}
+{"kind":"match-artists","note":"ar 两条","args":[{"ar":[{"id":1,"name":"A"},{"id":2,"name":"B"}]}],"expected":[{"id":"1","name":"a"},{"id":"2","name":"b"}]}
+{"kind":"match-artists","note":"artists 别名","args":[{"artists":[{"id":3,"name":"C"}]}],"expected":[{"id":"3","name":"c"}]}
+{"kind":"match-artists","note":"id 缺失但名字在","args":[{"ar":[{"name":"D"}]}],"expected":[{"id":"","name":"d"}]}
+{"kind":"match-artists","note":"id 与名字都缺","args":[{"ar":[{"id":"","name":""}]}],"expected":[]}
+{"kind":"match-artists","note":"元素 null","args":[{"ar":[null]}],"expected":[]}
+{"kind":"match-artists","note":"空","args":[{}],"expected":[]}
+{"kind":"match-artists","note":"null","args":[null],"expected":[]}
+{"kind":"match-versions","note":"live 单词","args":[{"name":"Song Live"}],"expected":["live"]}
+{"kind":"match-versions","note":"中文现场","args":[{"name":"现场版"}],"expected":["live"]}
+{"kind":"match-versions","note":"演唱会","args":[{"name":"演唱会"}],"expected":["live"]}
+{"kind":"match-versions","note":"live 紧贴中文","args":[{"name":"live现场"}],"expected":["live"]}
+{"kind":"match-versions","note":"alive 不是 live","args":[{"name":"alive"}],"expected":[]}
+{"kind":"match-versions","note":"livehouse 不是 live","args":[{"name":"livehouse"}],"expected":[]}
+{"kind":"match-versions","note":"cover","args":[{"name":"Cover Track"}],"expected":["cover"]}
+{"kind":"match-versions","note":"中文翻唱","args":[{"name":"翻唱"}],"expected":["cover"]}
+{"kind":"match-versions","note":"remix","args":[{"name":"Song Remix"}],"expected":["remix"]}
+{"kind":"match-versions","note":"pop mix","args":[{"name":"Song Pop Mix"}],"expected":["remix"]}
+{"kind":"match-versions","note":"radio mix","args":[{"name":"radio mix"}],"expected":["remix"]}
+{"kind":"match-versions","note":"club mix","args":[{"name":"club mix"}],"expected":["remix"]}
+{"kind":"match-versions","note":"digital dog mix","args":[{"name":"digital dog mix"}],"expected":["remix"]}
+{"kind":"match-versions","note":"mix版","args":[{"name":"mix版"}],"expected":["remix"]}
+{"kind":"match-versions","note":"remastered","args":[{"name":"Song Remastered"}],"expected":["remaster"]}
+{"kind":"match-versions","note":"中文重制","args":[{"name":"重制版"}],"expected":["remaster"]}
+{"kind":"match-versions","note":"re-record","args":[{"name":"re-record"}],"expected":["rerecord"]}
+{"kind":"match-versions","note":"rerecord","args":[{"name":"rerecord"}],"expected":["rerecord"]}
+{"kind":"match-versions","note":"re recording","args":[{"name":"re recording"}],"expected":["rerecord"]}
+{"kind":"match-versions","note":"中文重录","args":[{"name":"重录"}],"expected":["rerecord"]}
+{"kind":"match-versions","note":"taylor 撇号","args":[{"name":"Taylor's Version"}],"expected":["named-version"]}
+{"kind":"match-versions","note":"taylor 花撇号","args":[{"name":"Taylor’s Version"}],"expected":["named-version"]}
+{"kind":"match-versions","note":"裸 version","args":[{"name":"Song Version"}],"expected":["named-version"]}
+{"kind":"match-versions","note":"ver. 带点","args":[{"name":"Song ver.2"}],"expected":["named-version"]}
+{"kind":"match-versions","note":"ver. 结尾","args":[{"name":"Song ver."}],"expected":["named-version"]}
+{"kind":"match-versions","note":"ver 单词","args":[{"name":"Song ver"}],"expected":["named-version"]}
+{"kind":"match-versions","note":"中文版本","args":[{"name":"中文版本"}],"expected":["named-version"]}
+{"kind":"match-versions","note":"radio edit","args":[{"name":"radio edit"}],"expected":["edit"]}
+{"kind":"match-versions","note":"单 edit","args":[{"name":"edit"}],"expected":["edit"]}
+{"kind":"match-versions","note":"剪辑版","args":[{"name":"剪辑版"}],"expected":["edit"]}
+{"kind":"match-versions","note":"stripped","args":[{"name":"stripped"}],"expected":["alternate-cut"]}
+{"kind":"match-versions","note":"mono","args":[{"name":"mono"}],"expected":["alternate-cut"]}
+{"kind":"match-versions","note":"stereo","args":[{"name":"stereo"}],"expected":["alternate-cut"]}
+{"kind":"match-versions","note":"commentary","args":[{"name":"commentary"}],"expected":["alternate-cut"]}
+{"kind":"match-versions","note":"instrumental","args":[{"name":"instrumental"}],"expected":["instrumental"]}
+{"kind":"match-versions","note":"伴奏","args":[{"name":"伴奏"}],"expected":["instrumental"]}
+{"kind":"match-versions","note":"karaoke","args":[{"name":"karaoke"}],"expected":["instrumental"]}
+{"kind":"match-versions","note":"acoustic","args":[{"name":"acoustic"}],"expected":["acoustic"]}
+{"kind":"match-versions","note":"不插电","args":[{"name":"不插电"}],"expected":["acoustic"]}
+{"kind":"match-versions","note":"nightcore","args":[{"name":"nightcore"}],"expected":["speed"]}
+{"kind":"match-versions","note":"sped up","args":[{"name":"sped up"}],"expected":["speed"]}
+{"kind":"match-versions","note":"slowed","args":[{"name":"slowed"}],"expected":["speed"]}
+{"kind":"match-versions","note":"slowed and reverb","args":[{"name":"slowed and reverb"}],"expected":["speed"]}
+{"kind":"match-versions","note":"中文加速","args":[{"name":"加速"}],"expected":["speed"]}
+{"kind":"match-versions","note":"中文变速","args":[{"name":"变速"}],"expected":["speed"]}
+{"kind":"match-versions","note":"dj","args":[{"name":"DJ"}],"expected":["dj"]}
+{"kind":"match-versions","note":"dj版","args":[{"name":"dj版"}],"expected":["dj"]}
+{"kind":"match-versions","note":"demo","args":[{"name":"demo"}],"expected":["demo"]}
+{"kind":"match-versions","note":"试听版","args":[{"name":"试听版"}],"expected":["demo"]}
+{"kind":"match-versions","note":"组合 live remastered","args":[{"name":"Live / Remastered"}],"expected":["live","remaster"]}
+{"kind":"match-versions","note":"aliases 参与","args":[{"name":"Song","alia":["Live"]}],"expected":["live"]}
+{"kind":"match-versions","note":"alias 单数","args":[{"name":"Song","alias":"Acoustic"}],"expected":["acoustic"]}
+{"kind":"match-versions","note":"aliases 非数组","args":[{"name":"Song","alia":"Remix"}],"expected":["remix"]}
+{"kind":"match-versions","note":"空对象","args":[{}],"expected":[]}
+{"kind":"match-versions","note":"null","args":[null],"expected":[]}
+{"kind":"match-profiles","note":"h/m/l","args":[{"h":{"br":320000,"size":100},"m":{"br":192000,"size":50}}],"expected":[{"br":320000,"size":100,"duration":0,"sr":0},{"br":192000,"size":50,"duration":0,"sr":0}]}
+{"kind":"match-profiles","note":"sq/hr","args":[{"sq":{"br":999000,"size":300},"hr":{"br":1999000,"size":400}}],"expected":[{"br":999000,"size":300,"duration":0,"sr":0},{"br":1999000,"size":400,"duration":0,"sr":0}]}
+{"kind":"match-profiles","note":"camelCase","args":[{"hMusic":{"bitrate":320000,"size":10}}],"expected":[{"br":320000,"size":10,"duration":0,"sr":0}]}
+{"kind":"match-profiles","note":"只有 size","args":[{"l":{"size":7}}],"expected":[{"br":0,"size":7,"duration":0,"sr":0}]}
+{"kind":"match-profiles","note":"全空被丢弃","args":[{"h":{}}],"expected":[]}
+{"kind":"match-profiles","note":"playTime 别名","args":[{"m":{"br":1,"size":1,"playtime":1234}}],"expected":[{"br":1,"size":1,"duration":1234,"sr":0}]}
+{"kind":"match-profiles","note":"duration 别名","args":[{"m":{"br":1,"size":1,"duration":5678}}],"expected":[{"br":1,"size":1,"duration":5678,"sr":0}]}
+{"kind":"match-profiles","note":"sampleRate 别名","args":[{"m":{"br":1,"size":1,"sampleRate":44100}}],"expected":[{"br":1,"size":1,"duration":0,"sr":44100}]}
+{"kind":"match-profiles","note":"空对象","args":[{}],"expected":[]}
+{"kind":"match-fingerprint","note":"完全一致","args":[{"h":{"br":320000,"size":100,"playTime":1000}},{"h":{"br":320000,"size":100,"playTime":1000}}],"expected":1}
+{"kind":"match-fingerprint","note":"时长差 10","args":[{"h":{"br":320000,"size":100,"playTime":1000}},{"h":{"br":320000,"size":100,"playTime":1010}}],"expected":1}
+{"kind":"match-fingerprint","note":"时长差 11","args":[{"h":{"br":320000,"size":100,"playTime":1000}},{"h":{"br":320000,"size":100,"playTime":1011}}],"expected":0}
+{"kind":"match-fingerprint","note":"size 不同","args":[{"h":{"br":320000,"size":100}},{"h":{"br":320000,"size":101}}],"expected":0}
+{"kind":"match-fingerprint","note":"br 不同","args":[{"h":{"br":320000,"size":100}},{"h":{"br":192000,"size":100}}],"expected":0}
+{"kind":"match-fingerprint","note":"sr 不同","args":[{"h":{"br":1,"size":1,"sr":44100}},{"h":{"br":1,"size":1,"sr":48000}}],"expected":0}
+{"kind":"match-fingerprint","note":"候选缺 sr 放行","args":[{"h":{"br":1,"size":1,"sr":44100}},{"h":{"br":1,"size":1}}],"expected":1}
+{"kind":"match-fingerprint","note":"br 为 0 不算匹配","args":[{"h":{"size":100}},{"h":{"size":100}}],"expected":0}
+{"kind":"match-fingerprint","note":"多档位部分匹配","args":[{"h":{"br":1,"size":1},"m":{"br":2,"size":2}},{"h":{"br":1,"size":1}}],"expected":1}
+{"kind":"match-fingerprint","note":"无档位","args":[{},{}],"expected":0}
+{"kind":"match-artist-set","note":"id 集合相同","args":[{"ar":[{"id":1,"name":"A"},{"id":2,"name":"B"}]},{"ar":[{"id":2,"name":"B"},{"id":1,"name":"A"}]}],"expected":true}
+{"kind":"match-artist-set","note":"id 集合不同","args":[{"ar":[{"id":1,"name":"A"}]},{"ar":[{"id":2,"name":"A"}]}],"expected":false}
+{"kind":"match-artist-set","note":"一方无 id 走名字","args":[{"ar":[{"name":"A"}]},{"ar":[{"name":"a"}]}],"expected":true}
+{"kind":"match-artist-set","note":"名字不同","args":[{"ar":[{"name":"A"}]},{"ar":[{"name":"B"}]}],"expected":false}
+{"kind":"match-artist-set","note":"两边都空","args":[{"ar":[]},{"ar":[]}],"expected":false}
+{"kind":"match-artist-set","note":"一方空","args":[{"ar":[{"id":1,"name":"A"}]},{"ar":[]}],"expected":false}
+{"kind":"match-artist-set","note":"重复 id 去重","args":[{"ar":[{"id":1,"name":"A"},{"id":1,"name":"A"}]},{"ar":[{"id":1,"name":"A"}]}],"expected":true}
+{"kind":"match-score","note":"同 id 直接 -1","args":[{"id":1,"name":"A"},{"id":1,"name":"A"}],"expected":-1}
+{"kind":"match-score","note":"名字不同 -1","args":[{"id":1,"name":"A"},{"id":2,"name":"B"}],"expected":-1}
+{"kind":"match-score","note":"版本不同 -1","args":[{"id":1,"name":"A (Live)"},{"id":2,"name":"A"}],"expected":-1}
+{"kind":"match-score","note":"艺人完全不同 -1","args":[{"id":1,"name":"A","ar":[{"id":1,"name":"X"}]},{"id":2,"name":"A","ar":[{"id":2,"name":"Y"}]}],"expected":-1}
+{"kind":"match-score","note":"只有艺人名字匹配","args":[{"id":1,"name":"A","ar":[{"name":"x"}],"dt":200000},{"id":2,"name":"A","ar":[{"name":"x"}],"dt":200000}],"expected":105}
+{"kind":"match-score","note":"艺人 id 匹配加分","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"}],"dt":200000},{"id":2,"name":"A","ar":[{"id":7,"name":"y"}],"dt":200000}],"expected":133}
+{"kind":"match-score","note":"艺人集合相同 +18","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"},{"id":8,"name":"z"}],"dt":200000},{"id":2,"name":"A","ar":[{"id":7,"name":"x"},{"id":8,"name":"z"}],"dt":200000}],"expected":133}
+{"kind":"match-score","note":"id 匹配但集合不等没 18","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"},{"id":8,"name":"z"}],"dt":200000,"h":{"br":1,"size":1}},{"id":2,"name":"A","ar":[{"id":7,"name":"y"}],"dt":200000,"h":{"br":1,"size":1}}],"expected":235}
+{"kind":"match-score","note":"指纹与集合都加","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"},{"id":8,"name":"z"}],"dt":200000,"h":{"br":1,"size":1}},{"id":2,"name":"A","ar":[{"id":7,"name":"x"},{"id":8,"name":"z"}],"dt":200000,"h":{"br":1,"size":1}}],"expected":253}
+{"kind":"match-score","note":"时长超限 -1","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"}],"dt":200000},{"id":2,"name":"A","ar":[{"id":7,"name":"x"}],"dt":400000}],"expected":-1}
+{"kind":"match-score","note":"官方推荐放宽 +240","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"}],"dt":200000},{"id":2,"name":"A","ar":[{"id":7,"name":"x"}],"dt":201500,"__officialSourceMatch":true}],"expected":358}
+{"kind":"match-score","note":"指纹匹配放宽","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"}],"dt":200000,"h":{"br":1,"size":2}},{"id":2,"name":"A","ar":[{"id":7,"name":"x"}],"dt":201000,"h":{"br":1,"size":2}}],"expected":243}
+{"kind":"match-score","note":"无指纹同差值被拒","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"}],"dt":200000},{"id":2,"name":"A","ar":[{"id":7,"name":"x"}],"dt":201000}],"expected":-1}
+{"kind":"match-score","note":"特权加分","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"}],"dt":200000},{"id":2,"name":"A","ar":[{"id":7,"name":"x"}],"dt":200000,"__privilege":{"pl":320000,"plLevel":"vip"}}],"expected":155}
+{"kind":"match-score","note":"特权 plLevel=none 不加","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"}],"dt":200000},{"id":2,"name":"A","ar":[{"id":7,"name":"x"}],"dt":200000,"__privilege":{"pl":320000,"plLevel":"none"}}],"expected":133}
+{"kind":"match-score","note":"热度封顶 20","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"}],"dt":200000},{"id":2,"name":"A","ar":[{"id":7,"name":"x"}],"dt":200000,"pop":1000}],"expected":153}
+{"kind":"match-score","note":"source 为 null","args":[null,{"id":2,"name":"A"}],"expected":-1}
+{"kind":"match-score","note":"候选 id 缺失","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"}]},{"name":"A","ar":[{"id":7,"name":"x"}]}],"expected":-1}
+{"kind":"match-score","note":"秒级时长换算后比较","args":[{"id":1,"name":"A","ar":[{"id":7,"name":"x"}],"duration":200},{"id":2,"name":"A","ar":[{"id":7,"name":"x"}],"duration":200}],"expected":133}
+{"kind":"match-cache-key","note":"完整","args":[123,{"name":"Song","artist":"A","duration":200000}],"expected":"123|song|a|200"}
+{"kind":"match-cache-key","note":"只有 id","args":[124,null],"expected":"124|||0"}
+{"kind":"match-cache-key","note":"id 为 0","args":[0,{"title":"T","artist":"B"}],"expected":"|t|b|0"}
+{"kind":"match-cache-key","note":"时长走秒","args":[125,{"name":"S","artist":"C","duration":200}],"expected":"125|s|c|200"}
+{"kind":"match-cache-key","note":"时长取整","args":[126,{"name":"S","duration":200499}],"expected":"126|s||200"}
+{"kind":"match-hint-artists","note":"ids 与 names 对齐","args":[{"artistIds":"1,2","artistNames":"A\u001fB"}],"expected":[{"id":"1","name":"A"},{"id":"2","name":"B"}]}
+{"kind":"match-hint-artists","note":"只有 artist","args":[{"artist":"Solo"}],"expected":[{"id":"","name":"Solo"}]}
+{"kind":"match-hint-artists","note":"只有 artistId","args":[{"artistId":"9"}],"expected":[{"id":"9","name":""}]}
+{"kind":"match-hint-artists","note":"数组形式 artistIds","args":[{"artistIds":[3,4]}],"expected":[{"id":"3","name":""},{"id":"4","name":""}]}
+{"kind":"match-hint-artists","note":"名字比 id 多","args":[{"artistIds":"1","artistNames":"A\u001fB"}],"expected":[{"id":"1","name":"A"},{"id":"","name":"B"}]}
+{"kind":"match-hint-artists","note":"空","args":[{}],"expected":[]}
+{"kind":"match-hint-artists","note":"null","args":[null],"expected":[]}
+{"kind":"match-hint-artists","note":"artist 带空格","args":[{"artist":"  Padded  "}],"expected":[{"id":"","name":"Padded"}]}
+{"kind":"merge-match-song","note":"detail 全有","args":[{"id":1,"name":"D","ar":[{"id":1,"name":"DA"}],"al":{"name":"DAL"},"dt":1000},{"id":1,"name":"S","ar":[{"id":2,"name":"SA"}],"al":{"name":"SAL"}},null],"expected":{"id":1,"name":"D","ar":[{"id":1,"name":"DA"}],"al":{"name":"DAL"},"dt":1000,"artists":[{"id":1,"name":"DA"}],"album":{"name":"DAL"}}}
+{"kind":"merge-match-song","note":"detail 空走 search","args":[{},{"id":2,"name":"S","ar":[{"id":2,"name":"SA"}],"al":{"name":"SAL"},"dt":2000},null],"expected":{"id":2,"name":"S","ar":[{"id":2,"name":"SA"}],"al":{"name":"SAL"},"dt":2000,"artists":[{"id":2,"name":"SA"}],"album":{"name":"SAL"}}}
+{"kind":"merge-match-song","note":"都空走 hints","args":[{},{},{"id":3,"name":"H","artist":"HA","album":"HAL","duration":3000}],"expected":{"id":3,"name":"H","ar":[{"id":"","name":"HA"}],"artists":[{"id":"","name":"HA"}],"al":{"name":"HAL"},"album":{"name":"HAL"},"dt":3000000}}
+{"kind":"merge-match-song","note":"媒体键从 search 补","args":[{"id":4,"name":"D","ar":[{"id":1,"name":"A"}]},{"h":{"br":1},"sq":{"br":2}},null],"expected":{"h":{"br":1},"sq":{"br":2},"id":4,"name":"D","ar":[{"id":1,"name":"A"}],"artists":[{"id":1,"name":"A"}],"al":{"name":""},"album":{"name":""},"dt":0}}
+{"kind":"merge-match-song","note":"search 有 detail 无","args":[{"id":5,"name":"D"},{"id":5,"name":"S","al":{"id":9,"name":"SAL"}},null],"expected":{"id":5,"name":"D","al":{"id":9,"name":"SAL"},"ar":[],"artists":[],"album":{"id":9,"name":"SAL"},"dt":0}}
+{"kind":"merge-match-song","note":"艺人来自 hints","args":[{"id":6,"name":"D","ar":[]},{"id":6,"name":"S","artists":[]},{"artistIds":"7","artistNames":"HA"}],"expected":{"id":6,"name":"D","artists":[{"id":"7","name":"HA"}],"ar":[{"id":"7","name":"HA"}],"al":{"name":""},"album":{"name":""},"dt":0}}
+{"kind":"merge-match-song","note":"duration 兜底","args":[{"id":7,"name":"D"},{"id":7,"name":"S","duration":4000},null],"expected":{"id":7,"name":"D","duration":4000,"ar":[],"artists":[],"al":{"name":""},"album":{"name":""},"dt":4000}}
+{"kind":"unique-songs","note":"重复 id","args":[[{"id":1,"name":"a"},{"id":1,"name":"b"},{"id":2,"name":"c"}]],"expected":[{"id":1,"name":"a"},{"id":2,"name":"c"}]}
+{"kind":"unique-songs","note":"id 为 0 走名字键","args":[[{"id":0,"name":"x","artist":"y"},{"id":0,"name":"x","artist":"y"}]],"expected":[{"id":0,"name":"x","artist":"y"}]}
+{"kind":"unique-songs","note":"无 id 无 name","args":[[{},{}]],"expected":[{}]}
+{"kind":"unique-songs","note":"null 元素","args":[[null,{"id":3}]],"expected":[{"id":3}]}
+{"kind":"unique-songs","note":"空数组","args":[[]],"expected":[]}
+{"kind":"unique-songs","note":"null","args":[null],"expected":[]}
+{"kind":"merge-playlists","note":"重复 id","args":[[{"id":1},{"id":1},{"id":2}]],"expected":[{"id":1},{"id":2}]}
+{"kind":"merge-playlists","note":"缺 id","args":[[{"name":"x"},{"id":3}]],"expected":[{"id":3}]}
+{"kind":"merge-playlists","note":"空","args":[[]],"expected":[]}
+{"kind":"raw-track-key","note":"id 优先","args":[{"id":1,"name":"n","al":{"id":2}},"fb"],"expected":"1"}
+{"kind":"raw-track-key","note":"songId 兜底","args":[{"songId":3},"fb"],"expected":"3"}
+{"kind":"raw-track-key","note":"resourceId 兜底","args":[{"resourceId":4},"fb"],"expected":"4"}
+{"kind":"raw-track-key","note":"privilege.id 兜底","args":[{"privilege":{"id":5}},"fb"],"expected":"5"}
+{"kind":"raw-track-key","note":"名字拼接兜底","args":[{"name":"n","al":{"name":"an"}},"fb"],"expected":"n|an|fb"}
+{"kind":"raw-track-key","note":"全空只有 fallback","args":[{},"fb"],"expected":"||fb"}
+{"kind":"raw-track-key","note":"album 别名","args":[{"name":"n","album":{"id":6}},"fb"],"expected":"n|6|fb"}
+{"kind":"merge-tracks","note":"两条新的","args":[[{"id":1},{"id":2}]],"expected":{"added":2,"target":[{"id":1},{"id":2}]}}
+{"kind":"merge-tracks","note":"含重复","args":[[{"id":1},{"id":1},{"id":3}]],"expected":{"added":2,"target":[{"id":1},{"id":3}]}}
+{"kind":"merge-tracks","note":"看起来一样但键不同","args":[[{"name":"x"},{"name":"x"}]],"expected":{"added":2,"target":[{"name":"x"},{"name":"x"}]}}
+{"kind":"merge-tracks","note":"空","args":[[]],"expected":{"added":0,"target":[]}}
+{"kind":"lyric-node-text","note":"lrc 节点","args":[{"lrc":{"lyric":"[00:00]a"}},"lrc"],"expected":"[00:00]a"}
+{"kind":"lyric-flags","note":"lrc 节点","args":[{"lrc":{"lyric":"[00:00]a"}}],"expected":{"primary":true,"translation":false,"cacheable":true}}
+{"kind":"lyric-node-text","note":"yrc 节点","args":[{"yrc":{"lyric":"[0,1]a"}},"lrc"],"expected":""}
+{"kind":"lyric-flags","note":"yrc 节点","args":[{"yrc":{"lyric":"[0,1]a"}}],"expected":{"primary":true,"translation":false,"cacheable":true}}
+{"kind":"lyric-node-text","note":"tlyric","args":[{"tlyric":{"lyric":"tr"}},"lrc"],"expected":""}
+{"kind":"lyric-flags","note":"tlyric","args":[{"tlyric":{"lyric":"tr"}}],"expected":{"primary":false,"translation":true,"cacheable":true}}
+{"kind":"lyric-node-text","note":"ytlrc","args":[{"ytlrc":{"lyric":"ytr"}},"lrc"],"expected":""}
+{"kind":"lyric-flags","note":"ytlrc","args":[{"ytlrc":{"lyric":"ytr"}}],"expected":{"primary":false,"translation":true,"cacheable":true}}
+{"kind":"lyric-node-text","note":"lyric 非字符串","args":[{"lrc":{"lyric":123}},"lrc"],"expected":""}
+{"kind":"lyric-flags","note":"lyric 非字符串","args":[{"lrc":{"lyric":123}}],"expected":{"primary":false,"translation":false,"cacheable":false}}
+{"kind":"lyric-node-text","note":"缺键","args":[{},"lrc"],"expected":""}
+{"kind":"lyric-flags","note":"缺键","args":[{}],"expected":{"primary":false,"translation":false,"cacheable":false}}
+{"kind":"lyric-node-text","note":"null","args":[null,"lrc"],"expected":""}
+{"kind":"lyric-flags","note":"null","args":[null],"expected":{"primary":false,"translation":false,"cacheable":false}}
+{"kind":"merge-lyric","note":"primary 有 lrc，fallback 补 tlyric","args":[{"lrc":{"lyric":"L"}},{"lrc":{"lyric":"OLD"},"tlyric":{"lyric":"T"}}],"expected":{"lrc":{"lyric":"L"},"tlyric":{"lyric":"T"}}}
+{"kind":"merge-lyric","note":"primary 空节点，fallback 整段补","args":[{"lrc":{"lyric":""}},{"lrc":{"lyric":"F"},"romalrc":{"lyric":"R"}}],"expected":{"lrc":{"lyric":"F"},"romalrc":{"lyric":"R"}}}
+{"kind":"merge-lyric","note":"primary 全空","args":[{},{"klyric":{"lyric":"K"}}],"expected":{"klyric":{"lyric":"K"}}}
+{"kind":"merge-lyric","note":"primary 空 tlyric 被整段替换","args":[{"lrc":{"lyric":"L"},"tlyric":{"lyric":""}},{"tlyric":{"lyric":"T"},"romalrc":{"lyric":"R"}}],"expected":{"tlyric":{"lyric":"T"},"romalrc":{"lyric":"R"},"lrc":{"lyric":"L"}}}
+{"kind":"merge-lyric","note":"三键同时补","args":[{"yrc":{"lyric":"Y"},"ytlrc":{"lyric":""},"yromalrc":{"lyric":"  "}},{"ytlrc":{"lyric":"YT"},"yromalrc":{"lyric":"YR"},"klyric":{"lyric":"K"}}],"expected":{"ytlrc":{"lyric":"YT"},"yromalrc":{"lyric":"  "},"klyric":{"lyric":"K"},"yrc":{"lyric":"Y"}}}
+{"kind":"merge-lyric","note":"fallback 为 null","args":[{"lrc":{"lyric":"L"}},null],"expected":{"lrc":{"lyric":"L"}}}
+{"kind":"lyric-payload","note":"全字段","args":[{"lrc":{"lyric":"l"},"tlyric":{"lyric":"t"},"yrc":{"lyric":"y"},"ytlrc":{"lyric":"yt"},"romalrc":{"lyric":"r"},"yromalrc":{"lyric":"yr"}},"lyric_new+lyric"],"expected":{"lyric":"l","tlyric":"t","yrc":"y","ytlrc":"yt","romalrc":"r","yromalrc":"yr","source":"lyric_new+lyric"}}
+{"kind":"lyric-payload","note":"空对象","args":[{},"lyric"],"expected":{"lyric":"","tlyric":"","yrc":"","ytlrc":"","romalrc":"","yromalrc":"","source":"lyric"}}
+{"kind":"lyric-payload","note":"源为空串","args":[{"lrc":{"lyric":"l"}},""],"expected":{"lyric":"l","tlyric":"","yrc":"","ytlrc":"","romalrc":"","yromalrc":"","source":""}}

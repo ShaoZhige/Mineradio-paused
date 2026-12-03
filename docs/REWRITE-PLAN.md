@@ -539,7 +539,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 16 | `spotify-cdp.js` | 692 | 1 | 45 | **已完成**：拆两刀 —— 表达式与比对见第十五刀，传输与编排见第十七刀 |
 | 17 | `qishui-api.js` | 3,702 | 1 | 0 | **拆三刀，三刀均已完成**：资料 / 歌词 / 会员归一化（第二十三刀）、音质 / 流候选 / 播放限制（第二十四刀）、媒体条目 / 歌单 / 评论 / 歌词抽取（第二十五刀） |
 | 18 | `spotify-api.js` | 2,439 | 1 | 0 | **拆两刀，均已完成**：配置 / URL / 错误 / 曲目歌单资料映射（第二十六刀）、OAuth 配置与 429 冷却状态机（第二十七刀）；`handle*` 编排、令牌文件与网络留宿主 |
-| 19 | `server.js` | 7,222 | 2 | 0 | **拆 10 刀**（见 §7.1.2）：请求基座（28）、网易云加密层（29）、请求构造（30）已完成；网易云映射 / QQ 纯函数 / 播客天气 / 更新杂项 / 凭据文件 / axum 分发 待搬 |
+| 19 | `server.js` | 7,222 | 2 | 0 | **拆 10 刀**（见 §7.1.2）：请求基座（28）、网易云加密层（29）、请求构造（30）、网易云映射（31）、QQ 纯函数（32）、播客 + 天气（33）已完成；更新杂项 / 凭据文件 / axum 分发 待搬 |
 
 **与方案第 3 章的差异**：`server.js` 自己就是最大的一块（6,957 行），说明"先搬 Top30 路由"这个切法不对 ——
 路由的处理体大量内联在 `server.js` 里，按文件切比按路由切更合理。P2 的第一刀改成
@@ -579,9 +579,9 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 1 | 请求基座 + api utils（`server_common.rs`） | 365 | ✅ 第二十八刀 |
 | 2 | 网易云加密层（`netease_crypto.rs`） | 496 | ✅ 第二十九刀 |
 | 2b | 网易云请求构造（`netease_request.rs`） | 845 | ✅ 第三十刀 |
-| 3 | 网易云映射与源匹配（`mapSongRecord` / 源匹配打分 / VIP / 登录归一化 / 歌词组装） | ~360 | 待做 |
-| 4 | QQ 纯函数（签名 / 映射 / cookie / VIP 合并 / 歌词解码 / 音源探测头） | ~495 | 待做 |
-| 5 | 播客 + 天气 | ~510 | 待做 |
+| 3 | 网易云映射与源匹配（`netease_mapping.rs`） | 1,190 | ✅ 第三十一刀 |
+| 4 | QQ 纯函数（`qq_common.rs`） | 2,028 | ✅ 第三十二刀 |
+| 5 | 播客 + 天气（`podcast_mapping.rs` + `weather_radio.rs`） | 1,378 | ✅ 第三十三刀 |
 | 6 | 更新 + beatmap 缓存 + 听歌上报 | ~840 | 待做 |
 | 7 | 凭据与文件落盘（cookie store / journal） | ~460 | 待做 |
 | 8 | axum 路由分发 + 各平台 handler 粘合 + 音频流 | ~2,800 | 待做 |
@@ -2008,6 +2008,229 @@ Mineradio 也没调用。
 | `buildver` 取 13 位 | 红 |
 
 其中三条第一轮是 GREEN —— 都是**用例没覆盖到**，按惯例补样本而不是改实现。
+
+#### P2 进度（2026-12-04，第三十一刀：网易云映射与源匹配 `netease_mapping.rs`）
+
+`crates/mineradio-core/src/netease_mapping.rs`（1,461 行，15 条单测）+
+`tests/netease_mapping_recorded.rs` + **270 条回放** + `scripts/record-netease-mapping.js`
+（539 行）+ 新工具 `scripts/lib/extract-source-function.js`（188 行）。零新依赖。
+
+覆盖四块，全是纯函数：
+
+| 块 | 搬了什么 |
+|---|---|
+| 映射 | `mapArtists` / `mapSongRecord` / `mapDiscoverPlaylist` / `mapDailyRecommendationSongs` / `mapNeteasePlaylistMeta`、`classifyNeteasePlaybackRestriction` |
+| 源匹配 | `neteaseSourceMatch{Text,DurationMs,Artists,VersionTokens,MediaProfiles,FingerprintCount,ArtistSetEqual,CandidateScore,CacheKey,HintArtists}`、`mergeNeteaseSourceMatchSong` |
+| 去重 | `uniqueSongsByKey`、`mergeUniqueNeteasePlaylists`、`neteaseRawTrackKey`、`mergeUniqueNeteaseTracks` |
+| 歌词 | `lyricNodeText` / `lyricBodyHasPrimary` / `lyricBodyHasTranslation` / `mergeLyricBodies` / `lyricPayloadFromBody`、`writeLyricResponseCache` 的落盘判空（`should_cache_lyric_body`） |
+
+留在宿主：`findNeteaseSameTrackCandidates`（三次网络调用 + 超时预算 + 排序）、
+`loadNeteaseLyricBundle`（`Promise.allSettled` 双接口合并 + 缓存/去重）、
+`handleNeteaseAlbumDetail`、歌单分页拉取。
+
+**这一刀真正的产出是那个切片器。** 前几刀用的 `extractFunction` 只认字符串和行注释，
+碰到 `neteaseSourceMatchText` 里 `.replace(/[（(【\[]/g, '')` 的那个 `'` 就把后面几十行
+当字符串吞掉。现在 `scripts/lib/extract-source-function.js` 有完整的词法状态机
+（字符串 / 模板插值 / 行注释 / 块注释 / **正则字面量**），正则与除号按
+「上一个有效 token 是否允许正则起始」判定（`return` / `typeof` / `case` 等关键字之后是正则）。
+后面 QQ、播客、更新几刀可以直接 `loadProbe()` 复用。
+
+六个必须照抄、按 Rust 直觉必错的点：
+
+1. **JS 的 `\b` 是 ASCII 词边界**，`regex` 的 `\b` 是 Unicode 的：`\blive\b` 在
+   `"live现场"` 上前者为真、后者为假（中文在 Unicode 里算 word char）。
+   `(?-u:\b)` **不管用**（实测 `song live` 都匹配不上，恒假），只能显式展开成
+   `(?:^|[^0-9A-Za-z_])(?:…)(?:[^0-9A-Za-z_]|$)`。
+2. **`\s` 的字符集两边正好互补**：JS 含 `U+FEFF` 不含 `U+0085`，Rust
+   `char::is_whitespace` 反之。分隔符清理走手写扫描 + `js::is_js_whitespace`，不用正则。
+3. **`NFKC` 在 `toLowerCase` 之前**：顺序反过来 `㍿` 这类连字折叠不了。
+4. **`Number(undefined)` 是 `NaN`，`Number(null)` 是 `0`**：播放限制里的 `code` / `fee`
+   在「键缺失」与「值为 null」上序列化结果不同（`null` vs `0`）。
+5. **`song.id && song.name` 会把 `id: 0` 的歌滤掉**（每日推荐），真值判断不是 `!= null`。
+6. **`a.name || ''` 不做字符串化**：`mapArtists` 的 name 可能是对象，原样传前端。
+
+| 变异 | 结果 |
+|---|---|
+| 空白集换成 Rust `is_whitespace` | 红（`match-text / U+0085 不是 JS 空白`） |
+| 词边界去掉 `^` 分支 | 红 |
+| 缺键当 `0` 而不是 `NaN` | 红（`restriction / code/fee 缺失是 NaN`） |
+| 官方推荐不放宽到 1800ms | 红 |
+| 艺人名字集合不要求非空 | 红 |
+| `searchRank` 空串不再归 null | 红（补了 `rank 为空串` 样本才红） |
+| 每日推荐 id 用 `is_some` | 红（补了 `id 为 0 的被滤掉` 样本才红） |
+| 合并歌曲 detail 先铺 | 红 |
+| raw track key 去掉 `id` 分支 | 红 |
+| 指纹不比采样率 | 红 |
+| hints 名字分隔符改逗号 | 红 |
+| 歌词合并只补 `lrc` | 红（补了两条空节点样本才红） |
+| `mapArtists` 把 name 字符串化 | 红（补了 `name 是对象` 样本才红） |
+| cache key 不取整 | 红 |
+| `cover` 只看 `picUrl` | 红 |
+
+15 处变异全部当场红；其中四处第一轮 GREEN，都是用例缺样本，按惯例补样本而不是改实现。
+
+#### P2 进度（2026-12-04，第三十二刀：QQ 纯函数 `qq_common.rs`）
+
+`crates/mineradio-core/src/qq_common.rs`（2,028 行，17 条单测）+
+`tests/qq_common_recorded.rs` + **266 条回放** + `scripts/record-qq-common.js`（511 行）。
+新依赖一个：`encoding_rs`（`TextDecoder('gb18030')` 的同一份 WHATWG 表）。
+
+覆盖六块：
+
+| 块 | 搬了什么 |
+|---|---|
+| cookie | `parseCookieString` / `serializeCookieObject` / `normalizeQQUin` / `qqCookieUin` / `qqCookieMusicKey` / `qqCookiePlaybackKey` / `decodeQQCookieValue` / `qqCookieNickname` / `qqCookieAvatar` / `normalizeQQCookieInput` |
+| 播放限制 | `classifyQQPlaybackRestriction`、`truthyQQPlaybackHint`、`qqPlaybackMemberHints`、`audioProbeMagic` |
+| 歌单 | 五个 `QQ_LIKED_*` 常量、`isQQLikedPlaylistId` / `isQQFavoritePlaylist` / `isQzoneBackgroundPlaylist` / `mapQQPlaylist` |
+| 映射 | `qqAlbumCover` / `qqSingerAvatar` / `mapQQArtists` / `mapQQSmartSong` / `mapQQTrack` / `mapQQPlaylistTrack` / `mapQQComment` / `normalizeQQSongId` |
+| 会员 | `withQQVipSyncState` / `mergeQQVipStatus`（`Date.now()` 换成 `now_ms` 参数） |
+| 歌词 | `decodeHtmlEntities` / `decodeQQLyricText`、搜索签名 `qqSearchSign` |
+
+`normalizeQQProfile` 也搬了，但把模块级 `!!qqCookie` 换成显式 `has_cookie` 参数 ——
+Rust 侧没有全局可变 cookie，宿主必须把「有没有 cookie」传进来。
+
+**这一刀最值钱的发现是 `decodeQQCookieValue` 不是解码器，是打分器。** 它把七种解法的
+结果全塞进候选表：原文、hex 解、`decodeURIComponent` 解、GB18030 解、UTF-8 解、
+`\uXXXX` 反转义、latin1 复原；再用一个惩罚分（U+FFFD ×80、残留百分号转义 ×10、
+残留 `\u` 转义 ×8、`Ã`/`Â` ×34、C1 控制符 ×42、C0 控制符 ×50、**汉字 −2**）
+挑最低分，`Array#sort` 稳定所以同分保持「先解出来的」。
+
+七个照直觉必错的点（模块头部有全文）：
+
+1. **严格 `decodeURIComponent` 与宽松百分号字节收集并存**：前者一个坏 `%` 就整条丢弃，
+   后者照样铺字节。两段不能合并。
+2. **百分号字节收集按 UTF-16 码元走**：emoji 被拆成两个孤立代理，各写成 U+FFFD 三字节。
+3. **`Buffer.from(str,'latin1')` 是码元低 8 位**，不是码点低字节。
+4. **`text.length` 是 UTF-16 码元数**（长度权重封顶 80）。
+5. **`&#x` 先于 `&#`、`&amp;` 先于 `&nbsp;`** —— 和 `decode_ttml_entities` 的顺序**正好相反**，
+   所以不能复用 Apple Music 那份。
+6. **`qqSearchSign` 的 `hash[40]` 是 `undefined`**：`[..].join('')` 把它变成空串，
+   part1 只有 **7** 个字符，签名总长 44。
+7. **`playbackRestriction` 的 `rawMessage` 拼进去做关键词扫描**时用的是
+   `lower + rawMsg`（小写 + 原文），不是单纯小写。
+
+| 变异 | 结果 |
+|---|---|
+| 全零 uin 不保留 | 红 |
+| 中文打分不再减分 | 红 |
+| 排序改成不稳定（`<=`） | 红 |
+| 不做 latin1 复原 | 红 |
+| `ftyp` 长度门槛降到 8 | 红 |
+| 签名越界下标给 `'0'` | 红（单测 + 回放双保险） |
+| 收藏歌单不去符号 | 红（第一轮变异写错了，改成「完全不过滤」才红） |
+| liked 歌单不换成固定 id | 红 |
+| `&amp;` 挪到 `&nbsp;` 之后 | 红（补了 `&amp;nbsp;` 样本才红） |
+| GB18030 换成 UTF-8 | 红 |
+| VIP 证据冲突分支去掉 | 红 |
+| 播放提示不认 `"1"` | 红 |
+
+两处**语义等价、不可观测**（不算失败，记录下来免得后来人再试）：
+
+- **严格解码丢掉坏 `%`**：百分号字节收集那条路会补出同样的结果，候选表并集的最优值不变。
+- **`dirid === 201` 的双重判断**：`mapQQPlaylist` 与 `isQQFavoritePlaylist` 里各判一次，
+  去掉任一处结果都一样，只有两处同时去掉才可观测。
+
+
+一处**刻意偏离**：`mapArtists('abc')` 在原实现里抛
+`String.prototype.map is not a function`（上游真给字符串时 server 会 500）。
+Rust 侧返回空表，fixture 用 `{"ok":false}` 记下这个差异，回放只断言我们不 panic。
+
+#### P2 进度（2026-12-04，第三十三刀：播客映射 + 天气电台）
+
+`crates/mineradio-core/src/podcast_mapping.rs`（491 行，9 条单测）+
+`crates/mineradio-core/src/weather_radio.rs`（887 行，5 条单测）+
+两个回放测试 + **342 条回放**（95 + 247）+ `scripts/record-podcast-weather.js`（676 行）。
+无新依赖。
+
+拆成两个模块是因为两者语义无关：播客是字段归一，天气是「打分 + 排序」，
+合成一个文件只会让模块头注释要写两套互不相干的坑。
+
+| 模块 | 搬了什么 |
+|---|---|
+| `podcast_mapping` | `mapPodcastRadio` / `mapPodcastProgram` / `mapPodcastVoice` / `mapPodcastCollectionRadio` / `podcastCollectionMeta` / `firstArrayFrom` |
+| `weather_radio` | `openMeteoWeatherLabel`、`buildWeatherMood`、`weatherRadioSeedQueries`、`fallbackWeatherForRadio`、`isLowSignalWeatherSong`、`scoreWeatherSong`、`weatherArtistKey` / `weatherTitleKey` / `uniqueWeatherTitles` / `diversifyWeatherSongs` / `orderWeatherSongs` |
+
+没搬的是编排：`fetchMyPodcastItems`（按 key 分发到 `dj_sublist` / `user_audio` /
+`dj_paygift` / `sati_resource_sub_list`）、`resolveOpenMeteoLocation` /
+`fetchOpenMeteoWeather` / `fetchIpWeatherLocation`、`buildWeatherRadio` 里的
+`Promise.allSettled(handleSearch)` —— 全留给第八刀的 axum。
+
+**这一刀最值钱的发现：`undefined` 在 JSON 里是「键不存在」，不是 `null`。**
+`mapPodcastRadio` 返回的 `{ id, rid: id, name, … }` 在 `r.id || r.rid || r.radioId`
+全缺时，`id` 与 `rid` 两个键会被 `JSON.stringify` 直接丢掉；`mapPodcastProgram` 的
+`fee: mainSong.fee`、`artistId: artists[0] && artists[0].id` 同理。写成 `Value::Null`
+会让前端从「没有 id」变成「id 为 null」—— 在 `'id' in song` 这类判断里行为不同。
+Rust 侧统一用 `if let Some(x) = … { out.insert(…) }`，只有真的取到值才插键。
+
+六个照直觉必错的点（模块头部有全文）：
+
+1. **`Number(null)` 是 `0` 但 `Number(undefined)` 是 `NaN`**：`buildWeatherMood` 里
+   `Number(weather && weather.weatherCode)` 在 `weather = null` 时得 `0`（命中「晴」）、
+   在 `weather = {}` 时得 `NaN`（谁都不命中，走默认）。缺键必须走 `NaN`。
+2. **`weather.isDay === 0` 是严格等于**，字符串 `'0'` 不算白天/夜间的切换依据。
+3. **`String.prototype.replace('电台','夜听')` 只换第一个**，Rust 的 `str::replace`
+   换全部，这里必须 `replacen(…, 1)`。
+4. **JS 的 `\s` 与 Rust regex 的 `\s` 不是同一个集合**：JS 含 `U+FEFF`、不含 `U+0085`，
+   Rust 正好相反。所有正则里的 `\s` 都展开成 `ws_inner!()` 宏里的显式字符类。
+5. **`Array.prototype.sort()` 稳定**：`orderWeatherSongs` 里同分歌曲保持收集顺序，
+   用 `sort_by` + `partial_cmp(...)` 反转，**不能**用 `sort_unstable_by`。
+6. **`new Set()` 去重后 `slice(0, 7)`**：关键词先保序去重再截断，顺序不能变。
+
+另外 `programCount: '88'` 这类字段**不做数值转换** —— JS 的 `||` 只是真值选择，
+是字符串就原样透传。用 `js_number` 会把它变成 `88`。
+
+| 变异 | 结果 |
+|---|---|
+| `id` / `rid` 取值顺序颠倒 | 红（补「id 与 rid 同时存在」样本后才红） |
+| `djName` 忽略 `dj.nickname` | 红 |
+| `programCount` 强转数字 | 红（补字符串样本后才红） |
+| `artistId` 恒为 `null` 而不是缺席 | 红 |
+| `album` 兜底文案改掉 | 红 |
+| `firstArrayFrom` 不认 `{list}` | 红 |
+| `mapPodcastVoice` 的 `Voice` 兜底改字 | 红 |
+| `collectionKey` 不做 `key \|\| ''` | 红 |
+| `podcastCollectionMeta` 字符串 items 的 `count` 归 0 | 红 |
+| `podcastCollectionMeta` 的 cover 不取 `picUrl` | 红 |
+| 未知 key 的 `title` 不回填 | 红 |
+| WMO 95 码改错 | 红 |
+| 夜间边界去掉 `hour >= 20` | 红 |
+| 清晨上界放宽到 12 | 红 |
+| 大风门槛 `>= 28` 改 `> 28` | 红 |
+| 关键词不截 7 个 | 红 |
+| 夜间能量 `min` 改 `max` | 红 |
+| 毛毛雨不算雨 | 红 |
+| seed queries 里 `storm` 不进雨组 | 红 |
+| 低信号过滤的括号正则失效 | 红 |
+| 打分 `daily` 权重 6→5 | 红 |
+| `weatherArtistKey` 的 `unknown` 兜底改字 | 红 |
+| `weatherTitleKey` 不剥标点 | 红 |
+| `uniqueWeatherTitles` 不去重 | 红 |
+| `orderWeatherSongs` 不过滤低信号 | 红 |
+| `orderWeatherSongs` 排序方向反了 | 红 |
+| 夜间标题不判断 `clear` 前缀 | 红 |
+
+三处**语义等价、不可观测**（不算失败，记录下来免得后来人再试）：
+
+- **`diversifyWeatherSongs` 的 `primary.length >= 8` 改成 `> 8`**：`primary` 恰好 8 首时
+  `8 - primary.len()` 是 `0`，`deferred.slice(0, 0)` 什么也不加，两条路径结果相同。
+- **`sort_by` 换成 `sort_unstable_by`**：全同分（比较恒相等）时 pdqsort 走相等分区，
+  不重排；补了 40 首全同分样本仍然 GREEN。
+- **`replacen(…, 1)` 改成 `replace`**：`buildWeatherMood` 的 title 里只有一个「电台」子串。
+
+一处**刻意偏离**：`mapArtists('abc')` 在原实现里抛
+`String.prototype.map is not a function`（与第三十二刀记的是同一个上游缺陷）。
+`podcast_mapping` 复用 `netease_mapping::map_artists`，对非数组返回空表。
+
+另一处**JSON 表达不了的东西**：`openMeteoWeatherLabel(undefined)` 的 `NaN` 路径没法进
+fixture —— `JSON.stringify` 会把数组里的 `undefined` 写成 `null`，重建后 `Number(null)`
+是 `0` 而不是 `NaN`。录制器里删掉了这个样本，改由 `'abc'`（`Number('abc')` 同样是 `NaN`）
+覆盖同一条分支，并在脚本里留了注释。
+
+闸门：`cargo test -p mineradio-core`（**33 个测试二进制全绿、共 343 passed，lib 284**）、
+`clippy --all-targets -D warnings` 干净、`cargo fmt --check` 干净、
+`npm run test:ci` 194 passed、`npm run check:quick` 全过、9 个 fixture 全一致
+（95 / 247 / 266 / 270 / 169 / 38 / 77 / 53 / 195）。
+
 
 ---
 
