@@ -54,6 +54,8 @@
     "kugoucreds:check": "node scripts/record-kugou-credentials.js --check",
     "kugoumembership:record": "node scripts/record-kugou-membership.js --write",
     "kugoumembership:check": "node scripts/record-kugou-membership.js --check",
+    "kugoumapping:record": "node scripts/record-kugou-mapping.js --write",
+    "kugoumapping:check": "node scripts/record-kugou-mapping.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

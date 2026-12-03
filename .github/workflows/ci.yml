@@ -126,6 +126,11 @@ jobs:
       - name: Kugou membership fixture matches JS behaviour
         run: npm run kugoumembership:check
 
+      # 酷狗响应映射 / 请求参数 181 条：搜索与歌单条目的键序与丢键语义、
+      # `Object.assign` 对字符串与数组的铺开、音质降级链、歌词 base64 守卫。
+      - name: Kugou mapping fixture matches JS behaviour
+        run: npm run kugoumapping:check
+
   required-gate:
     if: always()
     needs: [test-node]

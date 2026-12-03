@@ -530,7 +530,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 7 | `spotify-partner.js` | 551 | 0 | 40 | caution |
 | 8 | `qishui-auth-v6.js` | 574 | 0 | 38 | caution |
 | 9 | `dj-analyzer.js` | 813 | 0 | 37 | caution，**已完成**：拆两刀（纯计算层 + 编排层），见 §7.2 第十一/十二刀 |
-| 10 | `kugou-api.js` | 2,276 | 0 | 0 | **拆三刀**：凭据 / 签名（§7.2 第二十刀）与会员判定 / 权益 / 音质（第二十一刀）已完成；网关编排与 TTL 缓存待搬 |
+| 10 | `kugou-api.js` | 2,276 | 0 | 0 | **已完成**：拆三刀 —— 凭据 / 签名（第二十刀）、会员 / 权益 / 音质（第二十一刀）、响应映射 / 请求参数（第二十二刀）；`handle*` 编排与 TTL 缓存留宿主 |
 | 11 | `qishui-auth-v6/` | 279 | 0 | 0 | **keep-in-js**：它是渲染层 UI，工具自己判定不该搬 |
 | 12 | `dj-worker.js` | 64 | 1 | 87 | **已完成**：协议层搬进 `dj_worker.rs`，见 §7.2 第十三刀 |
 | 13 | `dj-analyzer-host.js` | 138 | 1 | 85 | **已完成**：只搬降级策略，`utilityProcess` 外壳不搬（同上） |
@@ -1559,6 +1559,62 @@ ISO date-time 按**本地时区**解释）。
 
 > 中间那条值得记：第一轮变异**没红**，说明 1e10~1e11 区间没有样本，补了 5e10 之后才立住。
 > 变异测试的价值就在这里 —— 它证伪的是用例，不是实现。
+
+---
+
+#### P2 进度（2026-11-29，第二十二刀：`kugou-api` 的响应映射 / 请求参数层）
+
+`crates/mineradio-core/src/kugou_mapping.rs`（1,425 行，10 条单测）+
+`tests/kugou_mapping_recorded.rs`（122 行）+ **181 条回放** +
+`scripts/record-kugou-mapping.js`（498 行）。**零新依赖**（`regex` / `url` / `serde_json` 都有）。
+
+计划里这一刀原本写的是「网关编排 + TTL 缓存」，读到实现后改成了「响应映射 + 参数构造」——
+`handleKugou*` 那一层全是 `await requestJson` + 模块级 TTL 缓存的编排，**没有值得为它引一层
+HTTP trait 的纯逻辑**；真正难的是上游 JSON 怎么变成应用内的 song / playlist / profile，那一半
+才是这一刀搬的东西。因此 `kugou-api` 到这一刀就算搬完，编排层与 `requestText` / `requestJson`
+一起留在宿主，跟 `server.js` 同批处理。
+
+| 项 | 落地 |
+|---|---|
+| 搬进来的 | `buildKugouH5Params` / `buildKugouGatewayParams`、`mapKugouArtists` / `mapKugouSearchItem` / `mapKugouPlaylistItem` / `mapKugouPlaylistTrack`、`hashCandidatesFromSong`、`decodeKugouLyricContent`、`normalizeKugouWebRoleInfoPayload`、`kugouProfileCacheKey` / `pickKugouProfileFromLists`、`kugouAudioReferer`、`extractKugouGatewayPlaylistLists`、收藏歌单五个小函数、`buildKugouSongResource`、`extractKugouGuessSongList` |
+| 留在宿主 | `handleKugou*` 全部、`kugouSearch` / `kugouPlayVia*`、`*GatewayRequest`、`createKugouTtlCache` 与五个实例、`kugouFavoriteListCache` |
+| 时钟与随机 | 参数一律显式传（`now_ms` / `random`）—— `createKugouMid` 的随机数不许在这一层取 |
+| 常驻闸门 | `npm run kugoumapping:check`，已进 CI |
+
+**录制器这次要钉两个全局**：`Date.now` 之外还有 `Math.random` —— `buildKugouH5Params` 在
+`auth.mid` 为空时会走 `createKugouMid('gateway')`，随机数不钉住 md5 每次都不一样。
+
+**八处只有读源码才看得见的边角：**
+
+1. **`artistId: artists[0] && artists[0].id` 会被整个丢掉**：`artists` 空时表达式是
+   `undefined`，`JSON.stringify` 不写这个键。同理 `mapKugouArtists` 的 `{id: s.id || s.SingerId}`
+   在两者都缺时也没有 `id` 键 —— 第一版无条件插 `null`，回放当场红。
+2. **`kugouRank` 的 `null` 是显式写出来的**：`rank` / `Rank` 三级判断落空时返回 `null`
+   （不是 `undefined`），所以这个键**在**结果里、值是 `null`。
+3. **`albumAudioId` 可能是数字**：`EMixSongID || AlbumAudioID || album_audio_id` 不转字符串。
+   搜索接口直接读到数字型 `album_audio_id` 就原样带出数字；歌单曲目那条路径因为先
+   `String(mixsongid)` 过一遍，反而是字符串。
+4. **`mapKugouPlaylistTrack` 的 `fileId` 排在最后**：它不在 `mapKugouSearchItem` 的字面量里，
+   是后加的键；另外三个补丁赋值改的是已有键，位置不变。
+5. **`decodeKugouLyricContent` 有"不像歌词就退回原文"的守卫**：必须含 `[` 或汉字才算解码
+   成功。所以 `Buffer.from(x,'base64')` 解出一段合法但无意义的 ASCII 时，输出仍是那段 base64。
+6. **`buildKugouGatewayParams` 的 `userid` 是字符串**：`auth.userid || 0`，非空原样带字符串，
+   空才变数字 `0`。H5 那支是 `Number(auth.userid)` —— 同一个 auth 两种类型。
+7. **`Object.assign` 会把字符串和数组铺成下标键**：`Object.assign({}, 'ab')` 得到
+   `{0:'a',1:'b'}`。第一版只处理了对象，回放立刻抓到。
+8. **`pickKugouFavoritePlaylist` 的第二级只看严格名**：`type === 0` 那一级用的是
+   `isKugouPrimaryFavoritePlaylistName`（"liked music" / "my favorite"），不是宽松那个。
+
+**变异三处全红**（用例集有区分力）：
+
+| 变异 | 结果 |
+|---|---|
+| `artistId` 无条件插入（缺时插 `null`） | `search-item / 只有 FileHash` 红 |
+| 去掉歌词解码的"含 `[` 或汉字"守卫 | `lyric / base64 的纯 ASCII 无标记 → 退回原文` 红 |
+| `timelen` 的 `duration > 1000` 改成 `>=` | `song-resource / hash 转小写` 红 |
+
+> 另外还有一次**真被抓到**的：第一版 `resolveKugouFavoriteListIdFromItem` 漏了 `list_id`
+> 这一级，是回放的 `favorite-list-id / list_id 第三` 直接报出来的。这比事后看代码可靠。
 
 ---
 

@@ -126,7 +126,7 @@ const MUSIC_PACKAGE_EXPIRY_KEYS: &[&str] = &[
     "rawmusicendtime",
 ];
 
-const WEB_ROLE_KEYS: &[&str] = &[
+pub(crate) const WEB_ROLE_KEYS: &[&str] = &[
     "role",
     "user_type",
     "userType",
