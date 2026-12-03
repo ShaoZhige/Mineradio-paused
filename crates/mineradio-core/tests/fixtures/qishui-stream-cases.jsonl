@@ -1,0 +1,235 @@
+{"shape":"qishui-stream/1","generatedBy":"scripts/record-qishui-stream.js"}
+{"kind":"pick-array","note":"第一个数组","args":[[1],"x",[2,3]],"expected":[1]}
+{"kind":"pick-array","note":"都没有","args":[1,"x",{}],"expected":[]}
+{"kind":"object-string","note":"普通字符串","args":[{"name":" 汽 水 "},["name"]],"expected":"汽 水"}
+{"kind":"object-number","note":"普通字符串","args":[{"name":" 汽 水 "},["name"]],"expected":0}
+{"kind":"object-string","note":"数组取第一个非空","args":[{"list":[""," a ","b"]},["list"]],"expected":"a"}
+{"kind":"object-number","note":"数组取第一个非空","args":[{"list":[""," a ","b"]},["list"]],"expected":0}
+{"kind":"object-string","note":"跳过 null 继续找","args":[{"a":null,"b":"x"},["a","b"]],"expected":"x"}
+{"kind":"object-number","note":"跳过 null 继续找","args":[{"a":null,"b":"x"},["a","b"]],"expected":0}
+{"kind":"object-string","note":"对象字段跳过","args":[{"a":{"x":1},"b":"y"},["a","b"]],"expected":"y"}
+{"kind":"object-number","note":"对象字段跳过","args":[{"a":{"x":1},"b":"y"},["a","b"]],"expected":0}
+{"kind":"object-string","note":"数字转字符串","args":[{"n":320},["n"]],"expected":"320"}
+{"kind":"object-number","note":"数字转字符串","args":[{"n":320},["n"]],"expected":320}
+{"kind":"object-string","note":"没有命中","args":[{},["a","b"]],"expected":""}
+{"kind":"object-number","note":"没有命中","args":[{},["a","b"]],"expected":0}
+{"kind":"object-string","note":"入参不是对象","args":["str",["a"]],"expected":""}
+{"kind":"object-number","note":"入参不是对象","args":["str",["a"]],"expected":0}
+{"kind":"object-string","note":"数组入参","args":[["x"],["a"]],"expected":""}
+{"kind":"object-number","note":"数组入参","args":[["x"],["a"]],"expected":0}
+{"kind":"duration-seconds","note":"零","args":[0],"expected":0}
+{"kind":"bitrate-kbps","note":"零","args":[0],"expected":0}
+{"kind":"bitrate-for-ui","note":"零","args":[0],"expected":0}
+{"kind":"duration-seconds","note":"负数","args":[-5],"expected":-5}
+{"kind":"bitrate-kbps","note":"负数","args":[-5],"expected":-5}
+{"kind":"bitrate-for-ui","note":"负数","args":[-5],"expected":0}
+{"kind":"duration-seconds","note":"毫秒","args":[45000],"expected":45}
+{"kind":"bitrate-kbps","note":"毫秒","args":[45000],"expected":45}
+{"kind":"bitrate-for-ui","note":"毫秒","args":[45000],"expected":45000}
+{"kind":"duration-seconds","note":"正好 1000","args":[1000],"expected":1000}
+{"kind":"bitrate-kbps","note":"正好 1000","args":[1000],"expected":1000}
+{"kind":"bitrate-for-ui","note":"正好 1000","args":[1000],"expected":1000000}
+{"kind":"duration-seconds","note":"刚过 1000","args":[1001],"expected":1}
+{"kind":"bitrate-kbps","note":"刚过 1000","args":[1001],"expected":1}
+{"kind":"bitrate-for-ui","note":"刚过 1000","args":[1001],"expected":1000}
+{"kind":"duration-seconds","note":"小数 1500.6","args":[1500.6],"expected":2}
+{"kind":"bitrate-kbps","note":"小数 1500.6","args":[1500.6],"expected":2}
+{"kind":"bitrate-for-ui","note":"小数 1500.6","args":[1500.6],"expected":2000}
+{"kind":"duration-seconds","note":"字符串","args":["60000"],"expected":60}
+{"kind":"bitrate-kbps","note":"字符串","args":["60000"],"expected":60}
+{"kind":"bitrate-for-ui","note":"字符串","args":["60000"],"expected":60000}
+{"kind":"duration-seconds","note":"null","args":[null],"expected":0}
+{"kind":"bitrate-kbps","note":"null","args":[null],"expected":0}
+{"kind":"bitrate-for-ui","note":"null","args":[null],"expected":0}
+{"kind":"duration-seconds","note":"空串","args":[""],"expected":0}
+{"kind":"bitrate-kbps","note":"空串","args":[""],"expected":0}
+{"kind":"bitrate-for-ui","note":"空串","args":[""],"expected":0}
+{"kind":"quality-rank","note":"空","args":["","",0],"expected":0}
+{"kind":"playback-level","note":"空","args":["","",0],"expected":"standard"}
+{"kind":"quality-rank","note":"只有码率 128","args":["","",128],"expected":50}
+{"kind":"playback-level","note":"只有码率 128","args":["","",128],"expected":"standard"}
+{"kind":"quality-rank","note":"只有码率 192","args":["","",192],"expected":50}
+{"kind":"playback-level","note":"只有码率 192","args":["","",192],"expected":"standard"}
+{"kind":"quality-rank","note":"只有码率 320","args":["","",320],"expected":70}
+{"kind":"playback-level","note":"只有码率 320","args":["","",320],"expected":"exhigh"}
+{"kind":"quality-rank","note":"只有码率 999","args":["","",999],"expected":100}
+{"kind":"playback-level","note":"只有码率 999","args":["","",999],"expected":"lossless"}
+{"kind":"quality-rank","note":"只有码率 1000","args":["","",1000],"expected":100}
+{"kind":"playback-level","note":"只有码率 1000","args":["","",1000],"expected":"lossless"}
+{"kind":"quality-rank","note":"standard 标签","args":["standard","",0],"expected":50}
+{"kind":"playback-level","note":"standard 标签","args":["standard","",0],"expected":"standard"}
+{"kind":"quality-rank","note":"normal 标签","args":["normal","",0],"expected":50}
+{"kind":"playback-level","note":"normal 标签","args":["normal","",0],"expected":"standard"}
+{"kind":"quality-rank","note":"hq 标签","args":["hq","",0],"expected":80}
+{"kind":"playback-level","note":"hq 标签","args":["hq","",0],"expected":"hires"}
+{"kind":"quality-rank","note":"highest 标签","args":["highest","",0],"expected":80}
+{"kind":"playback-level","note":"highest 标签","args":["highest","",0],"expected":"hires"}
+{"kind":"quality-rank","note":"high 标签","args":["high","",0],"expected":70}
+{"kind":"playback-level","note":"high 标签","args":["high","",0],"expected":"exhigh"}
+{"kind":"quality-rank","note":"320 标签","args":["320","",0],"expected":70}
+{"kind":"playback-level","note":"320 标签","args":["320","",0],"expected":"exhigh"}
+{"kind":"quality-rank","note":"low 标签","args":["low","",0],"expected":10}
+{"kind":"playback-level","note":"low 标签","args":["low","",0],"expected":"standard"}
+{"kind":"quality-rank","note":"preview 标签","args":["preview","",0],"expected":10}
+{"kind":"playback-level","note":"preview 标签","args":["preview","",0],"expected":"standard"}
+{"kind":"quality-rank","note":"atmos","args":["atmos","",0],"expected":88}
+{"kind":"playback-level","note":"atmos","args":["atmos","",0],"expected":"hires"}
+{"kind":"quality-rank","note":"dolby","args":["dolby","",0],"expected":88}
+{"kind":"playback-level","note":"dolby","args":["dolby","",0],"expected":"hires"}
+{"kind":"quality-rank","note":"spatial","args":["spatial","",0],"expected":88}
+{"kind":"playback-level","note":"spatial","args":["spatial","",0],"expected":"hires"}
+{"kind":"quality-rank","note":"hires 无证据","args":["hires","",0],"expected":90}
+{"kind":"playback-level","note":"hires 无证据","args":["hires","",0],"expected":"hires"}
+{"kind":"quality-rank","note":"hires + flac 格式","args":["hires","flac",0],"expected":110}
+{"kind":"playback-level","note":"hires + flac 格式","args":["hires","flac",0],"expected":"lossless"}
+{"kind":"quality-rank","note":"hires + 900 码率","args":["hires","",900],"expected":110}
+{"kind":"playback-level","note":"hires + 900 码率","args":["hires","",900],"expected":"lossless"}
+{"kind":"quality-rank","note":"master + flac","args":["master","flac",0],"expected":110}
+{"kind":"playback-level","note":"master + flac","args":["master","flac",0],"expected":"lossless"}
+{"kind":"quality-rank","note":"lossless 标签","args":["lossless","",0],"expected":100}
+{"kind":"playback-level","note":"lossless 标签","args":["lossless","",0],"expected":"lossless"}
+{"kind":"quality-rank","note":"sq 标签","args":["sq","",0],"expected":100}
+{"kind":"playback-level","note":"sq 标签","args":["sq","",0],"expected":"lossless"}
+{"kind":"quality-rank","note":"svip 标签","args":["svip","",0],"expected":100}
+{"kind":"playback-level","note":"svip 标签","args":["svip","",0],"expected":"lossless"}
+{"kind":"quality-rank","note":"flac 格式","args":["","flac",0],"expected":100}
+{"kind":"playback-level","note":"flac 格式","args":["","flac",0],"expected":"lossless"}
+{"kind":"quality-rank","note":"alac 格式","args":["","alac",0],"expected":100}
+{"kind":"playback-level","note":"alac 格式","args":["","alac",0],"expected":"lossless"}
+{"kind":"quality-rank","note":"wav 格式","args":["","wav",0],"expected":100}
+{"kind":"playback-level","note":"wav 格式","args":["","wav",0],"expected":"lossless"}
+{"kind":"quality-rank","note":"大小写混写","args":["Hi-Res","",0],"expected":90}
+{"kind":"playback-level","note":"大小写混写","args":["Hi-Res","",0],"expected":"hires"}
+{"kind":"quality-rank","note":"带分隔符","args":["hi-res","",0],"expected":90}
+{"kind":"playback-level","note":"带分隔符","args":["hi-res","",0],"expected":"hires"}
+{"kind":"quality-rank","note":"mp3 格式无信息","args":["","mp3",0],"expected":0}
+{"kind":"playback-level","note":"mp3 格式无信息","args":["","mp3",0],"expected":"standard"}
+{"kind":"better-candidate","note":"没有对照一律更好","args":[{"url":"a","duration":200,"quality":"standard","bitrate":128,"size":100},null],"expected":true}
+{"kind":"better-candidate","note":"高音质胜出","args":[{"url":"b","duration":200,"quality":"flac","bitrate":900,"size":100},{"url":"a","duration":200,"quality":"standard","bitrate":128,"size":100}],"expected":true}
+{"kind":"better-candidate","note":"低音质落败","args":[{"url":"a","duration":200,"quality":"standard","bitrate":128,"size":100},{"url":"b","duration":200,"quality":"flac","bitrate":900,"size":100}],"expected":false}
+{"kind":"better-candidate","note":"同分看码率","args":[{"url":"x","quality":"flac","bitrate":900},{"url":"y","quality":"flac","bitrate":1000}],"expected":false}
+{"kind":"better-candidate","note":"同质同码率看体积","args":[{"url":"c","duration":200,"quality":"flac","bitrate":900,"size":200},{"url":"b","duration":200,"quality":"flac","bitrate":900,"size":100}],"expected":true}
+{"kind":"better-candidate","note":"时长差两秒按长的算","args":[{"url":"x","duration":300,"quality":"standard"},{"url":"y","duration":200,"quality":"flac"}],"expected":true}
+{"kind":"better-candidate","note":"时长差一秒不算差","args":[{"url":"x","duration":201,"quality":"standard"},{"url":"y","duration":200,"quality":"flac"}],"expected":false}
+{"kind":"best-candidate","note":"跳过无 url 的","args":[[null,{"quality":"flac","bitrate":900},{"url":"","quality":"flac"},{"url":"a","quality":"standard","bitrate":128},{"url":"b","quality":"flac","bitrate":900}]],"expected":{"url":"b","quality":"flac","bitrate":900}}
+{"kind":"best-candidate","note":"空数组","args":[[]],"expected":null}
+{"kind":"restriction","note":"fee 为 1","args":[{"fee":1}],"expected":{"vipRequired":true,"svipRequired":false,"requiredTier":"vip","membershipHintKnown":true,"evidence":["fee"]}}
+{"kind":"restriction","note":"fee 为 2","args":[{"fee":2}],"expected":{"vipRequired":false,"svipRequired":false,"requiredTier":"free","membershipHintKnown":true,"evidence":[]}}
+{"kind":"restriction","note":"fee 是字符串 1","args":[{"fee":"1"}],"expected":{"vipRequired":true,"svipRequired":false,"requiredTier":"vip","membershipHintKnown":true,"evidence":["fee"]}}
+{"kind":"restriction","note":"privilege 为 9","args":[{"privilege":9}],"expected":{"vipRequired":true,"svipRequired":false,"requiredTier":"vip","membershipHintKnown":true,"evidence":["privilege"]}}
+{"kind":"restriction","note":"privilege 为 8","args":[{"privilege":8}],"expected":{"vipRequired":false,"svipRequired":false,"requiredTier":"free","membershipHintKnown":true,"evidence":[]}}
+{"kind":"restriction","note":"vip 标记 true","args":[{"is_vip":true}],"expected":{"vipRequired":true,"svipRequired":false,"requiredTier":"vip","membershipHintKnown":true,"evidence":["isvip"]}}
+{"kind":"restriction","note":"vip 标记字符串 yes","args":[{"vip_required":"yes"}],"expected":{"vipRequired":true,"svipRequired":false,"requiredTier":"vip","membershipHintKnown":true,"evidence":["viprequired"]}}
+{"kind":"restriction","note":"vip 标记 false","args":[{"is_vip":false}],"expected":{"vipRequired":false,"svipRequired":false,"requiredTier":"free","membershipHintKnown":true,"evidence":[]}}
+{"kind":"restriction","note":"svip 标记","args":[{"is_svip":true}],"expected":{"vipRequired":true,"svipRequired":true,"requiredTier":"svip","membershipHintKnown":true,"evidence":["issvip"]}}
+{"kind":"restriction","note":"嵌套一层","args":[{"data":{"fee":1}}],"expected":{"vipRequired":true,"svipRequired":false,"requiredTier":"vip","membershipHintKnown":true,"evidence":["data.fee"]}}
+{"kind":"restriction","note":"账号容器整枝跳过","args":[{"membership":{"is_vip":true},"fee":0}],"expected":{"vipRequired":false,"svipRequired":false,"requiredTier":"free","membershipHintKnown":true,"evidence":[]}}
+{"kind":"restriction","note":"userinfo 容器整枝跳过","args":[{"userinfo":{"privilege":9}}],"expected":{"vipRequired":false,"svipRequired":false,"requiredTier":"free","membershipHintKnown":false,"evidence":[]}}
+{"kind":"restriction","note":"数组里的对象","args":[{"list":[{"fee":1}]}],"expected":{"vipRequired":true,"svipRequired":false,"requiredTier":"vip","membershipHintKnown":true,"evidence":["list.fee"]}}
+{"kind":"restriction","note":"深层嵌套","args":[{"a":{"b":{"c":{"privilege":12}}}}],"expected":{"vipRequired":true,"svipRequired":false,"requiredTier":"vip","membershipHintKnown":true,"evidence":["a.b.c.privilege"]}}
+{"kind":"restriction","note":"空对象","args":[{}],"expected":{"vipRequired":false,"svipRequired":false,"requiredTier":"free","membershipHintKnown":false,"evidence":[]}}
+{"kind":"restriction","note":"null","args":[null],"expected":{"vipRequired":false,"svipRequired":false,"requiredTier":"free","membershipHintKnown":false,"evidence":[]}}
+{"kind":"restriction","note":"字符串","args":["x"],"expected":{"vipRequired":false,"svipRequired":false,"requiredTier":"free","membershipHintKnown":false,"evidence":[]}}
+{"kind":"restriction","note":"多个证据","args":[{"fee":1,"privilege":9}],"expected":{"vipRequired":true,"svipRequired":false,"requiredTier":"vip","membershipHintKnown":true,"evidence":["fee","privilege"]}}
+{"kind":"required-tier","note":"svip","args":["svip"],"expected":"svip"}
+{"kind":"required-tier","note":"Super VIP","args":["super vip"],"expected":"svip"}
+{"kind":"required-tier","note":"hires","args":["hires"],"expected":"svip"}
+{"kind":"required-tier","note":"high-res","args":["high-res"],"expected":"svip"}
+{"kind":"required-tier","note":"master","args":["master"],"expected":"svip"}
+{"kind":"required-tier","note":"atmos","args":["atmos"],"expected":"svip"}
+{"kind":"required-tier","note":"vip","args":["vip"],"expected":"vip"}
+{"kind":"required-tier","note":"lossless","args":["lossless"],"expected":"vip"}
+{"kind":"required-tier","note":"sq","args":["sq"],"expected":"vip"}
+{"kind":"required-tier","note":"flac","args":["flac"],"expected":"vip"}
+{"kind":"required-tier","note":"exhigh","args":["exhigh"],"expected":"vip"}
+{"kind":"required-tier","note":"320","args":["320"],"expected":"vip"}
+{"kind":"required-tier","note":"free","args":["free"],"expected":"free"}
+{"kind":"required-tier","note":"空串","args":[""],"expected":"free"}
+{"kind":"required-tier","note":"看不懂","args":["platinum"],"expected":"free"}
+{"kind":"higher-tier","note":"vip 与 svip","args":["vip","svip"],"expected":"svip"}
+{"kind":"higher-tier","note":"free 与 vip","args":["free","vip"],"expected":"vip"}
+{"kind":"higher-tier","note":"都看不懂","args":["x","y"],"expected":"free"}
+{"kind":"stream-tier","note":"声明 svip","args":[{"requiredTier":"svip"}],"expected":"svip"}
+{"kind":"stream-tier","note":"声明 free 但质量是 hires","args":[{"requiredTier":"free","quality":"hires"}],"expected":"svip"}
+{"kind":"stream-tier","note":"flac 格式","args":[{"format":"flac"}],"expected":"vip"}
+{"kind":"stream-tier","note":"900 码率","args":[{"bitrate":900}],"expected":"vip"}
+{"kind":"stream-tier","note":"320 码率","args":[{"bitrate":320000}],"expected":"vip"}
+{"kind":"stream-tier","note":"195 码率","args":[{"bitrate":195}],"expected":"vip"}
+{"kind":"stream-tier","note":"192 码率","args":[{"bitrate":192}],"expected":"free"}
+{"kind":"stream-tier","note":"atmos","args":[{"definition":"atmos"}],"expected":"svip"}
+{"kind":"stream-tier","note":"普通","args":[{"quality":"standard","bitrate":128000}],"expected":"free"}
+{"kind":"membership-tier","note":"未知","args":[{}],"expected":"unknown"}
+{"kind":"tier-allowed","note":"free / 未知","args":["free",{}],"expected":true}
+{"kind":"tier-allowed","note":"vip / 未知","args":["vip",{}],"expected":false}
+{"kind":"tier-allowed","note":"svip / 未知","args":["svip",{}],"expected":false}
+{"kind":"membership-tier","note":"已知但免费","args":[{"membershipKnown":true}],"expected":"free"}
+{"kind":"tier-allowed","note":"free / 已知但免费","args":["free",{"membershipKnown":true}],"expected":true}
+{"kind":"tier-allowed","note":"vip / 已知但免费","args":["vip",{"membershipKnown":true}],"expected":false}
+{"kind":"tier-allowed","note":"svip / 已知但免费","args":["svip",{"membershipKnown":true}],"expected":false}
+{"kind":"membership-tier","note":"VIP","args":[{"membershipKnown":true,"isVip":true}],"expected":"vip"}
+{"kind":"tier-allowed","note":"free / VIP","args":["free",{"membershipKnown":true,"isVip":true}],"expected":true}
+{"kind":"tier-allowed","note":"vip / VIP","args":["vip",{"membershipKnown":true,"isVip":true}],"expected":true}
+{"kind":"tier-allowed","note":"svip / VIP","args":["svip",{"membershipKnown":true,"isVip":true}],"expected":false}
+{"kind":"membership-tier","note":"SVIP","args":[{"membershipKnown":true,"isVip":true,"isSvip":true}],"expected":"svip"}
+{"kind":"tier-allowed","note":"free / SVIP","args":["free",{"membershipKnown":true,"isVip":true,"isSvip":true}],"expected":true}
+{"kind":"tier-allowed","note":"vip / SVIP","args":["vip",{"membershipKnown":true,"isVip":true,"isSvip":true}],"expected":true}
+{"kind":"tier-allowed","note":"svip / SVIP","args":["svip",{"membershipKnown":true,"isVip":true,"isSvip":true}],"expected":true}
+{"kind":"stream-allowed","note":"无 url 一律不可用","args":[{"quality":"standard"},{"membershipKnown":true}],"expected":false}
+{"kind":"stream-allowed","note":"免费流放行","args":[{"url":"b","quality":"standard","bitrate":128},{}],"expected":true}
+{"kind":"stream-allowed","note":"付费流遇到未知会员","args":[{"url":"a","quality":"flac","bitrate":900},{}],"expected":false}
+{"kind":"stream-allowed","note":"付费流遇到 VIP","args":[{"url":"a","quality":"flac","bitrate":900},{"membershipKnown":true,"isVip":true}],"expected":true}
+{"kind":"best-for-membership","note":"过滤掉付费流","args":[[{"url":"a","quality":"flac","bitrate":900},{"url":"b","quality":"standard","bitrate":128}],{}],"expected":{"url":"b","quality":"standard","bitrate":128}}
+{"kind":"best-for-membership","note":"VIP 拿得到付费流","args":[[{"url":"b","quality":"standard","bitrate":128},{"url":"a","quality":"flac","bitrate":900}],{"membershipKnown":true,"isVip":true}],"expected":{"url":"a","quality":"flac","bitrate":900}}
+{"kind":"stream-url","note":"主地址","args":[{"main_play_url":"https://a/1.mp3"}],"expected":"https://a/1.mp3"}
+{"kind":"stream-url","note":"主地址在 url 字段","args":[{"url":" https://a/2.mp3 "}],"expected":"https://a/2.mp3"}
+{"kind":"stream-url","note":"备用字段","args":[{"backup_play_url":"https://a/3.mp3"}],"expected":"https://a/3.mp3"}
+{"kind":"stream-url","note":"备用数组","args":[{"backup_urls":["https://a/4.mp3","https://a/5.mp3"]}],"expected":"https://a/4.mp3"}
+{"kind":"stream-url","note":"UrlList","args":[{"UrlList":[{"url":"https://a/6.mp3"}]}],"expected":"https://a/6.mp3"}
+{"kind":"stream-url","note":"都没有","args":[{}],"expected":""}
+{"kind":"stream-url","note":"空主地址落到备用","args":[{"main_play_url":"","backup_url":"https://a/7.mp3"}],"expected":"https://a/7.mp3"}
+{"kind":"bitrate-from-url","note":"查询串 br","args":["https://cdn/a.mp3?br=999"],"expected":999}
+{"kind":"bitrate-from-url","note":"查询串 bitrate 优先于 br","args":["https://cdn/a.mp3?bitrate=320&br=999"],"expected":999}
+{"kind":"bitrate-from-url","note":"查询串 br 为 0 继续看下一个","args":["https://cdn/a.mp3?br=0&bit_rate=640"],"expected":640}
+{"kind":"bitrate-from-url","note":"文件名 320kbps","args":["https://cdn/a-320kbps.mp3"],"expected":320}
+{"kind":"bitrate-from-url","note":"文件名 128k","args":["https://cdn/a_128k.mp3"],"expected":128}
+{"kind":"bitrate-from-url","note":"文件名 3200k 认成 3200","args":["https://cdn/a.3200k.mp3"],"expected":3200}
+{"kind":"bitrate-from-url","note":"没有线索","args":["https://cdn/a.mp3"],"expected":0}
+{"kind":"bitrate-from-url","note":"相对地址","args":["/a-320k.mp3"],"expected":320}
+{"kind":"bitrate-from-url","note":"空串","args":[""],"expected":0}
+{"kind":"bitrate-from-size","note":"正常","args":[4000000,100],"expected":320000}
+{"kind":"bitrate-from-size","note":"太小","args":[100000,100],"expected":0}
+{"kind":"bitrate-from-size","note":"太大","args":[200000000,100],"expected":0}
+{"kind":"bitrate-from-size","note":"时长零","args":[4000000,0],"expected":0}
+{"kind":"bitrate-from-size","note":"体积零","args":[0,100],"expected":0}
+{"kind":"bitrate-from-size","note":"毫秒时长","args":[4000000,100000],"expected":320000}
+{"kind":"stream-object","note":"完整对象","args":[{"main_play_url":"https://cdn/a.mp3?br=320","size":4000000,"format":"mp3","quality":"320","duration":100},{}],"expected":{"url":"https://cdn/a.mp3?br=320","auth":"","size":4000000,"format":"mp3","bitrate":320,"quality":"320","duration":100,"requiredTier":"vip"}}
+{"kind":"stream-object","note":"元信息里拿格式与体积","args":[{"url":"https://cdn/b.flac","meta":{"format":"flac","size":5000000}},{}],"expected":{"url":"https://cdn/b.flac","auth":"","size":5000000,"format":"flac","bitrate":0,"quality":"","duration":0,"requiredTier":"vip"}}
+{"kind":"stream-object","note":"继承时长与 auth","args":[{"url":"https://cdn/c.mp3","bitrate":128},{"auth":"A1","duration":180}],"expected":{"url":"https://cdn/c.mp3","auth":"A1","size":0,"format":"","bitrate":128,"quality":"","duration":180,"requiredTier":"free"}}
+{"kind":"stream-object","note":"gear_des_key 推质量","args":[{"url":"https://cdn/d.mp3","gear_des_key":"hires_gear"},{}],"expected":{"url":"https://cdn/d.mp3","auth":"","size":0,"format":"","bitrate":0,"quality":"hires","duration":0,"requiredTier":"svip"}}
+{"kind":"stream-object","note":"加密信息里的 play_auth","args":[{"url":"https://cdn/e.mp3","encrypt_info":{"spade_a":"auth-e"}},{}],"expected":{"url":"https://cdn/e.mp3","auth":"auth-e","size":0,"format":"","bitrate":0,"quality":"","duration":0,"requiredTier":"free"}}
+{"kind":"stream-object","note":"没有 url","args":[{"size":1},{}],"expected":null}
+{"kind":"stream-object","note":"非对象","args":["x",{}],"expected":null}
+{"kind":"maybe-json","note":"四层嵌套只剥三层","args":["\"\\\"\\\\\\\"\\\\\\\\\\\\\\\"{\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"a\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\":1}\\\\\\\\\\\\\\\"\\\\\\\"\\\"\""],"expected":"{\"a\":1}"}
+{"kind":"maybe-json","note":"对象字符串","args":["{\"a\":1}"],"expected":{"a":1}}
+{"kind":"maybe-json","note":"两层引号","args":["\"{\\\"a\\\":1}\""],"expected":{"a":1}}
+{"kind":"maybe-json","note":"三层引号","args":["\"\\\"{\\\\\\\"a\\\\\\\":1}\\\"\""],"expected":{"a":1}}
+{"kind":"maybe-json","note":"四层引号只剥三层","args":["\"\\\"\\\"\\\"{\\\\\\\"a\\\\\\\":1}\\\"\""],"expected":"\"\\\"\\\"\\\"{\\\\\\\"a\\\\\\\":1}\\\"\""}
+{"kind":"maybe-json","note":"非 JSON 串","args":["not json"],"expected":"not json"}
+{"kind":"maybe-json","note":"空串","args":[""],"expected":""}
+{"kind":"maybe-json","note":"纯空白","args":["   "],"expected":"   "}
+{"kind":"maybe-json","note":"数字字符串","args":["42"],"expected":42}
+{"kind":"maybe-json","note":"字符串字面量","args":["\"hello\""],"expected":"\"hello\""}
+{"kind":"maybe-json","note":"对象入参","args":[{"a":1}],"expected":{"a":1}}
+{"kind":"collect-streams","note":"两层结构","args":[{"video_meta":{"encrypt_info":{"spade_a":"auth-1"},"video_duration":120,"gear_des_key":"hires_gear","main_play_url":"https://cdn/v1.mp3"},"child":{"play_url":"https://cdn/v2.mp3","size":3000000},"label":"not-an-object","number":7},"",{}],"expected":[{"url":"https://cdn/v1.mp3","auth":"auth-1","size":0,"format":"","bitrate":0,"quality":"hires","duration":120,"requiredTier":"svip"},{"url":"https://cdn/v2.mp3","auth":"","size":3000000,"format":"","bitrate":0,"quality":"","duration":0,"requiredTier":"free"}]}
+{"kind":"collect-streams","note":"JSON 字符串会被剥壳","args":["{\"play_url\":\"https://cdn/v3.mp3\",\"bitrate\":320}","",{}],"expected":[{"url":"https://cdn/v3.mp3","auth":"","size":0,"format":"","bitrate":320,"quality":"","duration":0,"requiredTier":"vip"}]}
+{"kind":"collect-streams","note":"数组","args":[[{"url":"https://cdn/v4.mp3"}],"",{}],"expected":[{"url":"https://cdn/v4.mp3","auth":"","size":0,"format":"","bitrate":0,"quality":"","duration":0,"requiredTier":"free"}]}
+{"kind":"collect-streams","note":"空","args":[null,"",{}],"expected":[]}
+{"kind":"play-auth","note":"加密信息","args":[{"encrypt_info":{"spade_a":"x"}}],"expected":"x"}
+{"kind":"play-auth","note":"顶层 play_auth","args":[{"play_auth":"y"}],"expected":""}
+{"kind":"play-auth","note":"都没有","args":[{}],"expected":""}
+{"kind":"quality-hint","note":"hires","args":["hires_gear"],"expected":"hires"}
+{"kind":"quality-hint","note":"带分隔符","args":["HIRES-GEAR"],"expected":"hires"}
+{"kind":"quality-hint","note":"lossless","args":["lossless_gear"],"expected":"lossless"}
+{"kind":"quality-hint","note":"standard","args":["standard_gear"],"expected":"standard"}
+{"kind":"quality-hint","note":"认不出","args":["unknown_gear"],"expected":""}
+{"kind":"quality-hint","note":"空串","args":[""],"expected":""}

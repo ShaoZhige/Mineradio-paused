@@ -537,7 +537,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 14 | `qishui-qr-login.js` | 169 | 1 | 82 | **已完成**：见 §7.2 第十刀 |
 | 15 | `apple-music-api.js` | 386 | 1 | 61 | **已完成**：搜索/歌单/歌词桥，见 §7.2 第十四刀 |
 | 16 | `spotify-cdp.js` | 692 | 1 | 45 | **已完成**：拆两刀 —— 表达式与比对见第十五刀，传输与编排见第十七刀 |
-| 17 | `qishui-api.js` | 3,702 | 1 | 0 | **拆三刀**：资料 / 歌词 / 会员归一化（第二十三刀）已完成；音质与流候选、媒体映射待搬 |
+| 17 | `qishui-api.js` | 3,702 | 1 | 0 | **拆三刀**：资料 / 歌词 / 会员归一化（第二十三刀）与音质 / 流候选 / 播放限制（第二十四刀）已完成；媒体映射待搬 |
 | 18 | `spotify-api.js` | 2,439 | 1 | 0 | caution |
 | 19 | `server.js` | 6,957 | 2 | 0 | caution（分发层，最后搬） |
 
@@ -1673,6 +1673,54 @@ HTTP trait 的纯逻辑**；真正难的是上游 JSON 怎么变成应用内的 
 
 > 第三个是这轮最有价值的一条：原用例里"SVIP 过期 / VIP 有效"根本走不到通用字段与层级
 > 字段**同时存在**的分支，所以实现被改坏了测试也不响。补样本，而不是改实现。
+
+---
+
+#### P2 进度（2026-12-03，第二十四刀：`qishui-api` 的音质 / 流候选 / 播放限制层）
+
+`crates/mineradio-core/src/qishui_stream.rs`（1,100 行，10 条单测）+
+`tests/qishui_stream_recorded.rs`（162 行）+ **234 条回放** +
+`scripts/record-qishui-stream.js`（508 行）。**零新依赖**（`regex` / `url` 都有）。
+
+这一刀在第二十三刀的资料层之上回答三个问题：这条流有多好（`qualityRank`）、
+它要不要会员（`streamRequiredTier`）、手上这份会员够不够（`requiredTierAllowed`）。
+`qishui-api` 只剩最后一刀：媒体条目 / 歌单 / 评论 / 歌词抽取的映射层。
+
+| 项 | 落地 |
+|---|---|
+| 搬进来的 | `pickArray`、`qishuiObjectString` / `qishuiObjectNumber`、`qishuiNormalizeDurationSeconds` / `qishuiNormalizeBitrateKbps` / `qishuiBitrateForUi`、`qishuiQualityRank` / `qishuiPlaybackLevel`、`qishuiBetterStreamCandidate` / `qishuiBestStreamCandidate` / `...ForMembership`、`qishuiTrackPlaybackRestriction` / `qishuiTrackRequiresVip`、`qishuiNormalizeRequiredTier` / `qishuiHigherRequiredTier` / `qishuiStreamRequiredTier` / `qishuiMembershipTier` / `qishuiRequiredTierAllowed` / `qishuiStreamAllowedForMembership`、`qishuiStreamUrlFrom`、`qishuiBitrateFromUrl` / `qishuiBitrateFromSize`、`qishuiStreamFromObject`、`qishuiMaybeParseJson`、`qishuiCollectVideoModelStreams`、`qishuiVideoModelPlayAuth` / `qishuiVideoModelQualityHint` |
+| 留在宿主 | `handleQishuiSongUrl` / `resolveQishuiDownloadInfo` / `fetchQishuiPlayerInfo*` 的编排，`_test` 之外的网络层 |
+| 无外部输入 | 不读钟、不读随机 —— 这一刀是纯函数，表头只有 `shape` |
+| 常驻闸门 | `npm run qishuistream:check`，已进 CI |
+
+**八处只有读源码才看得见的边角：**
+
+1. **`qualityRank` 的分数不是序数**：`hires` + 无损证据 → 110，纯无损 → 100，
+   只标了 hires 但没有无损证据 → **90**，比无损低。所以"标 Hi-Res 的 320k"输给无损流。
+2. **`playbackLevel` 的 88 分落到 `hires`**：`>= 80` 就算 hires，atmos/dolby 那一档也叫 hires。
+3. **候选比较的时长容差是 1 秒**：`ad > bd + 1` 才换人，差一秒视为同一首的不同切片。
+4. **账号容器键整枝跳过**：`membership` / `account` / `userinfo` / `me` 这些键名下的子树
+   `continue` 掉，**连递归都不进** —— 与会员扫描器"扫到就往下走"正好相反。
+5. **`fee === 1` 与 `privilege >= 9` 是独立规则**，不走 `explicitPositive` 的词表。
+6. **`maybeParseJson` 最多剥三层引号**，每层解析结果仍是字符串才继续；最后失败返回
+   **原始入参**。用例「四层嵌套只剥三层」是连做五次 `JSON.stringify` 构造的 —— 剥两层
+   会剩更外一层，两者不同。
+7. **`streamFromObject` 的 `requiredTier` 是算出来的**：先取声明字段，再按 quality /
+   format / bitrate 往上提，最后才写进对象（所以它排最后）。
+8. **`bitrateFromUrl` 先认 `new URL()`，认不出才退回正则**：正则要求 `k`/`kbps` 前后
+   都是边界，`a-320kbps.mp3` 认 320，`a.3200k.mp3` 认 3200。
+
+**变异四处全红（其中一处先补样本）：**
+
+| 变异 | 结果 |
+|---|---|
+| `hires` 一律 110（去掉"要有无损证据"） | `quality-rank / hires 无证据` 红 |
+| 容器键不再整枝跳过 | `restriction / 账号容器整枝跳过` 红 |
+| 去掉 1 秒时长容差 | `better-candidate / 时长差一秒不算差` 红 |
+| `maybeParseJson` 只剥两层 | **第一轮没红** → 补「四层嵌套只剥三层」后红 |
+
+> 又一个"用例没覆盖到"的例子：原来那条"三层引号"其实只有两层嵌套（手写转义数错了），
+> 改成脚本里用 `JSON.stringify` 循环构造才有区分力。
 
 ---
 

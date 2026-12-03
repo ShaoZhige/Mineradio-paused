@@ -136,6 +136,11 @@ jobs:
       - name: Qishui profile fixture matches JS behaviour
         run: npm run qishuiprofile:check
 
+      # 汽水音质 / 流候选 / 会员等级 234 条：hires 无证据只有 90 分、候选时长差
+      # 1 秒视为打平、账号容器键整枝跳过、流等级按质量往上提。
+      - name: Qishui stream fixture matches JS behaviour
+        run: npm run qishuistream:check
+
   required-gate:
     if: always()
     needs: [test-node]
