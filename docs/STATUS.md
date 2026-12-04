@@ -1,4 +1,4 @@
-# Mineradio 当前状态（2026-12-04 17:25 实测核验）
+# Mineradio 当前状态（2026-12-04 18:20 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
@@ -7,21 +7,21 @@
 ## 0. 一句话
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
-（19 个单元 + `server.js` 十刀）。**服务端 parity 尚未达成**：125 条 `/api` 里只有 10 条接了真实 handler，
-其余 115 条仍是 501 桩。工作区有**两刀未提交**（`/api/beatmap/cache` 与 `/api/beatmap/cache/status`）。
+（19 个单元 + `server.js` 十刀）。**服务端 parity 尚未达成**：125 条 `/api` 里只有 11 条接了真实 handler，
+其余 114 条仍是 501 桩。工作区有**一刀未提交**（第四十刀 `/api/cuefield/feedback`）。
 
-- 分支：`tauri-rewrite` · HEAD `a6a7f69`（已推送，与 origin 同步）
-- 未提交：第三十八刀（`/api/beatmap/cache`）+ 第三十九刀（`/api/beatmap/cache/status`）
+- 分支：`tauri-rewrite` · HEAD `2330d0c`（已推送，与 origin 同步）
+- 未提交：第四十刀（`/api/cuefield/feedback`，3,469 行 + 274 条回放 + 17 条测试）
 - 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**
 
-## 1. 本次核验的闸门（2026-12-04 17:25 实跑）
+## 1. 本次核验的闸门（2026-12-04 18:20 实跑）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **52 个测试二进制全绿 / 492 passed**，exit 0 |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **53 个测试二进制全绿 / 520 passed**，exit 0 |
 | 格式 | `cargo fmt --all --check` | ✅ 干净 |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
-| 一致性脚本 | 37 个 `*:check` 逐个跑 | ✅ **37/37 一致**（0 失败） |
+| 一致性脚本 | 38 个 `*:check` 逐个跑 | ✅ **38/38 一致**（0 失败） |
 | 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（60s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
 
@@ -95,18 +95,24 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 
 ### 3.1 服务端 handler 接线（下一步主线）
 
-`/api` 共 125 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **10 条**：
+`/api` 共 125 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **11 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
 - `/api/update/{download,patch}{,/status}` —— 恒定 410 `UPDATE_EXTERNAL_ONLY`
 - `/api/listen/total` —— 非网易云 `{supported:false}`，网易云仍需登录态 → 501
-- `/api/beatmap/cache` —— GET/POST + 405 方法守卫（第三十八刀，**未提交**）
-- `/api/beatmap/cache/status` —— 缓存启用状态与盘符（第三十九刀，**未提交**）
+- `/api/beatmap/cache` —— GET/POST + 405 方法守卫（第三十八刀）
+- `/api/beatmap/cache/status` —— 缓存启用状态与盘符（第三十九刀）
+- `/api/cuefield/feedback` —— 切歌过渡的本地反馈，GET 读统计 / POST 追加 / 其余 405
+  （第四十刀，**未提交**；`cuefield_feedback.rs` 1,616 行 + 274 条回放）
 
-**剩余 115 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
+**剩余 114 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
+
+⚠️ **纯本地候选已用尽**：第四十刀之后，剩下 114 条**每一条**都要么出网、要么读凭据、
+要么依赖 Tauri 侧还没有的运行时（Spotify CDP 会话状态机、自定义音源 resolver）。
+下一刀开始必须接 `HttpClient` + 真实账号验证，不能再靠「搬纯函数 + 录回放」推进。
 
 ### 3.2 已知偏差（照抄 JS 行为，不要当 bug 修）
 
@@ -115,6 +121,13 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 2. **汽水加密音频（URL 带 `#auth=`）没走本地解密**，按普通音频转发 → 该源可能放不出。
    `qishui_decrypt` 已搬完，缺的是把它接到 `/api/audio`。
 3. **`bytes=-500` 被当成 `start=0,end=500`**：JS 的既有 bug，修了会让两版回不同字节区间。
+4. **`localeCompare` 的 locale 固定成 zh-CN**（第四十刀引入）：JS 用**宿主默认 locale**，
+   同一份数据在 zh-CN 与 en-US 机器上桶序不同。Rust 侧固定 zh-CN（录制机是 zh-CN、
+   产品面向中文用户、且 Rust 侧没有可靠的「当前 locale」来源）。后果：在一台 en-US 机器上，
+   Rust 的桶序会与那台机器上的 JS 不同 —— 这是显式选择，见 `js.rs` 里 `locale_compare` 的文档。
+5. **`pair` / `transition` 收到显式 `null` 时错误文本不同**：JS 抛 V8 的
+   `TypeError: Cannot read properties of null (reading '…')`（文本随 V8 版本变），
+   Rust 回稳定的 `CUEFIELD_NULL_ARGUMENT`。行为（拒绝 null）一致，只有消息不同。
 
 ### 3.3 后续阶段
 

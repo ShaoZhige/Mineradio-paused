@@ -2718,6 +2718,82 @@ Rust 侧的表逐条对齐，`npm run apiroutes:check` + 回放测试双向钉�
 **37 个 `*:check` 全一致**（新增 `beatmapstatus:check`，已进 CI）、
 `test:ci` 194、`check:quick` 全过。
 
+#### P2 进度（2026-12-04，接线第四刀：`/api/cuefield/feedback`）
+
+新增 `cuefield_feedback.rs`（1,616 行）、`handlers.rs` 的 `cuefield_feedback`、
+`lib.rs` 1 条服务端测试 + `AppState.cuefield_feedback_file`、录制器
+`scripts/record-cuefield-feedback.js`（988 行）、三份 fixture 共 **274 条**、
+`package.json` +1、`ci.yml` +2、**新增两个依赖** `icu_collator` / `icu_locale_core`。
+
+选它的理由：这是剩下**唯一**「纯本地、不出网、不碰凭据且真有功能」的路由。
+`/api/platform/capabilities` 要读凭据存储（碰红线）、`/api/custom-source/resolve`
+在 Tauri 侧恒走「未启用」分支（那是行为退化伪装成 parity）、`/api/weather/*` 要出网、
+Spotify CDP 那组要搬整个会话状态机。
+
+🔴 **这一刀的硬骨头是 `localeCompare`**：`finalizeBuckets` 的第三级 tiebreak 是
+`a.key.localeCompare(b.key)` —— ICU collation，**不是字节序**。而 `byPair` 的桶键是
+**歌名**（`晴天 -> 稻香`），必然含中文。实测差异：
+
+| 输入 | `localeCompare`（zh-CN） | 字节序 |
+|---|---|---|
+| 8 个中文/ASCII 混合桶键 | `_x → 123 → 北京 → 七里香 → 晴天 → A → abc → Zebra` | `123 → A → Zebra → _x → abc → 七里香 → 北京 → 晴天` |
+
+**先做 spike 再决定**（`ztest/collation-spike`，已 gitignore）：`icu_collator` 2.4 的
+zh-CN / en-US 结果与 V8 **逐项一致**，才敢引进来。手写比较器必错 —— 中文按拼音、
+标点前置、大小写只作次级权重。
+
+⚠️ **locale 固定成 zh-CN 是显式选择，不是 bug**：JS 的 `localeCompare` 不带参数时用
+**宿主默认 locale**，所以同一份数据在 zh-CN 与 en-US 机器上桶序不同。Rust 侧固定 zh-CN，
+理由三条：录制机是 zh-CN（fixture 钉的就是这个行为）、产品面向中文用户、
+Rust 侧没有可靠的「当前 locale」来源（进程 locale 与 Node 的 ICU 默认 locale 未必一致，
+猜错比固定更糟）。后果已记进 STATUS.md 的已知偏差第 4 条。
+
+另一处 `failedSamples` 的 `String(createdAt).localeCompare(...)` 键是 ISO 时间串，
+**collation 与字节序等价**（`js.rs` 里有测试钉着），但仍统一走 `locale_compare` 以免两处语义分叉。
+
+**录制手法**：`cuefield/feedback-log.js` 顶层只有 `require('fs')` / `require('path')`
+和一个正则常量，**没有任何副作用**，所以**直接 require** —— 比切片更忠实
+（切片会漏掉模块级的 `CUEFIELD_VERSION_IDENTIFIER`，而 `feedbackCohort` 的正则判定正依赖它）。
+切片库存在的理由是 `server.js` 顶层会读四份 cookie（safeStorage 红线），这个模块不适用。
+
+🔴 **踩到的两个序列化陷阱**（都是 JSON 表达不了 JS 值导致的）：
+
+1. **`undefined` 与 `null` 在数组里行为不同**：`Number(null)` 是 `0`（有限）、
+   `Number(undefined)` 是 `NaN`（`every(isFinite)` 为假）。而
+   `JSON.stringify([undefined, 1])` 写成 `[null, 1]` —— 回放会拿另一条输入去对另一份 expect。
+2. **`NaN` 也一样**：`JSON.stringify([NaN, 1])` **同样**写成 `[null, 1]`。
+
+解法：录制器用 `nonFinitePaths` 标注这类位置，回放把它们还原成 NaN。
+**还原载体是字符串 `"NaN"`** —— `serde_json` 表达不了 NaN（`json!(f64::NAN)` 会直接变成
+`Null`、`Number::from_f64(NAN)` 给 `None`），而 `js_number("NaN")` 正确得到 NaN。
+
+逐类核对后确认：**只有 `preferredExitRange` 的数组元素位置**有差异；标量位置
+（`score` / `fakeOutMs` / `bridgeBars` / `selectedBars` / `repeatedLineCount` /
+`sustainedEnergy` / `presentValue`）的 `null` / `undefined` / `NaN` 三者行为**全部一致**，
+不需要标注。
+
+**另两处要照抄的行为**：
+
+| 行为 | 说明 |
+|---|---|
+| `compactList` **截断但不去重** | `lyricLinkReasons` 用它；去重是 `compactRejectionReasons` / `compactRouteReasons` 才有的（那两个走 `Array.from(new Set(...))`）。第一版我混用了，fixture 立刻红 |
+| 默认参数只对 `undefined` 生效 | `pair` / `transition` 收到**显式 `null`** 时 JS 抛 V8 的 `TypeError`（文本随版本变），Rust 回稳定的 `CUEFIELD_NULL_ARGUMENT`。缺键 / `undefined` 则走 `{}` —— `Value` 层面分不开两者，所以入口按「键是否存在」判 |
+
+**14 处变异全部变红**（含 `locale_compare` 换字节序、桶排序三级优先级各自反向、
+`byPair` / `failedSamples` 的 `slice(0,20)` 去掉、`lyricLinkReasons` 改成去重、
+`rating` 放过 4（越界 panic）、`passRate` 不 round、cohort 正则放开、
+`compactString` 截断长度、键序调换、null 不再拒绝、`preferredExitRange` 提前拒 null）。
+
+⚠️ 变异 7 一开始报「0 failed」—— 查下来是**我的 python 替换静默失败**（`assert` 拦住但
+没传播），不是测试漏洞。精确匹配缩进重做后确实红（越界 panic + 2 failed）。
+
+闸门：`cargo test` 四 crate **53 个二进制 / 520 passed**、`fmt` / `clippy` 干净、
+**38 个 `*:check` 全一致**（新增 `cuefieldfeedback:check`，已进 CI）、
+`test:ci` 194、`check:quick` 全过。
+
+🔴 **纯本地候选到此用尽**：剩下 114 条 `/api` 每一条都要么出网、要么读凭据、
+要么依赖 Tauri 侧还没有的运行时。下一刀开始必须接 `HttpClient` + 真实账号验证。
+
 ⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（本刀实跑时
 先被误报 failed）。一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
 
