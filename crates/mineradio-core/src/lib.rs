@@ -6,6 +6,7 @@
 pub mod apple_music_api;
 pub mod apple_music_lyrics;
 pub mod beatmap_cache;
+pub mod credential_store;
 pub mod dj_analyzer;
 pub mod dj_pipeline;
 pub mod dj_worker;

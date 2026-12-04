@@ -80,6 +80,8 @@
     "podcastweather:check": "node scripts/record-podcast-weather.js --check",
     "updatemisc:record": "node scripts/record-update-misc.js --write",
     "updatemisc:check": "node scripts/record-update-misc.js --check",
+    "credentialstore:record": "node scripts/record-credential-store.js --write",
+    "credentialstore:check": "node scripts/record-credential-store.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

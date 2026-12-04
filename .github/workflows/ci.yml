@@ -200,6 +200,13 @@ jobs:
       - name: Update / beatmap / listen-report fixtures match JS behaviour
         run: npm run updatemisc:check
 
+      # 凭据与信封 88 条：`path.dirname('a')` 是 `.` 而不是空串、`path.join('.', x)` 会
+      # 把 `./` 吃掉、`text.length` 是 UTF-16 码元所以门槛 24 是按码元算的、`MR1` 必须在
+      # 开头（`slice(0,3)` 不是 `includes`）、`typeof text !== 'string'` 先把数组/数字挡掉
+      # 否则 `String([...])` 会拼出合法信封。
+      - name: Credential store and envelope fixtures match JS behaviour
+        run: npm run credentialstore:check
+
   required-gate:
     if: always()
     needs: [test-node]
