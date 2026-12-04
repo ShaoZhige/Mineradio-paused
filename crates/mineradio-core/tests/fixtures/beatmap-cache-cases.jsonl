@@ -1,0 +1,23 @@
+{"kind":"beatmap-file-name","note":"普通","args":["netease:123456"],"expected":"netease_123456-35c6d862e94ef432b629e4a700de6133d78a2f99.json"}
+{"kind":"beatmap-file-name","note":"含斜杠与冒号","args":["qq:/a/b:c"],"expected":"qq_a_b_c-eecdce97872fc385de91a986b5f05c71d1ed41d1.json"}
+{"kind":"beatmap-file-name","note":"含中文","args":["网易云:晴天"],"expected":"beatmap-c3a0d3ab819b89446fb6704b95b6c85dee7b80bc.json"}
+{"kind":"beatmap-file-name","note":"大写字母保留","args":["Netease:ABC"],"expected":"Netease_ABC-3cbf1441e1e3b5e444321bff75a37bd6ad99d514.json"}
+{"kind":"beatmap-file-name","note":"点划下划线混合","args":["a.b-c_D.1"],"expected":"a.b-c_D.1-19b4d65ee8ff70df9628cb0791cc099f7f51a66b.json"}
+{"kind":"beatmap-file-name","note":"含空格","args":["a b c"],"expected":"a_b_c-6b3f339c67bb03d57a7195cf43ed86b12bfdd347.json"}
+{"kind":"beatmap-file-name","note":"超长 241","args":["kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"],"expected":null}
+{"kind":"beatmap-file-name","note":"恰好 240","args":["kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"],"expected":"kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk-ef7369c40df2020e878d12d992499325fc92fb49.json"}
+{"kind":"beatmap-file-name","note":"全是符号","args":["!!!@@@###"],"expected":"beatmap-b68408e2a28f4f0612543b01e5e1b6ea1dc88e42.json"}
+{"kind":"beatmap-file-name","note":"单个点","args":["."],"expected":".-3a52ce780950d4d969792a2559cd519d7ee8c727.json"}
+{"kind":"beatmap-file-name","note":"前导下划线","args":["___x___"],"expected":"x-316e45e208490dc434043bf5ad0d65368805f64c.json"}
+{"kind":"beatmap-file-name","note":"空","args":[""],"expected":null}
+{"kind":"beatmap-file-name","note":"空白","args":["   "],"expected":null}
+{"kind":"beatmap-file-name","note":"null","args":[null],"expected":null}
+{"kind":"compact-beatmap-payload","note":"完整","args":[{"key":"k1","map":{"notes":[]},"provider":"netease","title":"晴天","artist":"周杰伦","mode":"mr"}],"expected":{"v":1,"key":"k1","savedAt":1700000000000,"meta":{"provider":"netease","title":"晴天","artist":"周杰伦","mode":"mr"},"map":{"notes":[]}}}
+{"kind":"compact-beatmap-payload","note":"缺 key","args":[{"map":{"notes":[]}}],"expected":null}
+{"kind":"compact-beatmap-payload","note":"缺 map","args":[{"key":"k2"}],"expected":null}
+{"kind":"compact-beatmap-payload","note":"map 非对象","args":[{"key":"k3","map":"x"}],"expected":null}
+{"kind":"compact-beatmap-payload","note":"超长字段截断","args":[{"key":"k4","map":{},"provider":"pppppppppppppppppppppppppppppppppppppppp","title":"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt","artist":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"}],"expected":{"v":1,"key":"k4","savedAt":1700000000000,"meta":{"provider":"pppppppppppppppppppppppppppppppp","title":"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt","artist":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mode":"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm"},"map":{}}}
+{"kind":"compact-beatmap-payload","note":"有 map 但缺 mode","args":[{"key":"k5","map":{}}],"expected":{"v":1,"key":"k5","savedAt":1700000000000,"meta":{"provider":"","title":"","artist":"","mode":"mr"},"map":{}}}
+{"kind":"compact-beatmap-payload","note":"map 是数组","args":[{"key":"k6","map":[]}],"expected":{"v":1,"key":"k6","savedAt":1700000000000,"meta":{"provider":"","title":"","artist":"","mode":"mr"},"map":[]}}
+{"kind":"compact-beatmap-payload","note":"空","args":[{}],"expected":null}
+{"kind":"compact-beatmap-payload","note":"null","args":[null],"expected":null}

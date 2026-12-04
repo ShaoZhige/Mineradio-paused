@@ -193,6 +193,13 @@ jobs:
       - name: Podcast mapping and weather radio fixtures match JS behaviour
         run: npm run podcastweather:check
 
+      # 更新检查 + beatmap 缓存 + 听歌上报 349 条：`undefined` 在 JSON 里整键消失、
+      # `str.length` 与 `slice` 都是 UTF-16 码元、`new URL(...).toString()` 会归一化
+      # host 与默认端口、`Math.round(-0.5)` 是 -0、`RELEASE_*` 那批正则从源码里抠
+      # 而不是抄一份（抄一份会让回放对过期的副本变绿）。
+      - name: Update / beatmap / listen-report fixtures match JS behaviour
+        run: npm run updatemisc:check
+
   required-gate:
     if: always()
     needs: [test-node]

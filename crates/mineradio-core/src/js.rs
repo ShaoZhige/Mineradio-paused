@@ -418,6 +418,25 @@ pub fn js_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+/// JS 的 `String.prototype.slice(0, max)`：按 **UTF-16 码元**截断。
+///
+/// 截断点落在代理对中间时 JS 会留一个孤立代理，而 Rust 的 `String` 存不下 ——
+/// 这里往前退一格保留整个字符。实践中只用在 24 / 32 / 160 这类标签与 id 上限上，
+/// 值都是中文与 ASCII，碰不到这条边界。
+pub fn js_truncate(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut count = 0;
+    for ch in text.chars() {
+        let width = ch.len_utf16();
+        if count + width > max {
+            break;
+        }
+        out.push(ch);
+        count += width;
+    }
+    out
+}
+
 /// JS 的 `Math.round`：向 +∞ 取半。
 ///
 /// `f64::round` 是「远离零取整」，负半整数上会差 1（`Math.round(-0.5)` 是 `-0`，

@@ -5,6 +5,7 @@
 
 pub mod apple_music_api;
 pub mod apple_music_lyrics;
+pub mod beatmap_cache;
 pub mod dj_analyzer;
 pub mod dj_pipeline;
 pub mod dj_worker;
@@ -12,6 +13,7 @@ pub mod js;
 pub mod kugou_credentials;
 pub mod kugou_mapping;
 pub mod kugou_membership;
+pub mod listen_report;
 pub mod netease_crypto;
 pub mod netease_mapping;
 pub mod netease_request;
@@ -34,4 +36,5 @@ pub mod spotify_cdp_session;
 pub mod spotify_mapping;
 pub mod spotify_partner;
 pub mod static_assets;
+pub mod update_check;
 pub mod weather_radio;

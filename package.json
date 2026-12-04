@@ -78,6 +78,8 @@
     "qqcommon:check": "node scripts/record-qq-common.js --check",
     "podcastweather:record": "node scripts/record-podcast-weather.js --write",
     "podcastweather:check": "node scripts/record-podcast-weather.js --check",
+    "updatemisc:record": "node scripts/record-update-misc.js --write",
+    "updatemisc:check": "node scripts/record-update-misc.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",
