@@ -14,6 +14,10 @@ serde_json = { workspace = true }
 anyhow = { workspace = true }
 # 静态资源语义（MIME 表 / 弱 ETag / If-None-Match）搬在 core 里，server 只负责拼 HTTP。
 mineradio-core = { path = "../mineradio-core" }
+# 出网：`/api/audio` 与 `/api/cover` 的转发，以及后续各平台 handler。
+mineradio-http = { path = "../mineradio-http" }
+# 查询串解析要与 `URLSearchParams` 同语义（`+` 解成空格、重复键后者覆盖）。
+url = { workspace = true }
 # 日志格式与脱敏规则由 mineradio-log 统一，server 只挑事件名。
 mineradio-log = { path = "../mineradio-log" }
 

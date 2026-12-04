@@ -3,7 +3,8 @@
 //! 三件事：
 //!
 //! 1. 静态托管 `public/`（前端逐字节不动，这里只是"换台服务器发同样的字节"）
-//! 2. `/api/*` 全部返回 `{ok:false, reason:"NOT_IMPLEMENTED"}`，让前端拿到结构化失败而不是 404 空白
+//! 2. `/api/*` 按 [`mineradio_core::api_routes`] 的路由表判定：方法守卫、彩蛋门、
+//!    以及"已登记但没搬"的 501 桩
 //! 3. `/internal/*` 用一次性 token 保护，作为主进程与服务的私聊通道
 //!
 //! 这个 crate **不依赖 tauri**：`cargo run -p mineradio-server` 就能起来，配合 curl 验证渲染前的
@@ -12,6 +13,9 @@
 //! 静态部分没有用 `tower-http` 的 `ServeDir`：它的 ETag 格式（`"<mtime>.<nanos>-<size>"`）和
 //! 后缀取法（`mime_guess`，`.js` 给 `text/javascript`）都与 Electron 版不同。P2 的目标是行为
 //! 一致，所以这里直接调 `mineradio_core::static_assets`，与 `server/static-assets.js` 对齐。
+
+mod api;
+mod handlers;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -31,6 +35,29 @@ use tokio::sync::oneshot;
 use mineradio_core::static_assets;
 use mineradio_log::{Fields, Level, Logger};
 
+/// 登录彩蛋门的启动时配置。
+///
+/// 与 `server.js` 一样在**启动时**定下来（那边是模块级 `const`）；`file` 为 `None`
+/// 表示未配置 → 门恒放行（浏览器里跑服务时的正常状态）。
+#[derive(Clone, Debug, Default)]
+struct GateConfig {
+    file: Option<PathBuf>,
+    version: String,
+}
+
+impl GateConfig {
+    fn from_env() -> Self {
+        Self {
+            file: api::gate_file_from_env(|key| std::env::var(key).ok()),
+            version: api::gate_version_from_env(|key| std::env::var(key).ok()),
+        }
+    }
+
+    fn unlocked(&self) -> bool {
+        api::gate_unlocked(self.file.as_deref(), &self.version)
+    }
+}
+
 /// 主进程 ↔ 服务的共享状态。端口和 token 在绑定后才知道，所以整体走 State 注入。
 #[derive(Clone)]
 struct AppState {
@@ -42,6 +69,10 @@ struct AppState {
     /// `/favicon.ico` 的实际文件。Electron 版把它指到 `build/icon.ico`（`public/` 里没有这个文件），
     /// 不照抄的话窗口控制台会多一条 404。
     favicon: Option<PathBuf>,
+    /// 登录彩蛋门配置
+    gate: GateConfig,
+    /// 出网客户端。`None` = TLS 后端初始化失败（正常不会出现），此时流类路由回 502。
+    http: Option<Arc<mineradio_http::HttpClient>>,
     /// 日志出口；`None` = 这条链路没接日志（测试、裸跑服务）。
     logger: Option<Arc<Logger>>,
 }
@@ -86,7 +117,7 @@ impl ServerHandle {
 /// 只绑回环地址是刻意的：Electron 时代的服务也是本地私有的，Tauri 侧不能因为"反正本机"
 /// 就监听到 0.0.0.0 —— 那会把整个曲库接口暴露到局域网。
 pub async fn start(public_dir: PathBuf) -> anyhow::Result<ServerHandle> {
-    start_inner(0, public_dir, None).await
+    start_inner(0, public_dir, None, GateConfig::from_env()).await
 }
 
 /// 同上，但接一条 logger：`app` 作用域的 `<userdata>/app.log`。
@@ -94,18 +125,40 @@ pub async fn start_with_logger(
     public_dir: PathBuf,
     logger: Option<Arc<Logger>>,
 ) -> anyhow::Result<ServerHandle> {
-    start_inner(0, public_dir, logger).await
+    start_inner(0, public_dir, logger, GateConfig::from_env()).await
 }
 
 /// 同上，但可以指定端口（`0` = 系统分配）。指定端口只用于调试。
 pub async fn start_with_port(port: u16, public_dir: PathBuf) -> anyhow::Result<ServerHandle> {
-    start_inner(port, public_dir, None).await
+    start_inner(port, public_dir, None, GateConfig::from_env()).await
+}
+
+/// **仅供测试**：显式指定彩蛋门文件，绕开进程级环境变量。
+///
+/// 并行测试里改 `std::env` 会互相踩，所以门配置走参数而不是环境变量。
+#[doc(hidden)]
+pub async fn start_with_gate(
+    public_dir: PathBuf,
+    gate_file: Option<PathBuf>,
+    gate_version: &str,
+) -> anyhow::Result<ServerHandle> {
+    start_inner(
+        0,
+        public_dir,
+        None,
+        GateConfig {
+            file: gate_file,
+            version: gate_version.to_string(),
+        },
+    )
+    .await
 }
 
 async fn start_inner(
     port: u16,
     public_dir: PathBuf,
     logger: Option<Arc<Logger>>,
+    gate: GateConfig,
 ) -> anyhow::Result<ServerHandle> {
     if !public_dir.is_dir() {
         anyhow::bail!("静态目录不存在：{}", public_dir.display());
@@ -122,13 +175,15 @@ async fn start_inner(
         token: random_token(),
         public_dir,
         favicon,
+        gate,
+        http: handlers::new_http_client().map(Arc::new),
         logger: logger.clone(),
     };
     let token = state.token.clone();
 
     let app = Router::new()
-        .route("/api", any(api_stub))
-        .route("/api/{*rest}", any(api_stub))
+        .route("/api", any(api_dispatch))
+        .route("/api/{*rest}", any(api_dispatch))
         .route("/internal/ping", any(internal_ping))
         .fallback(static_handler)
         .with_state(state.clone())
@@ -179,32 +234,45 @@ fn random_token() -> String {
     format!("{mixed:016x}{:08x}", (nanos >> 32) as u32)
 }
 
-/// `/api/*` 的占位应答。
+/// `/api/*` 的分发。
 ///
-/// 前端大量代码是 `fetch('/api/...').then(r => r.json())` 再按字段判断，
-/// 所以这里给 **HTTP 501 + 完整 JSON 体**，而不是 404：前者能走到前端的错误分支，
-/// 后者会变成"接口不存在"的另一种假象，排查时分不清是没搬还是搬错了。
-async fn api_stub(State(state): State<AppState>, req: Request) -> Response {
+/// 判定逻辑全在 [`api::resolve_api`]（纯函数，有单测），这里只负责把结论转成响应并记日志。
+/// 顺序照抄 `server.js`：彩蛋门 → 方式守卫 → handler。
+async fn api_dispatch(State(state): State<AppState>, req: Request) -> Response {
     let path = req.uri().path().to_string();
     let method = req.method().as_str().to_string();
-    // debug 级别：默认 `min_level = info` 时一行都不落盘，把级别调下来就是一份
-    // "还差哪些接口没搬"的实时清单。别提到 info —— 首屏就要打 35 条。
-    state.log(
-        Level::Debug,
-        "api-not-implemented",
-        Fields::new().str("path", &path).str("method", &method),
-    );
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({
-            "ok": false,
-            "reason": "NOT_IMPLEMENTED",
-            "path": path,
-            "method": method,
-            "detail": "Rust 侧尚未搬移该路由，见 docs/REWRITE-PLAN.md 的 P2",
-        })),
-    )
-        .into_response()
+    match api::resolve_api(&path, &method, state.gate.unlocked()) {
+        // 表里没有：与 JS 一样掉到静态分支，最终是 404 `Not Found`
+        api::ApiOutcome::Unknown => not_found(),
+        api::ApiOutcome::EasterEggLocked => {
+            state.log(
+                Level::Debug,
+                "api-easter-egg-locked",
+                Fields::new().str("path", &path).str("method", &method),
+            );
+            api::easter_egg_locked()
+        }
+        api::ApiOutcome::MethodNotAllowed(body) => {
+            state.log(
+                Level::Debug,
+                "api-method-not-allowed",
+                Fields::new().str("path", &path).str("method", &method),
+            );
+            api::send_json(body, StatusCode::METHOD_NOT_ALLOWED)
+        }
+        api::ApiOutcome::NotImplemented => {
+            // 先让已搬移的 handler 认领；不认领才回 501。
+            if let Some(response) = handlers::dispatch(&state, req).await {
+                return response;
+            }
+            state.log(
+                Level::Debug,
+                "api-not-implemented",
+                Fields::new().str("path", &path).str("method", &method),
+            );
+            api::not_implemented(&path, &method)
+        }
+    }
 }
 
 async fn internal_ping(State(state): State<AppState>) -> Response {
@@ -462,14 +530,25 @@ mod tests {
         path: &str,
         extra: &[(&str, &str)],
     ) -> (u16, Vec<(String, String)>, Vec<u8>) {
-        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
-            .await
-            .unwrap();
         let method = if extra.iter().any(|(k, _)| *k == ":head") {
             "HEAD"
         } else {
             "GET"
         };
+        request_method(port, host, method, path, extra).await
+    }
+
+    /// 同上，但显式指定方法（`/api` 的方式守卫要发 POST / PUT 之外的东西才测得到）。
+    async fn request_method(
+        port: u16,
+        host: &str,
+        method: &str,
+        path: &str,
+        extra: &[(&str, &str)],
+    ) -> (u16, Vec<(String, String)>, Vec<u8>) {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
         let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
         for (k, v) in extra {
             if *k == ":head" {
@@ -717,6 +796,350 @@ mod tests {
         )
         .await;
         assert_eq!(status, 403, "错 token 应 403");
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn api_method_guard_returns_the_route_specific_405() {
+        let dir = fixture_dir();
+        let handle = start_with_port(0, dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 125 条里只有 14 条校验方法，且全是 POST。这条的应答体是 `{accepted, error}`。
+        let (status, headers, body) =
+            request_method(port, &host, "GET", "/api/listen/report", &[]).await;
+        assert_eq!(status, 405, "GET 打只收 POST 的路由应 405");
+        assert_eq!(
+            String::from_utf8_lossy(&body),
+            r#"{"accepted":false,"error":"METHOD_NOT_ALLOWED"}"#
+        );
+        // sendJSON 的五个头一个都不能少（前端靠 content-type 走 res.json()）
+        assert_eq!(
+            header_of(&headers, "content-type").as_deref(),
+            Some("application/json; charset=utf-8")
+        );
+        assert_eq!(
+            header_of(&headers, "access-control-allow-origin").as_deref(),
+            Some("*")
+        );
+        assert_eq!(
+            header_of(&headers, "cache-control").as_deref(),
+            Some("no-store, no-cache, must-revalidate, proxy-revalidate")
+        );
+
+        // 同一类分支的另一种形状：qishui 用 reason 而不是 error
+        let (status, _, body) =
+            request_method(port, &host, "PUT", "/api/qishui/signature/revoke", &[]).await;
+        assert_eq!(status, 405);
+        assert_eq!(
+            String::from_utf8_lossy(&body),
+            r#"{"provider":"qishui","ok":false,"reason":"method_not_allowed"}"#
+        );
+
+        // 方法对了就往下走到 handler（现在还是 501 桩）
+        let (status, _, body) =
+            request_method(port, &host, "POST", "/api/listen/report", &[]).await;
+        assert_eq!(status, 501);
+        assert!(String::from_utf8_lossy(&body).contains("\"reason\":\"NOT_IMPLEMENTED\""));
+
+        // 没有守卫的路由 GET / POST 通吃，都往下走
+        let (status, _, _) = request_method(port, &host, "POST", "/api/search", &[]).await;
+        assert_eq!(status, 501, "没有方法守卫的路由 POST 也该往下走");
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn unknown_api_path_is_a_static_404() {
+        let dir = fixture_dir();
+        let handle = start_with_port(0, dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // JS 里未登记的 /api 路径会掉到静态分支，最终是纯文本 404 —— 不是 JSON 501。
+        let (status, headers, body) = request(port, &host, "/api/does-not-exist", &[]).await;
+        assert_eq!(status, 404);
+        assert_eq!(String::from_utf8_lossy(&body), "Not Found");
+        assert_eq!(
+            header_of(&headers, "cache-control").as_deref(),
+            Some("no-cache")
+        );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn login_easter_egg_gate_locks_the_login_routes() {
+        let dir = fixture_dir();
+        let version = mineradio_core::api_routes::LOGIN_EASTER_EGG_GATE_VERSION;
+        let gate_file = dir.join("gate.json");
+
+        // 1) 门文件里四个条件全对 → 放行，登录路由走到 501 桩
+        std::fs::write(
+            &gate_file,
+            format!(
+                r#"{{"gateVersion":"{version}","cookieResetVersion":"{version}","resetComplete":true,"unlocked":true}}"#
+            ),
+        )
+        .unwrap();
+        let handle = start_with_gate(dir.clone(), Some(gate_file.clone()), version)
+            .await
+            .unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+        let (status, _, _) = request(port, &host, "/api/login/cookie", &[]).await;
+        assert_eq!(status, 501, "解锁后应走到 handler");
+
+        // 2) `unlocked` 变 false → 423
+        std::fs::write(
+            &gate_file,
+            format!(
+                r#"{{"gateVersion":"{version}","cookieResetVersion":"{version}","resetComplete":true,"unlocked":false}}"#
+            ),
+        )
+        .unwrap();
+        let (status, headers, body) = request(port, &host, "/api/login/cookie", &[]).await;
+        assert_eq!(status, 423, "未解锁应 423");
+        let body = String::from_utf8_lossy(&body);
+        assert!(
+            body.contains("\"error\":\"LOGIN_EASTER_EGG_LOCKED\""),
+            "{body}"
+        );
+        assert!(body.contains("\"unlocked\":false"), "{body}");
+        assert_eq!(
+            header_of(&headers, "content-type").as_deref(),
+            Some("application/json; charset=utf-8")
+        );
+
+        // 3) 不受保护的路由不看门
+        let (status, _, _) = request(port, &host, "/api/search", &[]).await;
+        assert_eq!(status, 501, "门只管 8 条登录路由");
+
+        handle.shutdown().await;
+
+        // 4) 门文件读不出来 → 恒拒绝（JS 的 `catch => false`）
+        let handle = start_with_gate(dir.clone(), Some(dir.join("missing.json")), version)
+            .await
+            .unwrap();
+        let port = handle.addr.port();
+        let (status, _, _) =
+            request(port, &format!("127.0.0.1:{port}"), "/api/login/qr/key", &[]).await;
+        assert_eq!(status, 423, "门文件缺失应拒绝");
+        handle.shutdown().await;
+
+        // 5) 未配置门文件 → 恒放行（浏览器里直跑服务时的正常状态）
+        let handle = start_with_gate(dir.clone(), None, version).await.unwrap();
+        let port = handle.addr.port();
+        let (status, _, _) =
+            request(port, &format!("127.0.0.1:{port}"), "/api/login/qr/key", &[]).await;
+        assert_eq!(status, 501, "未配置门应放行");
+        handle.shutdown().await;
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 起一个极小的上游服务器，返回 (端口, 收到的请求头收集器)。
+    ///
+    /// `/api/audio` 与 `/api/cover` 是**代理**，光测 Rust 侧算出来的头不够 ——
+    /// 真正要证明的是"上游收到的头对不对、上游的状态与体有没有原样转出去"。
+    /// 所以这里真的起一个 socket，把收到的请求头记下来。
+    async fn spawn_upstream(
+        status: u16,
+        headers: &'static [(&'static str, &'static str)],
+        body: &'static [u8],
+    ) -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let sink = sink.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let read = stream.read(&mut buf).await.unwrap_or(0);
+                    let head = String::from_utf8_lossy(&buf[..read]).to_string();
+                    sink.lock().unwrap().push(head);
+                    let mut response = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n",
+                        body.len()
+                    );
+                    for (name, value) in headers {
+                        response.push_str(&format!("{name}: {value}\r\n"));
+                    }
+                    response.push_str("\r\n");
+                    let _ = stream.write_all(response.as_bytes()).await;
+                    let _ = stream.write_all(body).await;
+                });
+            }
+        });
+        (port, seen)
+    }
+
+    #[tokio::test]
+    async fn cover_proxy_forwards_upstream_status_type_and_body() {
+        // 不要在 headers 里再手写 Content-Length —— 助手已经按 body 长度写了一条，
+        // 两条冲突会让 reqwest 直接把这次响应判成坏消息。
+        let (upstream_port, seen) =
+            spawn_upstream(200, &[("Content-Type", "image/png")], b"PNGDATA").await;
+        let dir = fixture_dir();
+        let handle = start_with_port(0, dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+        let target = format!("http%3A%2F%2F127.0.0.1%3A{upstream_port}%2Fa.png");
+
+        let (status, headers, body) =
+            request(port, &host, &format!("/api/cover?url={target}"), &[]).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            header_of(&headers, "content-type").as_deref(),
+            Some("image/png")
+        );
+        // 封面能被 CDN 长缓存；CORS 必须给（canvas 提像素要它）
+        assert_eq!(
+            header_of(&headers, "cache-control").as_deref(),
+            Some("public, max-age=86400")
+        );
+        assert_eq!(
+            header_of(&headers, "access-control-allow-origin").as_deref(),
+            Some("*")
+        );
+        assert_eq!(
+            header_of(&headers, "cross-origin-resource-policy").as_deref(),
+            Some("cross-origin")
+        );
+        assert_eq!(String::from_utf8_lossy(&body), "PNGDATA");
+
+        // 上游收到的头：Referer 必须指向网易云（封面来源固定是它）
+        let head = seen.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(
+            head.to_ascii_lowercase()
+                .contains("referer: https://music.163.com/"),
+            "上游没收到正确 Referer：{head}"
+        );
+
+        // 非 http(s) 的 url 直接 400，且**不会**发出网请求
+        let before = seen.lock().unwrap().len();
+        let (status, headers, body) =
+            request(port, &host, "/api/cover?url=ftp%3A%2F%2Fx%2Fa.jpg", &[]).await;
+        assert_eq!(status, 400);
+        assert_eq!(String::from_utf8_lossy(&body), "Invalid cover url");
+        assert_eq!(
+            header_of(&headers, "access-control-allow-origin").as_deref(),
+            Some("*")
+        );
+        assert_eq!(seen.lock().unwrap().len(), before, "非法 url 不该出网");
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn audio_proxy_forwards_range_and_keeps_upstream_status() {
+        let (upstream_port, seen) = spawn_upstream(
+            206,
+            &[
+                ("Content-Type", "application/octet-stream"),
+                ("Content-Range", "bytes 0-3/100"),
+            ],
+            b"RIFF",
+        )
+        .await;
+        let dir = fixture_dir();
+        let handle = start_with_port(0, dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+        // 后缀决定 Content-Type：上游给的是 octet-stream，也必须改写成 audio/mpeg
+        let target = format!("http%3A%2F%2F127.0.0.1%3A{upstream_port}%2Fa.mp3");
+
+        let (status, headers, body) = request(
+            port,
+            &host,
+            &format!("/api/audio?url={target}"),
+            &[("range", "bytes=0-")],
+        )
+        .await;
+        assert_eq!(status, 206, "上游 206 要原样转出去");
+        assert_eq!(
+            header_of(&headers, "content-type").as_deref(),
+            Some("audio/mpeg")
+        );
+        assert_eq!(
+            header_of(&headers, "accept-ranges").as_deref(),
+            Some("bytes")
+        );
+        assert_eq!(
+            header_of(&headers, "content-range").as_deref(),
+            Some("bytes 0-3/100")
+        );
+        assert_eq!(
+            header_of(&headers, "cache-control").as_deref(),
+            Some("no-store")
+        );
+        assert_eq!(String::from_utf8_lossy(&body), "RIFF");
+
+        // Range 必须真的转发给上游（否则每次都整段回源）
+        let head = seen.lock().unwrap().last().cloned().unwrap_or_default();
+        assert!(
+            head.to_ascii_lowercase().contains("range: bytes=0-"),
+            "上游没收到 Range：{head}"
+        );
+
+        // 缺 url → 400 纯文本
+        let (status, _, body) = request(port, &host, "/api/audio", &[]).await;
+        assert_eq!(status, 400);
+        assert_eq!(String::from_utf8_lossy(&body), "Missing url");
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn locally_implemented_routes_answer_without_network() {
+        let dir = fixture_dir();
+        let handle = start_with_port(0, dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 更新下载一族：恒定 410，连 GET 都回（源码没有方法守卫）
+        for path in [
+            "/api/update/download",
+            "/api/update/download/status",
+            "/api/update/patch",
+            "/api/update/patch/status",
+        ] {
+            let (status, _, body) = request(port, &host, path, &[]).await;
+            assert_eq!(status, 410, "{path} 应 410");
+            let body = String::from_utf8_lossy(&body);
+            assert!(body.contains("\"UPDATE_EXTERNAL_ONLY\""), "{path}：{body}");
+        }
+
+        // listen/total 只有网易云有数据；其余平台直接说"不支持"
+        let (status, _, body) = request(port, &host, "/api/listen/total?provider=qq", &[]).await;
+        assert_eq!(status, 200);
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("\"provider\":\"qq\""), "{body}");
+        assert!(body.contains("\"supported\":false"), "{body}");
+        assert!(
+            body.contains("\"accountDurationSync\":\"unsupported\""),
+            "{body}"
+        );
+
+        // 缺 provider → 缺省 netease → 要登录态，还没搬 → 501
+        let (status, _, _) = request(port, &host, "/api/listen/total", &[]).await;
+        assert_eq!(status, 501);
+        let (status, _, _) = request(port, &host, "/api/listen/total?provider=netease", &[]).await;
+        assert_eq!(status, 501);
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

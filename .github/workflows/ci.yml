@@ -207,6 +207,19 @@ jobs:
       - name: Credential store and envelope fixtures match JS behaviour
         run: npm run credentialstore:check
 
+      # `/api` 路由表 127 条：`server.js` 的分发是没有注册表的 2,400 行 if 链，
+      # 「有几条路由 / 哪 14 条校验方法 / 方法不符回什么形状」只能靠数代码。
+      # 这里把 if 链录成数据，Rust 侧的表逐条对齐；改一行源码不改表就红。
+      - name: API route table matches the server.js dispatch chain
+        run: npm run apiroutes:check
+
+      # 音频 / 封面代理 165 条：Referer 按域名白名单猜（酷狗那档覆盖前两档）、
+      # Content-Type 先看 URL 后缀再看上游（`.m4a` 与 `.mp4` 同归 audio/mp4）、
+      # Range 只认 `^bytes=(\d*)-(\d*)$i`（多区间与非法值一律整段 200）、
+      # `bytes=-500` 被当成 `start=0,end=500` 是 JS 的已知 bug，照抄比"修好"安全。
+      - name: Audio / cover proxy fixtures match JS behaviour
+        run: npm run audioproxy:check
+
   required-gate:
     if: always()
     needs: [test-node]

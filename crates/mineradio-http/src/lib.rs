@@ -23,6 +23,6 @@ pub mod client;
 pub mod cookies;
 pub mod ua;
 
-pub use client::{HttpClient, HttpError, Request, DEFAULT_TIMEOUT};
+pub use client::{HttpClient, HttpError, RawResponse, Request, DEFAULT_TIMEOUT};
 pub use cookies::{normalize_cookie_header, raw_cookie_fallback, CookieInput};
 pub use ua::DESKTOP_CHROME_UA;

@@ -160,6 +160,27 @@ impl fmt::Display for HttpError {
 
 impl std::error::Error for HttpError {}
 
+/// 一次请求的原始结果。给需要"原样转发"的调用方（音频代理、封面代理）用。
+#[derive(Debug, Clone)]
+pub struct RawResponse {
+    /// 上游状态码。**>= 400 也照原样带回来**。
+    pub status: u16,
+    /// 上游响应头。重复键（如 `Set-Cookie`）按原顺序全保留。
+    pub headers: Vec<(String, String)>,
+    /// 完整响应体。
+    pub body: Vec<u8>,
+}
+
+impl RawResponse {
+    /// 按名字取第一个响应头的值（大小写不敏感）。对应 `resp.headers.get(name)`。
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
 /// 按超时值缓存 `reqwest::Client`。
 ///
 /// `read_timeout` 是 **Client 级**配置，没法单请求覆盖。而 `requestText` 的调用点里
@@ -206,10 +227,15 @@ impl HttpClient {
         request.timeout.unwrap_or(self.default_timeout)
     }
 
-    /// 取回响应体文本。对应 `requestText`。
+    /// 取回原始响应：状态码、头（按上游顺序）、完整字节。
     ///
-    /// 状态码 >= 400 时返回 [`HttpError::Status`]（**body 已读完**），与 Node 一致。
-    pub async fn request_text(&self, url: &str, request: &Request) -> Result<String, HttpError> {
+    /// **状态码 >= 400 不报错** —— 音频代理要把上游的 4xx / 5xx 原样转给前端，
+    /// 报错反而拿不到要转发的东西。要"400 即错误"的语义请用 [`Self::request_text`]。
+    pub async fn request_bytes(
+        &self,
+        url: &str,
+        request: &Request,
+    ) -> Result<RawResponse, HttpError> {
         let timeout = self.timeout_of(request);
         let client = self.client_for(timeout)?;
 
@@ -254,18 +280,45 @@ impl HttpClient {
             Err(_) => return Err(HttpError::Timeout),
         };
         let status = response.status().as_u16();
+        let headers = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.as_str().to_string(),
+                    value.to_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect();
 
-        // 先读完整个 body 再判状态码 —— Node 是 `end` 事件里拼完 chunks 才看 statusCode，
-        // 顺序反过来会让 5xx 的响应体丢失（而错误页正文常常就是排查线索）。
-        //
-        // 用 `.bytes()` 而不是 `.text()`：后者在启用 charset feature 时会按
+        let body = response
+            .bytes()
+            .await
+            .map_err(map_transport_error)?
+            .to_vec();
+        Ok(RawResponse {
+            status,
+            headers,
+            body,
+        })
+    }
+
+    /// 取回响应体文本。对应 `requestText`。
+    ///
+    /// 状态码 >= 400 时返回 [`HttpError::Status`]（**body 已读完**），与 Node 一致。
+    pub async fn request_text(&self, url: &str, request: &Request) -> Result<String, HttpError> {
+        let raw = self.request_bytes(url, request).await?;
+        // 用 `from_utf8_lossy` 而不是 `.text()`：后者在启用 charset feature 时会按
         // Content-Type 里的 charset 解码，而 Node 一律按 UTF-8 解 —— 一个 `charset=gbk`
         // 的响应，两边会得到完全不同的字符串。
-        let bytes = response.bytes().await.map_err(map_transport_error)?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-
-        if status >= 400 {
-            return Err(HttpError::Status { status, body: text });
+        let text = String::from_utf8_lossy(&raw.body).into_owned();
+        // 先读完整个 body 再判状态码 —— Node 是 `end` 事件里拼完 chunks 才看 statusCode，
+        // 顺序反过来会让 5xx 的响应体丢失（而错误页正文常常就是排查线索）。
+        if raw.status >= 400 {
+            return Err(HttpError::Status {
+                status: raw.status,
+                body: text,
+            });
         }
         Ok(text)
     }

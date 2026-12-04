@@ -1,0 +1,973 @@
+{
+  "source": "server/server.js",
+  "handlerAnchor": "const server = http.createServer(",
+  "routeCount": 127,
+  "guardCount": 14,
+  "gateVersionDefault": "world-peace-v1",
+  "gateFileEnv": "MINERADIO_LOGIN_EASTER_EGG_GATE_FILE",
+  "easterEggProtected": [
+    "/api/login/cookie",
+    "/api/login/qr/key",
+    "/api/login/qr/create",
+    "/api/login/qr/check",
+    "/api/qq/login/cookie",
+    "/api/kugou/login/cookie",
+    "/api/qishui/login/qrcode",
+    "/api/qishui/login/check"
+  ],
+  "routes": [
+    {
+      "path": "/",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/album/detail",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/album/subscribe",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/album/subscribe/check",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/app/version",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/apple-music/lyric",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/apple-music/playlist/counts",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/apple-music/playlist/tracks",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/apple-music/playlists",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/apple-music/request",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "provider": "appleMusic",
+        "ok": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/apple-music/search",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/artist/detail",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/audio",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/beatmap/cache",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/beatmap/cache/status",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/cover",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/cuefield/feedback",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/cuefield/transition",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "ok": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/custom-source/resolve",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "active": false,
+        "handled": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/discover/home",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/login/cookie",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/login/status",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/logout",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/lyric",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/playlist/add-song",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/playlist/tracks",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/recommendations",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/search",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/song/like",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/song/like/check",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/song/url",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/kugou/user/playlists",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/listen/report",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "accepted": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/listen/total",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/login/cookie",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/login/qr/check",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/login/qr/create",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/login/qr/key",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/login/status",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/logout",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/lyric",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/platform/capabilities",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/playlist/add-song",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/playlist/create",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/playlist/subscribe",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/playlist/tracks",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/podcast/detail",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/podcast/dj-beatmap",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/podcast/hot",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/podcast/my",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/podcast/my/items",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/podcast/programs",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/podcast/search",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/album/collect",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "provider": "qishui",
+        "success": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/qishui/feed",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/login/check",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/login/qrcode",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/login/status",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/logout",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/lyric",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/playlist/add-song",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "provider": "qishui",
+        "success": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/qishui/playlist/collect",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "provider": "qishui",
+        "success": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/qishui/playlist/tracks",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/search",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/signature/authorize",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "provider": "qishui",
+        "ok": false,
+        "reason": "method_not_allowed"
+      }
+    },
+    {
+      "path": "/api/qishui/signature/revoke",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "provider": "qishui",
+        "ok": false,
+        "reason": "method_not_allowed"
+      }
+    },
+    {
+      "path": "/api/qishui/signature/status",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/song/comments",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/song/like",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "provider": "qishui",
+        "success": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/qishui/song/like/check",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/song/url",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/status",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qishui/user/playlists",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qq/album/detail",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qq/artist/detail",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qq/login/cookie",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qq/login/status",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qq/logout",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qq/lyric",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qq/playlist/tracks",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qq/search",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qq/song/comments",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qq/song/url",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/qq/user/playlists",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/search",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/song/comments",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/song/comments/like",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/song/like",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/song/like/check",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/song/url",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/album/detail",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/album/like",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/album/like/check",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/client/cdp-status",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/client/command",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/client/launch",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/client/media-key",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/client/minimize",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/client/play-track",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/client/player",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/client/probe",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/client/state",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/client/uia",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/config",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "provider": "spotify",
+        "ok": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/spotify/logout",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/lyric",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/playlist/add-song",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "provider": "spotify",
+        "success": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/spotify/playlist/collect",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "provider": "spotify",
+        "success": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/spotify/playlist/create",
+      "guard": "POST",
+      "guardStatus": 405,
+      "guardBody": {
+        "provider": "spotify",
+        "success": false,
+        "error": "METHOD_NOT_ALLOWED"
+      }
+    },
+    {
+      "path": "/api/spotify/playlist/tracks",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/recommendations",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/search",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/setup/diagnostics",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/song/like",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/song/like/check",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/song/url",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/status",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/spotify/user/playlists",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/update/download",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/update/download/status",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/update/latest",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/update/patch",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/update/patch/status",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/user/playlists",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/weather/ip-location",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/api/weather/radio",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    },
+    {
+      "path": "/favicon.ico",
+      "guard": null,
+      "guardStatus": null,
+      "guardBody": null
+    }
+  ],
+  "gateCases": [
+    {
+      "kind": "gate",
+      "note": "四个条件全对",
+      "args": [
+        "/probe/gate.json",
+        "{\"gateVersion\":\"world-peace-v1\",\"cookieResetVersion\":\"world-peace-v1\",\"resetComplete\":true,\"unlocked\":true}"
+      ],
+      "expected": true
+    },
+    {
+      "kind": "gate",
+      "note": "gateVersion 版本不符",
+      "args": [
+        "/probe/gate.json",
+        "{\"gateVersion\":\"old\",\"cookieResetVersion\":\"world-peace-v1\",\"resetComplete\":true,\"unlocked\":true}"
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "cookieResetVersion 不符",
+      "args": [
+        "/probe/gate.json",
+        "{\"gateVersion\":\"world-peace-v1\",\"cookieResetVersion\":\"old\",\"resetComplete\":true,\"unlocked\":true}"
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "resetComplete 不是 true",
+      "args": [
+        "/probe/gate.json",
+        "{\"gateVersion\":\"world-peace-v1\",\"cookieResetVersion\":\"world-peace-v1\",\"resetComplete\":\"true\",\"unlocked\":true}"
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "unlocked 为 false",
+      "args": [
+        "/probe/gate.json",
+        "{\"gateVersion\":\"world-peace-v1\",\"cookieResetVersion\":\"world-peace-v1\",\"resetComplete\":true,\"unlocked\":false}"
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "unlocked 是真值但非 true",
+      "args": [
+        "/probe/gate.json",
+        "{\"gateVersion\":\"world-peace-v1\",\"cookieResetVersion\":\"world-peace-v1\",\"resetComplete\":true,\"unlocked\":\"yes\"}"
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "resetComplete 是数字 1",
+      "args": [
+        "/probe/gate.json",
+        "{\"gateVersion\":\"world-peace-v1\",\"cookieResetVersion\":\"world-peace-v1\",\"resetComplete\":1,\"unlocked\":true}"
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "空对象",
+      "args": [
+        "/probe/gate.json",
+        "{}"
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "JSON 是字符串",
+      "args": [
+        "/probe/gate.json",
+        "\"x\""
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "JSON 是数字",
+      "args": [
+        "/probe/gate.json",
+        "42"
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "JSON 是 null",
+      "args": [
+        "/probe/gate.json",
+        "null"
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "空文本",
+      "args": [
+        "/probe/gate.json",
+        ""
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "非法 JSON",
+      "args": [
+        "/probe/gate.json",
+        "{"
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "读文件抛异常",
+      "args": [
+        "/probe/gate.json",
+        "{\"gateVersion\":\"world-peace-v1\",\"cookieResetVersion\":\"world-peace-v1\",\"resetComplete\":true,\"unlocked\":true}"
+      ],
+      "expected": false
+    },
+    {
+      "kind": "gate",
+      "note": "门文件路径未配置（恒放行）",
+      "args": [
+        "",
+        "{bad json"
+      ],
+      "expected": true
+    }
+  ]
+}

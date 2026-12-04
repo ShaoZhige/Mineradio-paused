@@ -1,0 +1,270 @@
+//! `/api` 的分发判定。
+//!
+//! 这一层只做**判定**，不碰 handler：给定「路径 + 方法 + 彩蛋门是否解锁」，
+//! 返回一个 [`ApiOutcome`]，由 `lib.rs` 转成 HTTP 响应。这样判定本身可以纯函数测试，
+//! 不用起服务。
+//!
+//! 判定顺序照抄 `server.js`（顺序在彩蛋门与方式守卫之间有可观测差别，虽然当前
+//! 两个集合没有交集 —— 将来加了交集就会踩到，所以别调换）：
+//!
+//! 1. 路径不在表里 → 掉到静态分支（JS 也是这样，最终是 404 `Not Found`）
+//! 2. 受彩蛋门保护且门未解锁 → 423
+//! 3. 方法守卫不符 → 405 + 该路由自己的应答体
+//! 4. 否则 → 501（Rust 侧尚未搬该 handler）
+//!
+//! `/` 与 `/favicon.ico` 也在表里，但它们由静态兜底处理；这个模块只接 `/api` 前缀。
+
+use axum::http::{HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde_json::{json, Value};
+
+use mineradio_core::api_routes::{
+    find_api_route, is_login_easter_egg_protected, login_easter_egg_gate_unlocked,
+    LOGIN_EASTER_EGG_GATE_ENV, LOGIN_EASTER_EGG_GATE_VERSION,
+};
+use mineradio_core::server_common::JSON_HEADERS;
+
+/// 分发判定的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ApiOutcome {
+    /// 表里没有这条路径：交给静态兜底（与 JS 掉到静态分支等价）。
+    Unknown,
+    /// 方法守卫不符，附带该路由自己的 405 应答体。
+    MethodNotAllowed(Value),
+    /// 登录彩蛋未解锁。
+    EasterEggLocked,
+    /// 已登记，但 Rust 侧还没搬 handler。
+    NotImplemented,
+}
+
+/// 纯判定：路径 + 方法 + 门状态 → 该走哪条分支。
+pub(crate) fn resolve_api(path: &str, method: &str, gate_unlocked: bool) -> ApiOutcome {
+    let Some(route) = find_api_route(path) else {
+        return ApiOutcome::Unknown;
+    };
+    if is_login_easter_egg_protected(path) && !gate_unlocked {
+        return ApiOutcome::EasterEggLocked;
+    }
+    if route.rejects_method(method) {
+        let body = route.guard_payload().unwrap_or_else(|| json!({}));
+        return ApiOutcome::MethodNotAllowed(body);
+    }
+    ApiOutcome::NotImplemented
+}
+
+/// 门文件路径（环境变量为空 = 未配置 = 恒放行）。
+///
+/// 与 JS 一样在**启动时**读一次就定下来（`server.js` 里是模块级 `const`），
+/// 不是每个请求现读 —— 否则热改环境变量会让行为在运行中漂移。
+pub(crate) fn gate_file_from_env(
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<std::path::PathBuf> {
+    env(LOGIN_EASTER_EGG_GATE_ENV)
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// 门版本号（环境变量优先，缺省用常量）。
+pub(crate) fn gate_version_from_env(env: impl Fn(&str) -> Option<String>) -> String {
+    env(LOGIN_EASTER_EGG_GATE_VERSION_ENV_NAME)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| LOGIN_EASTER_EGG_GATE_VERSION.to_string())
+}
+
+/// 版本号用的环境变量名。`api_routes` 里只有门**文件**的环境变量名，版本号这个
+/// 之前没人用，单独放这里。
+const LOGIN_EASTER_EGG_GATE_VERSION_ENV_NAME: &str = "MINERADIO_LOGIN_EASTER_EGG_GATE_VERSION";
+
+/// 按启动时定下的门配置判定当前是否放行。
+///
+/// 文件读失败按「拒绝」处理（与 JS 的 `catch => false` 一致）；文件为 `None`
+/// （未配置）时恒放行，且**不读盘**。
+pub(crate) fn gate_unlocked(file: Option<&std::path::Path>, version: &str) -> bool {
+    let Some(path) = file else {
+        return login_easter_egg_gate_unlocked("", None, version);
+    };
+    let text = std::fs::read_to_string(path).ok();
+    login_easter_egg_gate_unlocked(&path.to_string_lossy(), text.as_deref(), version)
+}
+
+/// [`JSON_HEADERS`] 的键全小写版本 —— `HeaderName` 只接受小写字面量，而 `JSON_HEADERS`
+/// 里的键是给人看的（`Content-Type`）。两边的对应关系由单测钉住。
+const JSON_HEADER_NAMES: [&str; 5] = [
+    "content-type",
+    "access-control-allow-origin",
+    "cache-control",
+    "pragma",
+    "expires",
+];
+
+/// `sendJSON(res, data, status)` 的等价物：五个头一字不差，体是紧凑 JSON。
+pub(crate) fn send_json(body: Value, status: StatusCode) -> Response {
+    // `JSON.stringify` 不换行；`serde_json::to_string` 同样紧凑。
+    let text = serde_json::to_string(&body).unwrap_or_else(|_| "null".to_string());
+    let mut res = (status, text).into_response();
+    let headers = res.headers_mut();
+    for (name, (_, value)) in JSON_HEADER_NAMES.iter().zip(JSON_HEADERS) {
+        headers.insert(*name, HeaderValue::from_static(value));
+    }
+    res
+}
+
+/// 彩蛋门未解锁时的应答（423）。
+pub(crate) fn easter_egg_locked() -> Response {
+    send_json(
+        json!({
+            "ok": false,
+            "unlocked": false,
+            "error": "LOGIN_EASTER_EGG_LOCKED",
+            "message": "请先完成登录彩蛋解锁。",
+        }),
+        StatusCode::LOCKED,
+    )
+}
+
+/// 已登记但未搬移的应答（501）。
+pub(crate) fn not_implemented(path: &str, method: &str) -> Response {
+    send_json(
+        json!({
+            "ok": false,
+            "reason": "NOT_IMPLEMENTED",
+            "path": path,
+            "method": method,
+            "detail": "Rust 侧尚未搬移该路由，见 docs/REWRITE-PLAN.md 的 P2",
+        }),
+        StatusCode::NOT_IMPLEMENTED,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::header;
+
+    use super::*;
+
+    #[test]
+    fn unknown_path_falls_through() {
+        assert_eq!(
+            resolve_api("/api/does-not-exist", "GET", true),
+            ApiOutcome::Unknown
+        );
+        // 前缀对但更长，也不能命中 `/api/search`
+        assert_eq!(
+            resolve_api("/api/search/x", "GET", true),
+            ApiOutcome::Unknown
+        );
+    }
+
+    #[test]
+    fn guarded_route_keeps_its_own_405_body() {
+        let outcome = resolve_api("/api/listen/report", "GET", true);
+        let ApiOutcome::MethodNotAllowed(body) = outcome else {
+            panic!("应为 405：{outcome:?}");
+        };
+        assert_eq!(body["accepted"], json!(false));
+        assert_eq!(body["error"], json!("METHOD_NOT_ALLOWED"));
+
+        // 形状不同的另一条：qishui 用 reason 而不是 error
+        let ApiOutcome::MethodNotAllowed(body) =
+            resolve_api("/api/qishui/signature/authorize", "GET", true)
+        else {
+            panic!("应为 405");
+        };
+        assert_eq!(body["provider"], json!("qishui"));
+        assert_eq!(body["reason"], json!("method_not_allowed"));
+        assert!(body.get("error").is_none());
+    }
+
+    #[test]
+    fn guard_accepts_the_matching_method() {
+        assert_eq!(
+            resolve_api("/api/listen/report", "POST", true),
+            ApiOutcome::NotImplemented
+        );
+        // 大小写不敏感 —— Node 的 `req.method` 恒大写，但如果哪天变了别在这里炸
+        assert_eq!(
+            resolve_api("/api/listen/report", "post", true),
+            ApiOutcome::NotImplemented
+        );
+    }
+
+    #[test]
+    fn easter_egg_gate_wins_over_the_guard() {
+        // 门锁着时，受保护路由一律 423 —— 优先级高于方式守卫（虽然当前没有交集）
+        assert_eq!(
+            resolve_api("/api/login/cookie", "GET", false),
+            ApiOutcome::EasterEggLocked
+        );
+        assert_eq!(
+            resolve_api("/api/login/cookie", "GET", true),
+            ApiOutcome::NotImplemented
+        );
+        // 不受保护的路由不看门
+        assert_eq!(
+            resolve_api("/api/search", "GET", false),
+            ApiOutcome::NotImplemented
+        );
+    }
+
+    #[test]
+    fn gate_env_defaults_to_the_bundled_version() {
+        assert!(gate_file_from_env(|_| None).is_none());
+        assert!(gate_file_from_env(|_| Some(String::new())).is_none());
+        assert_eq!(
+            gate_file_from_env(
+                |key| (key == LOGIN_EASTER_EGG_GATE_ENV).then(|| "/g.json".to_string())
+            ),
+            Some(std::path::PathBuf::from("/g.json"))
+        );
+        assert_eq!(
+            gate_version_from_env(|_| None),
+            LOGIN_EASTER_EGG_GATE_VERSION
+        );
+        assert_eq!(
+            gate_version_from_env(
+                |key| (key == LOGIN_EASTER_EGG_GATE_VERSION_ENV_NAME).then(|| "v9".to_string())
+            ),
+            "v9"
+        );
+        // 空串要走暗许值，不是空版本号
+        assert_eq!(
+            gate_version_from_env(
+                |key| (key == LOGIN_EASTER_EGG_GATE_VERSION_ENV_NAME).then(String::new)
+            ),
+            LOGIN_EASTER_EGG_GATE_VERSION
+        );
+    }
+
+    #[test]
+    fn header_name_list_tracks_json_headers() {
+        for (lower, (pretty, _)) in JSON_HEADER_NAMES.iter().zip(JSON_HEADERS) {
+            assert_eq!(
+                *lower,
+                pretty.to_ascii_lowercase(),
+                "头名列表与 JSON_HEADERS 错位"
+            );
+        }
+    }
+
+    #[test]
+    fn send_json_writes_the_five_headers() {
+        let res = send_json(json!({"a":1}), StatusCode::OK);
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/json; charset=utf-8"
+        );
+        assert_eq!(
+            res.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .unwrap(),
+            "*"
+        );
+        assert_eq!(
+            res.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store, no-cache, must-revalidate, proxy-revalidate"
+        );
+        assert_eq!(res.headers().get(header::PRAGMA).unwrap(), "no-cache");
+        assert_eq!(res.headers().get(header::EXPIRES).unwrap(), "0");
+    }
+}

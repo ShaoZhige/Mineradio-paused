@@ -2114,6 +2114,7 @@ dependencies = [
  "encoding_rs",
  "futures-util",
  "md-5",
+ "mineradio-http",
  "num-bigint",
  "regex",
  "serde_json",
@@ -2159,10 +2160,12 @@ dependencies = [
  "anyhow",
  "axum",
  "mineradio-core",
+ "mineradio-http",
  "mineradio-log",
  "serde",
  "serde_json",
  "tokio",
+ "url",
 ]
 
 [[package]]

@@ -44,3 +44,6 @@ base64 = "0.22"
 # resolve_qq_vip_from_probes 是 async，回放要在运行时里跑。
 tokio = { workspace = true, features = ["macros", "rt"] }
 serde_json = { workspace = true }
+# 只是为了在回放里断言 `DESKTOP_CHROME_UA` 与 `server.js` 的 `UA` 逐字一致 ——
+# `/api/audio` 的请求头直接依赖这条常量，它悄悄漂了会让所有音频 403。
+mineradio-http = { path = "../mineradio-http" }

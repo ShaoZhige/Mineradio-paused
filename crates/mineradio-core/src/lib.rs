@@ -3,8 +3,10 @@
 //! 放这里的判断标准是「给同样的输入必然给同样的输出」——这样它才能被单元测试、
 //! 被 axum 直接调用、也能被 rust-anything 的录制回放验证。
 
+pub mod api_routes;
 pub mod apple_music_api;
 pub mod apple_music_lyrics;
+pub mod audio_proxy;
 pub mod beatmap_cache;
 pub mod credential_store;
 pub mod dj_analyzer;
