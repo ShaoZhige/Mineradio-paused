@@ -1,4 +1,4 @@
-# Mineradio 当前状态（2026-12-04 14:40 实测核验）
+# Mineradio 当前状态（2026-12-04 17:25 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
@@ -7,22 +7,22 @@
 ## 0. 一句话
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
-（19 个单元 + `server.js` 十刀）。**服务端 parity 尚未达成**：125 条 `/api` 里只有 8 条接了真实 handler，
-其余 117 条仍是 501 桩。工作区干净（34~37 刀已提交并推送）。
+（19 个单元 + `server.js` 十刀）。**服务端 parity 尚未达成**：125 条 `/api` 里只有 10 条接了真实 handler，
+其余 115 条仍是 501 桩。工作区有**两刀未提交**（`/api/beatmap/cache` 与 `/api/beatmap/cache/status`）。
 
-- 分支：`tauri-rewrite` · HEAD `dc5c087` · `git describe` = `v3.3.0-35-gdc5c087`
-- 未提交：35 个路径（11 改 + 24 新增），对应第三十四 ~ 三十七刀
-- 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**，闸门今天全部补跑通过
+- 分支：`tauri-rewrite` · HEAD `a6a7f69`（已推送，与 origin 同步）
+- 未提交：第三十八刀（`/api/beatmap/cache`）+ 第三十九刀（`/api/beatmap/cache/status`）
+- 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**
 
-## 1. 本次核验的闸门（2026-12-04 14:38 / 15:05 两次实跑）
+## 1. 本次核验的闸门（2026-12-04 17:25 实跑）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **50 个测试二进制全绿 / 481 passed**，exit 0 |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **52 个测试二进制全绿 / 492 passed**，exit 0 |
 | 格式 | `cargo fmt --all --check` | ✅ 干净 |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
-| 一致性脚本 | 35 个 `*:check` 逐个跑 | ✅ **35/35 一致**（0 失败） |
-| 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（62s） |
+| 一致性脚本 | 37 个 `*:check` 逐个跑 | ✅ **37/37 一致**（0 失败） |
+| 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（60s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
 
 `contract:check` 与 `hash:check` 仍与 v3.3.0 一致：**125 路由 / 130 桥项 / 10 事件**、
@@ -30,6 +30,9 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 
 ⚠️ `cargo clippy --workspace` 会因 `mineradio-desktop` 的 `tauri::generate_context!`
 （缺构建期资源）失败，与代码无关；闸门固定用上面四个 `-p`。
+
+⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（曾误报 failed）。
+一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
 
 ## 2. 已完成
 
@@ -92,14 +95,16 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 
 ### 3.1 服务端 handler 接线（下一步主线）
 
-`/api` 共 125 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **8 条**：
+`/api` 共 125 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **10 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
 - `/api/update/{download,patch}{,/status}` —— 恒定 410 `UPDATE_EXTERNAL_ONLY`
 - `/api/listen/total` —— 非网易云 `{supported:false}`，网易云仍需登录态 → 501
+- `/api/beatmap/cache` —— GET/POST + 405 方法守卫（第三十八刀，**未提交**）
+- `/api/beatmap/cache/status` —— 缓存启用状态与盘符（第三十九刀，**未提交**）
 
-**剩余 117 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
+**剩余 115 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
 
@@ -122,7 +127,7 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 
 DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 
-## 4. 已提交的四刀（2026-12-04 14:45 推送）
+## 4. 已提交的刀（截至 2026-12-04 17:25）
 
 | 提交 | 内容 |
 |---|---|
@@ -130,9 +135,23 @@ DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 | `5e6724f` | 凭据信封与主密钥封装（826 行 + 88 条回放 + 5 单测） |
 | `dad696b` | `/api` 路由分发与音频封面代理（3,788 行 + 172 条回放 + 19 单测） |
 | `82a675c` | 状态页 + 计划数字校正 |
+| `f21356c` | 接线第一刀 `/api/app/version`（18 条回放 + 6 单测 + 1 服务端测试） |
+| `a6a7f69` | 记录 app/version 接线刀与闸门数字 |
 
 36 / 37 两刀合在一个提交里：它们的接缝都在 `mineradio-server/src/lib.rs`
 （`api_dispatch` 的判定与 handler 认领是同一段 match），硬拆出来的中间态不是真实形态。
+
+### 未提交的两刀（工作区）
+
+| 刀 | 路由 | 内容 |
+|---|---|---|
+| 第三十八刀 | `/api/beatmap/cache` | `beatmap_cache.rs` +211 · `handlers.rs` +243 · `lib.rs` +158 · 新测试 92 行 · 录制器 229 行 · 5 份 fixture（32+19+14+10 条）· `package.json` +1 · `ci.yml` +6 |
+| 第三十九刀 | `/api/beatmap/cache/status` | `beatmap_cache.rs` 新增 `beat_cache_status_body` + `truthy` · `handlers.rs` 新增 `beatmap_cache_status` · `lib.rs` 新增 1 条服务端测试 · 录制器 `scripts/record-beatmap-status.js` · fixture 20 条 · `package.json` +1 · `ci.yml` +6 |
+
+第三十九刀的手法值得记一笔：这条路由的映射是 `if (pn === …) { … }` 里的**内联表达式**，
+没有具名函数可切，录制器改用「按 `if (pn === …)` 定位 + 同一套花括号配平切出整块 + 包一层 IIFE
+再 eval」（块里有一句裸 `return;`，不包 IIFE 会从工厂函数直接返回）。于是 `expect` 仍然是
+JS 自己算的，不是手抄复述。变异 8 处全红。
 
 ## 5. 文档地图
 

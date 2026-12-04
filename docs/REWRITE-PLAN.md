@@ -2654,6 +2654,74 @@ Rust 侧的表逐条对齐，`npm run apiroutes:check` + 回放测试双向钉�
 `clippy -D warnings` / `fmt` 干净、**35 个 `*:check` 全一致**（新增 `appinfo:check`，已进 CI）。
 
 
+#### P2 进度（2026-12-04，接线第二刀：`/api/beatmap/cache`）
+
+缓存模块（第三十四刀）早已搬完，这刀只把它接到 HTTP 上：`beatmap_cache.rs` +211、
+`handlers.rs` +243、`lib.rs` +158、新测试 `tests/beatmap_handler_recorded.rs` 92 行、
+录制器 `scripts/record-beatmap-handler.js` 229 行、5 份 fixture。
+
+**测试注入**：`AppState` 加了 `beat_cache_dir: Option<PathBuf>`，配
+`start_with_beat_cache()` —— 并行测试不能改进程级环境变量（`MINERADIO_BEAT_CACHE_DIR`），
+否则互相串。生产路径仍是「测试注入 > 环境变量 > `<项目根>/userdata/cache/beatmaps`」。
+
+**录制器的双平台手法**：`path.parse` / `path.resolve` 平台相关，录制器用
+`path.win32` / `path.posix` **双份产出**同一份 fixture，于是 Windows 开发机与 Ubuntu CI
+结果一致，Rust 侧不依赖 `cfg!(windows)`。盘符判定（缓存不许落 C:）完全靠这一层。
+
+**与 JS 的一处有意偏差**：缓存文件不是合法 JSON 时，JS 把 `JSON.parse` 的
+`SyntaxError.message` 原样塞进 `reason`（文本随 V8 版本变），Rust 侧统一给
+`BEAT_CACHE_READ_FAILED`。前端只把它当诊断字符串，不影响命中判定。
+
+
+#### P2 进度（2026-12-04，接线第三刀：`/api/beatmap/cache/status`）
+
+`beatmap_cache.rs` 新增 `beat_cache_status_body` + `truthy`、`handlers.rs` 新增
+`beatmap_cache_status`、`lib.rs` 新增 1 条服务端测试、录制器
+`scripts/record-beatmap-status.js`、fixture **20 条**、`package.json` +1、`ci.yml` +6。
+
+选它的理由：依赖（`beatCacheRootInfo`）在第三十八刀里已经搬完并有 14 条回放钉着，
+这刀只差一个纯映射 —— 三条候选里最小的一条。
+
+**录制手法与前两刀不同**：这条路由的映射是 `if (pn === '/api/beatmap/cache/status') { … }`
+里的**内联表达式**，没有具名函数可切（`extract-source-function.js` 只能切
+`function name(`）。录制器改用「按 `if (pn === …)` 定位 → 同一套花括号配平（要跳过
+字符串 / 注释 / 正则字面量）切出整块 → 包一层 IIFE 再 eval」。
+
+🔴 **包 IIFE 不是多余的**：块里有一句裸 `return;`，不包的话它会从 `new Function`
+造的工厂函数直接返回，捕获器永远拿不到东西（第一次写就踩了，`read is not a function`）。
+
+于是 `expect` 仍然是 **JS 自己算的**，不是手抄复述 —— 复述会把手抄时的笔误一起固化进 fixture。
+
+**三条要照抄的行为**：
+
+| 行为 | 说明 |
+|---|---|
+| `reason` 的三元是**嵌套**的 | `!allowed` 优先于 `!available`：`allowed=false, available=true` 仍回 `C_DRIVE_DISABLED`（fixture 第 7/8 条钉着） |
+| `dir` / `drive` **原样透传** | 不归一化、不兜底 —— 相对路径与空串都照回 |
+| 键序 `enabled / dir / drive / reason / mode` | `serde_json` 开了 `preserve_order`；`Value` 的 `==` 不比较键序，所以单独一条测试钉 |
+
+另外这条路由**没有方法守卫**（路由表 `guard: None`），任何方法都回 200 ——
+服务端测试用 GET / POST / PUT / DELETE / HEAD 五种方法各验一遍。
+
+| 变异 | 结果 |
+|---|---|
+| `enabled` 的 `&&` 改成 `\|\|` | 红（3 failed） |
+| `reason` 两个分支调换（`!available` 优先） | 红（3 failed） |
+| `mode` 判定改用 `allowed`（不看 `available`） | 红（2 failed） |
+| `dir` 做归一化（`to_uppercase`） | 红（2 failed） |
+| 键序调换（`drive` 与 `reason` 换位） | 红（1 failed） |
+| `truthy` 把缺字段当 `true` | 红（1 failed） |
+| `reason` 缺省从 `''` 改成 `TARGET_DRIVE_UNAVAILABLE` | 红（2 failed） |
+| `enabled` 字段整个删掉 | 红（5 failed） |
+
+闸门：`cargo test` 四 crate **52 个二进制 / 492 passed**、`fmt` / `clippy` 干净、
+**37 个 `*:check` 全一致**（新增 `beatmapstatus:check`，已进 CI）、
+`test:ci` 194、`check:quick` 全过。
+
+⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（本刀实跑时
+先被误报 failed）。一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
+
+
 ---
 
 ## 8. 测试策略
