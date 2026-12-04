@@ -2793,6 +2793,77 @@ Rust 侧没有可靠的「当前 locale」来源（进程 locale 与 Node 的 IC
 
 🔴 **纯本地候选到此用尽**：剩下 114 条 `/api` 每一条都要么出网、要么读凭据、
 要么依赖 Tauri 侧还没有的运行时。下一刀开始必须接 `HttpClient` + 真实账号验证。
+#### P2 进度（2026-12-04，接线第五刀：`/api/update/latest`）
+
+**这是第一刀「出网编排」**。新增 `update_fetch.rs`、`handlers.rs` 的 `update_latest`
++ `ReqwestUpdateIo`、`lib.rs` 1 条服务端测试、录制器 `scripts/record-update-latest.js`、
+常量模块 `scripts/lib/release-note-constants.js`、fixture **32 条**、`package.json` +1、
+`ci.yml` +2。
+
+选它的理由：三条线路的**纯函数早搬完了**（`update_check.rs` 里 `parseLatestYmlUpdateInfo` /
+`normalizeManifestUpdateInfo` / `localUpdateFallback` / `classifyUpdateError` /
+`uniqueDownloadCandidates` 全有回放），**不需要任何账号凭据** —— 只差「拼 URL → 发请求 →
+交给纯函数」这一层。
+
+### 路子：trait 注入 + 编排级回放
+
+```text
+fetchLatestUpdateInfo()
+  ├─ UPDATE_CONFIG.manifest 有值        → fetchManifestUpdateInfo（URL 或本地文件）
+  ├─ !configured || provider != 'github' → localUpdateFallback（不出网）
+  └─ GitHub API /releases/latest
+       ├─ 2xx → 解析 JSON → 应答
+       └─ 失败 → fetchLatestYmlUpdateInfo(reason)
+                   ├─ 成功 → parseLatestYmlUpdateInfo
+                   └─ 失败 → localUpdateFallback
+```
+
+HTTP 走 `UpdateIo` trait（照 `dj_pipeline::AudioIo` 的路子，不加 `Send` 约束）。
+录制器把 `fetch` 换成按脚本应答的桩，回放用一个假客户端 —— 断言两件事：
+**请求序列**（URL + header + 超时）与**最终应答**（逐字）。
+
+### 🔴 最容易搬错的一处：两条失败路径的 `reason` 不同
+
+它们在 JS 里是**不同语法位置**，各自吃什么完全不一样：
+
+| 情形 | JS 位置 | `reason` | yml 也失败时最终 `reason` |
+|---|---|---|---|
+| 传输层抛错（DNS / 超时） | 最外层 `catch (err)` | `err.message` | **yml 的聚合文本**（`fallbackErr.message \|\| reason`） |
+| 非 2xx | `if (!resp.ok)` 里的 `catch (_)` | `'GitHub Releases ' + status` | **`GitHub Releases <status>`**（下划线参数，不看 yml 的错误） |
+
+`UpdateResponse` 把传输层错表达成 `error: Some(..)` 且 `ok()` 为 false，所以**不能只靠
+`!ok()` 判定** —— 那样会把上面两条抹平。第一版就是这么写的，fixture 把两条都抓出来了。
+
+### 🔴 切片库的真缺陷
+
+`extract-source-function.js` 原来从 `function name(` 开始切，**丢掉 `async ` 前缀** ——
+切出来的 `fetchWithTimeout` 里 `await` 直接语法错。已改成往回看一个 token。
+对其它录制器是纯增益（它们切的全是同步函数，行为不变，已复跑确认 fixture 未漂移）。
+
+### 🔴 模板字符串会吃掉反斜杠
+
+把 `RELEASE_*` 那几个正则直接写进录制器的模板字符串 preamble，`\d` 会被解析成 `\d`、
+`\d` 变成 `d` —— 正则全废。**而废掉的后果极其隐蔽**：样板行不过滤 → `notes` 多一条 →
+应答看起来"正常"，只是摘要错了，测试还绿着。第一版就踩了。
+
+解法：常量放 `scripts/lib/release-note-constants.js`（普通 JS 文件），录制器 `require` 它、
+`preambleSource()` 用 `RegExp.prototype.toString()` 渲染，不经过模板字符串转义。
+
+### 11 处变异全部变红
+
+API / yml 的超时值、两条失败路径合并、`configured=false` 也出网、manifest 优先级去掉、
+UA 版本号写死、`Accept` 改成 `*/*`、`updateAvailable` 用 `>=`、notes 空时不用 fallback、
+`downloadPageUrl` 永远用 htmlUrl、镜像候选顺序反转。
+
+### 闸门
+
+`cargo test` 四 crate **54 个二进制 / 527 passed**、`fmt` / `clippy` 干净、
+**39 个 `*:check` 全一致**（新增 `updatelatest:check`，已进 CI）、
+`test:ci` 194、`check:quick` 全过。
+
+⚠️ **「不出网」的路由到此用尽**：剩下 113 条每一条都要读账号凭据或依赖 Tauri 侧
+还没有的运行时。但**出网编排的路子已经趟出来了** —— `UpdateIo` 那套 trait 注入 +
+假客户端 + 编排级回放可以直接复用到平台搜索。
 
 ⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（本刀实跑时
 先被误报 failed）。一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
