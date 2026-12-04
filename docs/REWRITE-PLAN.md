@@ -539,7 +539,7 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 16 | `spotify-cdp.js` | 692 | 1 | 45 | **已完成**：拆两刀 —— 表达式与比对见第十五刀，传输与编排见第十七刀 |
 | 17 | `qishui-api.js` | 3,702 | 1 | 0 | **拆三刀，三刀均已完成**：资料 / 歌词 / 会员归一化（第二十三刀）、音质 / 流候选 / 播放限制（第二十四刀）、媒体条目 / 歌单 / 评论 / 歌词抽取（第二十五刀） |
 | 18 | `spotify-api.js` | 2,439 | 1 | 0 | **拆两刀，均已完成**：配置 / URL / 错误 / 曲目歌单资料映射（第二十六刀）、OAuth 配置与 429 冷却状态机（第二十七刀）；`handle*` 编排、令牌文件与网络留宿主 |
-| 19 | `server.js` | 7,222 | 2 | 0 | **拆 10 刀**（见 §7.1.2）：请求基座（28）、网易云加密层（29）、请求构造（30）、网易云映射（31）、QQ 纯函数（32）、播客 + 天气（33）已完成；更新杂项 / 凭据文件 / axum 分发 待搬 |
+| 19 | `server.js` | 7,222 | 2 | 0 | **拆 10 刀**（见 §7.1.2）：请求基座（28）、网易云加密层（29）、请求构造（30）、网易云映射（31）、QQ 纯函数（32）、播客 + 天气（33）、更新 / beatmap / 听歌上报（34）、凭据与凭据信封（35）、`/api` 路由表与分发判定（36）、音频 / 封面代理与本地 handler（37）已完成 |
 
 **与方案第 3 章的差异**：`server.js` 自己就是最大的一块（6,957 行），说明"先搬 Top30 路由"这个切法不对 ——
 路由的处理体大量内联在 `server.js` 里，按文件切比按路由切更合理。P2 的第一刀改成
@@ -579,12 +579,13 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | 1 | 请求基座 + api utils（`server_common.rs`） | 365 | ✅ 第二十八刀 |
 | 2 | 网易云加密层（`netease_crypto.rs`） | 496 | ✅ 第二十九刀 |
 | 2b | 网易云请求构造（`netease_request.rs`） | 845 | ✅ 第三十刀 |
-| 3 | 网易云映射与源匹配（`netease_mapping.rs`） | 1,190 | ✅ 第三十一刀 |
+| 3 | 网易云映射与源匹配（`netease_mapping.rs`） | 1,461 | ✅ 第三十一刀 |
 | 4 | QQ 纯函数（`qq_common.rs`） | 2,028 | ✅ 第三十二刀 |
 | 5 | 播客 + 天气（`podcast_mapping.rs` + `weather_radio.rs`） | 1,378 | ✅ 第三十三刀 |
-| 6 | 更新 + beatmap 缓存 + 听歌上报 | ~840 | 待做 |
-| 7 | 凭据与文件落盘（cookie store / journal） | ~460 | 待做 |
-| 8 | axum 路由分发 + 各平台 handler 粘合 + 音频流 | ~2,800 | 待做 |
+| 6 | 更新 + beatmap 缓存 + 听歌上报（`update_check.rs` + `beatmap_cache.rs` + `listen_report.rs`） | 1,669 | ✅ 第三十四刀 |
+| 7 | 凭据与文件落盘（cookie store / 凭据信封） | 326 | ✅ 第三十五刀 |
+| 8a | `/api` 路由表 + 分发判定 + 方法守卫 + 彩蛋门 | ~700 | ✅ 第三十六刀 |
+| 8b | 音频 / 封面代理 + 本地 handler 认领（`HttpClient::request_bytes`） | ~1,500 | ✅ 第三十七刀 |
 
 第 2 刀是整个 P2 风险最高的一刀：签名或参数写错时，网易云常见表现是「HTTP 200 但
 `result` 为空」，不会报错。执行时把它拆成两半：**先做纯算法（`crypto.js`）**，用
@@ -2230,6 +2231,398 @@ fixture —— `JSON.stringify` 会把数组里的 `undefined` 写成 `null`，�
 `clippy --all-targets -D warnings` 干净、`cargo fmt --check` 干净、
 `npm run test:ci` 194 passed、`npm run check:quick` 全过、9 个 fixture 全一致
 （95 / 247 / 266 / 270 / 169 / 38 / 77 / 53 / 195）。
+
+
+#### P2 进度（2026-12-04，第三十四刀：更新检查 + beatmap 缓存 + 听歌上报）
+
+三个模块 + 三个回放测试 + **349 条回放**（254 + 23 + 72）+ 13 条单测 +
+`scripts/record-update-misc.js`（707 行）。无新依赖（`url` / `sha1` / `sha2` 都在）。
+
+| 模块 | 行数 | 搬了什么 |
+|---|---|---|
+| `update_check` | 1,190 | 仓库解析、镜像线路、版本比较、release 正文清洗、下载页抽取、清单归一、错误分类、`latest.yml` 解析 |
+| `beatmap_cache` | 153 | `compactBeatMapCachePayload`、`safeBeatMapCacheFile` 的文件名部分（sha1 + 标签清洗） |
+| `listen_report` | 326 | provider 归一、歌曲 id 提取、`validateListenReport`、journal 键与条目裁剪 |
+
+没搬的是 IO 与网络：`fetchLatestUpdateInfo` / `fetchTextFromCandidates` /
+`readUpdateManifest`、`readBeatMapCache` / `writeBeatMapCache`（目录创建与临时文件重命名）、
+`persistListenSyncJournal`（写盘与 `process.pid` 临时名）、`handlePlatformListenReport`
+的后半段（真正往平台提交）。
+
+**这一刀最值钱的发现是 `RELEASE_*` 那批正则不能抄。** `extractReleaseNotes` 与
+`releaseNoteLineIsBoilerplate` 依赖 8 个模块级正则常量；录制器如果手抄一份进 preamble，
+源文件以后改了，回放对着过期的副本照样绿 —— 等于白测。改成用 `extractConst()` 从
+`server.js` 里按 `const NAME = ` 抠出原文再拼进 preamble，源改回放必然跟着变。
+
+六个照直觉必错的点（模块头部有全文）：
+
+1. **`x || ''` 之后的 `.trim()` 是 JS 的 trim**：`U+FEFF` 算空白、`U+0085` 不算。
+2. **`str.length` 与 `slice(0, n)` 都是 UTF-16 码元**：URL 上限 2048、标签截 24、
+   key 上限 240、标签截 48、sessionId 截 160 全按码元算（`js_len` / `js_truncate`）。
+3. **`parseInt(n, 10)` 不是 `str::parse`**：`parseInt('12abc')` 是 `12`、`parseInt('x')`
+   是 `NaN`，而 `compareVersions` 里 `NaN || 0` 归 0。
+4. **`new URL(raw).toString()` 会归一化**：host 小写、默认端口去掉、`a/../b` 折成 `b`、
+   中文路径转百分号。用 `url` crate 的 `as_str()`，不要自己拼。
+5. **`base.replace(/\/+$/, '/')` 只在有尾斜杠时压缩**：`https://m`（无尾斜杠）拼出来是
+   `https://mhttps://…`，看着像 bug，线上就是这样。
+6. **`readUpdateConfig` / `readUpdateMirrors` 读 `process.env`**：Rust 侧没有全局环境，
+   改成显式 `env` 参数；录制时用 `withEnv()` 临时改环境变量、快照进 args。
+
+另外 `readUpdateConfig` 的 `local.disabled === true` 是**严格等于**，`local.provider === 'none'`
+同理；`local.preview !== false` 与 `local.preferMirrors !== false` 是「只有显式 false 才关」。
+
+| 变异 | 结果 |
+|---|---|
+| `normalizeVersion` 不去 `+build` | 红 |
+| `normalizeVersion` 不去 `-pre` | 红 |
+| `compareVersions` 的 NaN 归一改成 1 | 红 |
+| `compareVersions` 比较方向反了 | 红 |
+| `safeExternalUpdateUrl` 不校验 scheme | 红 |
+| `safeExternalUpdateUrl` 返回原串不归一 | 红 |
+| URL 上限改 4096 | 红 |
+| `cleanReleaseLine` 不剥 `**` / 不剥反引号 | 红 ×2 |
+| 样板判据里「下载」裸行不再命中 | 红 |
+| 不按下载小节截断 | 红（补「下载小节后有普通行」样本后才红） |
+| 行长上限放开到 400 | 红 |
+| 条数上限放开到 40 | 红（顺手删掉末尾冗余的 `notes.truncate`，否则双重保护看不出来） |
+| 摘要不做 UTF-16 截断 | 红 |
+| 下载页 label 截 12 字符 | 红 |
+| 密码不滤空白 | 红 |
+| 不做旧版密码兜底 | 红 |
+| 可见标记不读 markdown 链接 | 红 |
+| 镜像不做尾斜杠压缩 | 红（补 `https://m///` 样本后才红） |
+| `{encodedUrl}` 不做 URL 编码 | 红 |
+| `preferMirrors` 方向反了 | 红 |
+| 候选线路不去重 | 红 |
+| 错误分类 403 分支去掉 | 红 |
+| 错误分类 5xx 门槛改 600 | 红 |
+| 错误分类 hash 检测失效 | 红 |
+| `detail` 兜底文案改字 | 红 |
+| `yamlScalar` 不去引号 | 红 |
+| `yamlScalar` 不转义 key | 红（补「key 含点、文本用别的字符」样本后才红） |
+| `latest.yml` 的版本比较方向反了 | 红 |
+| `disabled` 判断反了 | 红 |
+| `configured` 恒 true | 红 |
+| `preview` 恒 true | 红 |
+| 清单 `notes` 恒用 fallback | 红 |
+| 清单 `updateAvailable` 忽略显式值 | 红 |
+| `localUpdateFallback` 的 preview 恒 false | 红 |
+| beatmap 标签截 12 字符 | 红 |
+| beatmap 不去首尾下划线 | 红 |
+| beatmap 的大写也替换成下划线 | 红 |
+| beatmap key 上限改 1024 | 红 |
+| beatmap mode 兜底改字 | 红（补「有 map 但缺 mode」样本后才红） |
+| beatmap 拒绝数组 map | 红（补 `map: []` 样本后才红） |
+| beatmap title 截 80 | 红 |
+| provider 不认 `cloud` | 红 |
+| spotify 前缀不去 | 红 |
+| sessionId 门槛 8→9 | 红（补「恰好 8 字符」样本后才红） |
+| 时长夹挤 `+2500` 改 `+0` | 红 |
+| 时长门槛 `max` 改 `min` | 红 |
+| 短歌档 80% 改 70% | 红 |
+| 30000 边界 `<=` 改 `<` | 红（补「恰好 30000」样本后才红） |
+| 长歌封顶 30000 改 40000 | 红 |
+| `trial` 判断去掉 | 红 |
+| podcast source 判断去掉 | 红 |
+| local 判断去掉 | 红 |
+| `requiredMs` 不向上取整 | 红 |
+| journal key 取前 12 位 | 红 |
+| journal 裁剪升序 | 红（跑 `--lib` 单测，回放层没有 prune 用例） |
+
+**56 个变异全红**，这一刀没有需要记录的「语义等价、不可观测」。
+
+闸门：`cargo test -p mineradio-core`（**36 个测试二进制全绿、共 356 passed**）、
+`clippy --all-targets -D warnings` 干净、`cargo fmt --check` 干净、
+`npm run test:ci` 194 passed、`npm run check:quick` 全过、12 个 fixture 全一致
+（254 / 23 / 72 / 95 / 247 / 266 / 270 / 169 / 38 / 77 / 53 / 195）。
+
+#### P2 进度（2026-12-04，第三十五刀：凭据与文件落盘）
+
+`crates/mineradio-core/src/credential_store.rs`（326 行 / 5 条单测）+
+`tests/credential_store_recorded.rs`（**88 条回放**）+ `scripts/record-credential-store.js`（314 行）。
+无新依赖（`base64` 早就在）。
+
+| 函数 | 搬了什么 |
+|---|---|
+| `is_credential_envelope` | `isEncryptedEnvelope`：类型守卫 + 24 码元门槛 + 前缀 |
+| `split_credential_envelope` / `join_credential_envelope` | `MR1` + base64(iv 12B / tag 16B / ct) 的切分与重拼 |
+| `default_credential_key_path` | `defaultKeyPathFor`：同目录 `.credential-key`，含 `dirname` / `join` 的 posix 语义 |
+| `encode_master_key_envelope` / `decode_master_key_envelope` | `MRK1:` + base64（DPAPI 密文必须 base64，见下） |
+| `resolve_cookie_file` | `getCookieFile` 系列：`process.env[KEY] \|\| 默认路径` |
+| `refresh_cookie_store` | `refreshConfiguredCookieStore`：`.file` 变了或 `force` 才重读 |
+| `save_cookie_store` | `saveConfiguredCookieStore`：先字符串化再落盘 |
+
+没搬的是真正的 IO 与加解密：`readConfiguredCookieFile` / `writeConfiguredCookieFile`、
+`encryptCredential` / `decryptCredential`（依赖 Electron `safeStorage`）、`ensureMasterKey`。
+录制时这三类用替身钩子（`__setReadValue` / `__takeWrites`）把「读了什么、写了什么」记进结果，
+这样 `.file` 缓存失效的判定才是可观测的。
+
+**这一刀记下两条不能猜的硬事实：**
+
+1. **主密钥信封必须 base64。** DPAPI 输出是随机字节，直接当 UTF-8 存会把非法序列替换掉
+   （实测 64 B → 113 B），读回来永远解不开 —— 于是下次启动静默换一把新密钥，
+   之前加密的凭据全部报废。`MRK1:` 不是装饰。
+2. **`credential-crypto.js` 可以安全 `require`**（顶层只定义变量与函数，不碰文件也不碰
+   `safeStorage`），所以 `isEncryptedEnvelope` / `defaultKeyPathFor` 直接调真模块；
+   只有 `encodeKeyBlob` / `decodeKeyBlob` 没进 `module.exports`，才需要切片 + `extractConst('KEY_FILE_MAGIC')`。
+
+四个照直觉必错的点（模块头部有全文）：
+
+1. **门槛 24 是按 UTF-16 码元算的**，不是字节、也不是 `MAGIC.length`：21 字符的 `MR1…`
+   是 `false`、24 字符才是 `true`（`js_len`）。
+2. **`path.dirname('a')` 是 `'.'`**，而 `path.join('.', '.credential-key')` 会把 `./` 吃掉。
+   两步都不能用 `Path::parent()` 顶替。
+3. **`typeof text !== 'string'` 先把数组挡掉**：`decodeKeyBlob(['MRK1:AAAA'])` 是 `null`，
+   不守的话 `String([...])` 正好拼出合法信封，会被当字符串解出来（Rust 的 `js_string` 也这么拼，
+   所以这条必须靠守卫而不是靠「拼不出来」）。
+4. **`decodeKeyBlob` 先 `trim()` 再判前缀**，且 `blob.length ? blob : null` ——
+   `MRK1:` 后面接非法 base64 时 `Buffer.from` 给空 Buffer，同样归 `null`。
+
+| 变异 | 结果 |
+|---|---|
+| 信封门槛 24→20 | 红 |
+| 信封前缀放宽到 `MR` | 红 |
+| 信封前缀比较用 `contains` 而不是 `starts_with` | 红（补「前缀在中间 / 在末尾」样本后才红） |
+| `split` 长度门槛 24→20 | 红（补「总 20 / 27 字节」样本后才红） |
+| `split` 的 tag 起点错位 | 红 |
+| `split` 不去 `MR1` 前缀 | 红 |
+| `dirname` 根目录返回空串 | 红 |
+| `dirname` 无斜杠返回空串（`.` → `""`） | **绿（语义等价，不可观测）** |
+| `join` 点目录不走特例 | 红 |
+| `keyPath` 不归一反斜杠 | 红 |
+| `keyPath` 空串不兜底成 `.` | 红 |
+| `decodeKey` 不 trim | 红 |
+| `decodeKey` 空 blob 也返回 | 红 |
+| `decodeKey` 非字符串也处理 | 红（补「数组包着合法信封」样本后才红） |
+| `resolve` 不判空 | 红 |
+| `refresh` 忽略 `force` | 红 |
+| `refresh` 文件比较方向反了 | 红 |
+| `save` 不做字符串化 | 红 |
+| `encodeKey` 直接写十六进制不 base64 | 红 |
+
+**19 个变异，18 红。** 唯一不可观测的一条：`posix_dirname` 的无斜杠分支返回 `"."` 还是 `""`
+—— 它唯一的调用方 `posix_join` 把两者走同一分支（`dir == "." || dir.is_empty()`），
+所以任何输入下输出都一样，属于「改坏了测不出来但也没改坏」。
+
+闸门：`cargo test -p mineradio-core`（**37 个测试二进制全绿、共 362 passed**）、
+`clippy --all-targets -D warnings` 干净、`cargo fmt --check` 干净、
+`npm run test:ci` 194 passed、`npm run check:quick` 全过、**全部 32 个 `*:check` 脚本一致**
+（新增 `credential-store-cases.jsonl` 88 条，已接进 `package.json` 与 CI）。
+
+#### P2 进度（2026-12-04，第三十六刀：`/api` 路由表与分发判定）
+
+`crates/mineradio-core/src/api_routes.rs`（375 行 / 6 条单测）+
+`crates/mineradio-server/src/api.rs`（270 行 / 6 条单测）+
+`tests/api_routes_recorded.rs`（5 条回放）+ `scripts/record-api-routes.js`（287 行）+
+`mineradio-server/src/lib.rs` 的分发改写（+247 −32）。无新依赖。
+
+**这一刀解决的是一个「数不清」的问题。** `server.js` 的分发是一条约 2,400 行的
+`if (pn === '…')` 链，没有注册表。于是「一共有哪些路由」「哪几条校验 HTTP 方法」
+「方法不符时回什么」这三件事只能靠数代码 —— 而前端是拿路径硬拼 `fetch()` 的，
+少一条就是一片功能静默失效、多一条是能被跨站打的空门。
+
+做法：把 if 链**录成数据**。按顶层 `\n  if (` 切分支（更深缩进的 `if` 属于分支内部），
+每个分支收集 `pn === '…'` 字面量、`req.method !== '…'` 守卫、以及 405 应答体
+（用 `new Function` 求值 —— 那几行都是纯字面量对象，求值才逐字节真实）。
+Rust 侧的表逐条对齐，`npm run apiroutes:check` + 回放测试双向钉住。
+
+| 文件 | 内容 |
+|---|---|
+| `api_routes` | 127 条路由（125 `/api` + `/` + `/favicon.ico`）、14 条方法守卫、8 条彩蛋保护、门判定 |
+| `api`（server） | `resolve_api` 纯判定 + `send_json` 五头 + 423 / 501 应答 |
+| `lib.rs` | `/api` 与 `/api/{*rest}` 改走 `api_dispatch`；`GateConfig` 启动时定门配置 |
+
+**四个不能猜的事实：**
+
+1. **只有 14 条路由校验方法，且全是 `POST`**，其余 113 条 GET / POST 通吃。
+   axum 里不能"顺手"拆成 `get()` / `post()` —— 前端有拿 POST 打 `/api/search` 的地方。
+2. **405 应答体有五种形状**：`{ok,error}` / `{accepted,error}` / `{provider,success,error}` /
+   `{provider,ok,reason}` / `{active,handled,error}`。统一成一种会把前端错误分支打歪，
+   所以逐条存原文（连键序一起）。
+3. **未登记的 `/api/*` 不是 501 而是纯文本 404**：JS 里它掉到静态分支，最终
+   `Not Found`。这个差别决定了前端看到的是"接口不存在"还是"接口没搬"。
+4. **彩蛋门的兜底方向是反的**：门文件路径为空 → **恒放行**（浏览器直跑服务的状态）；
+   文件读不出来 / JSON 非法 → **恒拒绝**。写反了要么登录永远可用、要么永远不可用。
+
+另外 `JSON.parse(text) || {}` 这条兜底在 Rust 里其实是**冗余**的（`Value::get` 对
+非对象返回 `None`，等价于空对象），变异测试里它确实测不出来 —— 记在下面表里。
+
+| 变异 | 结果 |
+|---|---|
+| 表：少一条路由 / 多一条路由 | 红 ×2 |
+| 表：方法守卫改 GET / 多给一条 / 少一条 | 红 ×3 |
+| 表：405 体换形状 | 红 |
+| 彩蛋集合：换掉一条 / 重复一条 | 红 ×2 |
+| 门版本号常量改字 / 环境变量名改字 | 红 ×2 |
+| 门：未配置也拒绝 | 红 |
+| 门：读失败当放行 / 非法 JSON 当放行 | 红 ×2 |
+| 门：不校验 `cookieResetVersion` | 红 |
+| 门：`resetComplete` 用宽松真值 | 红 |
+| 门：`unlocked` 用宽松真值 | 红（补「`'yes'`」样本后才红：原来只有 `false` 一条假值样本） |
+| 门：去掉 `\|\| {}` 兜底 | **绿（语义等价：`Value::get` 对非对象本就返回 `None`）** |
+| 查表：二分比较方向反了 | 红 |
+| 守卫比较大小写敏感 / 守卫无条件拒绝 | 红 ×2 |
+| 分发：未知路径也当未实现 | 红 |
+| 分发：先判守卫再判彩蛋门 | **绿（语义等价：两个集合当前无交集）** |
+| 分发：405 体恒空对象 / 彩蛋门方向反了 | 红 ×2 |
+| 门文件：空串也当配置了 / 门版本空串直接用 | 红 ×2 |
+| `send_json` 漏掉 `pragma` | 红 |
+| 423 体 `error` 改字 / 501 体缺 `reason` | 红 ×2 |
+
+**29 个变异，27 红。** 两条绿的都写清了为什么测不出来（想测出来得先给数据加交集）。
+
+这一刀的变异脚本还立了两条规矩，写在这里免得下次重犯：
+
+- **基线自检**：先跑一遍未变异的测试，必须绿才继续。上一次跑超时被 SIGTERM 打断，
+  源码留在改坏的状态，下一轮的"全红"全是假的（20 条里 19 条假红）。
+- **任何退出路径都还原**：`try/finally` 兜住整个循环，用启动时的快照回写，
+  而不是每条各自回写 —— 被打断时前者才生效。
+- **两个测试目标都得跑**：`rejects_method` / `find_api_route` 的单测在 lib 里
+  （`--lib`），405 应答体的逐条比对只在集成测试（`--test`）里。只跑一个，
+  查表方向反了、守卫恒拒绝这类都会假绿。
+
+闸门：`cargo test -p mineradio-core -p mineradio-server`（**41 个测试二进制全绿、共 391 passed**）、
+`clippy -p mineradio-core -p mineradio-server --all-targets -D warnings` 干净、
+`cargo fmt --all --check` 干净、`npm run test:ci` 194 passed、`npm run check:quick` 全过、
+**全部 33 个 `*:check` 脚本一致**（新增 `apiroutes:check`，已接进 CI；
+`API_ROUTES` 挂了 `#[rustfmt::skip]` —— 它是数据表，一条一行才和 fixture 对得上）。
+
+⚠️ `cargo clippy --workspace` 会在 `mineradio-desktop` 上因 `tauri::generate_context!`
+失败（缺构建期资源），与本次改动无关；闸门用 `-p mineradio-core -p mineradio-server`。
+
+#### P2 进度（2026-12-04，第三十七刀：音频 / 封面代理与本地 handler）
+
+`crates/mineradio-core/src/audio_proxy.rs`（444 行 / 6 条单测）+
+`crates/mineradio-server/src/handlers.rs`（240 行）+ `tests/audio_proxy_recorded.rs`
+（**167 条回放** / 2 条测试）+ `scripts/record-audio-proxy.js`（250 行）+
+`mineradio-http` 的 `request_bytes`（+77）+ `mineradio-server/src/lib.rs`（+487 −44）。
+
+**这是 `server.js` 十刀里的最后一刀。** 它把"全线 501"变成"能出声"：`/api/audio` 真的
+转发字节（含 Range）、`/api/cover` 真的取回封面，另外四条纯本地路由也认领了。
+
+| 函数 / 路由 | 搬了什么 |
+|---|---|
+| `audio_proxy_headers` | Referer 按域名白名单猜（网易云 / QQ / 汽水 / 酷狗，**酷狗那档覆盖前两档**）+ Range 透传 |
+| `kugou_audio_referer` | `kugou.com` 域专用 Referer |
+| `audio_content_type_for_url` | **先看 URL 后缀再看上游**：上游给 `application/octet-stream` 时浏览器不肯播 |
+| `audio_range_plan` | `sendAudioBuffer` 的区间与三态（200 / 206 / 416） |
+| `audio_upstream_headers` / `cover_response_headers` | 转发头；封面允许长缓存、音频一律 `no-store` |
+| `is_valid_cover_url` | `/^https?:\/\//i`（正则从源码抠出来重新构造） |
+| `/api/update/{download,patch}{,/status}` | 恒定 410 `UPDATE_EXTERNAL_ONLY` |
+| `/api/listen/total` | 非网易云直接 `{supported:false}`；网易云要登录态 → 仍 501 |
+| `HttpClient::request_bytes` | 新接口：状态码 / 头 / 字节都交出来，**>= 400 不报错**（代理要原样转发） |
+
+**四个不能猜的事实：**
+
+1. **`audioProxyHeadersFor` 的三档 Referer 是有顺序的**：QQ → 汽水 → 酷狗，酷狗最后判并覆盖。
+   顺序写错会让两家同时 403（它们都校验 Referer 白名单）。
+2. **Content-Type 的兜底是 `audio/mp4` 不是 `audio/mpeg`**：`sendAudioBuffer` 里
+   `contentType || 'audio/mp4'`；而 `audioContentTypeForUrl` 的兜底才是 `audio/mpeg`。
+   两个兜底不一样，很容易串。
+3. **`bytes=-500`（尾 500 字节）被当成 `start=0,end=500`** —— 这是 JS 的已知 bug。
+   照抄比"修好"安全：修了会让两版对同一个请求回不同的字节区间。多区间
+   （`bytes=0-9, 20-29`）与非法值一律整段 200，也是同一处 `exec()` 失败的后果。
+4. **`&Request` 不能带过 `await`**：`axum::body::Body` 是 `Send` 但不是 `Sync`，于是
+   `&Request<Body>` 不是 `Send`，整个 handler 的 future 就不是 `Send`，axum 直接拒绝
+   注册（报错在 `.route(...)` 那一行，和真正的原因隔着两层）。Range 必须在 await 前
+   取成 owned `String`。
+
+**已知偏差（写在这里免得当成 bug 找）：**
+
+- **两条流都是整段缓冲**（JS 是一边收一边吐）。一首 40 MB 的 FLAC 会整份进内存，
+  首字节延迟也变成"整首下载完"的延迟。换成流式要再给 `HttpClient` 加 `bytes_stream`，
+  并把 Node 那套"空闲 9 秒 / 12 秒"的超时重新表达一遍 —— 独立一刀，留到 P4 音频专项。
+- **汽水加密音频（URL 带 `#auth=`）没走本地解密**，直接按普通音频转发。表现为那个源
+  可能放不出来（前端拿到密文），不会静默出错。解密器（`qishui_decrypt`）已搬完，
+  缺的是把它接到这条路由上。
+- **只认领了 6 条路由**：其余 119 条仍是 501 桩。**各平台出网 handler（网易云 / QQ /
+  酷狗 / 汽水 / Spotify / Apple Music 的搜索、歌单、点赞、评论）不在这一刀里** ——
+  它们每一条都要真实账号才能验证，属于 P3 的活，不是"再搬几千行"能代替的。
+
+| 变异 | 结果 |
+|---|---|
+| 默认 Referer 换成 QQ | 红 |
+| 酷狗那档不再覆盖 | 红 |
+| 只认 `qq.com` 不认 `qpic.cn` | 红 |
+| 汽水少认 `douyin` | 红 |
+| 域名不转小写（`host_of`） | **绿（语义等价：`Url::parse` 已按 WHATWG 把小写化 host）** |
+| 空 Range 也带上 | 红 |
+| flac 判成 mpeg / 不认 m4a / 上游优先于后缀 / 兜底改 ogg | 红 ×4 |
+| 只认小写 `bytes=` | 红 |
+| 多区间也当有效（`-` 计数判定） | 红 |
+| `end` 不夹到 `total-1` | 红 |
+| `start >= total` 不单独判 416 | **绿（等价：`end` 夹紧后 `start > end` 已经成立）** |
+| 206 的 Content-Length 差一 / 416 的 Content-Range 改字 / 206 的少了 `/total` | 红 ×3 |
+| 整段 Content-Length 用 `u8` 截断 | 红 |
+| `sendAudioBuffer` 兜底改成 mpeg | 红 |
+| 空串封面 URL 也算合法 | **绿（等价：长度 0 本就过不了前缀比较）** |
+| 只认小写协议 / 不要求 `://` / 不认 https | 红 ×3 |
+| 酷狗 referer 不转小写 | **绿（同 host 归一化）** |
+| 不转 Content-Range | 红 |
+| 不转 Content-Length | **绿（等价：整段缓冲后 axum 按实体长度补同一条头）** |
+| 音频 `Cache-Control` 改成可缓存 / 封面 `max-age` 改短 | 红 ×2 |
+
+**28 个变异，23 红。** 五条绿的都写清了原因 —— 其中三条是 `url` crate 或前缀比较本身
+就等价，一条是 `end` 夹紧的连带结果，一条是"整段缓冲"带来的可观测性丧失。
+
+补充两条变异脚本的规矩（接上一刀）：域名/协议这类**大小写**变异要用真域名样本
+（`TRACK.KuGou.COM`），否则只会在默认分支上打转;而"透传头是否存在"在整段缓冲的
+实现里天然不可观测 —— 这类变异应该记成等价，而不是硬造一个假样本让它变红。
+
+闸门（**只跑到一半，见下**）：
+
+| 闸门 | 结果 |
+|---|---|
+| `clippy -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log --all-targets -- -D warnings` | ✅ 干净（clippy 在 cargo test 炸掉之前就跑完了） |
+| `cargo fmt --all --check` | ✅ 干净 |
+| `npm run audioproxy:check` | ✅ 167 条一致 |
+| `cargo test -p …`（四 crate） | ❌ **未跑通**：磁盘满 → `os error 112` |
+| `npm run test:ci` / `check:quick` / 全部 `*:check` | ⚠️ **本轮未重跑**（环境坏了，见下） |
+
+⚠️ **这一刀的测试闸门没有验过，不能算绿。** 下次开工第一件事就是补跑上表三项，
+跑完才准往下接。
+
+**2026-12-04 环境事故（连累闸门，与代码无关）：**
+
+1. **E: 盘被 `target/debug/build` 吃满**（15 GB / 64 GB 分区，只剩 7.3 MB），
+   `cargo test` 报 `failed to build archive … 磁盘空间不足 (os error 112)`。
+   删 `target/debug/build` 后回收到 3.3 GB，但 **`mineradio-core` / `-log` /
+   `-http` / `-server` 四个目录里有十来个 `.o` / `.pdb` / `.rmeta` 删不掉，
+   报「拒绝访问」** —— 文件处于 delete-pending 态，句柄被别人占着。
+   实测 ACL 正常（owner = `shao`，Authenticated Users 有 Modify）、可读、可新建，
+   就是不能改不能删。这个占用者一直没找到（`tasklist` 里没有 rustc / cargo /
+   测试二进制，只剩两个 `sandbox-cli`），怀疑是本会话的「修改备份」服务在复制
+   这些产物时泄漏了句柄。
+2. **C: 盘同时被吃满（0 字节可用）**，元凶是同目录下的会话备份
+   `C:\Users\shao\.workbuddy\workspace\sessions\<id>\modify_backup_v2\commits`
+   —— **7.7 GB 全是 `target/` 的 `.pdb`/`.exe`/`.rlib`/`.o` 副本**（269 个 pdb 就
+   占 6.5 GB）。这等于每次动 Rust 代码，构建产物都被再备份一份到 C:。
+   备份目录同样删不掉（同一个 delete-pending 症状），连 0 字节的旧日志都删不掉。
+3. 结论：**这台机器现在处于"任何进程都不能删文件"的状态**，`cargo` 连
+   "链接完删掉临时 `.rcgu.o`"这一步都过不去，所以第十刀之后**一行都没能重新编译**。
+   换过 D: 盘新建 `CARGO_TARGET_DIR`（713 GB 空闲）也一样在删除那步炸——
+   证明与空间、与具体目录都无关。
+
+**处置与复验（2026-12-04 14:40）**：
+
+1. ✅ 重启后句柄释放，delete-pending 消失；`cargo` 能正常删除并重建临时产物。
+2. ✅ `target/debug/build` 已清，`target/` 现为 **6.5 GB**；E: 剩 8.6 GB，C: 剩 8.7 GB。
+3. ⏳ `**/target/**` 还没加进 `excluded_backup_roots.json`（**下次动 Rust 前先加**，
+   否则备份服务还会把 `.pdb` 副本写到 C:）。
+4. ⏳ `CARGO_TARGET_DIR=D:\mrb-target` 暂缓：当前空间够用，换目标目录要全量重编。
+5. ✅ **第三十七刀闸门已补跑，全部通过**（见下）。
+
+| 闸门 | 结果 |
+|---|---|
+| `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ 49 个测试二进制全绿、**473 passed**，exit 0 |
+| `cargo fmt --all --check` | ✅ 干净 |
+| `clippy`（同四 crate，`--all-targets -D warnings`） | ✅ 干净 |
+| 34 个 `*:check` | ✅ 34/34 一致 |
+| `npm run test:ci` | ✅ 194 passed / 0 failed |
+| `npm run check:quick` | ✅ All checks passed |
+
+结论：第三十四 ~ 三十七刀**代码与闸门都成立**，只是尚未提交。
+进度总览改看 **`docs/STATUS.md`**，本文件只保留施工细节。
 
 
 ---

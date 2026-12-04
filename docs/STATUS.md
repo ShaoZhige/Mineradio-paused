@@ -1,0 +1,157 @@
+# Mineradio 当前状态（2026-12-04 14:40 实测核验）
+
+> 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
+> 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
+> 架构冻结说明在 `docs/ARCHITECTURE.md`（Electron 时代 · v3.3.0 终版）。
+
+## 0. 一句话
+
+P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
+（19 个单元 + `server.js` 十刀）。**服务端 parity 尚未达成**：125 条 `/api` 里只有 7 条接了真实 handler，
+其余 118 条仍是 501 桩。工作区有 4 刀改动未提交。
+
+- 分支：`tauri-rewrite` · HEAD `dc5c087` · `git describe` = `v3.3.0-35-gdc5c087`
+- 未提交：35 个路径（11 改 + 24 新增），对应第三十四 ~ 三十七刀
+- 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**，闸门今天全部补跑通过
+
+## 1. 本次核验的闸门（2026-12-04 14:38 实跑）
+
+| 闸门 | 命令 | 结果 |
+|---|---|---|
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **49 个测试二进制全绿 / 473 passed**，exit 0 |
+| 格式 | `cargo fmt --all --check` | ✅ 干净 |
+| 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
+| 一致性脚本 | 34 个 `*:check` 逐个跑 | ✅ **34/34 一致**（0 失败） |
+| 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（62s） |
+| 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
+
+`contract:check` 与 `hash:check` 仍与 v3.3.0 一致：**125 路由 / 130 桥项 / 10 事件**、
+`public/` **169 文件 / 18.94 MB** 逐字节未动。
+
+⚠️ `cargo clippy --workspace` 会因 `mineradio-desktop` 的 `tauri::generate_context!`
+（缺构建期资源）失败，与代码无关；闸门固定用上面四个 `-p`。
+
+## 2. 已完成
+
+### P0 / P1
+
+| 项 | 状态 |
+|---|---|
+| 工具链（Rust 1.100 / MSVC 2022 / tauri-cli 2.12.6 / rust-anything 4.0.0） | ✅ 细节见 `memory/topics/tauri-rewrite-toolchain.md` |
+| 契约冻结 `docs/API-CONTRACT.json` + `docs/PUBLIC-HASHES.txt` | ✅ 两个脚本带 `--check`，已进 CI |
+| axum 静态托管 + `/api` 501 桩 + Host / `Sec-Fetch-Site` / `/internal` token 三道守卫 | ✅ `crates/mineradio-server` |
+| Tauri 窗口指向本地服务、shim 116 方法返回 `NOT_IMPLEMENTED` | ✅ `src-tauri/`、`scripts/gen-shim.js` |
+| WebView2 CDP 渲染验收（three.js / 玻璃 / 字体 / canvas，JS 异常 0） | ✅ 见 §7 P1 进度 |
+
+### P2：`server/` 19 个单元全部搬完
+
+| 单元 | 落地 | 备注 |
+|---|---|---|
+| `static-assets` | `static_assets.rs` | 23 条回放 + 端到端 11/11 一致 |
+| `spotify-cdp-bridge` / `spotify-cdp` / `spotify-cdp-session` | 三模块 | 注入源码逐字节 |
+| `qishui-audio-decryptor` | `qishui_decrypt.rs` | 纯算法 |
+| `apple-music-lyrics` / `apple-music-api` | 两模块 | — |
+| `qq-vip-api` | `qq_vip.rs` | — |
+| `qishui-client-bridge` | `qishui_client_bridge.rs` + `qishui_client_state.rs` | 宿主 IO 由 trait 提供 |
+| `spotify-partner` / `qishui-auth-v6` | 两模块 | `qishui-auth-v6/` 是渲染层 UI，工具判定 keep-in-js |
+| `dj-analyzer` / `dj-worker` / `dj-analyzer-host` | 三模块 | `utilityProcess` 外壳不搬 |
+| `qishui-qr-login` | `qishui_qr_login.rs` | — |
+| `kugou-api` | 三刀：`kugou_credentials` / `kugou_membership` / `kugou_mapping` | `handle*` 编排留宿主 |
+| `qishui-api` | 三刀：`qishui_profile` / `qishui_stream` / `qishui_media` | 同上 |
+| `spotify-api` | 两刀：`spotify_mapping` / `spotify_auth` | 同上 |
+
+### P2：`server.js` 十刀（全部完成）
+
+| # | 模块 | 状态 |
+|---|---|---|
+| 1 | `server_common.rs` | ✅ |
+| 2 | `netease_crypto.rs` | ✅ |
+| 2b | `netease_request.rs` | ✅ |
+| 3 | `netease_mapping.rs` | ✅ |
+| 4 | `qq_common.rs` | ✅ |
+| 5 | `podcast_mapping.rs` + `weather_radio.rs` | ✅ |
+| 6 | `update_check.rs` + `beatmap_cache.rs` + `listen_report.rs` | ✅（未提交） |
+| 7 | `credential_store.rs` | ✅（未提交） |
+| 8a | `api_routes.rs` + `mineradio-server/src/api.rs` | ✅（未提交） |
+| 8b | `audio_proxy.rs` + `mineradio-server/src/handlers.rs` | ✅（未提交） |
+
+### 代码规模（实测）
+
+| crate | 行数 |
+|---|---:|
+| `mineradio-core` | 43,163（38 个模块） |
+| `mineradio-http` | 1,397 |
+| `mineradio-log` | 1,930 |
+| `mineradio-server` | 1,736 |
+| **合计** | **48,226 行 / 95 个 `.rs`** |
+
+测试资源：`mineradio-core` 下 **37 个集成测试文件 / 36 份 fixture**；`package.json` 里
+**34 个 `*:check`** 全部接进 CI。
+
+## 3. 未完成
+
+### 3.1 服务端 handler 接线（下一步主线）
+
+`/api` 共 125 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **7 条**：
+
+- `/api/audio`（含 Range）、`/api/cover`
+- `/api/update/{download,patch}{,/status}` —— 恒定 410 `UPDATE_EXTERNAL_ONLY`
+- `/api/listen/total` —— 非网易云 `{supported:false}`，网易云仍需登录态 → 501
+
+**剩余 118 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
+`HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
+的搜索、歌单、点赞、评论等）。
+
+### 3.2 已知偏差（照抄 JS 行为，不要当 bug 修）
+
+1. **音频 / 封面整段缓冲**：一首 40 MB FLAC 会整份进内存，首字节延迟 = 整首下载完。
+   流式化要给 `HttpClient` 加 `bytes_stream` 并重表达 Node 的空闲超时，独立一刀（P4 音频专项）。
+2. **汽水加密音频（URL 带 `#auth=`）没走本地解密**，按普通音频转发 → 该源可能放不出。
+   `qishui_decrypt` 已搬完，缺的是把它接到 `/api/audio`。
+3. **`bytes=-500` 被当成 `start=0,end=500`**：JS 的既有 bug，修了会让两版回不同字节区间。
+
+### 3.3 后续阶段
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| P3 | 116 个 `desktopWindow` 方法 + 同步 XHR + 文件拖入 | 未开始 |
+| P4 | 原生层（圆角 / DWM / HID / 壁纸宿主 / 桌面模式） | 未开始 |
+| P5 | NSIS 自定义模板、`tauri-plugin-updater` 新密钥、CI 矩阵 | 未开始 |
+| P6 | 双壳并行 QA、`main` 切 Tauri、Electron 归档 tag | 未开始 |
+
+DoD 清单见 `docs/REWRITE-PLAN.md` §11。
+
+## 4. 工作区需要处理的四刀（未提交）
+
+| 刀 | 文件组 |
+|---|---|
+| 34 | `update_check.rs` / `beatmap_cache.rs` / `listen_report.rs` + 3 测试 + 3 fixture + `record-update-misc.js` |
+| 35 | `credential_store.rs` + 测试 + fixture + `record-credential-store.js` |
+| 36 | `api_routes.rs` + `server/api.rs` + 测试 + `api-routes.json` + `record-api-routes.js` |
+| 37 | `audio_proxy.rs` + `server/handlers.rs` + 测试 + fixture + `record-audio-proxy.js` |
+
+共享改动（`lib.rs` ×2、`js.rs`、`mineradio-http`、两个 `Cargo.toml`、`Cargo.lock`、
+`package.json`、`ci.yml`、`REWRITE-PLAN.md`）需要随刀拆分或单独收尾 —— 拆分手法沿用前几轮：
+备份四份共享文件 → 重建「只有第一刀」的中间态 → 单刀跑测试 → 提交 → 恢复下一态。
+
+## 5. 文档地图
+
+| 文档 | 定位 | 是否现行 |
+|---|---|---|
+| `README.md` | 面向用户：v3.3.0 发布版 | ✅ 现行（发版用） |
+| `docs/STATUS.md` | 本页：进度与下一步 | ✅ 现行，**先读这份** |
+| `docs/REWRITE-PLAN.md` | 方案 v2 + 施工日志（§7.2） | ✅ 现行，按节检索 |
+| `docs/ARCHITECTURE.md` | Electron 时代架构 | 🧊 冻结于 v3.3.0，只用于维护发布版 |
+| `docs/TAURI-REWRITE-PLAN.md` | 方案 v1 | 🧊 已被 v2 取代 |
+| `docs/HANDOFF*.md` | 2026-11 之前的会话交接 | ⚠️ 已过期，gitignore，仅供追溯 |
+| `docs/API-CONTRACT.json` / `PUBLIC-HASHES.txt` | 契约与字节基线 | ✅ 由 `*:check` 守着 |
+| `memory/topics/*.md` | 各模块踩坑与红线 | ✅ 现行（动对应模块前必读） |
+
+## 6. 红线（跨会话有效）
+
+1. **录制器绝不 `require('server.js')`**：顶层会跑 `refreshConfiguredCookieStores(true)`，
+   开发版 `safeStorage` 解不开时会重建主密钥并覆盖，同目录全部凭据作废。
+2. **开发版不能碰生产 `userdata`**（`D:\Mineradio`）：同上。
+3. **禁止强杀进程**：`taskkill /F` 会留下 WE 窗口。
+4. **临时脚本放 `ztest/`**（整目录 gitignore），不放仓库根。
+5. **`public/` 逐字节不动**：`hash:check` 会拦。
