@@ -1413,6 +1413,58 @@ mod tests {
     /// `/api/cuefield/feedback` 的完整往返：空统计 → 追加 → 统计变非空 → 非法 rating → 405。
     ///
     /// 反馈文件落在 `<public_dir 的父目录>/data/cuefield-feedback.jsonl`，
+    /// `/api/update/latest`：没配仓库时**一次出网都不发**，直接给本地兜底。
+    ///
+    /// `fixture_dir()` 里没有 `package.json`，所以 `readUpdateConfig({})` 得到
+    /// `configured: false` —— 这条正好验「不出网」的早退分支，也就不会在 CI 里真的
+    /// 去打 GitHub（沙箱里 api.github.com 出网是不通的，真打会让测试变脆）。
+    ///
+    /// 三条线路的降级链本身由 `mineradio-core` 的 32 条编排级回放钉着，这里只验
+    /// 「handler 认领了这条路由、应答形态对、且没落到 501 桩」。
+    #[tokio::test]
+    async fn update_latest_without_config_never_touches_the_network() {
+        let dir = fixture_dir();
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/update/latest", &[]).await;
+        assert_eq!(status, 200);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(!text.contains("NOT_IMPLEMENTED"), "落到了 501 桩：{text}");
+
+        let value: serde_json::Value = serde_json::from_str(&text).expect("应答是 JSON");
+        // 没配仓库 → configured=false、不提示更新、版本号回落到当前版本。
+        assert_eq!(value["configured"], serde_json::json!(false));
+        assert_eq!(value["updateAvailable"], serde_json::json!(false));
+        assert_eq!(value["preview"], serde_json::json!(false));
+        // 版本号取 `package.json` 或 DEFAULT_VERSION。
+        assert!(
+            value["currentVersion"].is_string(),
+            "currentVersion 应当是字符串：{text}"
+        );
+        assert_eq!(value["latestVersion"], value["currentVersion"]);
+        // 键序与 JS 一致。
+        let order: Vec<usize> = [
+            "configured",
+            "preview",
+            "updateAvailable",
+            "currentVersion",
+            "latestVersion",
+            "release",
+        ]
+        .iter()
+        .map(|key| text.find(&format!("\"{key}\":")).expect("键存在"))
+        .collect();
+        assert!(
+            order.windows(2).all(|pair| pair[0] < pair[1]),
+            "键序应为 configured/preview/updateAvailable/currentVersion/latestVersion/release：{text}"
+        );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `fixture_dir()` 是临时目录，所以天然隔离、不会碰仓库里的 `data/`。
     #[tokio::test]
     async fn cuefield_feedback_round_trip_and_method_guard() {

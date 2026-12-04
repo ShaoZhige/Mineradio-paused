@@ -35,10 +35,20 @@ function isIdentifierChar(ch) {
  * @returns {string}
  */
 function extractSourceFunction(source, name) {
-  const start = source.indexOf(`function ${name}(`);
-  if (start < 0) throw new Error(`找不到函数 ${name}`);
+  const marker = `function ${name}(`;
+  const at = source.indexOf(marker);
+  if (at < 0) throw new Error(`找不到函数 ${name}`);
 
-  let index = source.indexOf('{', start);
+  // 往回看是否紧挨着 `async ` —— 有的话要从 `async` 开始切，否则切出来的函数体里
+  // 的 `await` 会变成语法错误（`function f() { await x }`）。
+  // 只回退一个 token，避免把 `export async function` 这类前缀也吃进来。
+  const asyncPrefix = 'async ';
+  let start = at;
+  if (at >= asyncPrefix.length && source.slice(at - asyncPrefix.length, at) === asyncPrefix) {
+    start = at - asyncPrefix.length;
+  }
+
+  let index = source.indexOf('{', at);
   if (index < 0) throw new Error(`函数 ${name} 没有函数体`);
   let depth = 0;
 

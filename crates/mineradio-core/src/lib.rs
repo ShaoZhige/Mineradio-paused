@@ -42,4 +42,5 @@ pub mod spotify_mapping;
 pub mod spotify_partner;
 pub mod static_assets;
 pub mod update_check;
+pub mod update_fetch;
 pub mod weather_radio;

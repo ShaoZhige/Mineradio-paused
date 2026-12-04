@@ -29,6 +29,7 @@ use mineradio_core::beatmap_cache::{
     compact_beat_map_cache_payload, node_path_root, resolve_beat_cache_dir,
 };
 use mineradio_core::listen_report::normalize_listen_report_provider;
+use mineradio_core::update_fetch::{UpdateIo, UpdateResponse};
 use mineradio_http::ua::DESKTOP_CHROME_UA;
 use mineradio_http::{HttpClient, Request as HttpRequest};
 use mineradio_log::{Fields, Level};
@@ -88,6 +89,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/app/version" => Some(app_version(state)),
         "/api/beatmap/cache" => Some(beatmap_cache(state, &method, &query, body.as_deref())),
         "/api/beatmap/cache/status" => Some(beatmap_cache_status(state)),
+        "/api/update/latest" => Some(update_latest(state).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
@@ -162,6 +164,127 @@ fn env_snapshot() -> Value {
         }
     }
     Value::Object(map)
+}
+
+/// `/api/update/latest`：更新检查。三条线路的降级链全在
+/// [`mineradio_core::update_fetch`] 里（32 条编排级回放钉着），这里只负责
+/// 把 `package.json` + 环境变量快照交给它，再接上真实的 HTTP 客户端。
+///
+/// ## 与 JS 的一处已知偏差
+///
+/// `reason` 里可能嵌 JSON 解析器的错误文本 —— JS 是 V8 的
+/// `Expected property name or '}' in JSON at position 1`，这里是 serde 的
+/// `key must be a string at line 1 column 2`。引擎不同，无法逐字一致；这段文本
+/// 只作诊断用（前端不解析它），行为（走 yml 降级）完全一致。
+async fn update_latest(state: &AppState) -> Response {
+    use mineradio_core::update_check::read_update_config;
+    use mineradio_core::update_fetch::{fetch_latest_update_info, UpdateEnv};
+
+    // `UPDATE_FALLBACK_NOTES`（server.js 220 行）—— 编排在 notes 为空时用它兜底。
+    const FALLBACK_NOTES: [&str; 2] = [
+        "本次下载入口已更换，请使用公告中的新网盘链接，并更新旧收藏。",
+        "修复音乐接口的登录、账号识别与播放稳定性问题。",
+    ];
+
+    let env = env_snapshot();
+    let config = read_update_config(&state.app_package, &env);
+    // `APP_VERSION = env.MINERADIO_VERSION || pkg.version || '2.2.0'` —— 与 `/api/app/version` 同一套折叠。
+    let app_version = {
+        let from_env = env
+            .get("MINERADIO_VERSION")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty());
+        let from_pkg = state
+            .app_package
+            .get("version")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty());
+        from_env
+            .or(from_pkg)
+            .unwrap_or(mineradio_core::app_info::DEFAULT_VERSION)
+            .to_string()
+    };
+    let fallback_notes = Value::Array(
+        FALLBACK_NOTES
+            .iter()
+            .map(|note| Value::String((*note).to_string()))
+            .collect(),
+    );
+    let update_env = UpdateEnv::from_config(&config, &app_version, fallback_notes);
+
+    let Some(client) = state.http.as_deref() else {
+        // 与 JS 的 catch 分支同构：TLS 后端初始化失败时给一个可读的 reason。
+        return send_json(
+            mineradio_core::update_check::local_update_fallback(
+                &Value::String("TLS backend unavailable".to_string()),
+                config
+                    .get("configured")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                false,
+                &app_version,
+                &update_env.fallback_notes,
+            ),
+            StatusCode::OK,
+        );
+    };
+
+    let io = ReqwestUpdateIo { client };
+    let body = fetch_latest_update_info(&io, &update_env).await;
+    send_json(body, StatusCode::OK)
+}
+
+/// [`UpdateIo`] 的 reqwest 实现：把 [`mineradio_http::HttpClient`] 适配成编排要的原语。
+struct ReqwestUpdateIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl UpdateIo for ReqwestUpdateIo<'_> {
+    async fn fetch(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        timeout_ms: u64,
+    ) -> UpdateResponse {
+        let mut request = HttpRequest::get().timeout(std::time::Duration::from_millis(timeout_ms));
+        for (name, value) in headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        match self.client.request_text(url, &request).await {
+            Ok(text) => UpdateResponse {
+                status: 200,
+                body: text,
+                error: None,
+            },
+            Err(error) => {
+                // 非 2xx 也要拿到状态码 —— `HttpError::status_code()` 给得出就照用，
+                // 给不出说明是传输层失败（超时 / DNS），走 `error` 那条路。
+                match error.status_code() {
+                    Some(status) => UpdateResponse {
+                        status,
+                        body: error.body().unwrap_or_default().to_string(),
+                        error: None,
+                    },
+                    None => UpdateResponse {
+                        status: 0,
+                        body: String::new(),
+                        error: Some(error.message()),
+                    },
+                }
+            }
+        }
+    }
+
+    fn read_local_file(&self, path: &str) -> Result<String, String> {
+        std::fs::read_to_string(path).map_err(|error| {
+            // 与 Node 的 `fs.readFileSync` 失败消息对齐。
+            if error.kind() == std::io::ErrorKind::NotFound {
+                format!("ENOENT: no such file or directory, open '{path}'")
+            } else {
+                error.to_string()
+            }
+        })
+    }
 }
 
 /// `/api/listen/total`：只有网易云有这条数据，其余平台直接说"不支持"。
