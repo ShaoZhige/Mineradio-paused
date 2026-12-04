@@ -4,6 +4,7 @@
 //! 被 axum 直接调用、也能被 rust-anything 的录制回放验证。
 
 pub mod api_routes;
+pub mod app_info;
 pub mod apple_music_api;
 pub mod apple_music_lyrics;
 pub mod audio_proxy;

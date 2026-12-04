@@ -71,6 +71,9 @@ struct AppState {
     favicon: Option<PathBuf>,
     /// 登录彩蛋门配置
     gate: GateConfig,
+    /// `/api/app/version` 用的 `package.json`。启动时读一次（与 JS 的模块级
+    /// `const APP_PACKAGE = readPackageInfo()` 一致）；读不到就是空对象，走兜底值。
+    app_package: Arc<serde_json::Value>,
     /// 出网客户端。`None` = TLS 后端初始化失败（正常不会出现），此时流类路由回 502。
     http: Option<Arc<mineradio_http::HttpClient>>,
     /// 日志出口；`None` = 这条链路没接日志（测试、裸跑服务）。
@@ -170,12 +173,15 @@ async fn start_inner(
         .with_context(|| format!("绑定 127.0.0.1:{port} 失败"))?;
     let addr = listener.local_addr().context("读取本地端口失败")?;
 
+    // `public/` 的上一级就是仓库根，`package.json` 在那里。
+    let app_package = Arc::new(read_package_json(&public_dir));
     let state = AppState {
         port: addr.port(),
         token: random_token(),
         public_dir,
         favicon,
         gate,
+        app_package,
         http: handlers::new_http_client().map(Arc::new),
         logger: logger.clone(),
     };
@@ -217,6 +223,20 @@ async fn start_inner(
 fn default_favicon(public_dir: &Path) -> Option<PathBuf> {
     let candidate = public_dir.parent()?.join("build").join("icon.ico");
     candidate.is_file().then_some(candidate)
+}
+
+/// 读 `public/` 上一级的 `package.json`。
+///
+/// 与 `server.js` 的 `readPackageInfo()` 同语义：**任何失败都返回 `{}`**，
+/// 由 `app_info::app_version_body` 走兜底值 —— 不要在这里报错，
+/// 裸跑服务（没有仓库根）本来就该给出 `2.2.0`。
+fn read_package_json(public_dir: &Path) -> serde_json::Value {
+    public_dir
+        .parent()
+        .map(|root| root.join("package.json"))
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()))
 }
 
 fn random_token() -> String {
@@ -1140,6 +1160,39 @@ mod tests {
         assert_eq!(status, 501);
         let (status, _, _) = request(port, &host, "/api/listen/total?provider=netease", &[]).await;
         assert_eq!(status, 501);
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `/api/app/version` 在**没有仓库根**时也要给出一条完整应答（走兜底值）。
+    ///
+    /// 测试的静态目录在系统临时目录下，上一级没有 `package.json` —— 正好覆盖
+    /// `readPackageInfo()` 读失败时返回 `{}` 的那条分支。
+    #[tokio::test]
+    async fn app_version_reports_package_info_with_fallbacks() {
+        let dir = fixture_dir();
+        let handle = start_with_port(0, dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, headers, body) = request(port, &host, "/api/app/version", &[]).await;
+        assert_eq!(status, 200);
+        let content_type = headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        assert!(
+            content_type.starts_with("application/json"),
+            "{content_type}"
+        );
+
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("\"name\":\"mineradio\""), "{body}");
+        assert!(body.contains("\"productName\":\"Mineradio\""), "{body}");
+        assert!(body.contains("\"version\":\"2.2.0\""), "{body}");
+        assert!(body.contains("\"manifestOverride\":false"), "{body}");
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

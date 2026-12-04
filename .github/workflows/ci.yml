@@ -220,6 +220,12 @@ jobs:
       - name: Audio / cover proxy fixtures match JS behaviour
         run: npm run audioproxy:check
 
+      # `/api/app/version` 18 条：应答体是 `server.js` 里的内联对象字面量，录制器
+      # 从源码里抠出来求值（键序 / 真值 / 原类型都是源码自己的行为）。`manifest`
+      # 只读环境变量，`package.json` 里写了也不认。
+      - name: App version route fixtures match JS behaviour
+        run: npm run appinfo:check
+
   required-gate:
     if: always()
     needs: [test-node]

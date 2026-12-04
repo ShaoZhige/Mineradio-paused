@@ -86,6 +86,8 @@
     "apiroutes:check": "node scripts/record-api-routes.js --check",
     "audioproxy:record": "node scripts/record-audio-proxy.js --write",
     "audioproxy:check": "node scripts/record-audio-proxy.js --check",
+    "appinfo:record": "node scripts/record-app-info.js --write",
+    "appinfo:check": "node scripts/record-app-info.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

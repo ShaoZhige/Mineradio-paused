@@ -19,6 +19,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{json, Map, Value};
 use url::form_urlencoded;
 
+use mineradio_core::app_info::app_version_body;
 use mineradio_core::audio_proxy::{
     audio_proxy_headers, audio_upstream_headers, cover_response_headers, is_valid_cover_url,
     INVALID_COVER_URL_BODY, MISSING_AUDIO_URL_BODY,
@@ -51,6 +52,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
     match path.as_str() {
         "/api/cover" => Some(cover_proxy(state, &query).await),
         "/api/audio" => Some(audio_proxy(state, &query, &range).await),
+        "/api/app/version" => Some(app_version(state)),
         "/api/update/download"
         | "/api/update/download/status"
         | "/api/update/patch"
@@ -86,6 +88,44 @@ fn update_external_only() -> Response {
         }),
         StatusCode::GONE,
     )
+}
+
+/// `/api/app/version`：包信息 + 更新配置折叠成一条应答。
+///
+/// 折叠逻辑在 [`mineradio_core::app_info::app_version_body`]（18 条回放钉着），
+/// 这里只补两样宿主数据：启动时读好的 `package.json` 与当前环境变量快照。
+fn app_version(state: &AppState) -> Response {
+    send_json(
+        app_version_body(&state.app_package, &env_snapshot()),
+        StatusCode::OK,
+    )
+}
+
+/// `app_version_body` 会读到的环境变量。
+///
+/// 只收这些键：整个 `std::env::vars()` 不适合塞进 JSON（含无关变量，也可能带上敏感值）。
+const APP_INFO_ENV_KEYS: [&str; 10] = [
+    "MINERADIO_VERSION",
+    "MINERADIO_UPDATE_REPOSITORY",
+    "GITHUB_REPOSITORY",
+    "MINERADIO_UPDATE_OWNER",
+    "MINERADIO_UPDATE_REPO",
+    "MINERADIO_UPDATE_MANIFEST",
+    "MINERADIO_UPDATE_MANIFEST_URL",
+    "MINERADIO_UPDATE_MANIFEST_FILE",
+    "MINERADIO_UPDATE_MIRRORS",
+    "MINERADIO_UPDATE_MIRROR",
+];
+
+/// 环境变量快照。缺失的键**不插**（JS 里是 `undefined`，与空串的语义不同）。
+fn env_snapshot() -> Value {
+    let mut map = Map::new();
+    for key in APP_INFO_ENV_KEYS {
+        if let Ok(value) = std::env::var(key) {
+            map.insert(key.to_string(), Value::String(value));
+        }
+    }
+    Value::Object(map)
 }
 
 /// `/api/listen/total`：只有网易云有这条数据，其余平台直接说"不支持"。
