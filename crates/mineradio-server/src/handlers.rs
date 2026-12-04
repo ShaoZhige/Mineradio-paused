@@ -14,7 +14,7 @@
 //! "socket 空闲 9 秒 / 12 秒"的超时语义重新表达一遍 —— 那是独立的一刀，
 //! 现在先保证**字节与头完全正确**，性能留到 P4 的音频链路专项里做。
 
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Map, Value};
 use url::form_urlencoded;
@@ -23,6 +23,10 @@ use mineradio_core::app_info::app_version_body;
 use mineradio_core::audio_proxy::{
     audio_proxy_headers, audio_upstream_headers, cover_response_headers, is_valid_cover_url,
     INVALID_COVER_URL_BODY, MISSING_AUDIO_URL_BODY,
+};
+use mineradio_core::beatmap_cache::{
+    beat_cache_root_info, beat_cache_status_body, beat_map_cache_file_name,
+    compact_beat_map_cache_payload, node_path_root, resolve_beat_cache_dir,
 };
 use mineradio_core::listen_report::normalize_listen_report_provider;
 use mineradio_http::ua::DESKTOP_CHROME_UA;
@@ -35,10 +39,15 @@ use crate::AppState;
 /// 音频转发给上游的超时（`fetchWithTimeout(audioUrl, …, 9000)`）。
 const AUDIO_UPSTREAM_TIMEOUT_MS: u64 = 9_000;
 
+/// `/api/beatmap/cache` POST 的请求体上限。JS 侧的 `readRequestBody` 也是按流累积，
+/// 没有显式上限；这里给一个宽松值，只防"把整个内存吃光"。
+const BEATMAP_CACHE_BODY_LIMIT: usize = 8 * 1024 * 1024;
+
 /// 认领一条路由。`None` = 没搬，调用方回 501。
 pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> Option<Response> {
     let path = req.uri().path().to_string();
     let query = parse_query(req.uri().query());
+    let method = req.method().clone();
     // 🔴 `&Request` 不能带过 `await`：`axum::body::Body` 是 `Send` 但不是 `Sync`，
     // 于是 `&Request<Body>` 不是 `Send`，整个 handler 的 future 就不是 `Send`。
     // 所以 Range 要在 await 之前取成 owned 的 `String`。
@@ -48,11 +57,27 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_string();
-    drop(req);
+    // 目前只有 `/api/beatmap/cache` 的 POST 需要请求体；其余路由先放掉 req。
+    let body = if path == "/api/beatmap/cache" && method == Method::POST {
+        match axum::body::to_bytes(req.into_body(), BEATMAP_CACHE_BODY_LIMIT).await {
+            Ok(bytes) => Some(bytes),
+            Err(_) => {
+                return Some(send_json(
+                    json!({ "ok": false, "error": "INVALID_BEATMAP_CACHE_PAYLOAD" }),
+                    StatusCode::OK,
+                ))
+            }
+        }
+    } else {
+        drop(req);
+        None
+    };
     match path.as_str() {
         "/api/cover" => Some(cover_proxy(state, &query).await),
         "/api/audio" => Some(audio_proxy(state, &query, &range).await),
         "/api/app/version" => Some(app_version(state)),
+        "/api/beatmap/cache" => Some(beatmap_cache(state, &method, &query, body.as_deref())),
+        "/api/beatmap/cache/status" => Some(beatmap_cache_status(state)),
         "/api/update/download"
         | "/api/update/download/status"
         | "/api/update/patch"
@@ -151,6 +176,237 @@ fn listen_total(query: &Map<String, Value>) -> Option<Response> {
         }),
         StatusCode::OK,
     ))
+}
+
+/// `/api/beatmap/cache`：本地分析结果缓存。GET 取、POST 存，其余方法 405。
+///
+/// 判定全在 [`mineradio_core::beatmap_cache`] 里（`path.parse` / `path.resolve` /
+/// `beatCacheRootInfo` 共 59 条双平台回放），这里只做目录 IO。
+///
+/// ## 与 JS 的一处已知偏差
+///
+/// 缓存文件不是合法 JSON 时，JS 把 `JSON.parse` 的 `SyntaxError.message` 原样塞进
+/// `reason`（文本随 V8 版本变），这里统一给 `BEAT_CACHE_READ_FAILED`。前端只把它当诊断
+/// 字符串用，不影响命中判定。
+fn beatmap_cache(
+    state: &AppState,
+    method: &Method,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    let platform = path_platform();
+    let dir = beat_cache_dir(state, platform);
+    let root = node_path_root(&dir, platform);
+    let info = beat_cache_root_info(&dir, platform, std::path::Path::new(&root).exists());
+    let dir_text = info
+        .get("dir")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+
+    match *method {
+        Method::GET => {
+            let key = query_str(query, "key").to_string();
+            // `safeBeatMapCacheFile` 先判 key：非法就直接当"没命中"，连目录都不碰。
+            let Some(file_name) = beat_map_cache_file_name(&Value::String(key.clone())) else {
+                return send_json(
+                    json!({ "ok": true, "hit": false, "key": key }),
+                    StatusCode::OK,
+                );
+            };
+            if let Err(reason) = ensure_beat_cache_dir(&info) {
+                return beat_cache_failed(&key, reason, &dir_text, true);
+            }
+            let file = std::path::Path::new(&dir_text).join(&file_name);
+            if !file.exists() {
+                return send_json(
+                    json!({ "ok": true, "hit": false, "key": key }),
+                    StatusCode::OK,
+                );
+            }
+            let entry = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+            let Some(entry) = entry else {
+                return beat_cache_failed(&key, "BEAT_CACHE_READ_FAILED", &dir_text, true);
+            };
+            // `raw && raw.map ? raw : null`
+            let map = entry.get("map").cloned().unwrap_or(Value::Null);
+            if !mineradio_core::js::js_truthy(&map) {
+                return send_json(
+                    json!({ "ok": true, "hit": false, "key": key }),
+                    StatusCode::OK,
+                );
+            }
+            // `entry.key || key`、`entry.meta || {}`、`entry.savedAt || 0`
+            let entry_key = entry.get("key").cloned().unwrap_or(Value::Null);
+            let out_key = if mineradio_core::js::js_truthy(&entry_key) {
+                entry_key
+            } else {
+                Value::String(key)
+            };
+            let meta = entry
+                .get("meta")
+                .cloned()
+                .filter(mineradio_core::js::js_truthy)
+                .unwrap_or_else(|| json!({}));
+            let saved_at = entry
+                .get("savedAt")
+                .cloned()
+                .filter(mineradio_core::js::js_truthy)
+                .unwrap_or_else(|| json!(0));
+            send_json(
+                json!({
+                    "ok": true,
+                    "hit": true,
+                    "key": out_key,
+                    "map": map,
+                    "meta": meta,
+                    "savedAt": saved_at,
+                }),
+                StatusCode::OK,
+            )
+        }
+        Method::POST => {
+            let parsed = body.and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
+            let Some(body_value) = parsed else {
+                return beat_cache_failed("", "BEAT_CACHE_WRITE_FAILED", &dir_text, false);
+            };
+            let payload = compact_beat_map_cache_payload(&body_value, now_ms());
+            if payload.is_null() {
+                return send_json(
+                    json!({ "ok": false, "error": "INVALID_BEATMAP_CACHE_PAYLOAD" }),
+                    StatusCode::OK,
+                );
+            }
+            let key_value = payload.get("key").cloned().unwrap_or(Value::Null);
+            let Some(file_name) = beat_map_cache_file_name(&key_value) else {
+                return send_json(
+                    json!({ "ok": false, "error": "INVALID_BEATMAP_CACHE_KEY" }),
+                    StatusCode::OK,
+                );
+            };
+            if let Err(reason) = ensure_beat_cache_dir(&info) {
+                return beat_cache_failed("", reason, &dir_text, false);
+            }
+            let directory = std::path::Path::new(&dir_text);
+            let file = directory.join(&file_name);
+            // JS 是 `writeFileSync(tmp)` + `renameSync(tmp, file)`：先写全再原子替换，
+            // 半截文件不会出现在命中路径上。
+            let tmp = directory.join(format!("{file_name}.tmp"));
+            let text = serde_json::to_string(&payload).unwrap_or_default();
+            if std::fs::write(&tmp, text).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+                return beat_cache_failed("", "BEAT_CACHE_WRITE_FAILED", &dir_text, false);
+            }
+            if std::fs::rename(&tmp, &file).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+                return beat_cache_failed("", "BEAT_CACHE_WRITE_FAILED", &dir_text, false);
+            }
+            send_json(
+                json!({
+                    "ok": true,
+                    "key": payload.get("key").cloned().unwrap_or(Value::Null),
+                    "savedAt": payload.get("savedAt").cloned().unwrap_or(Value::Null),
+                    "dir": dir_text,
+                }),
+                StatusCode::OK,
+            )
+        }
+        _ => send_json(
+            json!({ "ok": false, "error": "METHOD_NOT_ALLOWED" }),
+            StatusCode::METHOD_NOT_ALLOWED,
+        ),
+    }
+}
+
+/// `/api/beatmap/cache/status`：缓存是否启用 + 落在哪个盘。
+///
+/// 映射在 [`mineradio_core::beatmap_cache::beat_cache_status_body`]（20 条回放钉着），
+/// 这里只补宿主 IO：目录推导与"根目录是否真的存在"。
+///
+/// 与 JS 一致：**没有方法守卫** —— 任何方法都回 200（路由表里 `guard: None`）。
+/// 与上面的 `beatmap_cache` 一样各自算一次 `beat_cache_dir` + `beat_cache_root_info`：
+/// 抽公共 helper 只省两行，多一层间接反而不值。
+fn beatmap_cache_status(state: &AppState) -> Response {
+    let platform = path_platform();
+    let dir = beat_cache_dir(state, platform);
+    let root = node_path_root(&dir, platform);
+    let info = beat_cache_root_info(&dir, platform, std::path::Path::new(&root).exists());
+    send_json(beat_cache_status_body(&info), StatusCode::OK)
+}
+
+/// 缓存不可用时的应答。GET 多带 `hit`/`key`，POST 不带 —— 与 JS 两个 catch 分支逐字对齐。
+fn beat_cache_failed(key: &str, reason: &str, dir: &str, with_hit: bool) -> Response {
+    let mut body = Map::new();
+    body.insert("ok".to_string(), Value::Bool(false));
+    if with_hit {
+        body.insert("hit".to_string(), Value::Bool(false));
+    }
+    body.insert("enabled".to_string(), Value::Bool(false));
+    body.insert("mode".to_string(), Value::String("memory-only".to_string()));
+    if with_hit {
+        body.insert("key".to_string(), Value::String(key.to_string()));
+    }
+    body.insert("reason".to_string(), Value::String(reason.to_string()));
+    body.insert("dir".to_string(), Value::String(dir.to_string()));
+    send_json(Value::Object(body), StatusCode::OK)
+}
+
+/// `ensureBeatMapCacheDir()`：先判盘符，再判根可用，最后建目录。
+///
+/// 返回 `Err` 时给的是 JS 侧的 `err.code`（前端拿它区分"在 C 盘"与"盘不在"）。
+fn ensure_beat_cache_dir(info: &Value) -> Result<(), &'static str> {
+    let allowed = info
+        .get("allowed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let available = info
+        .get("available")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !allowed {
+        return Err("BEAT_CACHE_ON_C_DRIVE_DISABLED");
+    }
+    if !available {
+        return Err("BEAT_CACHE_DRIVE_UNAVAILABLE");
+    }
+    let dir = info.get("dir").and_then(Value::as_str).unwrap_or("");
+    std::fs::create_dir_all(dir).map_err(|_| "BEAT_CACHE_DIR_CREATE_FAILED")?;
+    Ok(())
+}
+
+/// 缓存目录：测试注入 > `MINERADIO_BEAT_CACHE_DIR` > `<项目根>/userdata/cache/beatmaps`。
+fn beat_cache_dir(state: &AppState, platform: &str) -> String {
+    let cwd = std::env::current_dir()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if let Some(dir) = &state.beat_cache_dir {
+        return resolve_beat_cache_dir(Some(&dir.to_string_lossy()), "", &cwd, platform);
+    }
+    let project_root = state
+        .public_dir
+        .parent()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let configured = std::env::var("MINERADIO_BEAT_CACHE_DIR").ok();
+    resolve_beat_cache_dir(configured.as_deref(), &project_root, &cwd, platform)
+}
+
+/// Node 的 `path` 语义按运行平台选；fixture 里 platform 是显式字段，这里才需要判断。
+fn path_platform() -> &'static str {
+    if cfg!(windows) {
+        "win32"
+    } else {
+        "posix"
+    }
+}
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as f64)
+        .unwrap_or(0.0)
 }
 
 /// `/api/cover`：带 CORS 头的封面代理（`canvas` 提像素要跨域许可）。

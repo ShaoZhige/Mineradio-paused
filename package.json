@@ -88,6 +88,8 @@
     "audioproxy:check": "node scripts/record-audio-proxy.js --check",
     "appinfo:record": "node scripts/record-app-info.js --write",
     "appinfo:check": "node scripts/record-app-info.js --check",
+    "beatmaphandler:check": "node scripts/record-beatmap-handler.js --check",
+    "beatmapstatus:check": "node scripts/record-beatmap-status.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

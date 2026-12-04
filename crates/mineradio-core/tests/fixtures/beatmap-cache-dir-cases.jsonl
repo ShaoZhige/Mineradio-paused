@@ -1,0 +1,10 @@
+{"configured":null,"projectRoot":"E:\\proj","cwd":"E:\\proj\\server","platform":"win32","expect":"E:\\proj\\userdata\\cache\\beatmaps"}
+{"configured":"","projectRoot":"E:\\proj","cwd":"E:\\proj\\server","platform":"win32","expect":"E:\\proj\\userdata\\cache\\beatmaps"}
+{"configured":"E:\\cache\\beats","projectRoot":"E:\\proj","cwd":"E:\\proj\\server","platform":"win32","expect":"E:\\cache\\beats"}
+{"configured":"E:/cache/../beatmaps/","projectRoot":"E:\\proj","cwd":"E:\\proj\\server","platform":"win32","expect":"E:\\beatmaps"}
+{"configured":"relative/cache","projectRoot":"E:\\proj","cwd":"E:\\proj\\server","platform":"win32","expect":"E:\\proj\\server\\relative\\cache"}
+{"configured":null,"projectRoot":"/proj","cwd":"/proj/server","platform":"posix","expect":"/proj/userdata/cache/beatmaps"}
+{"configured":"","projectRoot":"/proj","cwd":"/proj/server","platform":"posix","expect":"/proj/userdata/cache/beatmaps"}
+{"configured":"/var/cache/beats","projectRoot":"/proj","cwd":"/proj/server","platform":"posix","expect":"/var/cache/beats"}
+{"configured":"/var//cache/../beats/","projectRoot":"/proj","cwd":"/proj/server","platform":"posix","expect":"/var/beats"}
+{"configured":"relative/cache","projectRoot":"/proj","cwd":"/proj/server","platform":"posix","expect":"/proj/server/relative/cache"}

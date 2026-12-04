@@ -1,0 +1,14 @@
+{"platform":"win32","dir":"E:\\proj\\userdata\\cache\\beatmaps","rootExists":true,"expect":{"dir":"E:\\proj\\userdata\\cache\\beatmaps","root":"E:\\","drive":"E:","allowed":true,"available":true}}
+{"platform":"win32","dir":"E:\\proj\\userdata\\cache\\beatmaps","rootExists":false,"expect":{"dir":"E:\\proj\\userdata\\cache\\beatmaps","root":"E:\\","drive":"E:","allowed":true,"available":false}}
+{"platform":"win32","dir":"C:\\Users\\shao\\beatmaps","rootExists":true,"expect":{"dir":"C:\\Users\\shao\\beatmaps","root":"C:\\","drive":"C:","allowed":false,"available":false}}
+{"platform":"win32","dir":"D:\\cache\\beatmaps","rootExists":true,"expect":{"dir":"D:\\cache\\beatmaps","root":"D:\\","drive":"D:","allowed":true,"available":true}}
+{"platform":"win32","dir":"\\\\srv\\share\\beatmaps","rootExists":true,"expect":{"dir":"\\\\srv\\share\\beatmaps","root":"\\\\srv\\share\\","drive":"\\\\SRV\\SHARE","allowed":true,"available":true}}
+{"platform":"win32","dir":"E:\\home\\shao\\beatmaps","rootExists":true,"expect":{"dir":"E:\\home\\shao\\beatmaps","root":"E:\\","drive":"E:","allowed":true,"available":true}}
+{"platform":"win32","dir":"E:\\proj\\server\\relative\\beatmaps","rootExists":true,"expect":{"dir":"E:\\proj\\server\\relative\\beatmaps","root":"E:\\","drive":"E:","allowed":true,"available":true}}
+{"platform":"posix","dir":"/proj/server/E:/proj/userdata/cache/beatmaps","rootExists":true,"expect":{"dir":"/proj/server/E:/proj/userdata/cache/beatmaps","root":"/","drive":"","allowed":true,"available":true}}
+{"platform":"posix","dir":"/proj/server/E:/proj/userdata/cache/beatmaps","rootExists":false,"expect":{"dir":"/proj/server/E:/proj/userdata/cache/beatmaps","root":"/","drive":"","allowed":true,"available":false}}
+{"platform":"posix","dir":"/proj/server/C:/Users/shao/beatmaps","rootExists":true,"expect":{"dir":"/proj/server/C:/Users/shao/beatmaps","root":"/","drive":"","allowed":true,"available":true}}
+{"platform":"posix","dir":"/proj/server/D:\\cache\\beatmaps","rootExists":true,"expect":{"dir":"/proj/server/D:\\cache\\beatmaps","root":"/","drive":"","allowed":true,"available":true}}
+{"platform":"posix","dir":"/proj/server/\\\\srv\\share\\beatmaps","rootExists":true,"expect":{"dir":"/proj/server/\\\\srv\\share\\beatmaps","root":"/","drive":"","allowed":true,"available":true}}
+{"platform":"posix","dir":"/home/shao/beatmaps","rootExists":true,"expect":{"dir":"/home/shao/beatmaps","root":"/","drive":"","allowed":true,"available":true}}
+{"platform":"posix","dir":"/proj/server/relative/beatmaps","rootExists":true,"expect":{"dir":"/proj/server/relative/beatmaps","root":"/","drive":"","allowed":true,"available":true}}

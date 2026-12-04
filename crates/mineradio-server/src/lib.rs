@@ -74,6 +74,9 @@ struct AppState {
     /// `/api/app/version` 用的 `package.json`。启动时读一次（与 JS 的模块级
     /// `const APP_PACKAGE = readPackageInfo()` 一致）；读不到就是空对象，走兜底值。
     app_package: Arc<serde_json::Value>,
+    /// beatmap 缓存目录。`None` = 按 `MINERADIO_BEAT_CACHE_DIR` / 项目根推导
+    /// （生产走这条）；`Some` 只出现在测试里，用来避开进程级环境变量。
+    beat_cache_dir: Option<PathBuf>,
     /// 出网客户端。`None` = TLS 后端初始化失败（正常不会出现），此时流类路由回 502。
     http: Option<Arc<mineradio_http::HttpClient>>,
     /// 日志出口；`None` = 这条链路没接日志（测试、裸跑服务）。
@@ -120,7 +123,7 @@ impl ServerHandle {
 /// 只绑回环地址是刻意的：Electron 时代的服务也是本地私有的，Tauri 侧不能因为"反正本机"
 /// 就监听到 0.0.0.0 —— 那会把整个曲库接口暴露到局域网。
 pub async fn start(public_dir: PathBuf) -> anyhow::Result<ServerHandle> {
-    start_inner(0, public_dir, None, GateConfig::from_env()).await
+    start_inner(0, public_dir, None, GateConfig::from_env(), None).await
 }
 
 /// 同上，但接一条 logger：`app` 作用域的 `<userdata>/app.log`。
@@ -128,12 +131,12 @@ pub async fn start_with_logger(
     public_dir: PathBuf,
     logger: Option<Arc<Logger>>,
 ) -> anyhow::Result<ServerHandle> {
-    start_inner(0, public_dir, logger, GateConfig::from_env()).await
+    start_inner(0, public_dir, logger, GateConfig::from_env(), None).await
 }
 
 /// 同上，但可以指定端口（`0` = 系统分配）。指定端口只用于调试。
 pub async fn start_with_port(port: u16, public_dir: PathBuf) -> anyhow::Result<ServerHandle> {
-    start_inner(port, public_dir, None, GateConfig::from_env()).await
+    start_inner(port, public_dir, None, GateConfig::from_env(), None).await
 }
 
 /// **仅供测试**：显式指定彩蛋门文件，绕开进程级环境变量。
@@ -153,8 +156,19 @@ pub async fn start_with_gate(
             file: gate_file,
             version: gate_version.to_string(),
         },
+        None,
     )
     .await
+}
+
+/// **仅供测试**：把 beatmap 缓存目录钉死，绕开 `MINERADIO_BEAT_CACHE_DIR`
+/// （同上，并行测试不改进程级环境变量）。
+#[doc(hidden)]
+pub async fn start_with_beat_cache(
+    public_dir: PathBuf,
+    cache_dir: PathBuf,
+) -> anyhow::Result<ServerHandle> {
+    start_inner(0, public_dir, None, GateConfig::from_env(), Some(cache_dir)).await
 }
 
 async fn start_inner(
@@ -162,6 +176,7 @@ async fn start_inner(
     public_dir: PathBuf,
     logger: Option<Arc<Logger>>,
     gate: GateConfig,
+    beat_cache_dir: Option<PathBuf>,
 ) -> anyhow::Result<ServerHandle> {
     if !public_dir.is_dir() {
         anyhow::bail!("静态目录不存在：{}", public_dir.display());
@@ -182,6 +197,7 @@ async fn start_inner(
         favicon,
         gate,
         app_package,
+        beat_cache_dir,
         http: handlers::new_http_client().map(Arc::new),
         logger: logger.clone(),
     };
@@ -559,25 +575,19 @@ mod tests {
     }
 
     /// 同上，但显式指定方法（`/api` 的方式守卫要发 POST / PUT 之外的东西才测得到）。
-    async fn request_method(
+    /// 把一段完整的请求头（已含空行）与可选 body 发出去，读回整个响应。
+    async fn raw_exchange(
         port: u16,
-        host: &str,
-        method: &str,
-        path: &str,
-        extra: &[(&str, &str)],
+        head: &str,
+        body: &[u8],
     ) -> (u16, Vec<(String, String)>, Vec<u8>) {
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .unwrap();
-        let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
-        for (k, v) in extra {
-            if *k == ":head" {
-                continue;
-            }
-            head.push_str(&format!("{k}: {v}\r\n"));
-        }
-        head.push_str("\r\n");
         stream.write_all(head.as_bytes()).await.unwrap();
+        if !body.is_empty() {
+            stream.write_all(body).await.unwrap();
+        }
 
         let mut raw = Vec::new();
         stream.read_to_end(&mut raw).await.unwrap();
@@ -598,6 +608,40 @@ mod tests {
             .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
             .collect();
         (status, headers, body)
+    }
+
+    async fn request_method(
+        port: u16,
+        host: &str,
+        method: &str,
+        path: &str,
+        extra: &[(&str, &str)],
+    ) -> (u16, Vec<(String, String)>, Vec<u8>) {
+        let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+        for (k, v) in extra {
+            if *k == ":head" {
+                continue;
+            }
+            head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        head.push_str("\r\n");
+        raw_exchange(port, &head, &[]).await
+    }
+
+    /// 带 body 的请求（目前只有 `/api/beatmap/cache` 的 POST 用得上）。
+    async fn request_body(
+        port: u16,
+        host: &str,
+        method: &str,
+        path: &str,
+        body: &str,
+    ) -> (u16, Vec<(String, String)>, Vec<u8>) {
+        let head = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        raw_exchange(port, &head, body.as_bytes()).await
     }
 
     fn header_of(headers: &[(String, String)], name: &str) -> Option<String> {
@@ -1193,6 +1237,139 @@ mod tests {
         assert!(body.contains("\"productName\":\"Mineradio\""), "{body}");
         assert!(body.contains("\"version\":\"2.2.0\""), "{body}");
         assert!(body.contains("\"manifestOverride\":false"), "{body}");
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `/api/beatmap/cache` 的完整往返：未命中 → 写入 → 命中 → 非法 payload → 405。
+    ///
+    /// 缓存目录钉在临时目录里，所以 `beatCacheRootInfo` 的盘符判定走的是"允许"分支。
+    #[tokio::test]
+    async fn beatmap_cache_round_trip_and_method_guard() {
+        let dir = fixture_dir();
+        let cache = dir.join("beatmaps");
+        let handle = start_with_beat_cache(dir.clone(), cache.clone())
+            .await
+            .unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+        let key = "netease:1234567";
+        let encoded = "netease%3A1234567";
+
+        // 1) 未命中
+        let (status, _, body) = request(
+            port,
+            &host,
+            &format!("/api/beatmap/cache?key={encoded}"),
+            &[],
+        )
+        .await;
+        assert_eq!(status, 200);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("\"hit\":false"), "{text}");
+        assert!(text.contains(&format!("\"key\":\"{key}\"")), "{text}");
+
+        // 2) 写入
+        let payload = r#"{"key":"netease:1234567","map":{"bpm":128,"beats":[1,2,3]},"provider":"netease","title":"测试曲","artist":"测试人","mode":"mr"}"#;
+        let (status, _, body) =
+            request_body(port, &host, "POST", "/api/beatmap/cache", payload).await;
+        assert_eq!(status, 200);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("\"ok\":true"), "{text}");
+        assert!(text.contains(&format!("\"key\":\"{key}\"")), "{text}");
+        assert!(text.contains("\"savedAt\":"), "{text}");
+        let written = std::fs::read_dir(&cache)
+            .expect("缓存目录已建")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".json"))
+            .count();
+        assert_eq!(written, 1, "应当只落一个缓存文件");
+
+        // 3) 命中：map / meta / savedAt 原样返回
+        let (status, _, body) = request(
+            port,
+            &host,
+            &format!("/api/beatmap/cache?key={encoded}"),
+            &[],
+        )
+        .await;
+        assert_eq!(status, 200);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("\"hit\":true"), "{text}");
+        assert!(text.contains("\"bpm\":128"), "{text}");
+        assert!(text.contains("\"title\":\"测试曲\""), "{text}");
+        assert!(text.contains("\"mode\":\"mr\""), "{text}");
+
+        // 4) 非法 payload：缺 map → INVALID_BEATMAP_CACHE_PAYLOAD
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/beatmap/cache",
+            r#"{"key":"netease:1"}"#,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("INVALID_BEATMAP_CACHE_PAYLOAD"), "{text}");
+
+        // 5) 方法守卫
+        let (status, _, body) = request_method(port, &host, "PUT", "/api/beatmap/cache", &[]).await;
+        assert_eq!(status, 405);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("METHOD_NOT_ALLOWED"), "{text}");
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `/api/beatmap/cache/status`：五种方法都回 200（JS 无方式守卫），应答体是那五个键。
+    ///
+    /// 缓存目录钉在临时目录里，盘符判定走"允许"分支 —— 真正的 C 盘 / 盘不在两种
+    /// 组合由 `mineradio-core` 的 20 条回放钉着，这里只验"handler 认领了这条路由"。
+    #[tokio::test]
+    async fn beatmap_cache_status_answers_every_method() {
+        let dir = fixture_dir();
+        let cache = dir.join("beatmaps");
+        let handle = start_with_beat_cache(dir.clone(), cache.clone())
+            .await
+            .unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        for method in ["GET", "POST", "PUT", "DELETE", "HEAD"] {
+            let (status, _, body) =
+                request_method(port, &host, method, "/api/beatmap/cache/status", &[]).await;
+            assert_eq!(status, 200, "{method} 应当 200（无方式守卫）");
+            if method == "HEAD" {
+                continue; // HEAD 无响应体
+            }
+            let text = String::from_utf8_lossy(&body).to_string();
+            // 五个键都在，且不是 501 桩。
+            for key in ["enabled", "dir", "drive", "reason", "mode"] {
+                assert!(
+                    text.contains(&format!("\"{key}\":")),
+                    "{method} 缺 {key}：{text}"
+                );
+            }
+            assert!(
+                !text.contains("NOT_IMPLEMENTED"),
+                "{method} 落到了 501 桩：{text}"
+            );
+        }
+
+        // 键序与 JS 一致（serde_json 开了 preserve_order）。
+        let (_, _, body) = request(port, &host, "/api/beatmap/cache/status", &[]).await;
+        let text = String::from_utf8_lossy(&body).to_string();
+        let order: Vec<usize> = ["enabled", "dir", "drive", "reason", "mode"]
+            .iter()
+            .map(|key| text.find(&format!("\"{key}\":")).expect("键存在"))
+            .collect();
+        assert!(
+            order.windows(2).all(|pair| pair[0] < pair[1]),
+            "键序应为 enabled/dir/drive/reason/mode：{text}"
+        );
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

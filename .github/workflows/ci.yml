@@ -226,6 +226,17 @@ jobs:
       - name: App version route fixtures match JS behaviour
         run: npm run appinfo:check
 
+      # `/api/beatmap/cache` 69 条：Node 的 `path.parse` / `path.resolve` 是平台相关的，
+      # 录制器用 `path.win32` / `path.posix` 双份产出，于是 Windows 与 Ubuntu 上一致。
+      # 盘符判定（缓存不许落 C:）完全靠这一层。
+      - name: Beatmap handler path fixtures match JS behaviour
+        run: npm run beatmaphandler:check
+
+      # `/api/beatmap/cache/status` 20 条：映射是 `if` 块里的内联表达式，录制器按
+      # `if (pn === …)` 切出整块原文再 eval，所以 expect 是 JS 自己算的。
+      - name: Beatmap status mapping fixtures match JS behaviour
+        run: npm run beatmapstatus:check
+
   required-gate:
     if: always()
     needs: [test-node]
