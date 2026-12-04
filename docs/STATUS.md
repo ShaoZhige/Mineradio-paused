@@ -7,21 +7,21 @@
 ## 0. 一句话
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
-（19 个单元 + `server.js` 十刀）。**服务端 parity 尚未达成**：125 条 `/api` 里只有 7 条接了真实 handler，
-其余 118 条仍是 501 桩。工作区有 4 刀改动未提交。
+（19 个单元 + `server.js` 十刀）。**服务端 parity 尚未达成**：125 条 `/api` 里只有 8 条接了真实 handler，
+其余 117 条仍是 501 桩。工作区干净（34~37 刀已提交并推送）。
 
 - 分支：`tauri-rewrite` · HEAD `dc5c087` · `git describe` = `v3.3.0-35-gdc5c087`
 - 未提交：35 个路径（11 改 + 24 新增），对应第三十四 ~ 三十七刀
 - 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**，闸门今天全部补跑通过
 
-## 1. 本次核验的闸门（2026-12-04 14:38 实跑）
+## 1. 本次核验的闸门（2026-12-04 14:38 / 15:05 两次实跑）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **49 个测试二进制全绿 / 473 passed**，exit 0 |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **50 个测试二进制全绿 / 481 passed**，exit 0 |
 | 格式 | `cargo fmt --all --check` | ✅ 干净 |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
-| 一致性脚本 | 34 个 `*:check` 逐个跑 | ✅ **34/34 一致**（0 失败） |
+| 一致性脚本 | 35 个 `*:check` 逐个跑 | ✅ **35/35 一致**（0 失败） |
 | 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（62s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
 
@@ -79,26 +79,27 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 
 | crate | 行数 |
 |---|---:|
-| `mineradio-core` | 43,163（38 个模块） |
+| `mineradio-core` | 43,344（39 个模块） |
 | `mineradio-http` | 1,397 |
 | `mineradio-log` | 1,930 |
-| `mineradio-server` | 1,736 |
-| **合计** | **48,226 行 / 95 个 `.rs`** |
+| `mineradio-server` | 1,829 |
+| **合计** | **48,500 行 / 97 个 `.rs`** |
 
-测试资源：`mineradio-core` 下 **37 个集成测试文件 / 36 份 fixture**；`package.json` 里
-**34 个 `*:check`** 全部接进 CI。
+测试资源：`mineradio-core` 下 **38 个集成测试文件 / 37 份 fixture**；`package.json` 里
+**35 个 `*:check`** 全部接进 CI。
 
 ## 3. 未完成
 
 ### 3.1 服务端 handler 接线（下一步主线）
 
-`/api` 共 125 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **7 条**：
+`/api` 共 125 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **8 条**：
 
+- `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
 - `/api/update/{download,patch}{,/status}` —— 恒定 410 `UPDATE_EXTERNAL_ONLY`
 - `/api/listen/total` —— 非网易云 `{supported:false}`，网易云仍需登录态 → 501
 
-**剩余 118 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
+**剩余 117 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
 
@@ -121,18 +122,17 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 
 DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 
-## 4. 工作区需要处理的四刀（未提交）
+## 4. 已提交的四刀（2026-12-04 14:45 推送）
 
-| 刀 | 文件组 |
+| 提交 | 内容 |
 |---|---|
-| 34 | `update_check.rs` / `beatmap_cache.rs` / `listen_report.rs` + 3 测试 + 3 fixture + `record-update-misc.js` |
-| 35 | `credential_store.rs` + 测试 + fixture + `record-credential-store.js` |
-| 36 | `api_routes.rs` + `server/api.rs` + 测试 + `api-routes.json` + `record-api-routes.js` |
-| 37 | `audio_proxy.rs` + `server/handlers.rs` + 测试 + fixture + `record-audio-proxy.js` |
+| `c2781ae` | 更新检查 / beatmap 缓存 / 听歌上报（2,978 行 + 349 条回放 + 13 单测） |
+| `5e6724f` | 凭据信封与主密钥封装（826 行 + 88 条回放 + 5 单测） |
+| `dad696b` | `/api` 路由分发与音频封面代理（3,788 行 + 172 条回放 + 19 单测） |
+| `82a675c` | 状态页 + 计划数字校正 |
 
-共享改动（`lib.rs` ×2、`js.rs`、`mineradio-http`、两个 `Cargo.toml`、`Cargo.lock`、
-`package.json`、`ci.yml`、`REWRITE-PLAN.md`）需要随刀拆分或单独收尾 —— 拆分手法沿用前几轮：
-备份四份共享文件 → 重建「只有第一刀」的中间态 → 单刀跑测试 → 提交 → 恢复下一态。
+36 / 37 两刀合在一个提交里：它们的接缝都在 `mineradio-server/src/lib.rs`
+（`api_dispatch` 的判定与 handler 认领是同一段 match），硬拆出来的中间态不是真实形态。
 
 ## 5. 文档地图
 

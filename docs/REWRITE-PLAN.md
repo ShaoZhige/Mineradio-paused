@@ -2624,6 +2624,35 @@ Rust 侧的表逐条对齐，`npm run apiroutes:check` + 回放测试双向钉�
 结论：第三十四 ~ 三十七刀**代码与闸门都成立**，只是尚未提交。
 进度总览改看 **`docs/STATUS.md`**，本文件只保留施工细节。
 
+#### P2 进度（2026-12-04，服务端 handler 接线第一刀：`/api/app/version`）
+
+`crates/mineradio-core/src/app_info.rs`（`app_version_body` + 6 条单测）+
+`tests/app_info_recorded.rs` + **18 条回放** + `scripts/record-app-info.js`（约 190 行）+
+`mineradio-server` 的 `read_package_json` / `env_snapshot` / 一个 match 臂。零新依赖。
+
+选它作为接线第一刀的理由：`/api` 里唯一一条**不读凭据、不出网**的路由，
+却覆盖了 host 侧最基础的三件事 —— 读 `package.json`、取环境变量、把纯函数结果发出去。
+
+**录制方式**：响应体是 `server.js` 里内联的对象字面量，所以录制器不照抄，
+而是用花括号配平从源码里**抠出那段字面量**，再用 `new Function` 求值。
+键序、JS 真值、原类型保留都是源码自己的行为。
+
+| 变异 | 结果 |
+|---|---|
+| `version` 顺序改成 pkg 优先于 env | 红 |
+| `first_truthy` 不看 JS 真值（取到就用） | 红（`name` 为空串的用例） |
+| `manifestOverride` 改成"非 null 即真" | 红（`manifest: ''` 用例） |
+| 缺省版本改成 `3.3.0` | 红 |
+| `configured` 恒 `true` | 红（空包用例） |
+
+**一条只有回放才抓得到的事实**：`readUpdateConfig` 的 `manifest` **只读环境变量**，
+`package.json` 里的 `mineradio.update.manifest` 写了也不认 —— 按直觉"把包里的 manifest
+也读上"会给前端一个假的 `manifestOverride: true`。这条写进了模块文档与单测
+`package_level_manifest_is_ignored`。
+
+闸门：`cargo test -p mineradio-core -p mineradio-server` 全绿、
+`clippy -D warnings` / `fmt` 干净、**35 个 `*:check` 全一致**（新增 `appinfo:check`，已进 CI）。
+
 
 ---
 
