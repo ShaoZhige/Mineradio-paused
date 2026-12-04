@@ -77,6 +77,10 @@ struct AppState {
     /// beatmap 缓存目录。`None` = 按 `MINERADIO_BEAT_CACHE_DIR` / 项目根推导
     /// （生产走这条）；`Some` 只出现在测试里，用来避开进程级环境变量。
     beat_cache_dir: Option<PathBuf>,
+    /// cuefield 反馈文件。`None` = 按 `CUEFIELD_FEEDBACK_FILE` / 项目根推导
+    /// （生产走这条）；`Some` 只出现在测试里 —— 否则会落到 `public_dir` 的**父目录**，
+    /// 测试的临时目录之上，写到不该写的地方。
+    cuefield_feedback_file: Option<PathBuf>,
     /// 出网客户端。`None` = TLS 后端初始化失败（正常不会出现），此时流类路由回 502。
     http: Option<Arc<mineradio_http::HttpClient>>,
     /// 日志出口；`None` = 这条链路没接日志（测试、裸跑服务）。
@@ -123,7 +127,7 @@ impl ServerHandle {
 /// 只绑回环地址是刻意的：Electron 时代的服务也是本地私有的，Tauri 侧不能因为"反正本机"
 /// 就监听到 0.0.0.0 —— 那会把整个曲库接口暴露到局域网。
 pub async fn start(public_dir: PathBuf) -> anyhow::Result<ServerHandle> {
-    start_inner(0, public_dir, None, GateConfig::from_env(), None).await
+    start_inner(0, public_dir, None, GateConfig::from_env(), None, None).await
 }
 
 /// 同上，但接一条 logger：`app` 作用域的 `<userdata>/app.log`。
@@ -131,12 +135,12 @@ pub async fn start_with_logger(
     public_dir: PathBuf,
     logger: Option<Arc<Logger>>,
 ) -> anyhow::Result<ServerHandle> {
-    start_inner(0, public_dir, logger, GateConfig::from_env(), None).await
+    start_inner(0, public_dir, logger, GateConfig::from_env(), None, None).await
 }
 
 /// 同上，但可以指定端口（`0` = 系统分配）。指定端口只用于调试。
 pub async fn start_with_port(port: u16, public_dir: PathBuf) -> anyhow::Result<ServerHandle> {
-    start_inner(port, public_dir, None, GateConfig::from_env(), None).await
+    start_inner(port, public_dir, None, GateConfig::from_env(), None, None).await
 }
 
 /// **仅供测试**：显式指定彩蛋门文件，绕开进程级环境变量。
@@ -157,6 +161,7 @@ pub async fn start_with_gate(
             version: gate_version.to_string(),
         },
         None,
+        None,
     )
     .await
 }
@@ -168,7 +173,35 @@ pub async fn start_with_beat_cache(
     public_dir: PathBuf,
     cache_dir: PathBuf,
 ) -> anyhow::Result<ServerHandle> {
-    start_inner(0, public_dir, None, GateConfig::from_env(), Some(cache_dir)).await
+    start_inner(
+        0,
+        public_dir,
+        None,
+        GateConfig::from_env(),
+        Some(cache_dir),
+        None,
+    )
+    .await
+}
+
+/// **仅供测试**：把 cuefield 反馈文件钉死。
+///
+/// 不钉的话文件会落到 `public_dir` 的**父目录**下的 `data/` —— 测试的临时目录之上，
+/// 写到不该写的地方。
+#[doc(hidden)]
+pub async fn start_with_cuefield_feedback(
+    public_dir: PathBuf,
+    feedback_file: PathBuf,
+) -> anyhow::Result<ServerHandle> {
+    start_inner(
+        0,
+        public_dir,
+        None,
+        GateConfig::from_env(),
+        None,
+        Some(feedback_file),
+    )
+    .await
 }
 
 async fn start_inner(
@@ -177,6 +210,7 @@ async fn start_inner(
     logger: Option<Arc<Logger>>,
     gate: GateConfig,
     beat_cache_dir: Option<PathBuf>,
+    cuefield_feedback_file: Option<PathBuf>,
 ) -> anyhow::Result<ServerHandle> {
     if !public_dir.is_dir() {
         anyhow::bail!("静态目录不存在：{}", public_dir.display());
@@ -198,6 +232,7 @@ async fn start_inner(
         gate,
         app_package,
         beat_cache_dir,
+        cuefield_feedback_file,
         http: handlers::new_http_client().map(Arc::new),
         logger: logger.clone(),
     };
@@ -1370,6 +1405,114 @@ mod tests {
             order.windows(2).all(|pair| pair[0] < pair[1]),
             "键序应为 enabled/dir/drive/reason/mode：{text}"
         );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `/api/cuefield/feedback` 的完整往返：空统计 → 追加 → 统计变非空 → 非法 rating → 405。
+    ///
+    /// 反馈文件落在 `<public_dir 的父目录>/data/cuefield-feedback.jsonl`，
+    /// `fixture_dir()` 是临时目录，所以天然隔离、不会碰仓库里的 `data/`。
+    #[tokio::test]
+    async fn cuefield_feedback_round_trip_and_method_guard() {
+        let dir = fixture_dir();
+        let file = dir.join("data").join("cuefield-feedback.jsonl");
+        let handle = start_with_cuefield_feedback(dir.clone(), file.clone())
+            .await
+            .unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 文件不存在 → 空统计（JS 的 `fs.existsSync ? read : ''`）
+        let (status, _, body) = request(port, &host, "/api/cuefield/feedback", &[]).await;
+        assert_eq!(status, 200);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("\"ok\":true"), "{text}");
+        assert!(text.contains("\"total\":0"), "{text}");
+        assert!(text.contains("\"passRate\":0"), "{text}");
+
+        // 2) 追加一条 rating=2（failed）
+        let payload = r#"{"rating":2,"note":"太赶","pair":{"fromTitle":"晴天","toTitle":"稻香"},"transition":{"transitionRecipe":"crossfade","tier":"gold","risks":["tempo"]}}"#;
+        let (status, _, body) =
+            request_body(port, &host, "POST", "/api/cuefield/feedback", payload).await;
+        assert_eq!(status, 200);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("\"ok\":true"), "{text}");
+        assert!(
+            text.contains("\"schema\":\"cuefield-feedback-v2\""),
+            "{text}"
+        );
+        assert!(text.contains("\"rating\":2"), "{text}");
+        // createdAt 是 ISO 串。
+        assert!(text.contains("\"createdAt\":\"20"), "{text}");
+
+        // 3) 再追加一条 rating=1（passed），然后读统计
+        let payload = r#"{"rating":1,"pair":{"fromTitle":"北京","toTitle":"上海"},"transition":{"transitionRecipe":"hard-cut","tier":"silver"}}"#;
+        let (status, _, _) =
+            request_body(port, &host, "POST", "/api/cuefield/feedback", payload).await;
+        assert_eq!(status, 200);
+
+        let (status, _, body) = request(port, &host, "/api/cuefield/feedback", &[]).await;
+        assert_eq!(status, 200);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("\"total\":2"), "{text}");
+        assert!(text.contains("\"passRate\":0.5"), "{text}");
+        // 桶键：中文歌名的 byPair（collation 由 core 的 274 条回放钉着）。
+        assert!(text.contains("晴天 -> 稻香"), "{text}");
+        assert!(text.contains("北京 -> 上海"), "{text}");
+        // failedSamples 只收 rating != 1。
+        assert!(text.contains("\"note\":\"太赶\""), "{text}");
+
+        // 4) 非法 rating → 400 + RATING_MUST_BE_1_2_OR_3
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/cuefield/feedback",
+            r#"{"rating":9}"#,
+        )
+        .await;
+        assert_eq!(status, 400);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("RATING_MUST_BE_1_2_OR_3"), "{text}");
+
+        // 5) pair 显式 null → 400 + 稳定码（JS 抛 V8 TypeError，文本随版本变）
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/cuefield/feedback",
+            r#"{"rating":1,"pair":null}"#,
+        )
+        .await;
+        assert_eq!(status, 400);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("CUEFIELD_NULL_ARGUMENT"), "{text}");
+
+        // 6) 坏 JSON 请求体 → 400
+        let (status, _, body) =
+            request_body(port, &host, "POST", "/api/cuefield/feedback", "{not json").await;
+        assert_eq!(status, 400);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("CUEFIELD_FEEDBACK_SAVE_FAILED"), "{text}");
+
+        // 7) 非法 rating 不该落盘：文件仍然只有 2 行。
+        let written = std::fs::read_to_string(&file).expect("反馈文件已建");
+        assert_eq!(written.lines().count(), 2, "只应有两条成功记录：{written}");
+
+        // 8) PUT / DELETE → 405
+        for method in ["PUT", "DELETE"] {
+            let (status, _, body) =
+                request_method(port, &host, method, "/api/cuefield/feedback", &[]).await;
+            assert_eq!(status, 405, "{method} 应当 405");
+            let text = String::from_utf8_lossy(&body).to_string();
+            assert!(text.contains("METHOD_NOT_ALLOWED"), "{text}");
+            assert!(
+                !text.contains("NOT_IMPLEMENTED"),
+                "{method} 落到了 501 桩：{text}"
+            );
+        }
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

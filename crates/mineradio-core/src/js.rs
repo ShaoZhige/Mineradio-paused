@@ -476,3 +476,106 @@ pub(crate) fn num(value: f64) -> Value {
     }
     Value::from(value)
 }
+
+// ---------- localeCompare ----------
+//
+// `a.localeCompare(b)` 是 ICU collation，**不是字节序**：中文按拼音、标点前置、
+// 大小写只作次级权重。cuefield 反馈统计的 `byPair` 桶键是歌名（`晴天 -> 稻香`），
+// 手写比较器必错，所以引 `icu_collator`。
+//
+// ## locale 固定成 zh-CN —— 与 JS 的唯一已知分歧
+//
+// JS 的 `localeCompare` 不带参数时用**宿主默认 locale**，所以同一份数据在 zh-CN 与
+// en-US 机器上排出来的桶序不同（spike 实测：`北京 -> 上海` 在 zh-CN 排在 `A -> B` 前，
+// 在 en-US 排在后面）。这里固定 zh-CN，理由：
+//
+// 1. 录制机是 zh-CN，fixture 钉的就是这个行为；
+// 2. Mineradio 是中文产品，宿主默认 locale 在真实用户机器上绝大多数就是 zh-CN；
+// 3. 「跟着宿主 locale 走」在 Rust 侧没有可靠来源（进程 locale 与 Node 的 ICU 默认
+//    locale 未必一致），猜错比固定更糟。
+//
+// 后果：在一台 en-US 机器上，Rust 的桶序会与那台机器上的 JS 不同。这是显式选择，
+// 不是 bug —— 要跟宿主走就得引入一个「当前 locale」的注入点，目前没有调用方需要。
+
+/// 复刻 JS `a.localeCompare(b)`（locale 固定 zh-CN，见上面的说明）。
+///
+/// 排序用：`Ordering::Less` 对应 JS 的负数返回值。**相等时返回 `Equal`** ——
+/// JS 的 `localeCompare` 对 collation 等价的串（如全角/半角同形）也回 0，
+/// 配合稳定排序（`sort_by`）保持插入序，与 `Array.prototype.sort` 一致。
+pub fn locale_compare(left: &str, right: &str) -> std::cmp::Ordering {
+    use icu_collator::options::CollatorOptions;
+    use icu_collator::{CollatorBorrowed, CollatorPreferences};
+    use std::sync::OnceLock;
+
+    // 存 `CollatorBorrowed<'static>` 而不是 `Collator`：前者全是 `&'static` 引用，
+    // 是 `Sync` 的，能进 `OnceLock`；后者包了 `DataPayload`，不是 `Sync`。
+    static COLLATOR: OnceLock<CollatorBorrowed<'static>> = OnceLock::new();
+    let collator = COLLATOR.get_or_init(|| {
+        let prefs: CollatorPreferences = "zh-CN"
+            .parse::<icu_locale_core::Locale>()
+            .expect("zh-CN 是合法 locale")
+            .into();
+        CollatorBorrowed::try_new(prefs, CollatorOptions::default()).expect("collator 初始化失败")
+    });
+    collator.compare(left, right)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `localeCompare` 的 zh-CN 基准顺序 —— 与 V8 逐项一致（spike 验证过）。
+    ///
+    /// 这条测试是「码点序 vs collation」的分水岭：把 `locale_compare` 换回
+    /// `str::cmp`，`北京 -> 上海` 就会排到 `A -> B` 后面去。
+    #[test]
+    fn locale_compare_matches_v8_zh_cn() {
+        let keys = [
+            "晴天 -> 稻香",
+            "七里香 -> 晴天",
+            "A -> B",
+            "abc -> def",
+            "_x -> y",
+            "Zebra -> Apple",
+            "北京 -> 上海",
+            "123 -> 456",
+        ];
+        let mut sorted: Vec<&str> = keys.to_vec();
+        sorted.sort_by(|a, b| locale_compare(a, b));
+        assert_eq!(
+            sorted,
+            [
+                "_x -> y",
+                "123 -> 456",
+                "北京 -> 上海",
+                "七里香 -> 晴天",
+                "晴天 -> 稻香",
+                "A -> B",
+                "abc -> def",
+                "Zebra -> Apple",
+            ]
+        );
+    }
+
+    /// collation 等价的串必须回 `Equal`（配合稳定排序保持插入序）。
+    #[test]
+    fn locale_compare_reports_equal_for_identical_text() {
+        assert_eq!(locale_compare("晴天", "晴天"), std::cmp::Ordering::Equal);
+        assert_eq!(locale_compare("", ""), std::cmp::Ordering::Equal);
+    }
+
+    /// ISO 时间串上 collation 与码点序等价 —— `failedSamples` 的排序不需要 ICU。
+    #[test]
+    fn locale_compare_agrees_with_byte_order_on_iso_timestamps() {
+        let stamps = [
+            "2026-12-04T10:00:00.000Z",
+            "2026-12-04T09:00:00.000Z",
+            "2026-12-03T23:59:59.999Z",
+        ];
+        let mut by_collation: Vec<&str> = stamps.to_vec();
+        by_collation.sort_by(|a, b| locale_compare(a, b));
+        let mut by_bytes: Vec<&str> = stamps.to_vec();
+        by_bytes.sort_unstable();
+        assert_eq!(by_collation, by_bytes);
+    }
+}

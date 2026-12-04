@@ -10,6 +10,7 @@ pub mod apple_music_lyrics;
 pub mod audio_proxy;
 pub mod beatmap_cache;
 pub mod credential_store;
+pub mod cuefield_feedback;
 pub mod dj_analyzer;
 pub mod dj_pipeline;
 pub mod dj_worker;

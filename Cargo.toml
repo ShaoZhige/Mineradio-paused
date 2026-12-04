@@ -59,6 +59,12 @@ unicode-normalization = "0.1"
 # `new TextDecoder('gb18030').decode(buf)` 兜底。encoding_rs 就是 WHATWG 编码标准
 # 的 Rust 实现，与浏览器/Node 的 TextDecoder 同一份表。
 encoding_rs = "0.8"
+# cuefield 反馈统计的桶排序用 `a.key.localeCompare(b.key)` —— ICU collation，
+# **不是字节序**：中文按拼音、标点前置、大小写次级。`byPair` 的键是歌名，必然含中文，
+# 手写比较器必错。spike（ztest/collation-spike）实测 icu_collator 的 zh-CN / en-US
+# 结果与 V8 逐项一致，才敢引进来。
+icu_collator = "2.4"
+icu_locale_core = "2.4"
 
 # 首次 cargo build 会把 tauri 全量编一遍，debug 也要几分种；发布版务必加 --release。
 [profile.dev.package."*"]

@@ -57,15 +57,25 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_string();
-    // 目前只有 `/api/beatmap/cache` 的 POST 需要请求体；其余路由先放掉 req。
-    let body = if path == "/api/beatmap/cache" && method == Method::POST {
+    // 需要请求体的两条：beatmap 缓存的 POST 与 cuefield 反馈的 POST。
+    let body = if (path == "/api/beatmap/cache" && method == Method::POST)
+        || (path == "/api/cuefield/feedback" && method == Method::POST)
+    {
         match axum::body::to_bytes(req.into_body(), BEATMAP_CACHE_BODY_LIMIT).await {
             Ok(bytes) => Some(bytes),
             Err(_) => {
-                return Some(send_json(
-                    json!({ "ok": false, "error": "INVALID_BEATMAP_CACHE_PAYLOAD" }),
-                    StatusCode::OK,
-                ))
+                // 两条路由的失败应答不同：beatmap 回 200 + 错误码，cuefield 回 400。
+                return Some(if path == "/api/cuefield/feedback" {
+                    send_json(
+                        json!({ "ok": false, "error": "CUEFIELD_FEEDBACK_SAVE_FAILED" }),
+                        StatusCode::BAD_REQUEST,
+                    )
+                } else {
+                    send_json(
+                        json!({ "ok": false, "error": "INVALID_BEATMAP_CACHE_PAYLOAD" }),
+                        StatusCode::OK,
+                    )
+                });
             }
         }
     } else {
@@ -78,6 +88,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/app/version" => Some(app_version(state)),
         "/api/beatmap/cache" => Some(beatmap_cache(state, &method, &query, body.as_deref())),
         "/api/beatmap/cache/status" => Some(beatmap_cache_status(state)),
+        "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
         | "/api/update/patch"
@@ -176,6 +187,92 @@ fn listen_total(query: &Map<String, Value>) -> Option<Response> {
         }),
         StatusCode::OK,
     ))
+}
+
+/// `CUEFIELD_FEEDBACK_FILE` 的推导：`process.env.CUEFIELD_FEEDBACK_FILE` 优先，
+/// 否则 `<project_root>/data/cuefield-feedback.jsonl`。
+///
+/// 与 [`beat_cache_dir`] 同一套：`project_root` 取 `public/` 的父目录，测试里可用
+/// `AppState::beat_cache_dir` 之外的路子覆盖（这条没有覆盖点，测试直接传临时路径）。
+fn cuefield_feedback_file(state: &AppState) -> std::path::PathBuf {
+    if let Some(file) = &state.cuefield_feedback_file {
+        return file.clone();
+    }
+    if let Ok(configured) = std::env::var("CUEFIELD_FEEDBACK_FILE") {
+        if !configured.is_empty() {
+            return std::path::PathBuf::from(configured);
+        }
+    }
+    let project_root = state
+        .public_dir
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    project_root.join("data").join("cuefield-feedback.jsonl")
+}
+
+/// `/api/cuefield/feedback`：切歌过渡的本地反馈。GET 读统计、POST 追加，其余 405。
+///
+/// 判定全在 [`mineradio_core::cuefield_feedback`] 里（274 条回放钉着），这里只做文件 IO。
+/// 反馈只落在本机，不出网、不碰凭据。
+///
+/// ## 与 JS 的一处已知偏差
+///
+/// `pair` / `transition` 收到显式 `null` 时 JS 抛 V8 的 `TypeError`（文本随版本变），
+/// 这里回稳定的 `CUEFIELD_NULL_ARGUMENT`。行为（拒绝 null）一致，只有消息文本不同。
+fn cuefield_feedback(state: &AppState, method: &Method, body: Option<&[u8]>) -> Response {
+    let file = cuefield_feedback_file(state);
+    match *method {
+        Method::GET => match mineradio_core::cuefield_feedback::read_feedback_stats(&file) {
+            Ok(stats) => send_json(json!({ "ok": true, "stats": stats }), StatusCode::OK),
+            Err(error) => send_json(
+                json!({
+                    "ok": false,
+                    // JS 是 `err.message || 'CUEFIELD_FEEDBACK_READ_FAILED'`。
+                    "error": if error.is_empty() { "CUEFIELD_FEEDBACK_READ_FAILED" } else { &error },
+                }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+        },
+        Method::POST => {
+            // JS 的 `readRequestBody` 失败会走 catch；这里解析失败同样回 400。
+            let Some(bytes) = body else {
+                return send_json(
+                    json!({ "ok": false, "error": "CUEFIELD_FEEDBACK_SAVE_FAILED" }),
+                    StatusCode::BAD_REQUEST,
+                );
+            };
+            let input: Value = match serde_json::from_slice(bytes) {
+                Ok(value) => value,
+                Err(_) => {
+                    return send_json(
+                        json!({ "ok": false, "error": "CUEFIELD_FEEDBACK_SAVE_FAILED" }),
+                        StatusCode::BAD_REQUEST,
+                    )
+                }
+            };
+            // `now = new Date()` —— 毫秒时间戳由宿主给。
+            let now_millis = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_millis() as i64)
+                .unwrap_or(0);
+            match mineradio_core::cuefield_feedback::append_feedback_to_file(
+                &file, &input, now_millis,
+            ) {
+                Ok(record) => send_json(json!({ "ok": true, "record": record }), StatusCode::OK),
+                // JS 是 `err.code || err.message || 'CUEFIELD_FEEDBACK_SAVE_FAILED'`；
+                // 我们的 `Err` 就是 message（rating 非法 / null 参数）。
+                Err(error) => send_json(
+                    json!({ "ok": false, "error": error }),
+                    StatusCode::BAD_REQUEST,
+                ),
+            }
+        }
+        _ => send_json(
+            json!({ "ok": false, "error": "METHOD_NOT_ALLOWED" }),
+            StatusCode::METHOD_NOT_ALLOWED,
+        ),
+    }
 }
 
 /// `/api/beatmap/cache`：本地分析结果缓存。GET 取、POST 存，其余方法 405。
