@@ -3014,6 +3014,35 @@ songs 优先级、artist 回退链、`total` 的 `max`。
 
 闸门：**58 个二进制 / 584 passed**、`fmt` / `clippy` 干净、**43 个 `*:check` 全一致**
 （新增 `podcasthot:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
+#### P2 进度（2026-12-05，接线第十刀：`/api/artist/detail`）
+
+新增 `netease_artist.rs`、`handlers.rs` 的 `netease_artist_detail` + `ReqwestArtistIo`、
+`lib.rs` 1 条服务端测试、录制器 `scripts/record-netease-artist.js`、fixture **21 条**、
+`package.json` +1、`ci.yml` +2。
+
+### 三条上游的失败语义各不相同
+
+| 上游 | 失败时 |
+|---|---|
+| `artist_detail` | 内层 `catch` → `console.warn`，`detailBody` 保持 `{}`，**不致命** |
+| `artist_songs` | 同上，`rawSongs` 保持 `[]` |
+| `artist_top_song` | **没有内层 catch** —— 失败会让整个路由抛，外层接成 500 |
+
+只有前一条给不出歌时才走第三条（`if (!rawSongs.length)`）。三条的 crypto 也不同：
+前两条默认（`api`），`artist_top_song` 显式 `weapi`。
+
+### 🔴 `map → filter → slice` 的顺序
+
+`rawSongs.map(mapSongRecord).filter(s => s.id).slice(0, limit)` —— **先滤后截**。
+先截后滤会在「前几条缺 id」时少给一首。fixture 的「前几条缺 id（先滤后截）」钉住了。
+
+### 变异 9 处
+
+先截后滤、artist 回退顺序、songs 为空不走 top_song、top_song 失败被吞、
+avatar / brief 回退顺序、musicSize 的 songSize 回退、limit 上下限、`data.songs` 那层。
+
+闸门：**59 个二进制 / 597 passed**、`fmt` / `clippy` 干净、**44 个 `*:check` 全一致**
+（新增 `neteaseartist:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
 
 ⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（本刀实跑时
 先被误报 failed）。一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
