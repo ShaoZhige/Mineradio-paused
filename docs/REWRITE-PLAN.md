@@ -3086,6 +3086,50 @@ avatar / brief 回退顺序、musicSize 的 songSize 回退、limit 上下限、
 
 闸门：**60 个二进制 / 608 passed**、`fmt` / `clippy` 干净、**45 个 `*:check` 全一致**
 （新增 `playlisttracks:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
+#### P2 进度（2026-12-05，接线第十二刀：`/api/song/url`）
+
+**这是播放链路最长的一刀**，拆成两个模块：
+
+- `netease_playback.rs` —— 纯函数：音频魔数判定、播放限制分类、音质候选表
+- `netease_song_url.rs` —— 编排：音质循环、探针、同曲匹配、超时预算
+
+依赖链：`handleSongUrl` → `resolveNeteaseDirectSongUrl` → `probePlaybackAudioUrl` →
+失败走 `resolveNeteaseSameTrackPlayback` → `findNeteaseSameTrackCandidates`（搜索 + 评分）。
+评分算法（`source_match_*` 一族）**早在 `netease_mapping` 里搬完**，只差串起来。
+
+### 🔴 魔数判定是「200 不等于有音频」的那道闸
+
+所有平台都会把「版权不可用」渲染成 HTML 或 JSON 错误体，而 `fetch` 照样回 200。
+`audio_probe_magic` 认六种容器（`ID3` / `fLaC` / `OggS` / `RIFF`+`WAVE` / `ftyp` /
+帧同步字），认不出就是空串。`ProbeResult::from_sample` 还叠三个条件：
+状态 200/206、至少 512 字节、content-type 不像文本。
+
+🔴 帧同步那条是**扫描**不是前缀匹配，上界是 `min(len - 1, 2048)` —— `i = 2047` 仍会扫到，
+`i = 2048` 不会。差一位很容易写错，有专门测试。
+
+### 🔴 试听不算成功
+
+`if (direct && direct.url && !direct.trial) return direct` —— 拿到**试听片段**要继续找同曲。
+少这个 `!direct.trial` 会让用户听到 30 秒就断。
+
+### 🔴 音质候选的 `svip` 标记
+
+`jymaster`（超清母带）标了 `svip: true`，非 SVIP 会被 `.filter(q => !q.svip || svipReady)`
+滤掉。另外「空音质」的默认档是 **`hires`** 不是 `jymaster` —— 所以从 `hires` 起取时
+母带直接不出现（不需要靠 svip 过滤）。
+
+### 探针在 fixture 里是桩
+
+它不返回 JSON，而是「读几个字节后判定」。所以桩返回 `{ ok, status, bytes, magic }`，
+真字节判定由 `netease_playback` 的模块单测逐字节钉。
+
+### 9 处变异全部变红
+
+试听当成功、探针失败不算失败、skipDirect 仍直连、直连成功后仍搜、v1 失败不走旧接口、
+预算常量、魔数漏 flac、探针门槛 512→64、fee=1+VIP 退成 vip_required。
+
+闸门：**61 个二进制 / 627 passed**、`fmt` / `clippy` 干净、**46 个 `*:check` 全一致**
+（新增 `songurl:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
 
 ⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（本刀实跑时
 先被误报 failed）。一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
