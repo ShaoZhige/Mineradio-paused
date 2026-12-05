@@ -2916,6 +2916,83 @@ fixture **30 条**、`package.json` +1、`ci.yml` +2。
 `test:ci` 194、`check:quick` 全过。
 
 ⚠️ 接线时既有三条测试把 `/api/search` 当「未搬移应 501」的样本，换成 `/api/lyric` 了。
+#### P2 进度（2026-12-05，接线第七刀：`/api/lyric`）
+
+新增 `netease_lyric.rs`（纯函数 + 编排 + 缓存）、`handlers.rs` 的 `netease_lyric` +
+`ReqwestLyricIo`、`AppState.lyric_cache`、`lib.rs` 1 条服务端测试、录制器
+`scripts/record-netease-lyric.js`、fixture **13 条**、`package.json` +1、`ci.yml` +2。
+
+### 两趟并发 + 合并
+
+`lyric_new`（`/api/song/lyric/v1`）给逐字歌词，`lyric`（`/api/song/lyric`）常带翻译。
+原先是串行，而「没有翻译」最常见 —— 并发后首屏等待从 `sum` 变 `max`。
+`Promise.allSettled` 用 `futures_util::future::join` 表达（依赖早就在）。
+
+### 🔴 缓存与 in-flight 合流不进 fixture
+
+它们是有状态的（`Map` + `Date.now()`），录进去就得冻结时钟、模拟并发，脆且不可读。
+所以 fixture 的粒度是「给一对应答 → 产出 payload + 合并后 body」，
+缓存行为由 Rust 侧单测直接钉（TTL / 上限 / 空结果不存 / 重复写不改序）。
+
+### 🔴 输出字段名与输入不同
+
+`lyricPayloadFromBody` 的输入 `body` 用 `lrc` 这个键，**输出用 `lyric`**：
+`{ lyric: body.lrc.lyric, tlyric: …, source }`。两个字面量不一样，抄错前端就拿不到歌词。
+第一版就写成了 `lrc`，fixture 立刻红。
+
+### 🔴 缓存必须放 `AppState`
+
+JS 的 `lyricResponseCache` 是模块级 `Map`，跨请求共享。Rust 侧如果在 handler 里
+`LyricCache::new()`，每次请求一个新缓存 —— 等于没缓存，而且不能报错（只是慢）。
+
+### 🔴 断言里不能复用常量本身
+
+第一轮变异里「TTL 10min → 5min」「上限 200 → 100」没红：单测断言写的是
+`LYRIC_RESPONSE_TTL_MS`，常量一改断言跟着改，两边一起漂。改成**字面量**
+（`600_000.0` / `200`）后立刻红。这是写常量单测的通病，值得记一笔。
+
+### 8 处变异全部变红
+
+`source` 拼接、补缺条件反转、TTL、上限、空结果也缓存、`lyric_new` 的 Err 当成功、
+payload 的 `lyric` 改回 `lrc`、重复写刷新顺序。
+
+闸门：`cargo test` 四 crate **56 个二进制 / 559 passed**、`fmt` / `clippy` 干净、
+**41 个 `*:check` 全一致**（新增 `neteaselyric:check`，已进 CI）、
+`test:ci` 194、`check:quick` 全过。
+
+⚠️ 接线时「未搬移样本」又从 `/api/lyric` 换成了 `/api/song/comments`（上一刀刚换到 lyric）。
+#### P2 进度（2026-12-05，接线第八刀：`/api/album/detail`）
+
+新增 `netease_album.rs`、`handlers.rs` 的 `netease_album_detail` + `ReqwestAlbumIo`、
+`lib.rs` 1 条服务端测试、录制器 `scripts/record-netease-album.js`、fixture **26 条**、
+`package.json` +1、`ci.yml` +2。`netease_search::node_parse_int` 顺手导出复用。
+
+### 🔴 内部又夹逼了一次
+
+路由层已经 `Math.max(10, Math.min(120, parseInt(…)))` 过一次，
+`handleNeteaseAlbumDetail` **自己还夹一次**（`const num = Math.max(10, …)`）。
+两道都在 —— 少一道就会在「路由传了合法但很小的值」时与 JS 不同（JS 仍会抬到 10）。
+fixture 的「limit 截断到 1 条」把这条抓出来了。
+
+### 🔴 `publishTime === 0` 是合法值
+
+`info.publishTime || info.publishTime === 0 ? info.publishTime : ''` —— 那个 `=== 0`
+特判不是冗余：0 是「未发布」的哨兵，要原样保留成数字 0，不能退成空串。
+
+### 🔴 `info` 的三层回退
+
+`body.album || body.data && (body.data.album || body.data) || {}` —— 中间那层是
+`body.data && (…)`，`body.data` 为 falsy 时整段跳过。三层各有 fixture 覆盖。
+
+### 变异 8 处
+
+limit 上下限、info 回退顺序、publishTime 的 0 特判、缺 id 歌曲过滤、`body.data` 那层、
+songs 优先级、artist 回退链、`total` 的 `max`。
+其中「`total` 直接用 `trackCount`」是**语义等价**的变异（size=99 时两者相同），
+换成「`total` 只用 `songs.len()`」才有鉴别力 —— 记一笔：等价变异不算测试漏洞。
+
+闸门：**57 个二进制 / 573 passed**、`fmt` / `clippy` 干净、**42 个 `*:check` 全一致**
+（新增 `neteasealbum:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
 
 ⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（本刀实跑时
 先被误报 failed）。一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
