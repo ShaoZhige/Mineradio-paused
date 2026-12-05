@@ -2864,6 +2864,58 @@ UA 版本号写死、`Accept` 改成 `*/*`、`updateAvailable` 用 `>=`、notes 
 ⚠️ **「不出网」的路由到此用尽**：剩下 113 条每一条都要读账号凭据或依赖 Tauri 侧
 还没有的运行时。但**出网编排的路子已经趟出来了** —— `UpdateIo` 那套 trait 注入 +
 假客户端 + 编排级回放可以直接复用到平台搜索。
+#### P2 进度（2026-12-04，接线第六刀：`/api/search`）
+
+**出网编排的第二刀**，验证「那套 trait 注入可以复用」不是空话。新增
+`netease_search.rs`、`handlers.rs` 的 `netease_search` + `ReqwestNeteaseIo`、
+`lib.rs` 1 条服务端测试、录制器 `scripts/record-netease-search.js`、
+fixture **30 条**、`package.json` +1、`ci.yml` +2。
+
+选它的理由：网易云搜索的**加密构造**（`build_request`）与**字段映射**
+（`map_song_record`）早在 `netease_request.rs` / `netease_mapping.rs` 里搬完并有回放
+（29 条 + 若干映射回放），`/api/cloudsearch/pc` 这个 URI 的 data 只有五个字段。
+而且 **cookie 是可选的** —— 未登录也能搜，所以这条不碰凭据红线。
+
+### 桩卡在 data 层，不卡在加密字节
+
+`cloudsearch` 内部走 `createRequest`，会做 AES 加密与随机 `requestId`，每次都不一样，
+没法逐字比对。加密本身由 `netease_request` 的既有回放钉着；这一刀验的是
+**加密之前**的 data 与**解密之后**的消化，所以桩替换的是 `cloudsearch` / `song_detail`
+这两个函数本身，记录 `query`。
+
+🔴 **代价**：`type` / `total` 是 `NeteaseCloudMusicApi/module/cloudsearch.js` **内部**补的，
+桩看不到它们。所以 fixture 的 `query` 只记 `{s, limit, offset, hasCookie}`，
+那两项由 Rust 侧的 `cloudsearch_payload_is_the_expected_shape` 单独钉。
+
+### 三处照抄 JS 的「看着像 bug」的行为
+
+| 行为 | 说明 |
+|---|---|
+| `songs` 判 truthy **不判数组** | `result.songs ? result.songs : []`。所以 `songs: 'nope'` 会原样取出来，紧接着 `.map()` 抛 `TypeError: songs.map is not a function`。给空数组是"更友好"，但与 JS 不同 —— 前端拿到的是 500 vs 空列表 |
+| `missing` 不过滤空 id | `mapSongRecord(null)` 产出的 `id` 是 `undefined`，照样进 `missing`，于是 `join(',')` 带出前导逗号（`',1005'`） |
+| 传输层抛错要 `Err` 不是 502 | `NeteaseCloudMusicApi` 的 `.catch` 会 `reject`，于是 `cloudsearch(...)` 抛异常、冒泡到路由 catch 成 500。返回「502 + 空列表」是另一回事 |
+
+### `parseInt` 不是 `Number`
+
+`limit = Math.max(1, Math.min(50, parseInt(q.limit || '20', 10) || 20))`。用 `js_number`
+会错：`parseInt('12abc', 10)` 是 12，`Number('12abc')` 是 NaN。所以手写了
+`node_parse_int`（跳空白、可选符号、读到非数字为止）并有专门单测。
+
+### 8 处变异全部变红
+
+`limit` 上限 50→100、下限 1→0、`parseInt` 换成 `Number`、`SPECIAL_STATUS_CODES` 去掉 400、
+封面回填条件反转、`type` 改 10、非数组 `songs` 给空数组、回填失败时清空结果。
+
+⚠️ 第一轮变异里 4 号报「0 failed 但 exit=101」—— 查下来是 `cargo test` 的参数顺序写错
+（`--lib` 放在 `--test` 后面）导致编译失败，不是测试漏洞。重做后确实红。
+
+### 闸门
+
+`cargo test` 四 crate **55 个二进制 / 539 passed**、`fmt` / `clippy` 干净、
+**40 个 `*:check` 全一致**（新增 `neteasesearch:check`，已进 CI）、
+`test:ci` 194、`check:quick` 全过。
+
+⚠️ 接线时既有三条测试把 `/api/search` 当「未搬移应 501」的样本，换成 `/api/lyric` 了。
 
 ⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（本刀实跑时
 先被误报 failed）。一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
