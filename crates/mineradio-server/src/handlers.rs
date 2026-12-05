@@ -30,6 +30,7 @@ use mineradio_core::beatmap_cache::{
 };
 use mineradio_core::listen_report::normalize_listen_report_provider;
 use mineradio_core::netease_album::{AlbumIo, AlbumResponse};
+use mineradio_core::netease_artist::{ArtistIo, ArtistResponse};
 use mineradio_core::netease_lyric::{LyricIo, LyricResponse};
 use mineradio_core::netease_request::BuiltRequest;
 use mineradio_core::netease_request::{NeteaseConfig, RequestSeeds};
@@ -100,6 +101,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/lyric" => Some(netease_lyric(state, &query).await),
         "/api/album/detail" => Some(netease_album_detail(state, &query).await),
         "/api/podcast/hot" => Some(podcast_hot(state, &query).await),
+        "/api/artist/detail" => Some(netease_artist_detail(state, &query).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
@@ -174,6 +176,142 @@ fn env_snapshot() -> Value {
         }
     }
     Value::Object(map)
+}
+
+/// `/api/artist/detail`（网易云）：歌手详情。
+///
+/// 编排在 [`mineradio_core::netease_artist`]（21 条回放钉着），三条上游各有独立失败语义。
+async fn netease_artist_detail(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::netease_artist::{artist_detail, clamp_artist_limit};
+
+    let id = query
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .unwrap_or_default()
+        .to_string();
+    // `if (!id) { sendJSON(res, { error: 'Missing artist id', songs: [] }, 400) }`
+    if id.is_empty() {
+        return send_json(
+            json!({ "error": "Missing artist id", "songs": [] }),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let limit = clamp_artist_limit(query.get("limit").and_then(Value::as_str).unwrap_or("30"));
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable", "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestArtistIo {
+        client,
+        cookie: read_cookie(state),
+    };
+    match artist_detail(&io, &id, limit, &Value::Null).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "error": error, "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// [`ArtistIo`] 的 reqwest 实现。三条上游的 URI 与 data 各不同。
+struct ReqwestArtistIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+}
+
+impl ReqwestArtistIo<'_> {
+    async fn send(&self, uri: &str, data: Value, crypto: &str) -> Result<ArtistResponse, String> {
+        use mineradio_core::netease_request::{build_request, NeteaseConfig, RequestOptions};
+
+        let seeds = netease_seeds();
+        let options = RequestOptions {
+            // `artist_detail` / `artist_songs` 用默认 crypto（`api`），
+            // `artist_top_song` 显式 `weapi`（见 NeteaseCloudMusicApi 的三个模块）。
+            crypto: crypto.to_string(),
+            cookie: if self.cookie.is_empty() {
+                Value::Null
+            } else {
+                Value::String(self.cookie.clone())
+            },
+            ua: DESKTOP_CHROME_UA.to_string(),
+            real_ip: String::new(),
+            e_r: None,
+            domain: String::new(),
+            check_token: false,
+            headers: Vec::new(),
+        };
+        let built = build_request(uri, &data, &options, &seeds, &NeteaseConfig::default());
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if built.crypto != "api" {
+            request = request.method("POST").body(built.body.clone());
+        }
+        match self.client.request_text(&built.url, &request).await {
+            Ok(text) => {
+                let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                Ok(ArtistResponse { body, error: None })
+            }
+            Err(error) => match error.status_code() {
+                Some(status) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                    let _ = status;
+                    Ok(ArtistResponse { body, error: None })
+                }
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+impl ArtistIo for ReqwestArtistIo<'_> {
+    async fn artist_detail(&self, id: &str, _cookie: &Value) -> Result<ArtistResponse, String> {
+        self.send(
+            mineradio_core::netease_artist::ARTIST_DETAIL_URI,
+            json!({ "id": id }),
+            "",
+        )
+        .await
+    }
+
+    async fn artist_songs(
+        &self,
+        id: &str,
+        limit: i64,
+        _cookie: &Value,
+    ) -> Result<ArtistResponse, String> {
+        // `artist_songs` 的 data（见 NeteaseCloudMusicApi/module/artist_songs.js）。
+        self.send(
+            mineradio_core::netease_artist::ARTIST_SONGS_URI,
+            json!({
+                "id": id,
+                "private_cloud": "true",
+                "work_type": 1,
+                "order": "hot",
+                "offset": 0,
+                "limit": limit,
+            }),
+            "",
+        )
+        .await
+    }
+
+    async fn artist_top_song(&self, id: &str, _cookie: &Value) -> Result<ArtistResponse, String> {
+        self.send(
+            mineradio_core::netease_artist::ARTIST_TOP_SONG_URI,
+            json!({ "id": id }),
+            "weapi",
+        )
+        .await
+    }
 }
 
 /// `/api/podcast/hot`（网易云）：热门电台。

@@ -96,6 +96,7 @@
     "neteaselyric:check": "node scripts/record-netease-lyric.js --check",
     "neteasealbum:check": "node scripts/record-netease-album.js --check",
     "podcasthot:check": "node scripts/record-podcast-hot.js --check",
+    "neteaseartist:check": "node scripts/record-netease-artist.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

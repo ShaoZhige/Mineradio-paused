@@ -243,6 +243,8 @@ jobs:
         run: npm run neteasealbum:check
       - name: Podcast hot fixtures match JS behaviour
         run: npm run podcasthot:check
+      - name: Netease artist fixtures match JS behaviour
+        run: npm run neteaseartist:check
 
       # `/api/beatmap/cache/status` 20 条：映射是 `if` 块里的内联表达式，录制器按
       # `if (pn === …)` 切出整块原文再 eval，所以 expect 是 JS 自己算的。
