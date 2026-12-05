@@ -34,6 +34,7 @@ use mineradio_core::netease_lyric::{LyricIo, LyricResponse};
 use mineradio_core::netease_request::BuiltRequest;
 use mineradio_core::netease_request::{NeteaseConfig, RequestSeeds};
 use mineradio_core::netease_search::{NeteaseResponse, SearchIo};
+use mineradio_core::podcast_hot::{PodcastIo, PodcastResponse};
 use mineradio_core::update_fetch::{UpdateIo, UpdateResponse};
 use mineradio_http::ua::DESKTOP_CHROME_UA;
 use mineradio_http::{HttpClient, Request as HttpRequest};
@@ -98,6 +99,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/search" => Some(netease_search(state, &query).await),
         "/api/lyric" => Some(netease_lyric(state, &query).await),
         "/api/album/detail" => Some(netease_album_detail(state, &query).await),
+        "/api/podcast/hot" => Some(podcast_hot(state, &query).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
@@ -172,6 +174,103 @@ fn env_snapshot() -> Value {
         }
     }
     Value::Object(map)
+}
+
+/// `/api/podcast/hot`（网易云）：热门电台。
+///
+/// 编排在 [`mineradio_core::podcast_hot`]（25 条回放钉着），这里只做 cookie、
+/// 真实 HTTP 客户端。
+async fn podcast_hot(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::podcast_hot::{
+        clamp_podcast_limit, clamp_podcast_offset, podcast_hot as run_hot,
+    };
+
+    let limit = clamp_podcast_limit(query.get("limit").and_then(Value::as_str).unwrap_or("18"));
+    let offset = clamp_podcast_offset(query.get("offset").and_then(Value::as_str).unwrap_or("0"));
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable", "podcasts": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestPodcastIo {
+        client,
+        cookie: read_cookie(state),
+    };
+    let body = run_hot(&io, limit, offset, &Value::Null).await;
+    let status = if body.get("podcasts").is_some() && body.get("more").is_some() {
+        StatusCode::OK
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    send_json(body, status)
+}
+
+/// [`PodcastIo`] 的 reqwest 实现。`dj_hot` 走 `weapi`。
+struct ReqwestPodcastIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+}
+
+impl PodcastIo for ReqwestPodcastIo<'_> {
+    async fn dj_hot(
+        &self,
+        limit: i64,
+        offset: i64,
+        _cookie: &Value,
+    ) -> Result<PodcastResponse, String> {
+        use mineradio_core::netease_request::{build_request, NeteaseConfig, RequestOptions};
+
+        let seeds = netease_seeds();
+        let options = RequestOptions {
+            crypto: "weapi".to_string(),
+            cookie: if self.cookie.is_empty() {
+                Value::Null
+            } else {
+                Value::String(self.cookie.clone())
+            },
+            ua: DESKTOP_CHROME_UA.to_string(),
+            real_ip: String::new(),
+            e_r: None,
+            domain: String::new(),
+            check_token: false,
+            headers: Vec::new(),
+        };
+        // `dj_hot` 的 data：`{ limit: query.limit || 30, offset: query.offset || 0 }`。
+        // 这里已经夹逼过，两个值都非零/非空，直接传。
+        let data = json!({ "limit": limit, "offset": offset });
+        let built = build_request(
+            mineradio_core::podcast_hot::DJ_HOT_URI,
+            &data,
+            &options,
+            &seeds,
+            &NeteaseConfig::default(),
+        );
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if built.crypto != "api" {
+            request = request.method("POST").body(built.body.clone());
+        }
+        match self.client.request_text(&built.url, &request).await {
+            Ok(text) => {
+                let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                Ok(PodcastResponse { body, error: None })
+            }
+            Err(error) => match error.status_code() {
+                Some(status) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                    let _ = status;
+                    Ok(PodcastResponse { body, error: None })
+                }
+                None => Err(error.message()),
+            },
+        }
+    }
 }
 
 /// `/api/album/detail`（网易云）：专辑详情。

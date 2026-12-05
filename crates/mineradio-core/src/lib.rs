@@ -25,6 +25,7 @@ pub mod netease_lyric;
 pub mod netease_mapping;
 pub mod netease_request;
 pub mod netease_search;
+pub mod podcast_hot;
 pub mod podcast_mapping;
 pub mod qishui_auth;
 pub mod qishui_client_bridge;
