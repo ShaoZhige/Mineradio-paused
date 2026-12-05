@@ -36,6 +36,7 @@ use mineradio_core::netease_playlist_tracks::{PlaylistIo, PlaylistResponse};
 use mineradio_core::netease_request::BuiltRequest;
 use mineradio_core::netease_request::{NeteaseConfig, RequestSeeds};
 use mineradio_core::netease_search::{NeteaseResponse, SearchIo};
+use mineradio_core::netease_song_url::{SongUrlIo, UrlResponse};
 use mineradio_core::podcast_hot::{PodcastIo, PodcastResponse};
 use mineradio_core::update_fetch::{UpdateIo, UpdateResponse};
 use mineradio_http::ua::DESKTOP_CHROME_UA;
@@ -104,6 +105,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/podcast/hot" => Some(podcast_hot(state, &query).await),
         "/api/artist/detail" => Some(netease_artist_detail(state, &query).await),
         "/api/playlist/tracks" => Some(netease_playlist_tracks(state, &query).await),
+        "/api/song/url" => Some(netease_song_url(state, &query).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
@@ -178,6 +180,200 @@ fn env_snapshot() -> Value {
         }
     }
     Value::Object(map)
+}
+
+/// `/api/song/url`（网易云）：取播放地址。
+///
+/// 编排在 [`mineradio_core::netease_song_url`]（11 条回放钉着）。这是播放链路最长的一条：
+/// 音质循环 → 探针验字节 → 失败走同曲匹配。
+///
+/// ## 登录态从 cookie 文件推
+///
+/// JS 的 `getPlaybackLoginInfo()` 会去查网易云账号详情（要出网）。这里只按
+/// 「有没有 cookie」给一个最小登录态 —— `loggedIn` 决定限制分类走
+/// `login_required` 还是 `vip_required`，是这一层唯一用到的字段。
+async fn netease_song_url(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::netease_song_url::{handle_song_url, SongUrlParams};
+
+    let cookie_text = read_cookie(state);
+    let login_info = if cookie_text.is_empty() {
+        json!({ "loggedIn": false })
+    } else {
+        json!({ "loggedIn": true, "vipLevel": "none", "vipType": 0 })
+    };
+    let params = SongUrlParams::from_query(query, login_info);
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestSongUrlIo {
+        client,
+        cookie: cookie_text,
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as f64)
+        .unwrap_or(0.0);
+    let body = handle_song_url(&io, &params, now, &Value::Null).await;
+    // JS 在成功应答上再叠一层登录态字段。
+    let mut out = if let Value::Object(map) = body {
+        map
+    } else {
+        serde_json::Map::new()
+    };
+    let info = &params.login_info;
+    out.insert(
+        "loggedIn".to_string(),
+        info.get("loggedIn").cloned().unwrap_or(Value::Bool(false)),
+    );
+    out.insert(
+        "vipType".to_string(),
+        info.get("vipType").cloned().unwrap_or(Value::from(0)),
+    );
+    out.insert(
+        "vipLevel".to_string(),
+        info.get("vipLevel")
+            .cloned()
+            .unwrap_or_else(|| Value::String("none".into())),
+    );
+    out.insert("isVip".to_string(), Value::Bool(false));
+    out.insert("isSvip".to_string(), Value::Bool(false));
+    out.insert("vipLabel".to_string(), Value::String("无VIP".into()));
+    send_json(Value::Object(out), StatusCode::OK)
+}
+
+/// [`SongUrlIo`] 的 reqwest 实现。
+struct ReqwestSongUrlIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+}
+
+impl ReqwestSongUrlIo<'_> {
+    async fn send(&self, uri: &str, data: Value) -> Result<UrlResponse, String> {
+        use mineradio_core::netease_request::{build_request, NeteaseConfig, RequestOptions};
+
+        let seeds = netease_seeds();
+        let options = RequestOptions {
+            crypto: "weapi".to_string(),
+            cookie: if self.cookie.is_empty() {
+                Value::Null
+            } else {
+                Value::String(self.cookie.clone())
+            },
+            ua: DESKTOP_CHROME_UA.to_string(),
+            real_ip: String::new(),
+            e_r: None,
+            domain: String::new(),
+            check_token: false,
+            headers: Vec::new(),
+        };
+        let built = build_request(uri, &data, &options, &seeds, &NeteaseConfig::default());
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if built.crypto != "api" {
+            request = request.method("POST").body(built.body.clone());
+        }
+        match self.client.request_text(&built.url, &request).await {
+            Ok(text) => {
+                let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                Ok(UrlResponse { body, error: None })
+            }
+            Err(error) => match error.status_code() {
+                Some(status) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                    let _ = status;
+                    Ok(UrlResponse { body, error: None })
+                }
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+impl SongUrlIo for ReqwestSongUrlIo<'_> {
+    async fn song_url_v1(
+        &self,
+        id: &str,
+        level: &str,
+        _cookie: &Value,
+    ) -> Result<UrlResponse, String> {
+        // `song_url_v1` 的 data：`{ ids: '[id]', level, encodeType: 'flac' }`
+        self.send(
+            mineradio_core::netease_song_url::SONG_URL_V1_URI,
+            json!({ "ids": format!("[{id}]"), "level": level, "encodeType": "flac" }),
+        )
+        .await
+    }
+
+    async fn song_url(&self, id: &str, br: i64, _cookie: &Value) -> Result<UrlResponse, String> {
+        // `song_url` 的 data：`{ ids: '[id]', br }`
+        self.send(
+            mineradio_core::netease_song_url::SONG_URL_URI,
+            json!({ "ids": format!("[{id}]"), "br": br }),
+        )
+        .await
+    }
+
+    async fn probe_audio(
+        &self,
+        url: &str,
+        budget_ms: f64,
+    ) -> mineradio_core::netease_playback::ProbeResult {
+        use mineradio_core::netease_playback::{ProbeResult, AUDIO_URL_PROBE_BYTES};
+
+        let mut request = HttpRequest::get()
+            .timeout(std::time::Duration::from_millis(budget_ms.max(800.0) as u64));
+        request = request.header("Range", format!("bytes=0-{}", AUDIO_URL_PROBE_BYTES - 1));
+        match self.client.request_bytes(url, &request).await {
+            Ok(response) => {
+                let content_type = response
+                    .header("content-type")
+                    .unwrap_or_default()
+                    .to_string();
+                ProbeResult::from_sample(response.status, &response.body, &content_type)
+            }
+            Err(error) => {
+                // `err.name === 'AbortError' ? 'timeout' : 'network'` —— 用消息里有没有
+                // `timed out` / `timeout` 来区分（reqwest 的超时消息带这个词）。
+                let message = error.message().to_lowercase();
+                let reason = if message.contains("timed out") || message.contains("timeout") {
+                    "timeout"
+                } else {
+                    "network"
+                };
+                ProbeResult::network_failure(reason)
+            }
+        }
+    }
+
+    async fn cloudsearch(&self, keywords: &str, _cookie: &Value) -> Result<UrlResponse, String> {
+        self.send(
+            mineradio_core::netease_song_url::CLOUDSEARCH_URI,
+            json!({ "s": keywords, "type": 1, "limit": 16, "offset": 0, "total": true }),
+        )
+        .await
+    }
+
+    async fn song_detail(&self, ids: &str, _cookie: &Value) -> Result<UrlResponse, String> {
+        let packed: Vec<String> = ids
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(|item| format!(r#"{{"id":{item}}}"#))
+            .collect();
+        self.send(
+            mineradio_core::netease_song_url::SONG_DETAIL_URI,
+            json!({ "c": format!("[{}]", packed.join(",")) }),
+        )
+        .await
+    }
 }
 
 /// `/api/playlist/tracks`（网易云）：歌单曲目。

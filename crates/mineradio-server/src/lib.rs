@@ -1639,6 +1639,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `/api/song/url`：认领了路由，带 id 时不再落 501 桩。
+    #[tokio::test]
+    async fn song_url_route_is_claimed() {
+        let dir = fixture_dir();
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/song/url?id=1&quality=hires", &[]).await;
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(
+            !text.contains("\"reason\":\"NOT_IMPLEMENTED\""),
+            "落到了 501 桩：{text}"
+        );
+        assert!(status == 200 || status == 500, "实际 {status}：{text}");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("应答是 JSON");
+        // 登录态字段总是叠上去的。
+        assert!(value.get("loggedIn").is_some(), "该带 loggedIn：{text}");
+        assert!(value.get("vipLabel").is_some(), "该带 vipLabel：{text}");
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `/api/update/latest`：没配仓库时**一次出网都不发**，直接给本地兜底。
     ///
     /// `fixture_dir()` 里没有 `package.json`，所以 `readUpdateConfig({})` 得到
