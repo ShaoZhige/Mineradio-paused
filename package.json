@@ -100,6 +100,7 @@
     "playlisttracks:check": "node scripts/record-netease-playlist-tracks.js --check",
     "songurl:check": "node scripts/record-netease-song-url.js --check",
     "neteaselogin:check": "node scripts/record-netease-login.js --check",
+    "neteaseqrlogin:check": "node scripts/record-netease-login-qr.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

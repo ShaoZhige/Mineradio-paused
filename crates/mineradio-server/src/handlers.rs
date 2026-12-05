@@ -35,6 +35,10 @@ use mineradio_core::netease_login::{
     fetch_login_info, logged_out_info_without_cookie, wrap_login_status_body, LoginInfoCache,
     LoginIo, LoginResponse, LOGIN_STATUS_URI, USER_ACCOUNT_URI, VIP_INFO_URI, VIP_INFO_V2_URI,
 };
+use mineradio_core::netease_login_qr::{
+    check_qr_login, create_qr_key, create_qr_payload, submit_cookie, QrLoginIo, QR_CHECK_URI,
+    QR_KEY_URI,
+};
 use mineradio_core::netease_lyric::{LyricIo, LyricResponse};
 use mineradio_core::netease_playlist_tracks::{PlaylistIo, PlaylistResponse};
 use mineradio_core::netease_request::BuiltRequest;
@@ -74,10 +78,16 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
     // 需要请求体的两条：beatmap 缓存的 POST 与 cuefield 反馈的 POST。
     let body = if (path == "/api/beatmap/cache" && method == Method::POST)
         || (path == "/api/cuefield/feedback" && method == Method::POST)
+        // `/api/login/cookie` 是 POST JSON（没有方法校验，与 JS 的路由一致）。
+        || path == "/api/login/cookie"
     {
         match axum::body::to_bytes(req.into_body(), BEATMAP_CACHE_BODY_LIMIT).await {
             Ok(bytes) => Some(bytes),
             Err(_) => {
+                // `req.on('error')` 在 JS 里也是 `resolve({})` —— 校验自然走到 400。
+                if path == "/api/login/cookie" {
+                    return Some(netease_login_cookie(state, None).await);
+                }
                 // 两条路由的失败应答不同：beatmap 回 200 + 错误码，cuefield 回 400。
                 return Some(if path == "/api/cuefield/feedback" {
                     send_json(
@@ -111,6 +121,10 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/playlist/tracks" => Some(netease_playlist_tracks(state, &query).await),
         "/api/song/url" => Some(netease_song_url(state, &query).await),
         "/api/login/status" => Some(netease_login_status(state).await),
+        "/api/login/cookie" => Some(netease_login_cookie(state, body.as_deref()).await),
+        "/api/login/qr/key" => Some(netease_qr_key(state).await),
+        "/api/login/qr/create" => Some(netease_qr_create(&query)),
+        "/api/login/qr/check" => Some(netease_qr_check(state, &query).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
@@ -1967,16 +1981,36 @@ struct ReqwestLoginIo<'a> {
 }
 
 impl ReqwestLoginIo<'_> {
-    async fn send(&self, uri: &str, data: Value, timeout_ms: u64) -> Result<LoginResponse, String> {
+    /// 这次请求要带的 cookie：**参数优先**（JS 的 `query.cookie` 覆盖全局 `userCookie`），
+    /// 参数为空才退回结构体里那份。
+    ///
+    /// `/api/login/cookie` 与 `/api/login/qr/check` 都是「先把新 cookie 存进 `userCookie`，
+    /// 再用它探测」—— core 把新值当参数传下来，所以这里必须听参数的。
+    fn cookie_for(&self, cookie: &str) -> String {
+        if cookie.is_empty() {
+            self.cookie.clone()
+        } else {
+            cookie.to_string()
+        }
+    }
+
+    async fn send(
+        &self,
+        uri: &str,
+        data: Value,
+        timeout_ms: u64,
+        cookie: &str,
+    ) -> Result<LoginResponse, String> {
         use mineradio_core::netease_request::{build_request, NeteaseConfig, RequestOptions};
 
         let seeds = netease_seeds();
+        let effective = self.cookie_for(cookie);
         let options = RequestOptions {
             crypto: "weapi".to_string(),
-            cookie: if self.cookie.is_empty() {
+            cookie: if effective.is_empty() {
                 Value::Null
             } else {
-                Value::String(self.cookie.clone())
+                Value::String(effective)
             },
             ua: DESKTOP_CHROME_UA.to_string(),
             real_ip: String::new(),
@@ -2013,10 +2047,10 @@ impl ReqwestLoginIo<'_> {
 }
 
 impl LoginIo for ReqwestLoginIo<'_> {
-    async fn login_status(&self, _cookie: &str, _now_ms: f64) -> Result<LoginResponse, String> {
+    async fn login_status(&self, cookie: &str, _now_ms: f64) -> Result<LoginResponse, String> {
         // 模块层在 `code === 200` 时把整份 body 塞进 `data`，这里照抄。
         let response = self
-            .send(LOGIN_STATUS_URI, json!({}), LOGIN_PROBE_TIMEOUT_MS)
+            .send(LOGIN_STATUS_URI, json!({}), LOGIN_PROBE_TIMEOUT_MS, cookie)
             .await?;
         Ok(LoginResponse {
             body: wrap_login_status_body(response.body),
@@ -2024,21 +2058,22 @@ impl LoginIo for ReqwestLoginIo<'_> {
         })
     }
 
-    async fn user_account(&self, _cookie: &str, _now_ms: f64) -> Result<LoginResponse, String> {
-        self.send(USER_ACCOUNT_URI, json!({}), LOGIN_PROBE_TIMEOUT_MS)
+    async fn user_account(&self, cookie: &str, _now_ms: f64) -> Result<LoginResponse, String> {
+        self.send(USER_ACCOUNT_URI, json!({}), LOGIN_PROBE_TIMEOUT_MS, cookie)
             .await
     }
 
     async fn vip_info_v2(
         &self,
         uid: &str,
-        _cookie: &str,
+        cookie: &str,
         _now_ms: f64,
     ) -> Result<LoginResponse, String> {
         self.send(
             VIP_INFO_V2_URI,
             json!({ "userId": uid }),
             LOGIN_VIP_TIMEOUT_MS,
+            cookie,
         )
         .await
     }
@@ -2046,10 +2081,293 @@ impl LoginIo for ReqwestLoginIo<'_> {
     async fn vip_info(
         &self,
         uid: &str,
-        _cookie: &str,
+        cookie: &str,
         _now_ms: f64,
     ) -> Result<LoginResponse, String> {
-        self.send(VIP_INFO_URI, json!({ "userId": uid }), LOGIN_VIP_TIMEOUT_MS)
-            .await
+        self.send(
+            VIP_INFO_URI,
+            json!({ "userId": uid }),
+            LOGIN_VIP_TIMEOUT_MS,
+            cookie,
+        )
+        .await
     }
+}
+
+/// `/api/login/cookie`：手填 cookie 直接登录。
+///
+/// 顺序照 JS：校验 `MUSIC_U` → 落盘（顺带清缓存）→ 再探测登录态。
+/// 探测没成功但有 cookie 时给「待同步资料」的乐观应答（`pendingProfile`）。
+async fn netease_login_cookie(state: &AppState, body: Option<&[u8]>) -> Response {
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "loggedIn": false, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let body = body.map(parse_json_or_form).unwrap_or_else(|| json!({}));
+    // 结构体里的 cookie 留空：每个探测请求都由 core 把「刚存进去的值」当参数传下来。
+    let io = ReqwestLoginIo {
+        client,
+        cookie: String::new(),
+    };
+    match submit_cookie(&io, login_cache(), &body, now_millis()).await {
+        Ok(outcome) => {
+            if let Some(saved) = &outcome.saved {
+                write_cookie(state, saved);
+            }
+            // `saveCookie('')` 的那一次（探测判出失效）排在上面那次之后。
+            if outcome.cleared {
+                write_cookie(state, "");
+            }
+            let status = if outcome.invalid {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::OK
+            };
+            send_json(outcome.payload, status)
+        }
+        Err(message) => send_json(
+            json!({ "loggedIn": false, "error": message }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/login/qr/key`：拿一个扫码用的 `unikey`。
+async fn netease_qr_key(state: &AppState) -> Response {
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestQrLoginIo { client };
+    match create_qr_key(&io, now_millis()).await {
+        Ok(payload) => send_json(payload, StatusCode::OK),
+        Err(message) => send_json(
+            json!({ "error": message }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/login/qr/create`：把 `key` 编成二维码（本地算，不出网）。
+///
+/// 缺 `key` 时路由拿到的是 `null`，`codekey=null` 原样进 URL —— JS 的模板串就是这样。
+fn netease_qr_create(query: &Map<String, Value>) -> Response {
+    let key = query.get("key").cloned().unwrap_or(Value::Null);
+    match create_qr_payload(&key) {
+        Ok(payload) => send_json(payload, StatusCode::OK),
+        Err(message) => send_json(
+            json!({ "error": message }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/login/qr/check`：轮询扫码状态；803 时把 `Set-Cookie` 落盘并补资料。
+async fn netease_qr_check(state: &AppState, query: &Map<String, Value>) -> Response {
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let key = query.get("key").cloned().unwrap_or(Value::Null);
+    // 803 但这一趟没带 cookie 时，探测用的还是**旧**的 userCookie。
+    let current_cookie = read_cookie(state);
+    let io = ReqwestQrLoginIo { client };
+    match check_qr_login(&io, login_cache(), &key, &current_cookie, now_millis()).await {
+        Ok(outcome) => {
+            if let Some(saved) = &outcome.saved {
+                write_cookie(state, saved);
+            }
+            if outcome.cleared {
+                write_cookie(state, "");
+            }
+            send_json(outcome.payload, StatusCode::OK)
+        }
+        Err(message) => send_json(
+            json!({ "error": message }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `readRequestBody` 的解析部分：先按 JSON 解，失败再按 `x-www-form-urlencoded` 解。
+///
+/// 两条兜底都是 JS 的原样行为（`JSON.parse` 抛了就 `new URLSearchParams(raw)`），
+/// 少了它，前端用表单形式提交的 cookie 会直接 400。
+fn parse_json_or_form(bytes: &[u8]) -> Value {
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    if text.is_empty() {
+        return json!({});
+    }
+    if let Ok(value) = serde_json::from_str::<Value>(&text) {
+        return value;
+    }
+    let mut out = Map::new();
+    for (key, value) in form_urlencoded::parse(text.as_bytes()) {
+        out.insert(key.into_owned(), Value::String(value.into_owned()));
+    }
+    Value::Object(out)
+}
+
+/// 扫码两条上游的超时（`HttpClient` 的默认档：JS 这边没包 `promiseWithTimeout`）。
+const QR_TIMEOUT_MS: u64 = 10_000;
+
+/// [`QrLoginIo`] 的 reqwest 实现。
+///
+/// 🔴 与 [`ReqwestLoginIo`] 的关键差别：这里**必须**用 `request_bytes`，因为 803 的凭据
+/// 就在 `Set-Cookie` 里；`request_text` 只回正文，拿不到等于白扫。
+///
+/// 两次调用都不带 `userCookie`：`login_qr_key({timestamp})` 和
+/// `login_qr_check({key, noCookie: true, timestamp})` 都没把 `cookie` 传进 `createOption`，
+/// 请求里那套 cookie 是模块的设备参数（`os` / `appver` / `WNMCID`…）。
+/// 顺带一提，`noCookie` 这个参数在包里**没有任何读取点**，写不写都一样。
+struct ReqwestQrLoginIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl ReqwestQrLoginIo<'_> {
+    /// 发一条扫码请求，连 `Set-Cookie` 一起带回来：`(body, cookie 数组)`。
+    async fn send(&self, uri: &str, data: Value) -> Result<(Value, Value), String> {
+        use mineradio_core::netease_request::{build_request, NeteaseConfig, RequestOptions};
+
+        let seeds = netease_seeds();
+        let options = RequestOptions {
+            crypto: "weapi".to_string(),
+            // 不带用户 cookie —— JS 这两次都没传。
+            cookie: Value::Null,
+            ua: DESKTOP_CHROME_UA.to_string(),
+            real_ip: String::new(),
+            e_r: None,
+            domain: String::new(),
+            check_token: false,
+            headers: Vec::new(),
+        };
+        let built = build_request(uri, &data, &options, &seeds, &NeteaseConfig::default());
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(QR_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        request = request.method("POST").body(built.body.clone());
+
+        let raw = self
+            .client
+            .request_bytes(&built.url, &request)
+            .await
+            .map_err(|error| error.message())?;
+        let text = String::from_utf8_lossy(&raw.body).into_owned();
+        let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+        let cookie = raw
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+            .map(|(_, value)| Value::from(value.clone()))
+            .collect::<Vec<_>>();
+        Ok((body, Value::Array(cookie)))
+    }
+}
+
+/// `check_qr_login` 既要扫码两条上游、也要身份探测那一组，所以两个 trait 都得实现。
+///
+/// 探测部分直接借用 [`ReqwestLoginIo`] —— 只是把同一个 client 包一层，
+/// cookie 全部由参数传进来（扫码这条路上没有「全局 userCookie」的位置）。
+impl LoginIo for ReqwestQrLoginIo<'_> {
+    async fn login_status(&self, cookie: &str, now_ms: f64) -> Result<LoginResponse, String> {
+        ReqwestLoginIo {
+            client: self.client,
+            cookie: String::new(),
+        }
+        .login_status(cookie, now_ms)
+        .await
+    }
+
+    async fn user_account(&self, cookie: &str, now_ms: f64) -> Result<LoginResponse, String> {
+        ReqwestLoginIo {
+            client: self.client,
+            cookie: String::new(),
+        }
+        .user_account(cookie, now_ms)
+        .await
+    }
+
+    async fn vip_info_v2(
+        &self,
+        uid: &str,
+        cookie: &str,
+        now_ms: f64,
+    ) -> Result<LoginResponse, String> {
+        ReqwestLoginIo {
+            client: self.client,
+            cookie: String::new(),
+        }
+        .vip_info_v2(uid, cookie, now_ms)
+        .await
+    }
+
+    async fn vip_info(
+        &self,
+        uid: &str,
+        cookie: &str,
+        now_ms: f64,
+    ) -> Result<LoginResponse, String> {
+        ReqwestLoginIo {
+            client: self.client,
+            cookie: String::new(),
+        }
+        .vip_info(uid, cookie, now_ms)
+        .await
+    }
+}
+
+impl QrLoginIo for ReqwestQrLoginIo<'_> {
+    async fn qr_key(&self, _now_ms: f64) -> Result<LoginResponse, String> {
+        let (body, cookie) = self.send(QR_KEY_URI, json!({ "type": 3 })).await?;
+        // 模块层：`body: { data: result.body, code: 200 }`。
+        Ok(LoginResponse {
+            body: json!({ "data": body, "code": 200 }),
+            cookie,
+        })
+    }
+
+    async fn qr_check(&self, key: &Value, _now_ms: f64) -> Result<LoginResponse, String> {
+        // `{ key, type: 3 }` —— key 可能是 `null`（路由没带参数时）。
+        let data = json!({ "key": key, "type": 3 });
+        match self.send(QR_CHECK_URI, data).await {
+            Ok((body, cookie)) => {
+                // 模块层：`body: { ...result.body, cookie: result.cookie.join(';') }`。
+                let mut map = match body {
+                    Value::Object(map) => map,
+                    _ => Map::new(),
+                };
+                map.insert("cookie".to_string(), Value::from(cookie_string(&cookie)));
+                Ok(LoginResponse {
+                    body: Value::Object(map),
+                    cookie,
+                })
+            }
+            // 🔴 `module/login_qr_check.js` 的 catch 引用的是 try 里的 `let result` ——
+            // 上游一失败抛的其实是 `ReferenceError: result is not defined`，路由的
+            // catch 把它原样塞进 `{ error: err.message }`。照抄，别「修」成空 body。
+            Err(_) => Err("result is not defined".to_string()),
+        }
+    }
+}
+
+/// `result.cookie.join(';')`（模块层塞进 body 的那份）。
+fn cookie_string(cookie: &Value) -> String {
+    cookie
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| item.as_str().unwrap_or("").to_string())
+                .collect::<Vec<_>>()
+                .join(";")
+        })
+        .unwrap_or_default()
 }

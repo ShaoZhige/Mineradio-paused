@@ -46,8 +46,10 @@ base64 = "0.22"
 # `normalizeCookieHeader` 已经搬在 `mineradio-http::cookies`，这里不再抄第二份。
 # 分层上没有环：mineradio-http 不依赖 mineradio-core。
 mineradio-http = { path = "../mineradio-http" }
-# 扫码登录（`/api/login/qr/create`）的 qrcode 依赖等那一刀真正写的时候再加：
-# 现在挂着不用会让 `cargo` 报 unused dependency，闸门里看着像问题。
+# 扫码登录（`/api/login/qr/create`）：npm 的 `qrcode` 出 PNG data URL，
+# 这边用 SVG 渲染器（关掉 image，不拖 image/png），前端 img.src 两种都认。
+# 像素差异不做比对 —— 二维码是「扫得出来就行」，见 netease_login_qr.rs 头注释。
+qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 
 [dev-dependencies]
 # resolve_qq_vip_from_probes 是 async，回放要在运行时里跑。

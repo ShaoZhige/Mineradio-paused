@@ -475,7 +475,9 @@ pub fn read_cookie_from_response(cookie: &Value, body: &Value) -> String {
 }
 
 /// `serde_json::Value` → [`CookieInput`]（`undefined` 没有对应物，`null` 走 [`CookieInput::Null`]）。
-fn cookie_input_of(value: &Value) -> mineradio_http::cookies::CookieInput {
+///
+/// `/api/login/cookie` 也要用它（请求体里的 `cookie` 可能是字符串、数组或对象）。
+pub(crate) fn cookie_input_of(value: &Value) -> mineradio_http::cookies::CookieInput {
     use mineradio_http::cookies::CookieInput;
     match value {
         Value::Null => CookieInput::Null,
@@ -742,6 +744,39 @@ pub async fn fetch_login_info<I: LoginIo>(io: &I, cookie: &str, now_ms: f64) -> 
             clear_cookie: false,
         },
     }
+}
+
+/// `getLoginInfo()`：没有 cookie 早退 → 30 秒缓存 → [`fetch_login_info`]，失效时清缓存。
+///
+/// 三个调用方（`/api/login/status`、`/api/login/cookie`、`/api/login/qr/check`）本来
+/// 各自抄一遍「查缓存 / 走上游 / 落缓存」，抄第三遍时就会走偏 —— 收在这里一份。
+pub async fn resolve_login_info<I: LoginIo>(
+    io: &I,
+    cache: &LoginInfoCache,
+    cookie: &str,
+    now_ms: f64,
+) -> LoginOutcome {
+    if cookie.is_empty() {
+        return LoginOutcome {
+            info: logged_out_info_without_cookie(),
+            clear_cookie: false,
+        };
+    }
+    if let Some(hit) = cache.read(cookie, now_ms) {
+        return LoginOutcome {
+            info: hit,
+            clear_cookie: false,
+        };
+    }
+    let outcome = fetch_login_info(io, cookie, now_ms).await;
+    // JS 的 `saveCookie` 会先清缓存；而写缓存还要求 `userCookie === cookieKey`，
+    // 失效分支里 `userCookie` 已经被清空了，所以此时**不写**。
+    if outcome.clear_cookie {
+        cache.clear();
+    } else {
+        cache.write(cookie, &outcome.info, now_ms);
+    }
+    outcome
 }
 
 /// `neteaseLoginInfoCache` 的结果缓存：30 秒 / 按 cookie。

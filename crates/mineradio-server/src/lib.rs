@@ -1004,7 +1004,8 @@ mod tests {
             .unwrap();
         let port = handle.addr.port();
         let host = format!("127.0.0.1:{port}");
-        let (status, _, _) = request(port, &host, "/api/login/cookie", &[]).await;
+        // 用 QQ 那条：网易云这四条已经接了真 handler，不再是 501 桩。
+        let (status, _, _) = request(port, &host, "/api/qq/login/cookie", &[]).await;
         assert_eq!(status, 501, "解锁后应走到 handler");
 
         // 2) `unlocked` 变 false → 423
@@ -1015,7 +1016,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let (status, headers, body) = request(port, &host, "/api/login/cookie", &[]).await;
+        let (status, headers, body) = request(port, &host, "/api/qq/login/cookie", &[]).await;
         assert_eq!(status, 423, "未解锁应 423");
         let body = String::from_utf8_lossy(&body);
         assert!(
@@ -1040,7 +1041,7 @@ mod tests {
             .unwrap();
         let port = handle.addr.port();
         let (status, _, _) =
-            request(port, &format!("127.0.0.1:{port}"), "/api/login/qr/key", &[]).await;
+            request(port, &format!("127.0.0.1:{port}"), "/api/qq/login/cookie", &[]).await;
         assert_eq!(status, 423, "门文件缺失应拒绝");
         handle.shutdown().await;
 
@@ -1048,7 +1049,7 @@ mod tests {
         let handle = start_with_gate(dir.clone(), None, version).await.unwrap();
         let port = handle.addr.port();
         let (status, _, _) =
-            request(port, &format!("127.0.0.1:{port}"), "/api/login/qr/key", &[]).await;
+            request(port, &format!("127.0.0.1:{port}"), "/api/qq/login/cookie", &[]).await;
         assert_eq!(status, 501, "未配置门应放行");
         handle.shutdown().await;
 
@@ -1699,6 +1700,108 @@ mod tests {
         assert_eq!(value["vipType"], serde_json::json!(0));
         assert_eq!(value["vipLevel"], serde_json::json!("none"));
         assert_eq!(value["vipLabel"], serde_json::json!("无VIP"));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 起一个只有 `public/` 的空站点，父目录里确定没有 `.cookie`。
+    ///
+    /// 与上面那条测试同理：`fixture_dir()` 的父目录是 `%TEMP%`，机器上万一有
+    /// `%TEMP%\.cookie`，`cookie_path` 就会读到它，登录相关的测试会飘。
+    fn isolated_public_dir(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static SEQ: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "{tag}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let dir = root.join("public");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), b"<html>LOGIN-FIXTURE</html>").unwrap();
+        (root, dir)
+    }
+
+    fn parse_body(body: &[u8]) -> serde_json::Value {
+        serde_json::from_slice(body).expect("应答是 JSON")
+    }
+
+    /// `/api/login/qr/create`：纯本地算，`key` 原样进 URL。
+    ///
+    /// 🔴 缺 `key` 与 `?key=` 是两回事：前者 `searchParams.get` 返回 `null`，
+    /// 模板串拼成 `codekey=null`；后者是空串。两者都不能报错。
+    #[tokio::test]
+    async fn qr_create_route_builds_data_url_locally() {
+        let (root, dir) = isolated_public_dir("mineradio-qr-create");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/login/qr/create?key=abc", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(
+            value["url"],
+            serde_json::json!("https://music.163.com/login?codekey=abc")
+        );
+        // JS 出 PNG、这边出 SVG（见 netease_login_qr.rs 头注释），只钉形态。
+        assert!(
+            value["img"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("data:image/svg+xml;base64,"),
+            "img 不是 data URL：{value}"
+        );
+
+        let (status, _, body) = request(port, &host, "/api/login/qr/create", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            parse_body(&body)["url"],
+            serde_json::json!("https://music.163.com/login?codekey=null")
+        );
+
+        let (status, _, body) = request(port, &host, "/api/login/qr/create?key=", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            parse_body(&body)["url"],
+            serde_json::json!("https://music.163.com/login?codekey=")
+        );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `/api/login/cookie`：缺 `MUSIC_U` 直接 400，且**一次出网都不发**。
+    ///
+    /// 顺带验两条解析兜底：JSON body 与表单 body 都要能走到校验（而不是 500）。
+    #[tokio::test]
+    async fn login_cookie_route_rejects_cookie_without_music_u() {
+        let (root, dir) = isolated_public_dir("mineradio-login-cookie");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        for body in [r#"{"cookie":"__csrf=x"}"#, "csrf=x"] {
+            let (status, _, raw) =
+                request_body(port, &host, "POST", "/api/login/cookie", body).await;
+            let text = String::from_utf8_lossy(&raw).to_string();
+            assert_eq!(status, 400, "body={body} 实际 {status}：{text}");
+            let value = parse_body(&raw);
+            assert_eq!(value["loggedIn"], serde_json::json!(false));
+            assert_eq!(value["error"], serde_json::json!("INVALID_NETEASE_COOKIE"));
+            assert_eq!(
+                value["message"],
+                serde_json::json!("网易云 cookie 缺少 MUSIC_U")
+            );
+        }
+
+        // 校验失败不该落盘。
+        assert!(
+            !root.join(".cookie").exists(),
+            "400 也写了 .cookie：{}",
+            root.display()
+        );
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&root);
