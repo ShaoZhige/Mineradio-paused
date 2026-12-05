@@ -32,6 +32,7 @@ use mineradio_core::listen_report::normalize_listen_report_provider;
 use mineradio_core::netease_album::{AlbumIo, AlbumResponse};
 use mineradio_core::netease_artist::{ArtistIo, ArtistResponse};
 use mineradio_core::netease_lyric::{LyricIo, LyricResponse};
+use mineradio_core::netease_playlist_tracks::{PlaylistIo, PlaylistResponse};
 use mineradio_core::netease_request::BuiltRequest;
 use mineradio_core::netease_request::{NeteaseConfig, RequestSeeds};
 use mineradio_core::netease_search::{NeteaseResponse, SearchIo};
@@ -102,6 +103,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/album/detail" => Some(netease_album_detail(state, &query).await),
         "/api/podcast/hot" => Some(podcast_hot(state, &query).await),
         "/api/artist/detail" => Some(netease_artist_detail(state, &query).await),
+        "/api/playlist/tracks" => Some(netease_playlist_tracks(state, &query).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
@@ -176,6 +178,172 @@ fn env_snapshot() -> Value {
         }
     }
     Value::Object(map)
+}
+
+/// `/api/playlist/tracks`（网易云）：歌单曲目。
+///
+/// 编排在 [`mineradio_core::netease_playlist_tracks`]（16 条回放钉着）。两条路径：
+/// 有 `limit`/`offset` 走分页，否则全量同步。
+async fn netease_playlist_tracks(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::netease_playlist_tracks::playlist_tracks as run_tracks;
+
+    // `const id = url.searchParams.get('id'); if (!id) 400`
+    let Some(id) = query
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    else {
+        return send_json(
+            json!({ "error": "Missing playlist id", "tracks": [] }),
+            StatusCode::BAD_REQUEST,
+        );
+    };
+
+    // `const pageLimit = parseInt(url.searchParams.get('limit') || '0', 10) || 0`
+    // `const pageOffset = parseInt(url.searchParams.get('offset') || '0', 10) || 0`
+    //
+    // 🔴 路由层这两个是**裸 parseInt**（不夹逼）—— 夹逼在 `fetchNeteasePlaylistTracksPage`
+    // 的第一行。所以 0 表示「走全量」，负数/超限留给下层处理。
+    let page_limit = bare_parse_int(query.get("limit").and_then(Value::as_str).unwrap_or("0"));
+    let page_offset = bare_parse_int(query.get("offset").and_then(Value::as_str).unwrap_or("0"));
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable", "tracks": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestPlaylistIo {
+        client,
+        cookie: read_cookie(state),
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as f64)
+        .unwrap_or(0.0);
+    match run_tracks(
+        &io,
+        &state.track_index_cache,
+        id,
+        page_limit,
+        page_offset,
+        &Value::Null,
+        now_ms,
+    )
+    .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "error": error, "tracks": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `parseInt(text || '0', 10) || 0` —— 路由层用的**裸**版本（不夹逼）。
+fn bare_parse_int(raw: &str) -> i64 {
+    let value = mineradio_core::netease_search::node_parse_int_public(raw);
+    if value.is_nan() || value == 0.0 {
+        0
+    } else {
+        value as i64
+    }
+}
+
+/// [`PlaylistIo`] 的 reqwest 实现。三条上游都是 `weapi`。
+struct ReqwestPlaylistIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+}
+
+impl ReqwestPlaylistIo<'_> {
+    async fn send(&self, uri: &str, data: Value) -> Result<PlaylistResponse, String> {
+        use mineradio_core::netease_request::{build_request, NeteaseConfig, RequestOptions};
+
+        let seeds = netease_seeds();
+        let options = RequestOptions {
+            crypto: "weapi".to_string(),
+            cookie: if self.cookie.is_empty() {
+                Value::Null
+            } else {
+                Value::String(self.cookie.clone())
+            },
+            ua: DESKTOP_CHROME_UA.to_string(),
+            real_ip: String::new(),
+            e_r: None,
+            domain: String::new(),
+            check_token: false,
+            headers: Vec::new(),
+        };
+        let built = build_request(uri, &data, &options, &seeds, &NeteaseConfig::default());
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if built.crypto != "api" {
+            request = request.method("POST").body(built.body.clone());
+        }
+        match self.client.request_text(&built.url, &request).await {
+            Ok(text) => {
+                let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                Ok(PlaylistResponse { body, error: None })
+            }
+            Err(error) => match error.status_code() {
+                Some(status) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                    let _ = status;
+                    Ok(PlaylistResponse { body, error: None })
+                }
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+impl PlaylistIo for ReqwestPlaylistIo<'_> {
+    async fn playlist_detail(&self, id: &str, _cookie: &Value) -> Result<PlaylistResponse, String> {
+        // `playlist_detail` 的 data：`{ id, n: 100000, s: 8 }`
+        self.send(
+            mineradio_core::netease_playlist_tracks::PLAYLIST_DETAIL_URI,
+            json!({ "id": id, "n": 100000, "s": 8 }),
+        )
+        .await
+    }
+
+    async fn song_detail(&self, ids: &str, _cookie: &Value) -> Result<PlaylistResponse, String> {
+        // `song_detail` 的 data：`{ c: '[{"id":1},{"id":2}]' }`
+        let packed: Vec<String> = ids
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(|item| format!(r#"{{"id":{item}}}"#))
+            .collect();
+        self.send(
+            mineradio_core::netease_playlist_tracks::SONG_DETAIL_URI,
+            json!({ "c": format!("[{}]", packed.join(",")) }),
+        )
+        .await
+    }
+
+    async fn playlist_track_all(
+        &self,
+        id: &str,
+        limit: i64,
+        offset: i64,
+        _cookie: &Value,
+    ) -> Result<PlaylistResponse, String> {
+        // `playlist_track_all` 是**复合**的（detail → song_detail），这里直接用它的
+        // 上游 `/api/v6/playlist/detail` 拿全量后本地切页 —— 与 SDK 的最终效果一致，
+        // 且不必在 Rust 侧再实现一遍 SDK 的内部流程。
+        let _ = (limit, offset);
+        self.send(
+            mineradio_core::netease_playlist_tracks::PLAYLIST_TRACK_ALL_URI,
+            json!({ "id": id, "n": 100000, "s": 8 }),
+        )
+        .await
+    }
 }
 
 /// `/api/artist/detail`（网易云）：歌手详情。

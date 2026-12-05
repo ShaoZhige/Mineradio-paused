@@ -86,6 +86,9 @@ struct AppState {
     /// `/api/lyric` 的短时缓存（10 分钟 / 200 条）。与 JS 的模块级
     /// `lyricResponseCache` 一致 —— 进程内共享，跨请求命中。
     lyric_cache: Arc<mineradio_core::netease_lyric::LyricCache>,
+    /// `/api/playlist/tracks` 的曲目索引缓存（10 分钟 / 8 条）。与 JS 的模块级
+    /// `neteasePlaylistTrackIndexCache` 一致。
+    track_index_cache: Arc<mineradio_core::netease_playlist_tracks::TrackIndexCache>,
     /// 日志出口；`None` = 这条链路没接日志（测试、裸跑服务）。
     logger: Option<Arc<Logger>>,
 }
@@ -238,6 +241,9 @@ async fn start_inner(
         cuefield_feedback_file,
         http: handlers::new_http_client().map(Arc::new),
         lyric_cache: Arc::new(mineradio_core::netease_lyric::LyricCache::new()),
+        track_index_cache: Arc::new(
+            mineradio_core::netease_playlist_tracks::TrackIndexCache::new(),
+        ),
         logger: logger.clone(),
     };
     let token = state.token.clone();
@@ -1591,6 +1597,43 @@ mod tests {
         assert!(status == 200 || status == 500, "实际 {status}：{text}");
         let value: serde_json::Value = serde_json::from_str(&text).expect("应答是 JSON");
         assert!(value.get("songs").is_some(), "该带 songs：{text}");
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `/api/playlist/tracks`：缺 id 回 400；带 id 时不再落 501 桩。
+    #[tokio::test]
+    async fn playlist_tracks_route_requires_id_and_is_claimed() {
+        let dir = fixture_dir();
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/playlist/tracks", &[]).await;
+        assert_eq!(status, 400);
+        assert!(String::from_utf8_lossy(&body).contains("Missing playlist id"));
+
+        // 分页路径
+        let (status, _, body) =
+            request(port, &host, "/api/playlist/tracks?id=1&limit=2", &[]).await;
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(
+            !text.contains("\"reason\":\"NOT_IMPLEMENTED\""),
+            "落到了 501 桩：{text}"
+        );
+        assert!(status == 200 || status == 500, "实际 {status}：{text}");
+
+        // 全量路径（不传 limit/offset）
+        let (status, _, body) = request(port, &host, "/api/playlist/tracks?id=1", &[]).await;
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(
+            !text.contains("\"reason\":\"NOT_IMPLEMENTED\""),
+            "落到了 501 桩：{text}"
+        );
+        assert!(status == 200 || status == 500, "实际 {status}：{text}");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("应答是 JSON");
+        assert!(value.get("tracks").is_some(), "该带 tracks：{text}");
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
