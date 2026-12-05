@@ -98,9 +98,11 @@ const vip_info = __stub('vip_info');
 // ---- 下面三段是 server.js 的照抄（fetchNeteaseLoginInfo / enrichNeteaseLoginInfo / fetchNeteaseVipInfo）----
 
 async function __fetchLoginInfo(cookie) {
+  // { loggedIn: false, hasCookie: !!userCookie, ... } —— 键恒在，值可能是 false：
+  // 失效分支里原文先 saveCookie('')，构造应答时 !!userCookie 就是 false。
+  // （这里在模板字符串里，注释中不许出现反引号）
   const __loggedOut = (hasCookie) => {
-    const info = { loggedIn: false };
-    if (hasCookie) info.hasCookie = true;
+    const info = { loggedIn: false, hasCookie: !!hasCookie };
     info.vipType = 0;
     info.vipLevel = 'none';
     info.isVip = false;
@@ -125,7 +127,8 @@ async function __fetchLoginInfo(cookie) {
     const body = acc.body || {};
     const info = normalizeLoginInfo(body.profile, body.account, body);
     if (info.loggedIn) return { info: await __enrich(info, body.profile, body.account, body, cookie), clearCookie: false };
-    return { info: __loggedOut(true), clearCookie: !!isNeteaseAuthInvalidPayload(acc) };
+    const invalid = !!isNeteaseAuthInvalidPayload(acc);
+    return { info: __loggedOut(!invalid), clearCookie: invalid };
   } catch (e) {
     return { info: __loggedOut(true), clearCookie: false };
   }
@@ -287,6 +290,14 @@ const orchestrationCases = [
     script: {
       login_status: { body: { code: 200, data: {} } },
       user_account: { body: { code: 301, message: '未登录' } },
+    },
+    cookie: 'MUSIC_U=x',
+  },
+  {
+    name: 'orchestrate: 502 + 未登录 → 也清 cookie（hasCookie:false）',
+    script: {
+      login_status: { body: { code: 200, data: {} } },
+      user_account: { body: { code: 502, message: '未登录' } },
     },
     cookie: 'MUSIC_U=x',
   },

@@ -545,19 +545,44 @@ pub struct LoginOutcome {
     pub clear_cookie: bool,
 }
 
-/// 未登录时的标准应答体。`has_cookie` 为 `true` 时多一个 `hasCookie` 字段（键序在 `loggedIn` 之后）。
+/// 登录探测**收尾**时的未登录应答体（`fetchNeteaseLoginInfo` 第 4514 / 4517 行）。
+///
+/// JS 是 `{ loggedIn: false, hasCookie: !!userCookie, vipType: … }` —— 🔴 **`hasCookie`
+/// 键恒在**，值可能是 `false`。漏了 `false` 那条会少一个字段：`saveCookie('')` 刚把
+/// `userCookie` 清空时 `!!''` 就是 `false`，前端据此区分「有 cookie 但已失效」与
+/// 「压根没存过 cookie」。
 pub fn logged_out_info(has_cookie: bool) -> Value {
     let mut out = Map::new();
     out.insert("loggedIn".to_string(), Value::Bool(false));
-    if has_cookie {
-        out.insert("hasCookie".to_string(), Value::Bool(true));
+    out.insert("hasCookie".to_string(), Value::Bool(has_cookie));
+    for (key, value) in vip_placeholder_fields() {
+        out.insert(key, value);
     }
-    out.insert("vipType".to_string(), Value::from(0));
-    out.insert("vipLevel".to_string(), Value::from("none"));
-    out.insert("isVip".to_string(), Value::Bool(false));
-    out.insert("isSvip".to_string(), Value::Bool(false));
-    out.insert("vipLabel".to_string(), Value::from("无VIP"));
     Value::Object(out)
+}
+
+/// 完全没有 cookie 时的未登录应答体（`fetchNeteaseLoginInfo` 第一句早退）。
+///
+/// 🔴 这一条**没有 `hasCookie` 键** —— 与 [`logged_out_info`] 的差别就在这里，
+/// 两者不能合并（合并后 `/api/login/status` 的首个分支会多出一个字段）。
+pub fn logged_out_info_without_cookie() -> Value {
+    let mut out = Map::new();
+    out.insert("loggedIn".to_string(), Value::Bool(false));
+    for (key, value) in vip_placeholder_fields() {
+        out.insert(key, value);
+    }
+    Value::Object(out)
+}
+
+/// 未登录应答里那五个 VIP 占位字段（键序固定）。
+fn vip_placeholder_fields() -> Vec<(String, Value)> {
+    vec![
+        ("vipType".to_string(), Value::from(0)),
+        ("vipLevel".to_string(), Value::from("none")),
+        ("isVip".to_string(), Value::Bool(false)),
+        ("isSvip".to_string(), Value::Bool(false)),
+        ("vipLabel".to_string(), Value::from("无VIP")),
+    ]
 }
 
 /// `enrichNeteaseLoginInfo(info, profile, account, extra)`。
@@ -641,7 +666,7 @@ pub async fn fetch_vip_info<I: LoginIo>(
 pub async fn fetch_login_info<I: LoginIo>(io: &I, cookie: &str, now_ms: f64) -> LoginOutcome {
     if cookie.is_empty() {
         return LoginOutcome {
-            info: logged_out_info(false),
+            info: logged_out_info_without_cookie(),
             clear_cookie: false,
         };
     }
@@ -700,13 +725,16 @@ pub async fn fetch_login_info<I: LoginIo>(io: &I, cookie: &str, now_ms: f64) -> 
                     clear_cookie: false,
                 };
             }
+            // `if (isNeteaseAuthInvalidPayload(acc)) saveCookie('')` —— 那份副作用会把
+            // `userCookie` 清成空串，紧接着构造的 `hasCookie: !!userCookie` 就是 `false`。
+            // 所以这里的 `hasCookie` 必须跟着失效判定走，不能恒为 true。
+            let invalid = is_netease_auth_invalid_payload(&json!({
+                "body": response.body,
+                "cookie": response.cookie,
+            }));
             LoginOutcome {
-                info: logged_out_info(true),
-                // `isNeteaseAuthInvalidPayload(acc)` —— 传的是**整个应答**（能看到 `.body.code`）。
-                clear_cookie: is_netease_auth_invalid_payload(&json!({
-                    "body": response.body,
-                    "cookie": response.cookie,
-                })),
+                info: logged_out_info(!invalid),
+                clear_cookie: invalid,
             }
         }
         Err(_) => LoginOutcome {

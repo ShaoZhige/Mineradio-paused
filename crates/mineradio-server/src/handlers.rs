@@ -32,8 +32,8 @@ use mineradio_core::listen_report::normalize_listen_report_provider;
 use mineradio_core::netease_album::{AlbumIo, AlbumResponse};
 use mineradio_core::netease_artist::{ArtistIo, ArtistResponse};
 use mineradio_core::netease_login::{
-    fetch_login_info, logged_out_info, wrap_login_status_body, LoginInfoCache, LoginIo,
-    LoginResponse, LOGIN_STATUS_URI, USER_ACCOUNT_URI, VIP_INFO_URI, VIP_INFO_V2_URI,
+    fetch_login_info, logged_out_info_without_cookie, wrap_login_status_body, LoginInfoCache,
+    LoginIo, LoginResponse, LOGIN_STATUS_URI, USER_ACCOUNT_URI, VIP_INFO_URI, VIP_INFO_V2_URI,
 };
 use mineradio_core::netease_lyric::{LyricIo, LyricResponse};
 use mineradio_core::netease_playlist_tracks::{PlaylistIo, PlaylistResponse};
@@ -1925,7 +1925,7 @@ fn now_millis() -> f64 {
 async fn netease_login_status(state: &AppState) -> Response {
     let cookie = read_cookie(state);
     if cookie.is_empty() {
-        return send_json(logged_out_info(false), StatusCode::OK);
+        return send_json(logged_out_info_without_cookie(), StatusCode::OK);
     }
 
     let cache = login_cache();
