@@ -1,4 +1,4 @@
-# Mineradio 当前状态（2026-12-05 11:20 实测核验）
+# Mineradio 当前状态（2026-12-05 12:10 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
@@ -7,21 +7,21 @@
 ## 0. 一句话
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
-（19 个单元 + `server.js` 十刀）。**服务端 parity 尚未达成**：125 条 `/api` 里只有 15 条接了真实 handler，
-其余 110 条仍是 501 桩。工作区有**两刀未提交**（第四十三刀 `/api/lyric`、第四十四刀 `/api/album/detail`）。
+（19 个单元 + `server.js` 十刀）。**服务端 parity 尚未达成**：125 条 `/api` 里只有 16 条接了真实 handler，
+其余 109 条仍是 501 桩。工作区有**一刀未提交**（第四十五刀 `/api/podcast/hot`）。
 
-- 分支：`tauri-rewrite` · HEAD `beb5c0f`（已推送，与 origin 同步）
-- 未提交：`/api/lyric`（1,000+ 行 + 13 条回放 + 10 条测试）+ `/api/album/detail`（1,000+ 行 + 26 条回放 + 7 条测试）
+- 分支：`tauri-rewrite` · HEAD `ef6dd97`（已推送，与 origin 同步）
+- 未提交：`/api/podcast/hot`（`podcast_hot.rs` + 25 条回放 + 6 条单测）
 - 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**
 
-## 1. 本次核验的闸门（2026-12-05 11:20 实跑）
+## 1. 本次核验的闸门（2026-12-05 12:10 实跑）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **57 个测试二进制全绿 / 573 passed**，exit 0 |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **58 个测试二进制全绿 / 584 passed**，exit 0 |
 | 格式 | `cargo fmt --all --check` | ✅ 干净 |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
-| 一致性脚本 | 42 个 `*:check` 逐个跑 | ✅ **42/42 一致**（0 失败） |
+| 一致性脚本 | 43 个 `*:check` 逐个跑 | ✅ **43/43 一致**（0 失败） |
 | 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（60s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
 
@@ -95,7 +95,7 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 
 ### 3.1 服务端 handler 接线（下一步主线）
 
-`/api` 共 125 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **15 条**：
+`/api` 共 125 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **16 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
@@ -111,10 +111,12 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
   `netease_search.rs` + 30 条编排级回放；cookie 可选，未登录也能搜）
 - `/api/lyric` —— 网易云歌词：两趟并发 + 合并 + 10 分钟/200 条缓存（第四十三刀，**未提交**；
   `netease_lyric.rs` + 13 条回放 + 10 条缓存单测）
-- `/api/album/detail` —— 网易云专辑详情：三层 info 回退 + 歌曲映射（第四十四刀，**未提交**；
+- `/api/album/detail` —— 网易云专辑详情：三层 info 回退 + 歌曲映射（第四十四刀，已推送；
   `netease_album.rs` + 26 条回放）
+- `/api/podcast/hot` —— 网易云热门电台：四层 raw 回退 + 频段映射（第四十五刀，**未提交**；
+  `podcast_hot.rs` + 25 条回放）
 
-**剩余 110 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
+**剩余 109 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
 

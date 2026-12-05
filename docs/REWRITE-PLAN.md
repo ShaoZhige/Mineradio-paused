@@ -2993,6 +2993,27 @@ songs 优先级、artist 回退链、`total` 的 `max`。
 
 闸门：**57 个二进制 / 573 passed**、`fmt` / `clippy` 干净、**42 个 `*:check` 全一致**
 （新增 `neteasealbum:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
+#### P2 进度（2026-12-05，接线第九刀：`/api/podcast/hot`）
+
+新增 `podcast_hot.rs`、`handlers.rs` 的 `podcast_hot` + `ReqwestPodcastIo`、
+`lib.rs` 1 条服务端测试、录制器 `scripts/record-podcast-hot.js`、fixture **25 条**、
+`package.json` +1、`ci.yml` +2。字段映射（`mapPodcastRadio`）早搬完，这刀只差编排。
+
+### `raw` 的四层回退
+
+`body.djRadios || body.djradios || body.radios || body.data || []` —— 上游在不同版本里
+用过四种键名，顺序是契约（`djRadios` 优先）。四层各有 fixture。
+
+### 两处等价变异（不算测试漏洞）
+
+- 「`raw` 非数组时当对象用」：`mapPodcastRadio('nope')` 出的对象没有 `id`，被
+  `filter(p => p.id)` 滤掉，结果与「给空数组」相同 —— 等价。
+- 「`raw` 缺失时 map 一条空对象」：同样被 filter 滤掉 —— 等价。
+
+判「变异没红」时先想是不是等价，再怀疑测试。这一刀两条都是真等价。
+
+闸门：**58 个二进制 / 584 passed**、`fmt` / `clippy` 干净、**43 个 `*:check` 全一致**
+（新增 `podcasthot:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
 
 ⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（本刀实跑时
 先被误报 failed）。一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
