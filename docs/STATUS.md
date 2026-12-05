@@ -1,4 +1,4 @@
-# Mineradio 当前状态（2026-12-05 18:15 实测核验）
+# Mineradio 当前状态（2026-12-05 21:35 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
@@ -8,21 +8,22 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十刀）。**服务端 parity 尚未达成**：125 条 `/api` 里只有 20 条接了真实 handler，
-其余 105 条仍是 501 桩。工作区干净，第四十八、四十九两刀均已提交（本地待推送）。
+其余 101 条仍是 501 桩。工作区有**一刀未提交**（第五十刀：扫码登录四条路由）。
 
-- 分支：`tauri-rewrite` · HEAD `2489030`（本地，待推送）
+- 分支：`tauri-rewrite` · HEAD `d831b73`（已推送）
 - 已提交：`/api/song/url`（代码 `133716d` + 文档 `a14758f`）
-- 已提交：`/api/login/status`（`2489030`）
+- 已提交：`/api/login/status`（`2489030`）+ `hasCookie` 修复（`d831b73`）
+- 未提交：`/api/login/cookie`、`qr/{key,create,check}`（`netease_login_qr.rs` + 35 条回放 + 10 条单测）
 - 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**
 
-## 1. 本次核验的闸门（2026-12-05 18:15 实跑）
+## 1. 本次核验的闸门（2026-12-05 21:35 实跑）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **62 个测试二进制全绿 / 639 passed**，exit 0 |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **63 个测试二进制全绿 / 652 passed**，exit 0 |
 | 格式 | `cargo fmt --all --check` | ✅ 干净 |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
-| 一致性脚本 | 47 个 `*:check` 逐个跑 | ✅ **47/47 一致**（0 失败） |
+| 一致性脚本 | 48 个 `*:check` 逐个跑 | ✅ **48/48 一致**（0 失败） |
 | 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（60s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
 
@@ -96,7 +97,7 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 
 ### 3.1 服务端 handler 接线（下一步主线）
 
-`/api` 共 125 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **20 条**：
+`/api` 共 125 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **24 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
@@ -110,7 +111,7 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
   含镜像候选与 manifest 线路（第四十一刀，已推送；`update_fetch.rs` + 32 条编排级回放）
 - `/api/search` —— 网易云单曲搜索 + 缺封面回填（第四十二刀，已推送；
   `netease_search.rs` + 30 条编排级回放；cookie 可选，未登录也能搜）
-- `/api/lyric` —— 网易云歌词：两趟并发 + 合并 + 10 分钟/200 条缓存（第四十三刀，**未提交**；
+- `/api/lyric` —— 网易云歌词：两趟并发 + 合并 + 10 分钟/200 条缓存（第四十三刀，已提交；
   `netease_lyric.rs` + 13 条回放 + 10 条缓存单测）
 - `/api/album/detail` —— 网易云专辑详情：三层 info 回退 + 歌曲映射（第四十四刀，已推送；
   `netease_album.rs` + 26 条回放）
@@ -128,12 +129,17 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
   VIP 补全（v2 → v1）+ 30 秒按 cookie 结果缓存；凭据失效（301/401 或「消息像未登录」且 code ≥ 300）
   落一次清 cookie 的副作用（第四十九刀，已提交；`netease_login.rs` + 46 条回放 + 12 条单测，
   8 处变异全红）
+- `/api/login/cookie` —— 手填 cookie 登录：`MUSIC_U` 校验（缺了 400）→ 落盘 → 探测 →
+  探测不成功但有 cookie 时给 `pendingProfile`（第五十刀，**未提交**）
+- `/api/login/qr/{key,create,check}` —— 扫码登录：拿 `unikey` → 本地出二维码（SVG data URL）→
+  轮询；803 时把上游 `Set-Cookie` 落盘、重试拿凭据、`normalizeLoginInfo` 三级兜底
+  （第五十刀，**未提交**；`netease_login_qr.rs` + 35 条回放 + 10 条单测，9 处变异全红）
 
-**剩余 105 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
+**剩余 101 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
 
-⚠️ **「不出网」的路由已用尽**。第四十六刀之后（现为 105 条），
+⚠️ **「不出网」的路由已用尽**。第四十六刀之后（现为 101 条），
 **每一条**都要读账号凭据（QQ / 酷狗 / 汽水 / Spotify token；网易云的搜索 / 歌词 / 专辑已接）
 或依赖 Tauri 侧还没有的运行时（Spotify CDP 会话状态机、自定义音源 resolver）。
 

@@ -3183,6 +3183,59 @@ VIP 补全（`vip_info_v2` → `vip_info`），结果**按 cookie 分桶**缓存
 `CARGO_TARGET_DIR` 从 9.9 GB 压到约 2.5 GB。该文件**必须全 ASCII**：中文注释会被 cmd
 按 GBK 解码、把 `(12)` 的括号当块语法，直接语法错误。
 
+#### P2 进度（2026-12-05，接线第十四刀：`/api/login/cookie` + `qr/{key,create,check}`）
+
+`netease_login_qr.rs`：手填 cookie 与扫码登录两条入口。前者是「校验 → 落盘 → 探测」，
+后者是「拿 unikey → 本地出二维码 → 轮询 → 803 存凭据再补资料」。
+
+### 🔴 录制器这次不再手抄
+
+上一刀 `fetchNeteaseLoginInfo` 是**手抄**进录制器的（它夹着 `promiseWithTimeout`，
+没有可切的边界），抄错的地方和实现是同一个错 —— 于是 46 条 fixture 全绿却埋着
+`hasCookie` 的真 bug（失效分支少一个 `hasCookie: false`）。
+
+这一刀的录制器改成「按函数名切片 + 路由体按 `if (pn === '…')` 到 `    return;` 切片」：
+`getLoginInfo` / `fetchNeteaseLoginInfo` / `enrichNeteaseLoginInfo` / `normalizeLoginInfo`
+全是原文，只有上游模块是桩。改了 `server.js` 就会 `--check` 报漂移。
+
+### 🔴 三个照抄点
+
+1. **`login_qr_check` 的 catch 引用了 try 里的 `let result`** —— 死代码，上游一失败抛的是
+   `ReferenceError: result is not defined`，路由回 500 `{error:'result is not defined'}`。
+   别「修」成空 body + 200。
+2. **`noCookie: true` 没有任何读取点**（`createOption` 不看它），首轮与重试只差 `timestamp`。
+3. **803 的 `hasCookie` 用的是这一趟响应里的 cookie**，不是落盘后的 `userCookie` ——
+   探测刚把凭据判失效清掉，这里仍然回 `true`。
+
+### 🔴 `Set-Cookie` 只有 `request_bytes` 拿得到
+
+`request_text` 只回正文。扫码的凭据全在 `Set-Cookie` 里，所以扫码 Io 走
+`request_bytes`，把 `set-cookie` 原样收成数组（模块层再 `join(';')` 塞进 body）。
+`/api/login/status` 那条继续用 `request_text`（它不需要 cookie）。
+
+### 二维码：SVG 而不是 PNG
+
+npm 的 `qrcode` 默认出 PNG data URL；这边用 `qrcode` crate 的 SVG 渲染器
+（`default-features = false, features = ["svg"]`，不拖 `image`）。前端是 `img.src = q.img`，
+两种都认；像素差异不做比对 —— 二维码的标准是「扫得出来」。fixture 只钉
+`url` 与 `img_kind: 'data-url'`。
+
+### 9 处变异全部变红
+
+`MUSIC_U=` 空值也算有、cookie 兜底顺序、只按最后一个 `=` 切、缺 key 拼空串而不是 `null`、
+803 少了重试、探测用旧 cookie、`hasCookie` 改成「没清凭据就算有」、手填 cookie 的
+`hasCookie` 恒真、`pendingProfile` 忽略 body 顶层昵称。
+
+闸门：**63 个二进制 / 652 passed**、`fmt` / `clippy` 干净、**48 个 `*:check` 全一致**
+（新增 `neteaseqrlogin:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
+已接 handler 24 条，剩 101 条 501 桩。
+
+### 顺带修掉的旧 bug
+
+`fetchNeteaseLoginInfo` 收尾是 `{ loggedIn: false, hasCookie: !!userCookie, … }` ——
+`hasCookie` 键恒在、值可能是 `false`。上一刀写成了「真值才插入」，失效分支因此少了
+一个字段。单独一笔 `fix:` 修的，录制器也照原文改回去了。
+
 
 ---
 
