@@ -29,6 +29,7 @@ use mineradio_core::beatmap_cache::{
     compact_beat_map_cache_payload, node_path_root, resolve_beat_cache_dir,
 };
 use mineradio_core::listen_report::normalize_listen_report_provider;
+use mineradio_core::netease_album::{AlbumIo, AlbumResponse};
 use mineradio_core::netease_lyric::{LyricIo, LyricResponse};
 use mineradio_core::netease_request::BuiltRequest;
 use mineradio_core::netease_request::{NeteaseConfig, RequestSeeds};
@@ -96,6 +97,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/update/latest" => Some(update_latest(state).await),
         "/api/search" => Some(netease_search(state, &query).await),
         "/api/lyric" => Some(netease_lyric(state, &query).await),
+        "/api/album/detail" => Some(netease_album_detail(state, &query).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
@@ -170,6 +172,123 @@ fn env_snapshot() -> Value {
         }
     }
     Value::Object(map)
+}
+
+/// `/api/album/detail`（网易云）：专辑详情。
+///
+/// 编排在 [`mineradio_core::netease_album`]（26 条回放钉着），这里只做 cookie、
+/// 真实 HTTP 客户端、状态码。
+async fn netease_album_detail(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::netease_album::{album_detail, clamp_album_limit};
+
+    // `const id = url.searchParams.get('id') || url.searchParams.get('albumId') || ''`
+    let id = query
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .or_else(|| {
+            query
+                .get("albumId")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+        })
+        .unwrap_or_default()
+        .to_string();
+    if id.trim().is_empty() {
+        return send_json(
+            json!({
+                "provider": "netease",
+                "error": "Missing album id",
+                "album": null,
+                "songs": []
+            }),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let limit = clamp_album_limit(query.get("limit").and_then(Value::as_str).unwrap_or("80"));
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({
+                "provider": "netease",
+                "error": "TLS backend unavailable",
+                "album": null,
+                "songs": []
+            }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestAlbumIo {
+        client,
+        cookie: read_cookie(state),
+    };
+    let body = album_detail(&io, &id, limit, &Value::Null).await;
+    // `error` 存在 → 500（JS 的 catch 分支）；其余 200。
+    let status = if body.get("error").is_some() {
+        StatusCode::INTERNAL_SERVER_ERROR
+    } else {
+        StatusCode::OK
+    };
+    send_json(body, status)
+}
+
+/// [`AlbumIo`] 的 reqwest 实现。`album` 走 `weapi`（`/api/v1/album/{id}`）。
+struct ReqwestAlbumIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+}
+
+impl AlbumIo for ReqwestAlbumIo<'_> {
+    async fn album(&self, id: &str, _cookie: &Value) -> Result<AlbumResponse, String> {
+        use mineradio_core::netease_request::{build_request, NeteaseConfig, RequestOptions};
+
+        let seeds = netease_seeds();
+        let options = RequestOptions {
+            crypto: "weapi".to_string(),
+            cookie: if self.cookie.is_empty() {
+                Value::Null
+            } else {
+                Value::String(self.cookie.clone())
+            },
+            ua: DESKTOP_CHROME_UA.to_string(),
+            real_ip: String::new(),
+            e_r: None,
+            domain: String::new(),
+            check_token: false,
+            headers: Vec::new(),
+        };
+        let uri = format!("{}{}", mineradio_core::netease_album::ALBUM_URI_PREFIX, id);
+        let built = build_request(
+            &uri,
+            &json!({}),
+            &options,
+            &seeds,
+            &NeteaseConfig::default(),
+        );
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if built.crypto != "api" {
+            request = request.method("POST").body(built.body.clone());
+        }
+        match self.client.request_text(&built.url, &request).await {
+            Ok(text) => {
+                let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                Ok(AlbumResponse { body, error: None })
+            }
+            Err(error) => match error.status_code() {
+                Some(status) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                    let _ = status;
+                    Ok(AlbumResponse { body, error: None })
+                }
+                None => Err(error.message()),
+            },
+        }
+    }
 }
 
 /// `/api/lyric`（网易云）：歌词。缓存 + 两趟并发 + 合并。

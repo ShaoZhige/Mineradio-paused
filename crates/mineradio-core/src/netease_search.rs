@@ -126,6 +126,11 @@ fn clamp_offset(raw: &str) -> i64 {
     value.max(0.0) as i64
 }
 
+/// 复刻 `parseInt(text, 10)` 的公开入口（供 `netease_album` 等处复用）。
+pub fn node_parse_int_public(text: &str) -> f64 {
+    node_parse_int(text)
+}
+
 /// 复刻 `parseInt(text, 10)`：跳过前导空白、可带符号、读到非数字为止。
 ///
 /// 只处理十进制（调用点都是 `parseInt(x, 10)`），不做 `0x` 前缀。

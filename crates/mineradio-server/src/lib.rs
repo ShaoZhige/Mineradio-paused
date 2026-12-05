@@ -1499,6 +1499,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `/api/album/detail`：缺 id 回 400；带 id 时不再落 501 桩。
+    #[tokio::test]
+    async fn album_detail_route_requires_id_and_is_claimed() {
+        let dir = fixture_dir();
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 缺 id → 400 + `Missing album id`
+        let (status, _, body) = request(port, &host, "/api/album/detail", &[]).await;
+        assert_eq!(status, 400);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("Missing album id"), "{text}");
+        assert!(text.contains("\"album\":null"), "该带 album:null：{text}");
+
+        // 2) `albumId` 也算（JS 的第二个回退）
+        let (status, _, body) = request(port, &host, "/api/album/detail?albumId=1", &[]).await;
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(
+            !text.contains("\"reason\":\"NOT_IMPLEMENTED\""),
+            "落到了 501 桩：{text}"
+        );
+        assert!(status == 200 || status == 500, "实际 {status}：{text}");
+
+        // 3) 带 id → 不再是 501 桩
+        let (status, _, body) = request(port, &host, "/api/album/detail?id=32311", &[]).await;
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(
+            !text.contains("\"reason\":\"NOT_IMPLEMENTED\""),
+            "落到了 501 桩：{text}"
+        );
+        assert!(status == 200 || status == 500, "实际 {status}：{text}");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("应答是 JSON");
+        assert!(value.get("songs").is_some(), "该带 songs：{text}");
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `/api/update/latest`：没配仓库时**一次出网都不发**，直接给本地兜底。
     ///
     /// `fixture_dir()` 里没有 `package.json`，所以 `readUpdateConfig({})` 得到
