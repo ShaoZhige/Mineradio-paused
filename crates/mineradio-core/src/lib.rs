@@ -22,6 +22,7 @@ pub mod listen_report;
 pub mod netease_album;
 pub mod netease_artist;
 pub mod netease_crypto;
+pub mod netease_login;
 pub mod netease_lyric;
 pub mod netease_mapping;
 pub mod netease_playback;

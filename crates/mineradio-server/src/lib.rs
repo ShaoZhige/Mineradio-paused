@@ -1663,6 +1663,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `/api/login/status`：没有 `.cookie` 时**一次出网都不发**，直接给未登录体。
+    ///
+    /// 这里不复用 [`fixture_dir`]：它的父目录是系统临时目录，`cookie_path` 会指到
+    /// `%TEMP%\.cookie` —— 机器上万一有那个文件，这条测试就会飘。所以自己起一层
+    /// `<tmp>/mineradio-login-<pid>-<n>/public`，父目录里确定没有 `.cookie`。
+    #[tokio::test]
+    async fn login_status_route_is_logged_out_without_cookie() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static SEQ: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "mineradio-login-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let dir = root.join("public");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), b"<html>LOGIN-FIXTURE</html>").unwrap();
+
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/login/status", &[]).await;
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(
+            !text.contains("\"reason\":\"NOT_IMPLEMENTED\""),
+            "落到了 501 桩：{text}"
+        );
+        assert_eq!(status, 200, "实际 {status}：{text}");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("应答是 JSON");
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        // 没有 cookie 时**不带** `hasCookie`（`getLoginInfo` 早退体里没有这个键）。
+        assert!(value.get("hasCookie").is_none(), "不该带 hasCookie：{text}");
+        assert_eq!(value["vipType"], serde_json::json!(0));
+        assert_eq!(value["vipLevel"], serde_json::json!("none"));
+        assert_eq!(value["vipLabel"], serde_json::json!("无VIP"));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// `/api/update/latest`：没配仓库时**一次出网都不发**，直接给本地兜底。
     ///
     /// `fixture_dir()` 里没有 `package.json`，所以 `readUpdateConfig({})` 得到

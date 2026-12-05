@@ -42,6 +42,12 @@ icu_locale_core = { workspace = true }
 # Spotify 的 `spotifyTokenHeaders` 要拼 `Basic base64(clientId:secret)`；
 # 测试侧解 fixture 里的二进制也用它，所以从 dev-dependencies 提上来。
 base64 = "0.22"
+# 登录组要把上游 Set-Cookie 的任意形状（数组 / 对象 / 多行串）归一化成 Cookie 头：
+# `normalizeCookieHeader` 已经搬在 `mineradio-http::cookies`，这里不再抄第二份。
+# 分层上没有环：mineradio-http 不依赖 mineradio-core。
+mineradio-http = { path = "../mineradio-http" }
+# 扫码登录（`/api/login/qr/create`）的 qrcode 依赖等那一刀真正写的时候再加：
+# 现在挂着不用会让 `cargo` 报 unused dependency，闸门里看着像问题。
 
 [dev-dependencies]
 # resolve_qq_vip_from_probes 是 async，回放要在运行时里跑。

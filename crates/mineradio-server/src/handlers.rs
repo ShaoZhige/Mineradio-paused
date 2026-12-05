@@ -31,6 +31,10 @@ use mineradio_core::beatmap_cache::{
 use mineradio_core::listen_report::normalize_listen_report_provider;
 use mineradio_core::netease_album::{AlbumIo, AlbumResponse};
 use mineradio_core::netease_artist::{ArtistIo, ArtistResponse};
+use mineradio_core::netease_login::{
+    fetch_login_info, logged_out_info, wrap_login_status_body, LoginInfoCache, LoginIo,
+    LoginResponse, LOGIN_STATUS_URI, USER_ACCOUNT_URI, VIP_INFO_URI, VIP_INFO_V2_URI,
+};
 use mineradio_core::netease_lyric::{LyricIo, LyricResponse};
 use mineradio_core::netease_playlist_tracks::{PlaylistIo, PlaylistResponse};
 use mineradio_core::netease_request::BuiltRequest;
@@ -106,6 +110,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/artist/detail" => Some(netease_artist_detail(state, &query).await),
         "/api/playlist/tracks" => Some(netease_playlist_tracks(state, &query).await),
         "/api/song/url" => Some(netease_song_url(state, &query).await),
+        "/api/login/status" => Some(netease_login_status(state).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
@@ -944,16 +949,33 @@ async fn netease_lyric(state: &AppState, query: &Map<String, Value>) -> Response
     send_json(bundle.payload, StatusCode::OK)
 }
 
-/// 读 `<project_root>/.cookie`（只读）。缺文件 / 空文件都返回空串。
-fn read_cookie(state: &AppState) -> String {
-    let path = state
+/// `<project_root>/.cookie` 的路径。`public_dir` 是 `<root>/public`，所以父目录就是根。
+fn cookie_path(state: &AppState) -> std::path::PathBuf {
+    state
         .public_dir
         .parent()
         .map(|root| root.join(".cookie"))
-        .unwrap_or_else(|| std::path::PathBuf::from(".cookie"));
-    std::fs::read_to_string(path)
+        .unwrap_or_else(|| std::path::PathBuf::from(".cookie"))
+}
+
+/// 读 `<project_root>/.cookie`（只读）。缺文件 / 空文件都返回空串。
+fn read_cookie(state: &AppState) -> String {
+    std::fs::read_to_string(cookie_path(state))
         .map(|text| text.trim().to_string())
         .unwrap_or_default()
+}
+
+/// `saveCookie(c)` 的落盘一半：写 `<project_root>/.cookie`。
+///
+/// JS 的 `saveConfiguredCookieStore` 走凭据库（加密）；这边的 `.cookie` 是 Tauri 侧
+/// 还没接凭据库之前的明文落点，与 [`read_cookie`] 成对。空串 = 清掉凭据。
+fn write_cookie(state: &AppState, text: &str) {
+    let path = cookie_path(state);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    // 写失败不该把登录态查询拖垮（JS 的 saveCookie 也吞异常）。
+    let _ = std::fs::write(&path, text);
 }
 
 /// [`LyricIo`] 的 reqwest 实现。
@@ -1866,4 +1888,168 @@ fn empty_with_no_store(status: StatusCode) -> Response {
 /// （`HttpClient` 内部按超时值缓存 `reqwest::Client`，复用才有意义）。
 pub(crate) fn new_http_client() -> Option<HttpClient> {
     HttpClient::new().ok()
+}
+
+// ---------------------------------------------------------------------------
+// 登录态（`/api/login/status`）
+// ---------------------------------------------------------------------------
+
+/// `login_status` / `user_account` 各自的超时（JS：`promiseWithTimeout(…, 2400)`）。
+const LOGIN_PROBE_TIMEOUT_MS: u64 = 2_400;
+/// VIP 补全的超时（JS：`promiseWithTimeout(…, 1800)`）。
+const LOGIN_VIP_TIMEOUT_MS: u64 = 1_800;
+
+/// `neteaseLoginInfoCache`：进程级、按 cookie 的 30 秒结果缓存。
+///
+/// JS 里是模块级 `let`，进程重启才清空 —— 用 `OnceLock` 对齐，而不是挂进 [`AppState`]
+/// （后者每个测试实例各一份，语义就不一样了）。
+fn login_cache() -> &'static LoginInfoCache {
+    static CACHE: std::sync::OnceLock<LoginInfoCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(LoginInfoCache::new)
+}
+
+fn now_millis() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as f64)
+        .unwrap_or(0.0)
+}
+
+/// `/api/login/status`：`getLoginInfo()`。
+///
+/// 没有 cookie 就**不问上游**，直接给未登录体（`getLoginInfo` 第一句就是早退）。
+/// 有 cookie 时先查 30 秒缓存，再走 [`fetch_login_info`] 的编排；凭据失效
+/// （`isNeteaseAuthInvalidPayload`）要落一次 `saveCookie('')` 的副作用，并且
+/// **不写缓存**（JS 里 `saveCookie` 顺手清了缓存，而缓存写入还要求
+/// `userCookie === cookieKey`，此时已经不等了）。
+async fn netease_login_status(state: &AppState) -> Response {
+    let cookie = read_cookie(state);
+    if cookie.is_empty() {
+        return send_json(logged_out_info(false), StatusCode::OK);
+    }
+
+    let cache = login_cache();
+    let now = now_millis();
+    if let Some(hit) = cache.read(&cookie, now) {
+        return send_json(hit, StatusCode::OK);
+    }
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestLoginIo {
+        client,
+        cookie: cookie.clone(),
+    };
+    let outcome = fetch_login_info(&io, &cookie, now).await;
+    if outcome.clear_cookie {
+        write_cookie(state, "");
+        cache.clear();
+    } else {
+        cache.write(&cookie, &outcome.info, now);
+    }
+    send_json(outcome.info, StatusCode::OK)
+}
+
+/// [`LoginIo`] 的 reqwest 实现。
+///
+/// 四条上游都是 `weapi`，且都要带 cookie（`createOption(query, 'weapi')`）。
+///
+/// ⚠️ `LoginResponse.cookie` 恒为 `null`：[`HttpClient`] 的 `request_text` 只回正文，
+/// 拿不到 `Set-Cookie`。`/api/login/status` 这条用不到它（只有扫码那条要靠它存凭据），
+/// 等搬 `/api/login/qr/check` 时再给客户端补一个带头版本。
+struct ReqwestLoginIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+}
+
+impl ReqwestLoginIo<'_> {
+    async fn send(&self, uri: &str, data: Value, timeout_ms: u64) -> Result<LoginResponse, String> {
+        use mineradio_core::netease_request::{build_request, NeteaseConfig, RequestOptions};
+
+        let seeds = netease_seeds();
+        let options = RequestOptions {
+            crypto: "weapi".to_string(),
+            cookie: if self.cookie.is_empty() {
+                Value::Null
+            } else {
+                Value::String(self.cookie.clone())
+            },
+            ua: DESKTOP_CHROME_UA.to_string(),
+            real_ip: String::new(),
+            e_r: None,
+            domain: String::new(),
+            check_token: false,
+            headers: Vec::new(),
+        };
+        let built = build_request(uri, &data, &options, &seeds, &NeteaseConfig::default());
+        let mut request = HttpRequest::get().timeout(std::time::Duration::from_millis(timeout_ms));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        request = request.method("POST").body(built.body.clone());
+        match self.client.request_text(&built.url, &request).await {
+            Ok(text) => Ok(LoginResponse {
+                body: serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)),
+                cookie: Value::Null,
+            }),
+            // 非 2xx 也要把 body 交出去：网易云的「未登录」常常是 4xx + JSON 正文，
+            // 靠 `isNeteaseAuthInvalidPayload` 判定，抛错就丢了这条信息。
+            Err(error) => match error.status_code() {
+                Some(_) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    Ok(LoginResponse {
+                        body: serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)),
+                        cookie: Value::Null,
+                    })
+                }
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+impl LoginIo for ReqwestLoginIo<'_> {
+    async fn login_status(&self, _cookie: &str, _now_ms: f64) -> Result<LoginResponse, String> {
+        // 模块层在 `code === 200` 时把整份 body 塞进 `data`，这里照抄。
+        let response = self
+            .send(LOGIN_STATUS_URI, json!({}), LOGIN_PROBE_TIMEOUT_MS)
+            .await?;
+        Ok(LoginResponse {
+            body: wrap_login_status_body(response.body),
+            cookie: response.cookie,
+        })
+    }
+
+    async fn user_account(&self, _cookie: &str, _now_ms: f64) -> Result<LoginResponse, String> {
+        self.send(USER_ACCOUNT_URI, json!({}), LOGIN_PROBE_TIMEOUT_MS)
+            .await
+    }
+
+    async fn vip_info_v2(
+        &self,
+        uid: &str,
+        _cookie: &str,
+        _now_ms: f64,
+    ) -> Result<LoginResponse, String> {
+        self.send(
+            VIP_INFO_V2_URI,
+            json!({ "userId": uid }),
+            LOGIN_VIP_TIMEOUT_MS,
+        )
+        .await
+    }
+
+    async fn vip_info(
+        &self,
+        uid: &str,
+        _cookie: &str,
+        _now_ms: f64,
+    ) -> Result<LoginResponse, String> {
+        self.send(VIP_INFO_URI, json!({ "userId": uid }), LOGIN_VIP_TIMEOUT_MS)
+            .await
+    }
 }
