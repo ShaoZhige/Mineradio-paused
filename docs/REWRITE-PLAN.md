@@ -3134,6 +3134,55 @@ avatar / brief 回退顺序、musicSize 的 songSize 回退、limit 上下限、
 ⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（本刀实跑时
 先被误报 failed）。一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
 
+#### P2 进度（2026-12-05，接线第十三刀：`/api/login/status`）
+
+`netease_login.rs` 一层编排：`login_status` 优先 → 失败降级 `user_account` →
+VIP 补全（`vip_info_v2` → `vip_info`），结果**按 cookie 分桶**缓存 30 秒。
+四条上游全是 `weapi`，cookie 走 `RequestOptions`。
+
+### 🔴 两个探测接口的失败语义不同
+
+`login_status` 是「code 不为 200 才降级」，`user_account` 是「拿不到 userId 就不算登录」。
+两条都失败时**不抛错**，回 `loggedIn: false` —— 前端据此显示未登录，而不是弹错误。
+
+### 🔴 `data` 的包装 fixtures 抓不到
+
+`module/login_status.js` 在 `code === 200` 时把**整份 body** 塞进 `data`
+（字符串 `"200"` 不算，`Number` 比较不吃字符串）。而回放桩是在包装**之后**截的
+（直接给 `result.body`），所以 46 条 fixture 全绿**不代表包装对** —— 单独加了 4 个单测
+钉住 `200` / `301` / `"200"` / 无 `code`。
+
+### 🔴 失效凭据：只回标志，落盘留给 handler
+
+`fetch_login_info` 只回 `clear_cookie`；handler 写空 `.cookie` + 清缓存，且**不写新缓存**。
+原因是 JS 的 `saveCookie` 先清了缓存，而写缓存还要求 `userCookie === cookieKey` ——
+此时已经不等了。判定口径：「301/401」或「消息像未登录**且** code ≥ 300」，
+恰好 300 算失效、299 不算。
+
+### 缓存挂进程级 `OnceLock`，不挂 `AppState`
+
+对齐 JS 的模块级 `let`。挂 `AppState` 的话每个测试实例各一份，语义就偏了。
+
+### 8 处变异全部变红
+
+`vipInfo` 空壳保护、过期套餐判定、昵称 `userName` 回退、布尔旗标 `>0` 改 `>=0`、
+登录成功后仍多跑一趟、`vip_info` 降级链断、cookie 候选顺序、`clearCookie` 恒 `false`。
+
+🔴 附带纠了个**等价变异**：`userId === 0` 在 JS 里是死分支 —— `||` 链会把 `0` 当假值
+跳过、最终落成 `''`，所以 `if (!(userId || userId === 0))` 的后半段**永远不可达**。
+对应的变异无论怎么写都不会变红，换成「昵称不再回退 `userName`」；录制器里那条用例名
+也改成与实际结果一致的说法，免得后来人照名字写代码。
+
+闸门：**62 个二进制 / 639 passed**、`fmt` / `clippy` 干净、**47 个 `*:check` 全一致**
+（新增 `neteaselogin:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
+
+### 🔴 MSVC 14.44 的 PDB 上限（环境坑，不是代码）
+
+`mineradio-server` 的 test 二进制链接时报 `LNK1318: 非预期的 PDB 错误: LIMIT (12)`。
+`ztest/cargo.bat` 里设 `CARGO_PROFILE_{DEV,TEST}_DEBUG=0` 解决 —— 顺带把
+`CARGO_TARGET_DIR` 从 9.9 GB 压到约 2.5 GB。该文件**必须全 ASCII**：中文注释会被 cmd
+按 GBK 解码、把 `(12)` 的括号当块语法，直接语法错误。
+
 
 ---
 
