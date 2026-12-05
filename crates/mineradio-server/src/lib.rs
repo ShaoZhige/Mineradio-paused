@@ -83,6 +83,9 @@ struct AppState {
     cuefield_feedback_file: Option<PathBuf>,
     /// 出网客户端。`None` = TLS 后端初始化失败（正常不会出现），此时流类路由回 502。
     http: Option<Arc<mineradio_http::HttpClient>>,
+    /// `/api/lyric` 的短时缓存（10 分钟 / 200 条）。与 JS 的模块级
+    /// `lyricResponseCache` 一致 —— 进程内共享，跨请求命中。
+    lyric_cache: Arc<mineradio_core::netease_lyric::LyricCache>,
     /// 日志出口；`None` = 这条链路没接日志（测试、裸跑服务）。
     logger: Option<Arc<Logger>>,
 }
@@ -234,6 +237,7 @@ async fn start_inner(
         beat_cache_dir,
         cuefield_feedback_file,
         http: handlers::new_http_client().map(Arc::new),
+        lyric_cache: Arc::new(mineradio_core::netease_lyric::LyricCache::new()),
         logger: logger.clone(),
     };
     let token = state.token.clone();
@@ -762,15 +766,23 @@ mod tests {
             "首页内容不对"
         );
 
-        let (status, _, body) =
-            request(port, &format!("127.0.0.1:{port}"), "/api/lyric?id=123", &[]).await;
+        let (status, _, body) = request(
+            port,
+            &format!("127.0.0.1:{port}"),
+            "/api/song/comments?id=123",
+            &[],
+        )
+        .await;
         assert_eq!(status, 501, "未搬移的接口应 501");
         let body = String::from_utf8_lossy(&body);
         assert!(
             body.contains("\"reason\":\"NOT_IMPLEMENTED\""),
             "桩应答缺少 reason：{body}"
         );
-        assert!(body.contains("/api/lyric"), "桩应答应回报请求路径：{body}");
+        assert!(
+            body.contains("/api/song/comments"),
+            "桩应答应回报请求路径：{body}"
+        );
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
@@ -940,7 +952,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&body).contains("\"reason\":\"NOT_IMPLEMENTED\""));
 
         // 没有守卫的路由 GET / POST 通吃，都往下走
-        let (status, _, _) = request_method(port, &host, "POST", "/api/lyric", &[]).await;
+        let (status, _, _) = request_method(port, &host, "POST", "/api/song/comments", &[]).await;
         assert_eq!(status, 501, "没有方法守卫的路由 POST 也该往下走");
 
         handle.shutdown().await;
@@ -1011,7 +1023,7 @@ mod tests {
         );
 
         // 3) 不受保护的路由不看门
-        let (status, _, _) = request(port, &host, "/api/lyric?id=1", &[]).await;
+        let (status, _, _) = request(port, &host, "/api/song/comments?id=1", &[]).await;
         assert_eq!(status, 501, "门只管 8 条登录路由");
 
         handle.shutdown().await;
@@ -1443,6 +1455,45 @@ mod tests {
                 "500 时 songs 应当为空"
             );
         }
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `/api/lyric`：缺 id 回 400；带 id 时不再落 501 桩。
+    ///
+    /// 真出网会打 `music.163.com`，沙箱里不通 —— 所以只验「认领了路由」与「缺参 400」。
+    /// 编排与缓存由 `mineradio-core` 的 13 条回放 + 9 条缓存单测钉着。
+    #[tokio::test]
+    async fn lyric_route_requires_id_and_is_claimed() {
+        let dir = fixture_dir();
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 缺 id → 400 + `Missing song id`
+        let (status, _, body) = request(port, &host, "/api/lyric", &[]).await;
+        assert_eq!(status, 400);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains("Missing song id"), "{text}");
+        assert!(text.contains("\"lyric\":\"\""), "该带空 lyric 字段：{text}");
+
+        // 2) 空 id 也算缺
+        let (status, _, body) = request(port, &host, "/api/lyric?id=", &[]).await;
+        assert_eq!(status, 400);
+        assert!(String::from_utf8_lossy(&body).contains("Missing song id"));
+
+        // 3) 带 id → 不再是 501 桩
+        let (status, _, body) = request(port, &host, "/api/lyric?id=123", &[]).await;
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(
+            !text.contains("\"reason\":\"NOT_IMPLEMENTED\""),
+            "落到了 501 桩：{text}"
+        );
+        // 出不去给 500 + 空 lyric；万一连通了 200。两种都不该是 501。
+        assert!(status == 500 || status == 200, "实际 {status}：{text}");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("应答是 JSON");
+        assert!(value.get("lyric").is_some(), "该带 lyric 字段：{text}");
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

@@ -29,6 +29,7 @@ use mineradio_core::beatmap_cache::{
     compact_beat_map_cache_payload, node_path_root, resolve_beat_cache_dir,
 };
 use mineradio_core::listen_report::normalize_listen_report_provider;
+use mineradio_core::netease_lyric::{LyricIo, LyricResponse};
 use mineradio_core::netease_request::BuiltRequest;
 use mineradio_core::netease_request::{NeteaseConfig, RequestSeeds};
 use mineradio_core::netease_search::{NeteaseResponse, SearchIo};
@@ -94,6 +95,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/beatmap/cache/status" => Some(beatmap_cache_status(state)),
         "/api/update/latest" => Some(update_latest(state).await),
         "/api/search" => Some(netease_search(state, &query).await),
+        "/api/lyric" => Some(netease_lyric(state, &query).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
@@ -168,6 +170,198 @@ fn env_snapshot() -> Value {
         }
     }
     Value::Object(map)
+}
+
+/// `/api/lyric`（网易云）：歌词。缓存 + 两趟并发 + 合并。
+///
+/// 编排与纯函数在 [`mineradio_core::netease_lyric`]（13 条回放 + 9 条缓存单测钉着），
+/// 这里只负责 cookie、共享缓存、真实 HTTP 客户端。
+///
+/// ## 缓存放在 `AppState` 里
+///
+/// JS 的 `lyricResponseCache` 是**模块级** `Map`，跨请求共享。Rust 侧必须放 `AppState`
+/// （handler 里 new 一个的话每次请求都是新缓存，等于没缓存）。
+async fn netease_lyric(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::netease_lyric::load_lyric_bundle;
+
+    // `const id = url.searchParams.get('id'); if (!id) 400`
+    let Some(id) = query
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    else {
+        return send_json(
+            json!({ "error": "Missing song id", "lyric": "" }),
+            StatusCode::BAD_REQUEST,
+        );
+    };
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as f64)
+        .unwrap_or(0.0);
+
+    // 1) 缓存命中直接回（不碰上游、不碰 TLS 后端）。
+    if let Some(payload) = state.lyric_cache.read(id, now_ms) {
+        return send_json(payload, StatusCode::OK);
+    }
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable", "lyric": "" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+
+    // cookie 只读不写。
+    let cookie = read_cookie(state);
+    let io = ReqwestLyricIo { client, cookie };
+    let bundle = load_lyric_bundle(&io, id, &Value::Null, now_ms).await;
+    // `writeLyricResponseCache(id, payload, body)` —— 空结果由 `write` 自己跳过。
+    state
+        .lyric_cache
+        .write(id, bundle.payload.clone(), &bundle.body, now_ms);
+    send_json(bundle.payload, StatusCode::OK)
+}
+
+/// 读 `<project_root>/.cookie`（只读）。缺文件 / 空文件都返回空串。
+fn read_cookie(state: &AppState) -> String {
+    let path = state
+        .public_dir
+        .parent()
+        .map(|root| root.join(".cookie"))
+        .unwrap_or_else(|| std::path::PathBuf::from(".cookie"));
+    std::fs::read_to_string(path)
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// [`LyricIo`] 的 reqwest 实现。
+struct ReqwestLyricIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+}
+
+impl ReqwestLyricIo<'_> {
+    /// 发一条歌词请求。
+    ///
+    /// `lyric_new` 的数据：`{ id, cp: false, tv: 0, lv: 0, rv: 0, kv: 0, yv: 0, ytv: 0, yrv: 0 }`
+    /// `lyric` 的数据：`{ id, tv: -1, lv: -1, rv: -1, kv: -1, _nmclfl: 1 }`
+    async fn send(
+        &self,
+        uri: &str,
+        data: Value,
+    ) -> Result<mineradio_core::netease_lyric::LyricResponse, String> {
+        use mineradio_core::netease_request::{build_request, NeteaseConfig, RequestOptions};
+
+        let seeds = netease_seeds();
+        let options = RequestOptions {
+            crypto: String::new(),
+            cookie: if self.cookie.is_empty() {
+                Value::Null
+            } else {
+                Value::String(self.cookie.clone())
+            },
+            ua: DESKTOP_CHROME_UA.to_string(),
+            real_ip: String::new(),
+            e_r: None,
+            domain: String::new(),
+            check_token: false,
+            headers: Vec::new(),
+        };
+        let built = build_request(uri, &data, &options, &seeds, &NeteaseConfig::default());
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if built.crypto != "api" {
+            request = request.method("POST").body(built.body.clone());
+        }
+        match self.client.request_text(&built.url, &request).await {
+            Ok(text) => {
+                let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                Ok(mineradio_core::netease_lyric::LyricResponse { body, error: None })
+            }
+            Err(error) => match error.status_code() {
+                Some(status) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                    let _ = status;
+                    Ok(mineradio_core::netease_lyric::LyricResponse { body, error: None })
+                }
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+impl LyricIo for ReqwestLyricIo<'_> {
+    async fn lyric_new(
+        &self,
+        id: &str,
+        _cookie: &Value,
+        _now_ms: f64,
+    ) -> Result<LyricResponse, String> {
+        // `lyric_new` 的 data（见 NeteaseCloudMusicApi/module/lyric_new.js）。
+        let data = json!({
+            "id": id,
+            "cp": false,
+            "tv": 0,
+            "lv": 0,
+            "rv": 0,
+            "kv": 0,
+            "yv": 0,
+            "ytv": 0,
+            "yrv": 0,
+        });
+        self.send(mineradio_core::netease_lyric::LYRIC_NEW_URI, data)
+            .await
+    }
+
+    async fn lyric(
+        &self,
+        id: &str,
+        _cookie: &Value,
+        _now_ms: f64,
+    ) -> Result<LyricResponse, String> {
+        // `lyric` 的 data（见 NeteaseCloudMusicApi/module/lyric.js）。
+        let data = json!({
+            "id": id,
+            "tv": -1,
+            "lv": -1,
+            "rv": -1,
+            "kv": -1,
+            "_nmclfl": 1,
+        });
+        self.send(mineradio_core::netease_lyric::LYRIC_LEGACY_URI, data)
+            .await
+    }
+}
+
+/// 生产用的请求种子（与 `ReqwestNeteaseIo::seeds` 同源，这里单独一份免得跨类型借用）。
+fn netease_seeds() -> mineradio_core::netease_request::RequestSeeds {
+    use mineradio_core::netease_request::RequestSeeds;
+    let mut bytes = [0u8; 32];
+    fill_random(&mut bytes);
+    let mut nuid = [0u8; 32];
+    fill_random(&mut nuid);
+    let mut nmtid = [0u8; 16];
+    fill_random(&mut nmtid);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as f64)
+        .unwrap_or(0.0);
+    RequestSeeds {
+        now_ms,
+        anonymous_token: String::new(),
+        device_id: None,
+        wnmcid: format!("{}.{}.01.0", random_lowercase(6, &bytes), now_ms as i64),
+        ntes_nuid_hex: RequestSeeds::hex_of(&nuid),
+        nmtid_hex: RequestSeeds::hex_of(&nmtid),
+        request_id_random: (bytes[0] as f64) / 255.0,
+        weapi_secret_key: random_secret_key(&bytes),
+    }
 }
 
 /// `/api/search`（网易云）：搜索单曲。

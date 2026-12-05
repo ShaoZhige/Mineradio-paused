@@ -237,6 +237,8 @@ jobs:
         run: npm run updatelatest:check
       - name: Netease search fixtures match JS behaviour
         run: npm run neteasesearch:check
+      - name: Netease lyric fixtures match JS behaviour
+        run: npm run neteaselyric:check
 
       # `/api/beatmap/cache/status` 20 条：映射是 `if` 块里的内联表达式，录制器按
       # `if (pn === …)` 切出整块原文再 eval，所以 expect 是 JS 自己算的。

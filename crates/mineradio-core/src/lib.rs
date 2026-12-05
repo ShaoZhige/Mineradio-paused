@@ -20,6 +20,7 @@ pub mod kugou_mapping;
 pub mod kugou_membership;
 pub mod listen_report;
 pub mod netease_crypto;
+pub mod netease_lyric;
 pub mod netease_mapping;
 pub mod netease_request;
 pub mod netease_search;
