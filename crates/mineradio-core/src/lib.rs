@@ -22,6 +22,7 @@ pub mod listen_report;
 pub mod netease_crypto;
 pub mod netease_mapping;
 pub mod netease_request;
+pub mod netease_search;
 pub mod podcast_mapping;
 pub mod qishui_auth;
 pub mod qishui_client_bridge;

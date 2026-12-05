@@ -92,6 +92,7 @@
     "beatmapstatus:check": "node scripts/record-beatmap-status.js --check",
     "cuefieldfeedback:check": "node scripts/record-cuefield-feedback.js --check",
     "updatelatest:check": "node scripts/record-update-latest.js --check",
+    "neteasesearch:check": "node scripts/record-netease-search.js --check",
     "parity:static": "node scripts/static-parity.js",
     "parity:http": "node scripts/http-parity.js",
     "archive:release": "node scripts/archive-release-build.mjs",

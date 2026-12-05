@@ -762,20 +762,15 @@ mod tests {
             "首页内容不对"
         );
 
-        let (status, _, body) = request(
-            port,
-            &format!("127.0.0.1:{port}"),
-            "/api/search?keywords=x",
-            &[],
-        )
-        .await;
+        let (status, _, body) =
+            request(port, &format!("127.0.0.1:{port}"), "/api/lyric?id=123", &[]).await;
         assert_eq!(status, 501, "未搬移的接口应 501");
         let body = String::from_utf8_lossy(&body);
         assert!(
             body.contains("\"reason\":\"NOT_IMPLEMENTED\""),
             "桩应答缺少 reason：{body}"
         );
-        assert!(body.contains("/api/search"), "桩应答应回报请求路径：{body}");
+        assert!(body.contains("/api/lyric"), "桩应答应回报请求路径：{body}");
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
@@ -945,7 +940,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&body).contains("\"reason\":\"NOT_IMPLEMENTED\""));
 
         // 没有守卫的路由 GET / POST 通吃，都往下走
-        let (status, _, _) = request_method(port, &host, "POST", "/api/search", &[]).await;
+        let (status, _, _) = request_method(port, &host, "POST", "/api/lyric", &[]).await;
         assert_eq!(status, 501, "没有方法守卫的路由 POST 也该往下走");
 
         handle.shutdown().await;
@@ -1016,7 +1011,7 @@ mod tests {
         );
 
         // 3) 不受保护的路由不看门
-        let (status, _, _) = request(port, &host, "/api/search", &[]).await;
+        let (status, _, _) = request(port, &host, "/api/lyric?id=1", &[]).await;
         assert_eq!(status, 501, "门只管 8 条登录路由");
 
         handle.shutdown().await;
@@ -1413,6 +1408,46 @@ mod tests {
     /// `/api/cuefield/feedback` 的完整往返：空统计 → 追加 → 统计变非空 → 非法 rating → 405。
     ///
     /// 反馈文件落在 `<public_dir 的父目录>/data/cuefield-feedback.jsonl`，
+    /// `/api/search`：**handler 认领了这条路由**，且失败形态是 `{error, songs: []}`。
+    ///
+    /// 真的出网会打 `music.163.com` —— 沙箱里不通，CI 里也不该依赖外网。所以这里
+    /// 只验「不再落 501 桩」与「失败时给的是 500 + 空列表」：无论 TLS 后端可用与否，
+    /// 这两条都成立（连不上 → `Err` → 500）。
+    ///
+    /// 编排本身由 `mineradio-core` 的 30 条回放钉着。
+    #[tokio::test]
+    async fn search_route_is_claimed_and_fails_softly() {
+        let dir = fixture_dir();
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/search?keywords=x", &[]).await;
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(
+            !text.contains("\"reason\":\"NOT_IMPLEMENTED\""),
+            "落到了 501 桩：{text}"
+        );
+        // 出不去就 500 + 空列表；万一真连上了 200 —— 两种都不该是 501。
+        assert!(
+            status == 500 || status == 200,
+            "应当是 500（连不上）或 200（意外连通），实际 {status}：{text}"
+        );
+        let value: serde_json::Value = serde_json::from_str(&text).expect("应答是 JSON");
+        assert!(value["songs"].is_array(), "songs 应当是数组：{text}");
+        if status == 500 {
+            assert!(value["error"].is_string(), "500 时该带 error：{text}");
+            assert_eq!(
+                value["songs"].as_array().map(Vec::len),
+                Some(0),
+                "500 时 songs 应当为空"
+            );
+        }
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `/api/update/latest`：没配仓库时**一次出网都不发**，直接给本地兜底。
     ///
     /// `fixture_dir()` 里没有 `package.json`，所以 `readUpdateConfig({})` 得到

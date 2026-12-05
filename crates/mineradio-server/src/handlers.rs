@@ -29,6 +29,9 @@ use mineradio_core::beatmap_cache::{
     compact_beat_map_cache_payload, node_path_root, resolve_beat_cache_dir,
 };
 use mineradio_core::listen_report::normalize_listen_report_provider;
+use mineradio_core::netease_request::BuiltRequest;
+use mineradio_core::netease_request::{NeteaseConfig, RequestSeeds};
+use mineradio_core::netease_search::{NeteaseResponse, SearchIo};
 use mineradio_core::update_fetch::{UpdateIo, UpdateResponse};
 use mineradio_http::ua::DESKTOP_CHROME_UA;
 use mineradio_http::{HttpClient, Request as HttpRequest};
@@ -90,6 +93,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/beatmap/cache" => Some(beatmap_cache(state, &method, &query, body.as_deref())),
         "/api/beatmap/cache/status" => Some(beatmap_cache_status(state)),
         "/api/update/latest" => Some(update_latest(state).await),
+        "/api/search" => Some(netease_search(state, &query).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
@@ -164,6 +168,201 @@ fn env_snapshot() -> Value {
         }
     }
     Value::Object(map)
+}
+
+/// `/api/search`（网易云）：搜索单曲。
+///
+/// 编排全在 [`mineradio_core::netease_search`] 里（30 条编排级回放钉着），这里只负责
+/// 读 cookie 文件、接上真实 HTTP 客户端、把 `Err` 折成 500。
+///
+/// ## cookie 是可选的
+///
+/// `.cookie` 不存在或为空都能搜（只是拿不到个人化结果）。**只读不写** ——
+/// 与登录路由不同，这里不会碰凭据红线。
+async fn netease_search(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::netease_search::{search_with_status, SearchParams};
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable", "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+
+    let mut params = SearchParams::from_query(query, DESKTOP_CHROME_UA.to_string());
+    // `handleSearch` 的 cookie 来自 `userCookie`：读 `<project_root>/.cookie`（只读）。
+    let cookie_file = state
+        .public_dir
+        .parent()
+        .map(|root| root.join(".cookie"))
+        .unwrap_or_else(|| std::path::PathBuf::from(".cookie"));
+    if let Ok(text) = std::fs::read_to_string(&cookie_file) {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            params.cookie = Value::String(trimmed.to_string());
+        }
+    }
+
+    let io = ReqwestNeteaseIo { client };
+    match search_with_status(&io, &params).await {
+        Ok((status, songs)) => {
+            let songs = Value::Array(songs);
+            if status == 200 {
+                send_json(
+                    json!({
+                        "songs": songs,
+                        "offset": params.offset,
+                        "limit": params.limit,
+                        "nextOffset": params.offset + songs.as_array().map(Vec::len).unwrap_or(0) as i64,
+                        "hasMore": songs.as_array().map(Vec::len).unwrap_or(0) as i64 >= params.limit,
+                    }),
+                    StatusCode::OK,
+                )
+            } else {
+                // 非 200 但没抛：JS 的 `cloudsearch` 会 reject，路由 catch 成 500。
+                send_json(
+                    json!({ "error": format!("NETEASE_SEARCH_{status}"), "songs": [] }),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                )
+            }
+        }
+        Err(error) => send_json(
+            json!({ "error": error, "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// [`SearchIo`] 的 reqwest 实现：把 `BuiltRequest` 发出去并归一化。
+///
+/// 归一化复刻 `NeteaseCloudMusicApi/util/request.js`：`
+/// `answer.status = Number(answer.body.code || res.status)`，
+/// `SPECIAL_STATUS_CODES` 里的码置 200，最后夹到 `(100, 600)` 之外给 400 ——
+/// 这一段在 `netease_search::normalize_cloudsearch_response` 里已经做过一遍，
+/// 所以这里只把**原始** HTTP 结果交出去。
+struct ReqwestNeteaseIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl SearchIo for ReqwestNeteaseIo<'_> {
+    async fn send(&self, built: &BuiltRequest) -> NeteaseResponse {
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let response = if built.crypto == "api" {
+            // `api` 走 query string（`built.url` 已带好），不发 body。
+            self.client.request_text(&built.url, &request).await
+        } else {
+            request = request.method("POST").body(built.body.clone());
+            self.client.request_text(&built.url, &request).await
+        };
+        match response {
+            Ok(text) => {
+                // 响应体可能是 JSON，也可能不是 —— `parse` 失败时 JS 会把原文当 body。
+                let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                NeteaseResponse {
+                    status: 200,
+                    body,
+                    error: None,
+                }
+            }
+            Err(error) => match error.status_code() {
+                // 非 2xx 也要把状态码与 body 交出去（`answer.status = res.status`）。
+                Some(status) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+                    NeteaseResponse {
+                        status: status as i64,
+                        body,
+                        error: None,
+                    }
+                }
+                // 传输层失败：`answer.status = 502; answer.body = { code: 502, msg }`。
+                None => NeteaseResponse {
+                    status: 502,
+                    body: Value::Null,
+                    error: Some(error.message()),
+                },
+            },
+        }
+    }
+
+    fn seeds(&self) -> RequestSeeds {
+        // 生产用系统随机 —— 与 SDK 的 `CryptoJS.lib.WordArray.random` 同语义。
+        let mut bytes = [0u8; 32];
+        fill_random(&mut bytes);
+        let mut nuid = [0u8; 32];
+        fill_random(&mut nuid);
+        let mut nmtid = [0u8; 16];
+        fill_random(&mut nmtid);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis() as f64)
+            .unwrap_or(0.0);
+        RequestSeeds {
+            now_ms,
+            anonymous_token: String::new(),
+            device_id: None,
+            // `<6 个小写字母>.<now>.01.0`
+            wnmcid: format!("{}.{}.01.0", random_lowercase(6, &bytes), now_ms as i64),
+            ntes_nuid_hex: RequestSeeds::hex_of(&nuid),
+            nmtid_hex: RequestSeeds::hex_of(&nmtid),
+            request_id_random: (bytes[0] as f64) / 255.0,
+            weapi_secret_key: random_secret_key(&bytes),
+        }
+    }
+
+    fn config(&self) -> NeteaseConfig {
+        NeteaseConfig::default()
+    }
+}
+
+/// 搜索那条的超时。
+const SEARCH_TIMEOUT_MS: u64 = 12_000;
+
+/// 填随机字节。没有 `rand` 依赖，用系统时间 + 进程 id 铺开再打散 ——
+/// **这不是密码学随机**，但 `requestId` / `ntes_nuid` 只用来去重与防重放，
+/// 且同一次请求里各字段互相独立即可。
+fn fill_random(out: &mut [u8]) {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0)
+        .hash(&mut hasher);
+    std::process::id().hash(&mut hasher);
+    let mut state = hasher.finish();
+    for slot in out.iter_mut() {
+        // xorshift64*：够用且无依赖。
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        *slot = (state & 0xFF) as u8;
+    }
+}
+
+/// `<n 个小写字母>`（`CryptoJS` 那套的等价物，只要求形态对）。
+fn random_lowercase(count: usize, bytes: &[u8]) -> String {
+    (0..count)
+        .map(|index| {
+            let byte = bytes[index % bytes.len().max(1)];
+            (b'a' + (byte % 26)) as char
+        })
+        .collect()
+}
+
+/// 16 字符大写字母表（见 `netease_crypto` 的说明：大写排在小写之后）。
+fn random_secret_key(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    (0..16)
+        .map(|index| {
+            let byte = bytes[index % bytes.len().max(1)];
+            ALPHABET[(byte as usize) % ALPHABET.len()] as char
+        })
+        .collect()
 }
 
 /// `/api/update/latest`：更新检查。三条线路的降级链全在
