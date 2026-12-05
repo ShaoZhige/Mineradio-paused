@@ -3043,6 +3043,49 @@ avatar / brief 回退顺序、musicSize 的 songSize 回退、limit 上下限、
 
 闸门：**59 个二进制 / 597 passed**、`fmt` / `clippy` 干净、**44 个 `*:check` 全一致**
 （新增 `neteaseartist:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
+#### P2 进度（2026-12-05，接线第十一刀：`/api/playlist/tracks`）
+
+新增 `netease_playlist_tracks.rs`、`handlers.rs` 的 `netease_playlist_tracks` +
+`ReqwestPlaylistIo`、`AppState.track_index_cache`、`lib.rs` 1 条服务端测试、录制器
+`scripts/record-netease-playlist-tracks.js`、fixture **16 条**、`package.json` +1、`ci.yml` +2。
+
+### 两条路径
+
+有 `limit` / `offset` → **分页**（索引 → 切页 → `song_detail` 补详情）；
+两者都 0 → **全量**（`playlist_detail` meta → `playlist_track_all` 循环翻页 + 去重）。
+
+### 🔴 三级回退的 try 范围各不相同
+
+| 级 | 上游 | 失败时 |
+|---|---|---|
+| 1 | `fetchNeteasePlaylistTrackIndex` | **有**内层 catch —— 吞掉，继续 |
+| 2 | `playlist_track_all` | **没有** catch —— 抛错冒泡成 500 |
+| 3 | `fetchNeteasePlaylistDetailMeta` | **有**内层 catch —— 吞掉 |
+
+第一版把第二级也写成 `if let Ok`，fixture 的「索引空 + track_all 抛错」立刻红。
+
+### 🔴 `nextOffset` 用 `requestedCount` 不是拿到条数
+
+`offset + Math.max(requestedCount, rawTracks.length)`。两者在 `song_detail` 抛错时不同：
+要了 1 条、拿到 0 条，`nextOffset` 仍要前进 1 —— 否则前端一直在同一页打转。
+
+### 🔴 三轮回退之后还有一行 trackCount 回填
+
+`if (!playlistMeta.trackCount && total) playlistMeta.trackCount = total`。漏了的话
+「索引失败、只拿到 `track_all` 的 total」时 `playlist.trackCount` 是 0，前端据此判空歌单。
+
+### 索引缓存
+
+10 分钟 / 8 条，`read` 时把键挪到末尾（JS 的 `delete` + `set`）。缓存行为不进 fixture
+（有状态、要冻时钟），由模块单测直接钉。
+
+### 8 处变异全部变红
+
+`nextOffset` 丢 `requestedCount`、漏 trackCount 回填、第二级也吞错、三级条件反转、
+`song_detail` 结果不按 pageIds 排序、limit 上限、翻页「够数就停」、缓存上限 8。
+
+闸门：**60 个二进制 / 608 passed**、`fmt` / `clippy` 干净、**45 个 `*:check` 全一致**
+（新增 `playlisttracks:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
 
 ⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（本刀实跑时
 先被误报 failed）。一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
