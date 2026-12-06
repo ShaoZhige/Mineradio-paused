@@ -19,6 +19,8 @@ pub mod kugou_credentials;
 pub mod kugou_mapping;
 pub mod kugou_membership;
 pub mod listen_report;
+pub mod login_easter_egg;
+pub mod login_window;
 pub mod netease_album;
 pub mod netease_artist;
 pub mod netease_crypto;

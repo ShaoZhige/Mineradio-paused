@@ -1,18 +1,26 @@
-//! shim 的注入。`shim.js` 由 `scripts/gen-shim.js` 从 `docs/API-CONTRACT.json` 生成。
+//! shim 的注入。`shim.js` 由 `scripts/gen-shim.js` 从 `docs/API-CONTRACT.json` 生成；
+//! `commands.js` 是手写的 P3 补丁，拼在生成脚本后面，把已经搬进 Rust 的方法接上真通道。
 
-/// 生成的占位桥：116 个顶层键、130 个桥项，全部返回 `NOT_IMPLEMENTED`。
+/// 生成的占位桥：116 个顶层键、130 个桥项，未接的一律返回 `NOT_IMPLEMENTED`。
 pub const SHIM_JS: &str = include_str!("shim.js");
+
+/// 手写补丁：覆写已注册 `#[tauri::command]` 的那几条（窗口控制 + 登录彩蛋门）+ 拖拽区标记。
+pub const COMMANDS_JS: &str = include_str!("commands.js");
 
 const PORT_TOKEN: &str = "__MINERADIO_PORT__";
 const RELEASE_TOKEN: &str = "__MINERADIO_SYSTEM_RELEASE__";
 
-/// 把占位符换成真实值。`system_release` 由 `sysinfo::system_release()` 提供。
+/// 把占位符换成真实值，再拼上手写补丁。`system_release` 由 `sysinfo::system_release()` 提供。
 pub fn shim_for(port: u16, system_release: &str) -> String {
-    let out = SHIM_JS
+    let header = SHIM_JS
         .replace(PORT_TOKEN, &port.to_string())
         .replace(RELEASE_TOKEN, &js_escape(system_release));
-    debug_assert!(!out.contains("__MINERADIO_"), "shim 里还有没替换掉的占位符");
-    out
+    debug_assert!(
+        !header.contains("__MINERADIO_"),
+        "shim 里还有没替换掉的占位符"
+    );
+    // 补丁必须排在后面：它覆写的是上一段刚定义的 `window.desktopWindow` 上的方法。
+    format!("{header}\n{COMMANDS_JS}")
 }
 
 /// 版本串只会是 `10.0.19045` 这种，但仍然转义一次：它会被塞进 JS 字符串字面量。
@@ -53,11 +61,32 @@ mod tests {
         ] {
             assert!(shim.contains(required), "shim 缺少 {required}");
         }
-        // 占位桥不该暴露 invoke 之类的真通道（P3 才接）
-        assert!(
-            !shim.contains("__TAURI__"),
-            "P1 的 shim 不应引用 tauri 注入对象"
-        );
+    }
+
+    #[test]
+    fn hand_written_patch_follows_the_generated_shim() {
+        let shim = shim_for(1, "10.0.0.1");
+        // 补丁必须在生成脚本**之后**：它覆写的是上一段定义的 desktopWindow 方法。
+        let shim_at = shim
+            .find("Object.defineProperty(window, 'desktopWindow'")
+            .expect("生成脚本没定义 desktopWindow");
+        let patch_at = shim.find("api.minimize = function").expect("补丁没拼上");
+        assert!(patch_at > shim_at, "补丁跑到生成脚本前面去了");
+        // 补丁只在拿到 Tauri 内部通道时才动手，浏览器预览 / 回放必须照旧看占位应答。
+        assert!(shim.contains("__TAURI_INTERNALS__"));
+        assert!(shim.contains("if (!api || !internals"));
+        // 覆写的命令名必须和 commands.rs 里的 #[tauri::command] 对得上。
+        for command in [
+            "window_minimize",
+            "window_toggle_fullscreen",
+            "window_close",
+            "window_get_state",
+            "login_easter_egg_status",
+            "login_easter_egg_unlock",
+            "login_easter_egg_reset",
+        ] {
+            assert!(shim.contains(command), "补丁缺少命令 {command}");
+        }
     }
 
     #[test]

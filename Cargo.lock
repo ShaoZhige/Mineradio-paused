@@ -2183,8 +2183,10 @@ dependencies = [
 name = "mineradio-desktop"
 version = "0.1.0"
 dependencies = [
+ "mineradio-core",
  "mineradio-log",
  "mineradio-server",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tokio",

@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Mineradio 开发壳的默认能力：自绘标题栏的三颗按钮 + 窗口状态上报 + 登录彩蛋门的三条命令。Tauri 2 的 ACL 对**应用自己的命令**同样生效，没有这份文件时 invoke 一律回 'not allowed. Plugin not found'。",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*/", "http://127.0.0.1:*/**"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-window-minimize",
+    "allow-window-toggle-fullscreen",
+    "allow-window-close",
+    "allow-window-get-state",
+    "allow-login-easter-egg-status",
+    "allow-login-easter-egg-unlock",
+    "allow-login-easter-egg-reset",
+    "allow-open-provider-login-window"
+  ]
+}

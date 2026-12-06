@@ -1,0 +1,161 @@
+// P3 手写补丁：把少数几条已经搬进 Rust 的桥接方法，从占位改成真通道。
+//
+// 这个文件**不是** `gen-shim.js` 生成的，不需要跟 `docs/API-CONTRACT.json` 对账；
+// 它由 `bridge/mod.rs` 拼在生成脚本后面。约束有两条：
+//   1. 只覆写已经注册了同名 `#[tauri::command]` 的方法（清单见 src-tauri/src/commands.rs）；
+//   2. 拿不到 Tauri 内部通道时**什么都不做**，让占位桥照原样返回 NOT_IMPLEMENTED ——
+//      前端就能区分「没搬」和「搬了但出错」。
+(function () {
+  'use strict';
+
+  var internals = typeof window !== 'undefined' ? window.__TAURI_INTERNALS__ : null;
+  var api = typeof window !== 'undefined' ? window.desktopWindow : null;
+  if (!api || !internals || typeof internals.invoke !== 'function') return;
+
+  function invoke(command, args) {
+    return internals.invoke(command, args || {});
+  }
+
+  // ---- 窗口控制：decorations(false) 之后系统标题栏没了，这三颗按钮是唯一入口 ----
+  api.minimize = function () { return invoke('window_minimize'); };
+  api.toggleFullscreen = function () {
+    return invoke('window_toggle_fullscreen').then(function (result) {
+      // 全屏切换后补两次状态：一次立刻（resize 可能还没来），一次等系统动画落定。
+      scheduleWindowStateRefresh();
+      setTimeout(scheduleWindowStateRefresh, 320);
+      return result;
+    });
+  };
+  api.close = function () { return invoke('window_close'); };
+
+  // ---- 窗口状态上报 ----
+  // 页面的 `initDesktopWindowShell()` 全靠 `onStateChange` / `getState` 才知道窗口现在
+  // 是不是全屏 —— `body.desktop-fullscreen` 这个类就是从这个状态来的，而圆角正是被它
+  // 收掉的。占位桥把它做成"订阅了但永不回调"，于是窗口真的全屏了、页面还在小窗状态：
+  // 四角保留 20px 圆角，露出窗口后面的底色。
+  //
+  // Tauri 没有 Electron 的 `sendWindowState` 主动推送，这里用「窗口尺寸一变就回查」兜住：
+  // 全屏 / 退出全屏 / 最大化 / 拖拽改尺寸都会触发 resize，而状态本体由 Rust 读真值。
+  var stateListeners = [];
+  var stateRefreshTimer = 0;
+
+  function readWindowState() {
+    return invoke('window_get_state');
+  }
+
+  function publishWindowState() {
+    readWindowState().then(function (state) {
+      if (!state || typeof state !== 'object') return;
+      for (var i = 0; i < stateListeners.length; i++) {
+        try {
+          stateListeners[i](state);
+        } catch (_) {
+          // 一个订阅方抛错不该拖死其他订阅方。
+        }
+      }
+    }).catch(function () {});
+  }
+
+  // 拖窗口时 resize 会连发几十次，回查要合并；120ms 比主进程那侧的 setBounds 延迟更宽。
+  function scheduleWindowStateRefresh() {
+    if (stateRefreshTimer) return;
+    stateRefreshTimer = setTimeout(function () {
+      stateRefreshTimer = 0;
+      publishWindowState();
+    }, 120);
+  }
+
+  api.getState = function () { return readWindowState(); };
+  api.onStateChange = function (callback) {
+    if (typeof callback !== 'function') return function () {};
+    stateListeners.push(callback);
+    // 订阅之前窗口可能已经全屏（页面加载晚于 set_fullscreen），补一次当前的。
+    readWindowState().then(callback).catch(function () {});
+    return function () {
+      var at = stateListeners.indexOf(callback);
+      if (at >= 0) stateListeners.splice(at, 1);
+    };
+  };
+
+  window.addEventListener('resize', scheduleWindowStateRefresh, { passive: true });
+  // 全屏在 Windows 上不一定伴随 resize（同尺寸屏切换），退出全屏后补一枪更稳。
+  window.addEventListener('focus', scheduleWindowStateRefresh, { passive: true });
+
+  // ---- 登录彩蛋门 ----
+  api.getLoginEasterEggStatus = function () { return invoke('login_easter_egg_status'); };
+  api.unlockLoginEasterEgg = function (value) {
+    // 与 preload 的 `String(value || '')` 对齐：null / undefined 都变成空串。
+    return invoke('login_easter_egg_unlock', { value: String(value || '') });
+  };
+  api.resetLoginEasterEgg = function () { return invoke('login_easter_egg_reset'); };
+
+  // ---- 还没实现的登录窗口：删掉占位桩，让页面的能力探测走降级分支 ----
+  //
+  // 页面对每个平台的官方登录都是这样判断的：
+  //   if (!api.isDesktop || typeof api.openNeteaseMusicLogin !== 'function') { ...降级... }
+  // 而占位桥给 116 个方法统统装了一个函数壳，这个判断于是恒为「能力齐全」，
+  // 页面走进一条必然失败的路 —— 表现就是「点登录，闪一下就回到未登录」。
+  //
+  // 删掉它们之后：
+  //   · 网易云 → 退到 refreshQr()，走已经接通的 /api/login/qr/{key,create,check}；
+  //   · QQ / 酷狗 → 退到手动 Cookie 面板（服务端 POST 仍在搬，见 docs/STATUS.md）；
+  //   · Spotify → 向导明确报「没有桥」，不再假装在打开浏览器；
+  //   · Apple Music → 状态标成 runtime-unavailable，按钮不再假装可用。
+  //
+  // `isDesktop` 必须保留：它一旦变假，整个桌面模式（标题栏、托盘、壁纸）都会退化。
+  // 这也正是为什么不能「把所有未实现方法一起删掉」—— 只能删这些被 typeof 探过的。
+  [
+    'openNeteaseMusicLogin',
+    'openQQMusicLogin',
+    'openKugouMusicLogin',
+    'openSpotifyMusicLogin',
+    'openSpotifyAuthUrl',
+    'appleMusicRequest',
+  ].forEach(function (name) {
+    try {
+      delete api[name];
+    } catch (_) {
+      api[name] = undefined;
+    }
+  });
+
+  // ---- 官方登录窗口（网易云 / QQ / 酷狗）----
+  //
+  // 上面刚删掉，这里再装回来 —— 但这次是真的：Rust 侧开一个独立 WebView2 窗口
+  // 加载他们的登录页，用户在那个窗口里扫码，宿主轮询 cookie 存储等到登录态出现，
+  // 关窗并把 Cookie 头交回来。对应 Electron 的 `desktop/login-windows.js`。
+  //
+  // **三个平台共用同一条命令**，靠 `provider` 参数区分：窗口 label、user data 目录、
+  // cookie 域名过滤、优先级列表都在 Rust 侧按平台查表。
+  //
+  // 注意 `openNeteaseMusicLogin` 期望的返回是 `{ok, cookie}`；拿不到 cookie 时页面
+  // 会抛错并显示「登录未完成」—— 这正是窗口被用户关掉时的正确表现。
+  function openProviderLogin(provider) {
+    return invoke('open_provider_login_window', { provider: provider });
+  }
+  api.openNeteaseMusicLogin = function () { return openProviderLogin('netease'); };
+  api.openQQMusicLogin = function () { return openProviderLogin('qq'); };
+  api.openKugouMusicLogin = function () { return openProviderLogin('kugou'); };
+
+  // ---- 拖动 ----
+  // 前端为 Electron 写的 `-webkit-app-region: drag` 在 WebView2 里不生效（那是
+  // Electron 主进程的私有实现）。Tauri 认 `data-tauri-drag-region`，这里在页面
+  // 结构就绪后补上属性。用 `deep`：标题栏自身 `pointer-events: none`，真正的
+  // 命中目标是子元素 `.desktop-drag-region`；而按钮是 <button>，Tauri 的脚本会
+  // 自己跳过可点击元素，所以 `deep` 不会把最小化/关闭也变成拖动区。
+  function markDragRegions() {
+    var bar = document.getElementById('desktop-titlebar');
+    if (!bar) return;
+    bar.setAttribute('data-tauri-drag-region', 'deep');
+    var region = bar.querySelector('.desktop-drag-region');
+    if (region) region.setAttribute('data-tauri-drag-region', 'deep');
+    // 窗口被前端搬去全屏工具行或桌面模式 dock 时，标题栏会整条隐藏，
+    // 那两种状态下不再需要拖动区。
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', markDragRegions, { once: true });
+  } else {
+    markDragRegions();
+  }
+})();

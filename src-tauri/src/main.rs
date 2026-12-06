@@ -1,23 +1,27 @@
 // 发布版不要弹控制台窗口；debug 版保留，方便看服务器 URL 和错误。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! Mineradio 的 Tauri 外壳（P1）。
+//! Mineradio 的 Tauri 外壳（P1，已开始接 P3）。
 //!
-//! 三件事，做完就交给前端：
+//! 四件事，做完就交给前端：
 //! 1. 起本地服务（`mineradio-server`，绑 127.0.0.1 随机端口）
-//! 2. 开窗口指向 `http://127.0.0.1:<port>/?startupAttempt=1`
-//! 3. 在页面脚本跑起来之前注入 `window.desktopWindow`（占位实现）
+//! 2. 开一个**无边框 + 透明**的窗口指向 `http://127.0.0.1:<port>/?startupAttempt=1`
+//! 3. 在页面脚本跑起来之前注入 `window.desktopWindow`：生成脚本全是占位，
+//!    手写补丁（`bridge/commands.js`）把已搬进 Rust 的少数方法接上
+//! 4. 把彩蛋门文件路径塞进环境变量，服务端才会拦登录路由
 //!
-//! 刻意不做的事：不内嵌 `public/`、不用 `devUrl`、不注册任何 `#[tauri::command]`。
-//! 前端仍然是"只认 HTTP"的那一份代码，逐字节没改。
+//! 刻意不做的：不内嵌 `public/`、不用 `devUrl`。前端仍然是"只认 HTTP"的那一份
+//! 代码，逐字节没改。
 
 mod bridge;
+mod commands;
+mod login_window;
 mod sysinfo;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tauri::{RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 use mineradio_log::{Fields, Logger, Scope};
 
@@ -42,8 +46,62 @@ fn locate_public_dir() -> PathBuf {
 ///
 /// 刻意不改成 Tauri 默认的 `<appdata>/<identifier>`：方案 §5.6 的红线是
 /// "userdata 布局一字不改"，改了等于所有用户都要重新登录。
-fn locate_user_data_dir() -> Option<PathBuf> {
+pub(crate) fn locate_user_data_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("Mineradio"))
+}
+
+/// 主窗口实际使用的 WebView2 环境（参数串 + user data 目录）。
+///
+/// 后来创建的窗口（官方登录窗口）**必须**整套复用：
+///
+/// - WebView2 要求同一个 user data folder 始终配同一套 browser args；
+/// - 不同 data folder 会创建**第二个 environment**，而调试模式下两边都带
+///   `--remote-debugging-port`，第二个会因端口占用起不来 —— 表现是窗口壳建出来了
+///   （`build()` 返回 `Ok`），但里面没有 webview、CDP `/json/list` 里也找不到 target。
+/// - 本机还额外依赖参数里的 `--no-sandbox`（Chromium 沙箱坏过），漏掉就卡在创建阶段。
+pub(crate) struct WebviewEnv {
+    pub args: Option<String>,
+    pub data_dir: Option<PathBuf>,
+}
+
+/// wry 给 WebView2 的默认浏览器参数（去掉 mini menu 与 SmartScreen 拦截）。
+///
+/// 照抄 `wry-0.57.3/src/webview2/mod.rs` —— 一旦我们调用 `additional_browser_args`
+/// 就会**整体替换**这串默认值，漏掉它右键菜单和 SmartScreen 弹窗会重新冒出来。
+const WEBVIEW2_DEFAULT_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
+/// 开发期调试通道：设了 `MINERADIO_WEBVIEW2_DEBUG_PORT=9333` 才返回 (端口, 专属 data dir)。
+///
+/// 为什么必须走 builder 而不是环境变量：wry 总是在 `CoreWebView2EnvironmentOptions`
+/// 里显式设置 `AdditionalBrowserArguments`，于是从 shell 传的
+/// `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 会被顶掉（实测 9333 端口根本不监听）。
+///
+/// 为什么要单独一份 data directory：WebView2 要求「同一个 user data folder 必须配同一套
+/// browser args」，否则环境创建直接失败。调试模式的参数和正常启动不同，所以必须分家 ——
+/// 那份目录在 `%TEMP%` 下，删掉即还原。
+fn webview_debug_settings() -> Option<(String, PathBuf)> {
+    let port = std::env::var("MINERADIO_WEBVIEW2_DEBUG_PORT")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())?;
+    let data_dir = std::env::temp_dir().join("mineradio-webview-debug");
+    Some((port, data_dir))
+}
+
+/// 额外浏览器参数（`MINERADIO_WEBVIEW2_ARGS`），例如 `--no-sandbox`。
+///
+/// 存在的理由：2026-12-06 本机 WebView2 的 Chromium 沙箱初始化失败，
+/// `msedgewebview2.exe` 的 browser 进程一启动就 `int3`（Crashpad
+/// `SubCode=0x80000003`），窗口出现但页面永不加载。加 `--no-sandbox` 能立刻绕过。
+///
+/// 串起来之前必须保留 [`WEBVIEW2_DEFAULT_ARGS`]：`additional_browser_args` 是**整体替换**
+/// 而不是追加，漏掉默认串会让 mini menu 与 SmartScreen 拦截自己回来。
+fn webview_extra_args() -> Option<String> {
+    std::env::var("MINERADIO_WEBVIEW2_ARGS")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
 }
 
 fn main() {
@@ -56,6 +114,23 @@ fn main() {
     let logger = locate_user_data_dir().map(|dir| Arc::new(Logger::for_scope(Scope::App, dir)));
     if logger.is_none() {
         eprintln!("[mineradio] 找不到 %APPDATA%，本次运行不落日志");
+    }
+
+    // 登录彩蛋门：服务端在**启动时**读一次这个环境变量，为空就恒放行
+    // （见 `mineradio-server` 的 `gate_file_from_env`）。必须在起服务之前设好，
+    // 运行中改环境变量不会生效 —— 与 JS 版把路径放在模块级 `const` 里同一个道理。
+    //
+    // 指向的是 `login-easter-egg.dev.json`，**不是**正式版那个 `login-easter-egg.json`：
+    // 都放在 `%APPDATA%\Mineradio`，但生产版的 `initialize()` 会按状态文件决定要不要
+    // 清空全部登录凭据 —— 让开发版写坏那份状态等于删用户凭据，绝不能共用。
+    if let Some(dir) = locate_user_data_dir() {
+        let gate_file = dir.join(mineradio_core::login_easter_egg::LOGIN_EASTER_EGG_DEV_STATE_FILE);
+        std::env::set_var(
+            mineradio_core::api_routes::LOGIN_EASTER_EGG_GATE_ENV,
+            &gate_file,
+        );
+        // 轻量初始化：只补状态文件，**不碰任何凭据文件**（理由见 commands.rs 的同名函数）。
+        commands::initialize_easter_egg_state();
     }
 
     let public_dir = locate_public_dir();
@@ -87,20 +162,80 @@ fn main() {
     );
 
     let mut server = Some(server);
+    let webview_debug = webview_debug_settings();
+    let webview_extra = webview_extra_args();
+    if let Some((port, dir)) = &webview_debug {
+        println!(
+            "[mineradio] WebView2 调试端口 {port}（data dir = {}）",
+            dir.display()
+        );
+    }
+    if let Some(extra) = &webview_extra {
+        println!("[mineradio] WebView2 额外参数：{extra}");
+    }
+    // 只在确实要加东西时才碰 `additional_browser_args` —— 一旦调用就是整体替换默认串。
+    let browser_args = if webview_debug.is_some() || webview_extra.is_some() {
+        let mut args = String::from(WEBVIEW2_DEFAULT_ARGS);
+        if let Some(extra) = &webview_extra {
+            args.push(' ');
+            args.push_str(extra);
+        }
+        if let Some((port, _)) = &webview_debug {
+            args.push_str(&format!(" --remote-debugging-port={port}"));
+        }
+        Some(args)
+    } else {
+        None
+    };
 
     tauri::Builder::default()
         .setup(move |app| {
             let parsed = url
                 .parse()
                 .unwrap_or_else(|err| panic!("本地服务 URL 非法（{url}）：{err}"));
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
+            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
                 .title("Mineradio")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(960.0, 600.0)
-                .initialization_script(&shim)
-                .build()?;
+                // 与 Electron 版逐项对齐（desktop/main.js 的 createWindowOnce）：
+                // `frame: false` + `transparent: true` + `backgroundColor: '#00000000'`。
+                // 窗口圆角是前端画的（`#desktop-window-shell` 的 clip-path），窗口本身
+                // 必须透明，否则四角露出的是 WebView2 的默认白底 —— 就是那个"白色窗口"。
+                .decorations(false)
+                .transparent(true)
+                // 阴影**必须关**：Tauri 2 在 Windows 上给无边框窗口开 shadow 会画一条
+                // 1px 白边（见 WindowBuilder::shadow 的平台说明），叠加透明窗口就是
+                // 用户截图里那圈白框。阴影本来也和前端自己画的内描边重复。
+                .shadow(false)
+                .initialization_script(&shim);
+            if let Some(args) = &browser_args {
+                builder = builder.additional_browser_args(args);
+            }
+            // 登录窗口要复用整套环境，所以在这里登记一份。
+            app.manage(WebviewEnv {
+                args: browser_args.clone(),
+                data_dir: webview_debug.as_ref().map(|(_, dir)| dir.clone()),
+            });
+            if let Some((_, data_dir)) = &webview_debug {
+                // 调试模式的额外参数和正常启动不同，必须分家：WebView2 要求同一个
+                // user data folder 始终配同一套 browser args。
+                builder = builder.data_directory(data_dir.clone());
+            }
+            println!("[mineradio] setup：开始创建窗口");
+            let window = builder.build()?;
+            println!("[mineradio] setup：窗口就绪（label={}）", window.label());
             Ok(())
         })
+        .invoke_handler(tauri::generate_handler![
+            commands::window_minimize,
+            commands::window_toggle_fullscreen,
+            commands::window_close,
+            commands::window_get_state,
+            commands::login_easter_egg_status,
+            commands::login_easter_egg_unlock,
+            commands::login_easter_egg_reset,
+            login_window::open_provider_login_window,
+        ])
         .build(tauri::generate_context!())
         .expect("构建 Tauri 应用失败")
         .run(move |_app, event| {
