@@ -10,7 +10,7 @@ b7dd90360e61bfe7895762d5920f3006ec2d95df7dfca5da23791b118491660c  public/css/hom
 ba072f1a8a0e327c196e71a56ccd809249745d6f6d4d261130359c6a3ec88dcc  public/css/loading-toast.css
 211359fbae284d1ff1e62b52afd0eda97bd0aa3a1ceacecad30456803ca909f7  public/css/lyrics.css
 9e1f8bcd937fe6cc7808cfffc83d9de278a4cd7f9cd173c113fd1c58c2192725  public/css/mini-cover.css
-d709bd99f813795064b6e14bc3d80693d3fc2ae29ed1e9b54d2a1827ab296738  public/css/modal.css
+651cfa1d7fa101f85d01c98ba0299a823a3dddc55634a3bcd5a96d5f84bd26d5  public/css/modal.css
 43390fedd4745809f44d8a85c7fda0733e09edf189c889b7d9ce7f44c4970846  public/css/player.css
 e41e0f96c78f6fa7c7a4c435596aeda8679bd352dcf30e18529038f1a940dfbe  public/css/playlist.css
 3ad98a7121beff2b1b9a0c87273ca976ac49c8ba4166e63a779e14ac0568cf7c  public/css/responsive.css
@@ -132,7 +132,7 @@ e79760d4a2c0490f2310d32f66c61820f9c31eaaace71d78a6dd9c40e0a9ad9a  public/js/modu
 9b126093ffd846b1005f308e06fb487d370c3b3a5b9e8cbec7be0244db648f3d  public/js/modules/08-account/00-update-preview.js
 29245f637a24c19965967904bcb3c5ee324316e0ff15716c9020cc1414776ac8  public/js/modules/08-account/01-login-modal-utils.js
 375ba9bf983cdd387cc8e9f4a78013fe275a3527654e22898ddd1214fc69f4db  public/js/modules/08-account/02-login-status.js
-d8bed10da05e343d2281e2c22f7e78d71937f5e1fa1609c176405908a7f608ae  public/js/modules/08-account/03-login-modal-flows.js
+7e890bd46ae258630fd1f77f20c8711e7acbfc1542664ec375cdcb16d1b06865  public/js/modules/08-account/03-login-modal-flows.js
 02d87328f2ed1465f0e9cfb20c69cf09b11d3e7722927a71456c6bb9fbfd5445  public/js/modules/08-account/04-user-modal-logout.js
 7d49317ed1514ba9f0b483376c058e27242072978e7c90f065ec829ad81e139e  public/js/modules/08-account/05-startup-login-guide.js
 29407dbc3a07e880747863dc051f854db67786c64708edfbcad299f79ae1b7c8  public/js/modules/08-account/pillager-spotify.js

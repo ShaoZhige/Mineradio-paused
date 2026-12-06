@@ -708,7 +708,18 @@ async function showLoginModal(opts) {
 }
 function resumeLoginModalAfterGate() {
   bindLoginWorkflowPointerEvents();
-  setLoginAuthDrawerOpen(false);
+  // 这里**不能**无条件 `setLoginAuthDrawerOpen(false)`。
+  //
+  // 这个函数是 `await prepareLoginEasterEggGate()` 的延续，而 gate 要过一次 IPC 才能
+  // 解析；解析完成的时刻完全可能晚于用户已经把接口拖到 MR、抽屉已经打开。
+  // 无条件收起来就把用户刚打开的那一屏连二维码一起关掉 —— 症状是
+  // 「点登录，闪一下就回到未登录」，六个平台全都这样，看起来像登录功能全挂了。
+  //
+  // 改用与 `selectLoginProviderNode` 相同的判据：已经连过、或者正在等待接入的平台
+  // 保留抽屉；只有真正「什么都没连」时收起来。
+  setLoginAuthDrawerOpen(
+    hasLoginWorkflowConnection(loginProvider) || loginWorkflowPendingProvider === loginProvider
+  );
   updateLoginProviderUi();
   ensureSpotifyStatusFresh();
   scheduleLoginWorkflowEdges('open');

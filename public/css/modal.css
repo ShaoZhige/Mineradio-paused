@@ -1169,20 +1169,9 @@ body.login-guide-active #login-guide-canvas {
   transform: translateY(-4px)
 }
 
-.login-node-graph::before {
-  content: "";
-  position: absolute;
-  top: 9px;
-  bottom: 9px;
-  left: calc(50% + 8px);
-  width: 1px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, .16) 18%, rgba(var(--fc-accent-rgb), .30) 50%, rgba(255, 255, 255, .12) 82%, transparent);
-  box-shadow: 0 0 24px rgba(var(--fc-accent-rgb), .18);
-  opacity: .58;
-  pointer-events: none;
-  z-index: 0
-}
+/* 平台列与 MR 之间曾经画过一条 1px 的竖向渐变"导轨"（left: calc(50% + 8px)）。
+   它在两列之间悬空、两端都是透明渐变，实际读起来就是平台行右边多出一条来路不明的细线；
+   真正的连线是上面那层虚线 SVG（workflow-link-layer），导轨纯属重复，已删。 */
 
 .login-node-graph > *:not(.workflow-link-layer) {
   position: relative;
@@ -1344,6 +1333,55 @@ body.login-guide-active #login-guide-canvas {
 
 .login-node-providers.login-platform-tabs button .provider-logo {
   grid-row: auto
+}
+
+/* 六个平台的徽章各用自己的品牌色。
+   基础规则把它们都涂成 `--fc-accent-rgb`（默认白），六个方块长得一模一样、只剩字母能区分；
+   而这份品牌色在搜索来源标签（.tag-source.*）与账号胶囊的来源圆点（.account-source-dot.*）
+   里早就存在，登录面板是唯一一处漏掉的。色值与那两处保持一致。
+   Each badge takes its own brand colour. The base rule tints all six with --fc-accent-rgb
+   (white by default), so they were indistinguishable apart from the letters. The same
+   brand palette already exists for the source tags and the account capsule dots. */
+.login-node-providers.login-platform-tabs button.netease .provider-logo {
+  color: #ffe1e5;
+  background: rgba(217, 91, 103, .20);
+  box-shadow: 0 0 14px rgba(217, 91, 103, .16), inset 0 0 0 1px rgba(217, 91, 103, .34)
+}
+
+.login-node-providers.login-platform-tabs button.qq .provider-logo {
+  color: #f4ffdc;
+  background: rgba(191, 214, 107, .20);
+  box-shadow: 0 0 14px rgba(191, 214, 107, .14), inset 0 0 0 1px rgba(191, 214, 107, .32)
+}
+
+.login-node-providers.login-platform-tabs button.kugou .provider-logo {
+  color: #ddfaff;
+  background: rgba(86, 224, 255, .20);
+  box-shadow: 0 0 14px rgba(86, 224, 255, .16), inset 0 0 0 1px rgba(86, 224, 255, .32)
+}
+
+.login-node-providers.login-platform-tabs button.qishui .provider-logo {
+  color: #dcffeb;
+  background: rgba(69, 214, 143, .20);
+  box-shadow: 0 0 14px rgba(69, 214, 143, .16), inset 0 0 0 1px rgba(69, 214, 143, .32)
+}
+
+.login-node-providers.login-platform-tabs button.spotify .provider-logo {
+  color: #dcffe6;
+  background: rgba(30, 215, 96, .20);
+  box-shadow: 0 0 14px rgba(30, 215, 96, .16), inset 0 0 0 1px rgba(30, 215, 96, .34)
+}
+
+.login-node-providers.login-platform-tabs button.applemusic .provider-logo {
+  color: #ffe4e7;
+  background: rgba(250, 45, 72, .20);
+  box-shadow: 0 0 14px rgba(250, 45, 72, .16), inset 0 0 0 1px rgba(250, 45, 72, .34)
+}
+
+/* 登录后徽章换成头像，品牌底色就没意义了（图片自己盖满），退回中性底。 */
+.login-node-providers.login-platform-tabs button .provider-logo.has-avatar {
+  background: rgba(255, 255, 255, .07);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .08)
 }
 
 /* 名称必须自己撑满所在列：button 上的 justify-items: start 会把 grid 子项退化成
@@ -1722,10 +1760,6 @@ body.login-guide-active #login-guide-canvas {
     width: 100%;
     gap: 14px;
     padding: 0
-  }
-
-  .login-node-graph::before {
-    display: none
   }
 
   .login-node-hub {
@@ -4078,7 +4112,27 @@ body.login-guide-active #login-guide-canvas {
 }
 
 .login-auth-drawer.apple-music-mode .apple-music-wizard {
-  display: block
+  display: block;
+  grid-column: 1 / -1
+}
+
+/* 🔴 抽屉是「1fr + 168px」两列（右列原给二维码用）。Apple Music 没有二维码，向导就落进
+   那 168px 里：四步各 30px、标题 73px 却 white-space: nowrap → 四个标题横向叠在一起，
+   页脚那句「等待 Apple Music 组件…」也只剩 70px 宽、折成好几行压在「重新检测」下面。
+   这就是用户报的"提示叠在一起"。AM 模式没有第二列内容，直接收成单列、向导整幅铺开。
+   The drawer is a two-column grid (1fr + 168px, the right column was reserved for the QR
+   code). Apple Music has no QR code, so the wizard landed inside those 168px: four 30px
+   cells holding 73px nowrap labels stacked their text on top of each other, and the footer
+   note was squeezed into 70px. AM mode has nothing for the second column — collapse it. */
+.login-auth-drawer.apple-music-mode {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch
+}
+
+/* 展开上限按内容给足：单列之后四步 + 页脚 + AM 按钮 + 底部按钮行已经超过 420px，
+   沿用桌面那条会让最后一行被裁掉。 */
+.login-auth-drawer.apple-music-mode.show {
+  max-height: 640px
 }
 
 .apple-music-progress {
@@ -4101,6 +4155,14 @@ body.login-guide-active #login-guide-canvas {
   font-size: 10.5px;
   white-space: nowrap;
   transition: border-color .22s ease, background .22s ease, color .22s ease, transform .22s ease
+}
+
+/* 无论卡片多窄，标题都不许溢出到下一格：宽了就省略号，不再横向叠字。 */
+.apple-music-progress span b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap
 }
 
 .apple-music-progress i {
@@ -4146,6 +4208,14 @@ body.login-guide-active #login-guide-canvas {
   margin-top: 8px;
   font-size: 10.5px;
   color: rgba(255, 255, 255, .48)
+}
+
+/* 说明只占一行：宽度不够就省略号，不许折成几行压在按钮下面。 */
+.apple-music-progress-foot > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap
 }
 
 .apple-music-recheck {
