@@ -3236,6 +3236,228 @@ npm 的 `qrcode` 默认出 PNG data URL；这边用 `qrcode` crate 的 SVG 渲�
 `hasCookie` 键恒在、值可能是 `false`。上一刀写成了「真值才插入」，失效分支因此少了
 一个字段。单独一笔 `fix:` 修的，录制器也照原文改回去了。
 
+#### P2 进度（2026-12-05，接线第十五刀：`/api/logout`）
+
+这条路由只有三句，但三处细节都值得钉：
+
+```js
+try { await logout({ cookie: userCookie }); } catch (e) {}
+saveCookie('');
+sendJSON(res, { ok: true });
+```
+
+### 🔴 它走 eapi，不是 weapi
+
+`module/logout.js` 是 `request('/api/logout', {}, createOption(query))` —— **没传
+`'weapi'` 实参**（`login_status` / `user_account` / `vip_info*` 都传了）。`request.js` 里
+crypto 为空时按 `APP_CONF.encrypt` 落成 **eapi**（`util/config.json` 是 `true`）。
+所以真实目标是 `https://interface.music.163.com/eapi/logout`。
+
+这一处**没有任何运行时症状**：写成 weapi 会打 `/weapi/logout`（404），而这条路由
+`catch (e) {}` 把上游错误全吞了 ——表现为「点了退出、本地清了、网易云那边永远没收到通知」。
+所以额外在 `netease-request-cases.jsonl` 里加了一条 `eapi/logout` 请求构造，
+并让 core 暴露 `build_logout_request`（`crypto: String::new()` 写在里面），
+由 `netease_request_recorded.rs::logout_request_goes_through_eapi` 直接断言 `built.crypto == "eapi"`。
+
+### 🔴 清 cookie 在请求**之后**
+
+要先还带着旧 cookie 才通知得到上游。`perform_logout` 只回 payload，落盘在 handler：
+`write_cookie(state, "")` + `login_cache().clear()`（对应 `saveCookie` 里那句
+`clearNeteaseLoginInfoCache()`）。
+
+### 🔴 没有 cookie 也发这一趟
+
+原文不判 `userCookie`。空串进 `createOption` 后是 falsy，`request.js` 的
+`options.cookie || {}` 把它当「没有用户 cookie」，只剩模块的设备参数 ——
+Rust 侧用 `Value::Null` 表达同一件事，但**请求照样发**。
+
+### 上游错误 / TLS 不可用都不影响应答
+
+`perform_logout` 里 `let _ = io.logout(...)`；handler 里 `http` 为 `None` 时直接跳过上游。
+登出是本地行为，没有任何理由因为「通知发不出去」把用户留在登录态。
+
+### 6 处变异全部变红
+
+不通知上游、空 cookie 传空串而不是 `null`、上游失败就改应答、`{ ok: false }`、
+crypto 写成 `weapi`、`build_logout_request` 忽略参数里的 cookie。
+
+闸门：**64 个二进制 / 658 passed**、`fmt` / `clippy` 干净、**49 个 `*:check` 全一致**
+（新增 `neteaselogout:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
+已接 handler 25 条，剩 100 条 501 桩（当时的数字；下一刀做完是 26 / 99）。
+
+> 服务端 handler 的两处副作用（写空 `.cookie`、清缓存）**没有测试覆盖**：要真起服务、
+> 真落盘才能观察，而这条路由的可观察面只有「上游怎么被调 / 应答是什么」。
+> 这是显式的取舍，不是漏测 —— 记在这里免得后来人以为是疏忽。
+
+
+---
+
+#### P2 进度（2026-12-06，接线第十六刀：`/api/platform/capabilities`）
+
+一张几乎全静态的能力位表（六家平台 × 8~9 个字段），唯一动态项是汽水的四个布尔。
+前端拿它决定「收藏 / 点赞 / 评论」按钮是否可见，所以这张表的**字段集与字段顺序**都是契约。
+
+### 🔴 顺带查明：JS 自己两处「汽水登录判定」不一致
+
+这一刀原本只是"搬一张表"，结果在录 fixture 时被一条「键在、值为空」的样本顶出来了：
+
+| 文件 | 函数 | 正则 | `sessionid=` 的结论 |
+|---|---|---|---|
+| `server/qishui-api.js` | `qishuiCookieHasLogin` | `(?:^|;\s*)(字段表)=` | **已登录** |
+| `server/qishui-qr-login.js` | `hasLoginCookie` | `(?:^|;\s*)(字段表)=[^;\s]+` | **未登录** |
+
+两边注释都写着「本函数必须与另一个保持同步」，实际从 2026-11 起就不一致。
+Rust 侧先前只有一份（`qishui_qr_login::has_login_cookie`），是照着**扫码那版**抄的。
+能力表要的是 **api 那版**，所以新增 `platform_capabilities::api_has_login_cookie`。
+
+🔴 **不许统一**：扫码链的 `confirmed` 判定依赖"空值算未登录"，api 层的点赞/评论可见性依赖
+"空值算已登录"。统一任何一边都是引入回归。core 单测
+`api_layer_and_qr_layer_disagree_on_empty_value` 把两个函数的六种写法逐一对照，
+分歧点直接断言成 `assert!(api) && assert!(!qr)`。
+
+### 🔴 `Value` 的 `PartialEq` 不看键顺序
+
+`serde_json::Value::Object` 在 `preserve_order` 下是 `IndexMap`，比较时**忽略顺序**。
+只比 `Value` 的话，把 `playlists` 从第一个挪到最后一个不会变红。所以 fixture 除了
+存 `result.body`，还存 `bodyText` —— JS `JSON.stringify` 的原文 —— Rust 侧拿
+`serde_json::to_string` 与它逐字节比。这样连「紧凑格式（无空格）」「键序」一起被钉住。
+变异 M7 就是专门挪字段顺序，验证它确实会让测试变红。
+
+### 汽水 cookie 的临时落点
+
+JS 的 `qishuiCookie` 来自 `configuredCookieStores.qishui`（凭据库）。Tauri 侧还没接凭据库，
+所以 handler 读 `<project_root>/.qishui-cookie`（与 `.cookie` 同构的明文临时落点）：
+文件不存在 → 空串 → 未登录。将来汽水扫码把 cookie 写进这里，能力表自动就对了，
+handler 不用再改。
+
+### 11 处变异全部变红
+
+三家平台的 `likeWrite`/`commentsRead` 值错、`listenReport` 归一成 bool、汽水与 Spotify 各少一个字段、
+`netease` 的 `playlists` 挪到末尾、汽水四位硬编码 `false`、
+api 层判定加回 `[^;\s]+`、api 层漏掉 `uid_tt_ss`、**handler 误用扫码层判定**。
+
+闸门：**65 个二进制 / 665 passed**、`fmt` / `clippy` 干净、**50 个 `*:check` 全一致**
+（新增 `platformcaps:check`，已进 CI）、`test:ci` 194、`check:quick` 全过。
+已接 handler 26 条，剩 99 条 501 桩。
+
+
+---
+
+#### P2 进度（2026-12-06，接线第十七刀：`/api/weather/ip-location`）
+
+一路一个上游 GET（`https://ipwho.is/?lang=zh-CN`），但四处判定都容易抄错：
+
+| 判定 | JS 写法 | 容易错成 |
+|---|---|---|
+| 「成功」 | `body.success === false` 才算失败 | `!body.success`（缺键也判失败） |
+| 经纬度 | `Number.isFinite(Number(x))` | 只认非 null；`Number(null)` 与 `Number('')` 都是 `0`，是**通过** |
+| `city` 兜底 | `body.city \|\| '上海'`（真值） | `??`（空串会漏过去） |
+| `timezone` | `(body.timezone && body.timezone.id) \|\| 'auto'` | 直接回整个 `timezone` 对象 |
+
+### 顺手抽出的 `js::json_number`
+
+`JSON.stringify(1)` 是 `"1"`，而 `serde_json` 把 `1.0_f64` 写成 `"1.0"`。ipwho.is 的经纬度
+恰好是整数时（`{"latitude":1,"longitude":2}`），逐字节比立刻炸 —— 这不是测试太严，是前端真的
+会拿到两种形状。规则（有限整数值 → i64、`NaN`/`Infinity` → `null`）原先私藏在
+`netease_login::number_value` 里，现在提到 `js.rs` 共用。
+
+### 6 处变异全部变红
+
+`success` 改真值判断、缺键当 `null`、`city` 改 null 判断、坐标不过 `json_number`、
+`timezone` 取整个对象、默认城市改成「北京」。
+
+闸门见状态页（**67 二进制 / 683 passed**、**52/52 `*:check`**）。
+
+---
+
+#### P2 进度（2026-12-06，接线第十八刀：`/api/podcast/{detail,programs}`）
+
+两条同族路由，一个上游一趟 weapi，映射复用已搬的 `podcast_mapping`。
+
+### 🔴 两个 `limit` 区间不一样
+
+| 路由 | 区间 | 默认 |
+|---|---|---|
+| `/api/podcast/hot` | 6 ~ 30 | 18 |
+| `/api/podcast/programs` | 10 ~ 60 | 30 |
+
+照抄时最容易「复用同一个 clamp」。变异 P2 就是把 programs 的区间换成 hot 的，立刻红。
+
+### 🔴 `asc` 是字面量 `false`
+
+路由体里写死 `asc: false`，**不是从 query 读**。写成 `query.get("asc")` 会让上游按升序返回，
+前端看到的节目顺序整个反过来 —— 而且没有任何报错。
+
+### 🔴 两个兜底链
+
+- detail：`body.data || body.djRadio || body.radio || body`（最后那个 `|| body` 不是笔误）
+- programs：`raw[0].radio` 不存在时给 `{ id: rid, rid }`（**两个键同值**，前端两个都在读）
+
+### 顺手抽出的 `send_weapi`
+
+`dj_hot` / `dj_detail` / `dj_program` 三条上游的形状完全一致（weapi + JSON body +
+非 2xx 也把 body 交回去），差的只是 URI 与 data。抽成一个函数后 `dj_hot` 也改走它，
+25 条 hot 回放在改完后仍然全绿。
+
+### 11 处变异全部变红
+
+rid 只看 `id`、limit 用 hot 区间、radio 兜底漏掉 `rid` 键、detail 兜底链少一级、
+不过滤缺 `id` 的节目、`total` 不看 `count`（外加天气那 6 处，共 12 处，见 `ztest/mutate_weather_podcast.py`）。
+
+闸门：**67 二进制 / 683 passed**、`fmt` / `clippy` 干净、**52 个 `*:check` 全一致**
+（新增 `weatherip:check` / `podcastdetail:check`）、`test:ci` 194、`check:quick` 全过。
+已接 handler 29 条，剩 96 条 501 桩。
+
+
+---
+
+#### P2 进度（2026-12-06，接线第十九刀修正：公共层 `Content-Type`）
+
+**这是本次最重要的发现，修的是「所有出网路由都是空应答」的根因。**
+
+第一次真正把 `mineradio-desktop.exe` 跑起来做冒烟时，`/api/search?keywords=周杰伦`
+返回 `200` + `{"songs":[]}`。用 Node 直接调 SDK 的 `cloudsearch` 能拿到 3 首 —— 差异在 Rust 侧。
+
+加临时日志后看到上游回的是**空字符串**（不是 JSON、不是错误码）：
+
+```
+[probe] https://interface.music.163.com/eapi/cloudsearch/pc crypto=eapi ->
+```
+
+对比 `util/request.js`：JS 走 axios，`data` 是 `new URLSearchParams(...)`，axios **自动**加
+`Content-Type: application/x-www-form-urlencoded`。reqwest 不猜，缺这个头网易云直接回空体（状态码仍是 200）。
+
+### 修在哪，为什么不是修在每个 handler
+
+修在 `mineradio-http::Client::request_bytes`：**POST/带 body 且调用方没显式设 Content-Type 时补上**。
+理由：
+
+- 缺头是**整个 HTTP 客户端的共性**，不是某条路由的 bug。修在 handler 里要改十几处，且下一条必漏。
+- 调用方显式设了就不覆盖 —— 汽水 / Spotify 的 JSON 体靠这个。
+- GET / HEAD 不加（音频代理、静态资源不受影响）。
+
+### 为什么 683 条回放测试一条都没抓到
+
+回放测试比的是**请求体构造**（`BuiltRequest.url` / `body` / JS 侧造的那几个 header），
+不是真实网络。`Content-Type` 是 axios 在发送时才补的，压根不在 `build_request` 的产物里。
+**只有真的起进程、真的出网，才会暴露。** 这条写在这里，提醒后来人：
+回放全绿 ≠ 路由能用。
+
+### 顺带交付可运行的测试版
+
+- `npm run desktop:build` → `E:\mr-target\debug\mineradio-desktop.exe`
+- `npm run desktop:run` → `ztest\run-desktop.bat`（清 `NODE_OPTIONS` / `ELECTRON_RUN_AS_NODE`）
+- `npm run desktop:smoke` → 启动 → 从 stdout 抓端口 → 打 7 条路由 → `taskkill /PID`（不带 `/F`）关窗
+
+冒烟实测：搜索 3 首 → 歌词 1014 字符 → 播放地址非空 → 播客热门 5 条，7/7。
+
+闸门：**67 二进制 / 683 passed**、`fmt` / `clippy` 干净。已接 handler 29 条，剩 96 条 501 桩。
+
+> **`/api/weather/radio` 没接，原因记在这里**：`buildWeatherRadio` 里的
+> `buildWeatherMood(weather)` 取 `new Date().getHours()`（**本地**时区）。core 不依赖 chrono、
+> 也没有可靠的当前时区来源，硬塞 UTC 小时会让凌晨的 mood 判成白天 —— 比留着 501 更糟。
+> 等 P4 的原生层把时区能力接进来再动这条，不要在 core 里自己猜。
+
 
 ---
 
