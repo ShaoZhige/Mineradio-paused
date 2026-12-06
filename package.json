@@ -103,6 +103,11 @@
     "neteaseqrlogin:check": "node scripts/record-netease-login-qr.js --check",
     "neteaselogout:check": "node scripts/record-netease-logout.js --check",
     "platformcaps:check": "node scripts/record-platform-capabilities.js --check",
+
+    "desktop:build": "cmd /c ztest\\cargo.bat build -p mineradio-desktop",
+    "desktop:run": "cmd /c ztest\\run-desktop.bat",
+    "desktop:smoke": "node ztest/smoke-desktop.js",
+    "desktop:probe": "node ztest/probe-desktop-ipc.js",
     "weatherip:check": "node scripts/record-weather-ip-location.js --check",
     "podcastdetail:check": "node scripts/record-podcast-detail.js --check",
     "parity:static": "node scripts/static-parity.js",
