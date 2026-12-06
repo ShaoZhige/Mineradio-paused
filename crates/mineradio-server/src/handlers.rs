@@ -39,14 +39,25 @@ use mineradio_core::netease_login_qr::{
     check_qr_login, create_qr_key, create_qr_payload, submit_cookie, QrLoginIo, QR_CHECK_URI,
     QR_KEY_URI,
 };
+use mineradio_core::netease_logout::{
+    build_logout_request, logout_payload, perform_logout, LogoutIo,
+};
 use mineradio_core::netease_lyric::{LyricIo, LyricResponse};
 use mineradio_core::netease_playlist_tracks::{PlaylistIo, PlaylistResponse};
 use mineradio_core::netease_request::BuiltRequest;
 use mineradio_core::netease_request::{NeteaseConfig, RequestSeeds};
 use mineradio_core::netease_search::{NeteaseResponse, SearchIo};
 use mineradio_core::netease_song_url::{SongUrlIo, UrlResponse};
+use mineradio_core::platform_capabilities::{api_has_login_cookie, platform_capabilities_body};
+use mineradio_core::podcast_detail::{
+    build_podcast_detail_body, build_podcast_programs_body, clamp_program_limit,
+    clamp_program_offset, podcast_radio_id, PodcastDetailIo, DJ_DETAIL_URI, DJ_PROGRAM_URI,
+};
 use mineradio_core::podcast_hot::{PodcastIo, PodcastResponse};
 use mineradio_core::update_fetch::{UpdateIo, UpdateResponse};
+use mineradio_core::weather_ip_location::{
+    fetch_ip_weather_location, IpLocationIo, WEATHER_IP_LOCATION_TIMEOUT_MS,
+};
 use mineradio_http::ua::DESKTOP_CHROME_UA;
 use mineradio_http::{HttpClient, Request as HttpRequest};
 use mineradio_log::{Fields, Level};
@@ -117,6 +128,8 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/lyric" => Some(netease_lyric(state, &query).await),
         "/api/album/detail" => Some(netease_album_detail(state, &query).await),
         "/api/podcast/hot" => Some(podcast_hot(state, &query).await),
+        "/api/podcast/detail" => Some(netease_podcast_detail(state, &query).await),
+        "/api/podcast/programs" => Some(netease_podcast_programs(state, &query).await),
         "/api/artist/detail" => Some(netease_artist_detail(state, &query).await),
         "/api/playlist/tracks" => Some(netease_playlist_tracks(state, &query).await),
         "/api/song/url" => Some(netease_song_url(state, &query).await),
@@ -125,11 +138,14 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/login/qr/key" => Some(netease_qr_key(state).await),
         "/api/login/qr/create" => Some(netease_qr_create(&query)),
         "/api/login/qr/check" => Some(netease_qr_check(state, &query).await),
+        "/api/logout" => Some(netease_logout(state).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
         | "/api/update/patch"
         | "/api/update/patch/status" => Some(update_external_only()),
+        "/api/platform/capabilities" => Some(platform_capabilities(state)),
+        "/api/weather/ip-location" => Some(weather_ip_location_route(state).await),
         "/api/listen/total" => listen_total(&query),
         _ => None,
     }
@@ -148,6 +164,82 @@ fn parse_query(raw: Option<&str>) -> Map<String, Value> {
 
 fn query_str<'a>(query: &'a Map<String, Value>, key: &str) -> &'a str {
     query.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// 汽水 cookie 的临时落点（与 `.cookie` 同构）。
+///
+/// 🔴 文件名不是随手起的：JS 侧的 `DEFAULT_QISHUI_COOKIE_FILE` 就是 `<项目根>/.qishui-cookie`，
+/// 且支持 `QISHUI_COOKIE_FILE` 环境变量覆盖（`getQishuiCookieFile()`）——
+/// 这里两样都照抄，否则两版会读到不同的文件。
+fn qishui_cookie_path(state: &AppState) -> std::path::PathBuf {
+    if let Ok(custom) = std::env::var("QISHUI_COOKIE_FILE") {
+        if !custom.is_empty() {
+            return std::path::PathBuf::from(custom);
+        }
+    }
+    state
+        .public_dir
+        .parent()
+        .map(|root| root.join(".qishui-cookie"))
+        .unwrap_or_else(|| std::path::PathBuf::from(".qishui-cookie"))
+}
+
+/// `/api/platform/capabilities`：六家平台的能力位表。
+///
+/// 表在 [`mineradio_core::platform_capabilities`]（10 条回放钉着），这里只补当前汽水登录态。
+fn platform_capabilities(state: &AppState) -> Response {
+    let qishui_cookie = std::fs::read_to_string(qishui_cookie_path(state))
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default();
+    send_json(
+        platform_capabilities_body(api_has_login_cookie(&qishui_cookie)),
+        StatusCode::OK,
+    )
+}
+
+/// [`IpLocationIo`] 的 reqwest 实现。
+struct ReqwestIpLocationIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl IpLocationIo for ReqwestIpLocationIo<'_> {
+    async fn get_json(&self, url: &str) -> Result<Value, String> {
+        let request = HttpRequest::get()
+            .timeout(std::time::Duration::from_millis(
+                WEATHER_IP_LOCATION_TIMEOUT_MS,
+            ))
+            .header("user-agent", DESKTOP_CHROME_UA);
+        // `requestText` 对 >= 400 抛 `HTTP <code>`，对坏 JSON 抛 `Invalid JSON from <url>` ——
+        // 两种错误文本都原样透出去，前端拿到的 `error` 与 JS 版一致。
+        let text = self
+            .client
+            .request_text(url, &request)
+            .await
+            .map_err(|error| match error.status_code() {
+                Some(status) => format!("HTTP {status}"),
+                None => error.message(),
+            })?;
+        serde_json::from_str::<Value>(&text).map_err(|_| format!("Invalid JSON from {url}"))
+    }
+}
+
+/// `/api/weather/ip-location`：按 IP 猜城市。
+///
+/// 失败是 500 + `{ ok: false, error, location: null }`（前端据此退回手动选城市）。
+async fn weather_ip_location_route(state: &AppState) -> Response {
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "ok": false, "error": "TLS_BACKEND_UNAVAILABLE", "location": null }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    match fetch_ip_weather_location(&ReqwestIpLocationIo { client }).await {
+        Ok(location) => send_json(json!({ "ok": true, "location": location }), StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "ok": false, "error": error, "location": null }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
 }
 
 /// 更新下载一族：Electron 时代就停用了，恒定 410。
@@ -741,56 +833,180 @@ impl PodcastIo for ReqwestPodcastIo<'_> {
         offset: i64,
         _cookie: &Value,
     ) -> Result<PodcastResponse, String> {
-        use mineradio_core::netease_request::{build_request, NeteaseConfig, RequestOptions};
-
-        let seeds = netease_seeds();
-        let options = RequestOptions {
-            crypto: "weapi".to_string(),
-            cookie: if self.cookie.is_empty() {
-                Value::Null
-            } else {
-                Value::String(self.cookie.clone())
-            },
-            ua: DESKTOP_CHROME_UA.to_string(),
-            real_ip: String::new(),
-            e_r: None,
-            domain: String::new(),
-            check_token: false,
-            headers: Vec::new(),
-        };
         // `dj_hot` 的 data：`{ limit: query.limit || 30, offset: query.offset || 0 }`。
         // 这里已经夹逼过，两个值都非零/非空，直接传。
-        let data = json!({ "limit": limit, "offset": offset });
-        let built = build_request(
+        let cookie = if self.cookie.is_empty() {
+            Value::Null
+        } else {
+            Value::String(self.cookie.clone())
+        };
+        send_weapi(
+            self.client,
             mineradio_core::podcast_hot::DJ_HOT_URI,
-            &data,
-            &options,
-            &seeds,
-            &NeteaseConfig::default(),
-        );
-        let mut request =
-            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
-        for (name, value) in &built.headers {
-            request = request.header(name.as_str(), value.as_str());
+            &json!({ "limit": limit, "offset": offset }),
+            &cookie,
+        )
+        .await
+    }
+}
+
+/// 一趟 weapi POST，把应答解成 [`PodcastResponse`]。
+///
+/// `dj_hot` / `dj_detail` / `dj_program` 三条上游的形状完全一致（weapi + JSON body），
+/// 差别只在 URI 与 data。抽出来少一份「状态码怎么处理」的分支。
+///
+/// 非 2xx 也当成功把 body 交回去（JS 的 `request` 不抛 4xx，由上层看 `body.code`）；
+/// 只有传输层失败（超时 / DNS）才算错。
+async fn send_weapi(
+    client: &HttpClient,
+    uri: &str,
+    data: &Value,
+    cookie: &Value,
+) -> Result<PodcastResponse, String> {
+    use mineradio_core::netease_request::{build_request, NeteaseConfig, RequestOptions};
+
+    let seeds = netease_seeds();
+    let options = RequestOptions {
+        crypto: "weapi".to_string(),
+        cookie: cookie.clone(),
+        ua: DESKTOP_CHROME_UA.to_string(),
+        real_ip: String::new(),
+        e_r: None,
+        domain: String::new(),
+        check_token: false,
+        headers: Vec::new(),
+    };
+    let built = build_request(uri, data, &options, &seeds, &NeteaseConfig::default());
+    let mut request =
+        HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+    for (name, value) in &built.headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    if built.crypto != "api" {
+        request = request.method("POST").body(built.body.clone());
+    }
+    match client.request_text(&built.url, &request).await {
+        Ok(text) => {
+            let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+            Ok(PodcastResponse { body, error: None })
         }
-        if built.crypto != "api" {
-            request = request.method("POST").body(built.body.clone());
-        }
-        match self.client.request_text(&built.url, &request).await {
-            Ok(text) => {
+        Err(error) => match error.status_code() {
+            Some(_) => {
+                let text = error.body().unwrap_or_default().to_string();
                 let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
                 Ok(PodcastResponse { body, error: None })
             }
-            Err(error) => match error.status_code() {
-                Some(status) => {
-                    let text = error.body().unwrap_or_default().to_string();
-                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
-                    let _ = status;
-                    Ok(PodcastResponse { body, error: None })
-                }
-                None => Err(error.message()),
-            },
+            None => Err(error.message()),
+        },
+    }
+}
+
+/// [`PodcastDetailIo`] 的 reqwest 实现。
+struct ReqwestPodcastDetailIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+}
+
+impl ReqwestPodcastDetailIo<'_> {
+    fn cookie_value(&self) -> Value {
+        if self.cookie.is_empty() {
+            Value::Null
+        } else {
+            Value::String(self.cookie.clone())
         }
+    }
+}
+
+impl PodcastDetailIo for ReqwestPodcastDetailIo<'_> {
+    async fn dj_detail(&self, rid: &Value, _cookie: &Value) -> Result<PodcastResponse, String> {
+        send_weapi(
+            self.client,
+            DJ_DETAIL_URI,
+            &json!({ "id": rid }),
+            &self.cookie_value(),
+        )
+        .await
+    }
+
+    async fn dj_program(
+        &self,
+        rid: &Value,
+        limit: i64,
+        offset: i64,
+        asc: bool,
+        _cookie: &Value,
+    ) -> Result<PodcastResponse, String> {
+        send_weapi(
+            self.client,
+            DJ_PROGRAM_URI,
+            &json!({ "radioId": rid, "limit": limit, "offset": offset, "asc": asc }),
+            &self.cookie_value(),
+        )
+        .await
+    }
+}
+
+/// `/api/podcast/detail`（网易云电台详情）。
+async fn netease_podcast_detail(state: &AppState, query: &Map<String, Value>) -> Response {
+    let Some(rid) = podcast_radio_id(query) else {
+        return send_json(
+            json!({ "error": "Missing podcast id" }),
+            StatusCode::BAD_REQUEST,
+        );
+    };
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestPodcastDetailIo {
+        client,
+        cookie: read_cookie(state),
+    };
+    match io.dj_detail(&Value::String(rid), &Value::Null).await {
+        Ok(response) => send_json(build_podcast_detail_body(&response), StatusCode::OK),
+        Err(error) => send_json(json!({ "error": error }), StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+/// `/api/podcast/programs`（网易云电台节目列表）。
+async fn netease_podcast_programs(state: &AppState, query: &Map<String, Value>) -> Response {
+    let Some(rid) = podcast_radio_id(query) else {
+        return send_json(
+            json!({ "error": "Missing podcast id", "programs": [] }),
+            StatusCode::BAD_REQUEST,
+        );
+    };
+    let limit = clamp_program_limit(query.get("limit").and_then(Value::as_str).unwrap_or("30"));
+    let offset = clamp_program_offset(query.get("offset").and_then(Value::as_str).unwrap_or("0"));
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable", "programs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestPodcastDetailIo {
+        client,
+        cookie: read_cookie(state),
+    };
+    // `asc` 在路由体里是字面量 `false`。
+    match io
+        .dj_program(
+            &Value::String(rid.clone()),
+            limit,
+            offset,
+            false,
+            &Value::Null,
+        )
+        .await
+    {
+        Ok(response) => send_json(build_podcast_programs_body(&response, &rid), StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "error": error, "programs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
     }
 }
 
@@ -2195,8 +2411,71 @@ async fn netease_qr_check(state: &AppState, query: &Map<String, Value>) -> Respo
     }
 }
 
-/// `readRequestBody` 的解析部分：先按 JSON 解，失败再按 `x-www-form-urlencoded` 解。
+/// `/api/logout` 的超时。JS 这条没包 `promiseWithTimeout`（axios 默认不超时），
+/// 给一个与扫码同档的上限，免得上游抽风时把请求挂住 —— 应答反正不受影响。
+const LOGOUT_TIMEOUT_MS: u64 = 10_000;
+
+/// [`LogoutIo`] 的 reqwest 实现。
 ///
+/// 🔴 与 [`ReqwestLoginIo`] 的关键差别：`crypto` 是**空串**。
+/// `module/logout.js` 是 `createOption(query)` —— 没传 `'weapi'` 实参，于是
+/// `request.js` 按 `APP_CONF.encrypt = true` 落成 **eapi**（`/eapi/logout`）。
+/// 照抄成 `weapi` 会打到 `/weapi/logout`，上游直接 404。
+///
+/// 应答体没人看（路由只 `await`），所以连 `Set-Cookie` 都不用取。
+struct ReqwestLogoutIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl LogoutIo for ReqwestLogoutIo<'_> {
+    async fn logout(&self, cookie: &Value) -> Result<LoginResponse, String> {
+        let built = build_logout_request(
+            cookie,
+            DESKTOP_CHROME_UA,
+            &netease_seeds(),
+            &NeteaseConfig::default(),
+        );
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(LOGOUT_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        request = request.method("POST").body(built.body.clone());
+        match self.client.request_text(&built.url, &request).await {
+            Ok(text) => Ok(LoginResponse {
+                body: serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)),
+                cookie: Value::Null,
+            }),
+            // 非 2xx 也算「通知到了」：路由不看应答，`perform_logout` 连 `Err` 都吞。
+            Err(error) => match error.status_code() {
+                Some(_) => Ok(LoginResponse {
+                    body: Value::Null,
+                    cookie: Value::Null,
+                }),
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+/// `/api/logout`：尽力通知上游 → 清本地凭据 → 恒回 `{ ok: true }`。
+///
+/// 顺序不能反：上游那趟要还带着旧 cookie（`saveCookie('')` 在请求之后）。
+/// `saveCookie` 顺手清的登录态缓存，对应 [`login_cache`] 的 `clear()`。
+async fn netease_logout(state: &AppState) -> Response {
+    let cookie = read_cookie(state);
+    let payload = match state.http.as_deref() {
+        Some(client) => perform_logout(&ReqwestLogoutIo { client }, &cookie).await,
+        // TLS 后端没起来时跳过上游那趟：登出本来就是本地行为，
+        // 没有理由因为「通知发不出去」把用户留在登录态。
+        None => logout_payload(),
+    };
+    write_cookie(state, "");
+    login_cache().clear();
+    send_json(payload, StatusCode::OK)
+}
+
+/// `readRequestBody` 的解析部分：先按 JSON 解，失败再按 `x-www-form-urlencoded` 解。
 /// 两条兜底都是 JS 的原样行为（`JSON.parse` 抛了就 `new URLSearchParams(raw)`），
 /// 少了它，前端用表单形式提交的 cookie 会直接 400。
 fn parse_json_or_form(bytes: &[u8]) -> Value {

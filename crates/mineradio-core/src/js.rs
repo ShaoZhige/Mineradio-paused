@@ -30,6 +30,26 @@ pub fn js_number(value: &Value) -> f64 {
     }
 }
 
+/// `Number` 形状的 JSON 值：整数值写成整数。
+///
+/// JS 的 `JSON.stringify(1)` 是 `"1"`，而 `serde_json` 把 `1.0_f64` 写成 `"1.0"` ——
+/// 前端 `JSON.parse` 后都是 number，但走 `js_stringify` / 逐字节比对时就是实打实的差异。
+/// 凡是「`Number(x)` 之后放进应答」的地方都要过这一层（`vipType: 0`、经纬度 `1`）。
+///
+/// 规则：有限且整数值写成 i64；其它有限值走 `from_f64`；`NaN` / `Infinity` 给 `null`
+/// （JS 的 `JSON.stringify(NaN)` 就是 `"null"`）。`-0.0` 落成 `0`，与 JS 一致。
+pub fn json_number(value: f64) -> Value {
+    if value.is_finite() && value.fract() == 0.0 && value.abs() < 9.007_199_254_740_992e15 {
+        Value::from(value as i64)
+    } else if value.is_finite() {
+        serde_json::Number::from_f64(value)
+            .map(Value::Number)
+            .unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    }
+}
+
 /// JS 的 `String(v)`。
 pub fn js_string(value: &Value) -> String {
     match value {

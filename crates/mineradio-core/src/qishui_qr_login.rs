@@ -408,6 +408,13 @@ fn prop_string(data: &Map<String, Value>, key: &str) -> String {
 ///
 /// 字段表必须与 `qishui-api.js` 的 `qishuiCookieHasLogin` 一模一样：少认两个字段，
 /// 这边说"没登录"、那边说"已登录"，登录会卡在等确认。
+///
+/// 🔴 **但这里照抄的是 `qishui-qr-login.js` 的 `hasLoginCookie`，不是 api 层那个。**
+/// 两者在「值为空」时结论相反：本函数要求 `=` 后面至少一个非分号字符，所以
+/// `sessionid=` 判**未登录**；而 `qishui-api.js` 的正则到 `=` 为止，判**已登录**。
+/// 这不是 Rust 的偏差 —— JS 源码里两个函数本来就不一致（两边注释都写着"必须保持同步"）。
+/// 扫码链路依赖本函数（`confirmed` 的判定），所以必须照抄这一版；
+/// 平台能力表用的是 api 层那版，见 [`crate::platform_capabilities`] 里的 `api_has_login_cookie`。
 pub fn has_login_cookie(cookie: &str) -> bool {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     let pattern = PATTERN.get_or_init(|| {

@@ -1040,16 +1040,26 @@ mod tests {
             .await
             .unwrap();
         let port = handle.addr.port();
-        let (status, _, _) =
-            request(port, &format!("127.0.0.1:{port}"), "/api/qq/login/cookie", &[]).await;
+        let (status, _, _) = request(
+            port,
+            &format!("127.0.0.1:{port}"),
+            "/api/qq/login/cookie",
+            &[],
+        )
+        .await;
         assert_eq!(status, 423, "门文件缺失应拒绝");
         handle.shutdown().await;
 
         // 5) 未配置门文件 → 恒放行（浏览器里直跑服务时的正常状态）
         let handle = start_with_gate(dir.clone(), None, version).await.unwrap();
         let port = handle.addr.port();
-        let (status, _, _) =
-            request(port, &format!("127.0.0.1:{port}"), "/api/qq/login/cookie", &[]).await;
+        let (status, _, _) = request(
+            port,
+            &format!("127.0.0.1:{port}"),
+            "/api/qq/login/cookie",
+            &[],
+        )
+        .await;
         assert_eq!(status, 501, "未配置门应放行");
         handle.shutdown().await;
 
@@ -1802,6 +1812,153 @@ mod tests {
             "400 也写了 .cookie：{}",
             root.display()
         );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `/api/platform/capabilities`：六家平台齐全，汽水四位随 `.qishui-cookie` 变化。
+    ///
+    /// 这张表决定前端「收藏 / 点赞 / 评论」按钮是否可见，所以两层都验：
+    /// 1. 没有汽水凭据时六家都在、汽水四位是 `false`（表本身不能因为缺凭据而变形）；
+    /// 2. 写入一份含 `sessionid=` 的汽水 cookie 后，四位变 `true` —— 顺带钉住
+    ///    「api 层判定不要求 `=` 后有值」这件事（扫码层那条是相反的，见 core 单测）。
+    #[tokio::test]
+    async fn platform_capabilities_reads_qishui_cookie() {
+        let (root, dir) = isolated_public_dir("mineradio-platform-capabilities");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/platform/capabilities", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        let platforms: Vec<&str> = value
+            .as_object()
+            .expect("应答是对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            platforms,
+            ["netease", "qq", "kugou", "qishui", "spotify", "applemusic"]
+        );
+        assert_eq!(value["qishui"]["likeWrite"], serde_json::json!(false));
+
+        // 键在、值为空 —— api 层算已登录。
+        std::fs::write(root.join(".qishui-cookie"), "sessionid=\n").unwrap();
+        let (status, _, body) = request(port, &host, "/api/platform/capabilities", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        for field in ["likeWrite", "albumCollect", "commentsRead", "commentsWrite"] {
+            assert_eq!(
+                value["qishui"][field],
+                serde_json::json!(true),
+                "{field} 应当随汽水 cookie 变 true"
+            );
+        }
+        // 别家不受影响。
+        assert_eq!(value["netease"]["likeWrite"], serde_json::json!(true));
+        assert_eq!(value["qq"]["likeWrite"], serde_json::json!(false));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `/api/weather/ip-location`：这条**真的要出网**（ipwho.is），所以只验「接了、不是 501」。
+    ///
+    /// 沙箱里出网不一定通，因此成功与失败两种形状都接受 ——
+    /// 关键是它**不能落到 501 桩**，且失败形状必须是 `{ok:false, error:<字符串>, location:null}`。
+    /// 「什么算失败」的那一层（`success` 显式 false / `Number(null)=0` / 缺键是 NaN）
+    /// 由 `mineradio-core` 的 18 条回放钉着，不在这里重复。
+    #[tokio::test]
+    async fn weather_ip_location_route_is_not_a_stub() {
+        let (root, dir) = isolated_public_dir("mineradio-weather-ip");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/weather/ip-location", &[]).await;
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(!text.contains("NOT_IMPLEMENTED"), "落到了 501 桩：{text}");
+        assert!(
+            status == 200 || status == 500,
+            "状态码意外：{status} {text}"
+        );
+
+        let value = parse_body(&body);
+        assert_eq!(value["ok"], serde_json::json!(status == 200));
+        if status == 500 {
+            assert!(
+                value["error"].is_string(),
+                "失败时 error 必须是字符串：{text}"
+            );
+            assert_eq!(value["location"], serde_json::Value::Null);
+        } else {
+            // 成功时八个字段都在，且 provider 恒定。
+            for key in [
+                "provider",
+                "city",
+                "region",
+                "country",
+                "latitude",
+                "longitude",
+                "timezone",
+                "ip",
+            ] {
+                assert!(
+                    !value["location"][key].is_null() || key == "ip",
+                    "{key} 缺失：{text}"
+                );
+            }
+            assert_eq!(value["location"]["provider"], serde_json::json!("ipwho.is"));
+        }
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `/api/podcast/{detail,programs}`：缺 rid 的 400 **一次出网都不发**。
+    ///
+    /// 两条的错误形状不同（detail 只给 `error`；programs 还带 `programs: []`），
+    /// 而 `?id=` 空串要继续看 `rid` —— 这条用「空 id + 有 rid」验「不是 400」，
+    /// 剩下的交给真上游（沙箱里出不通也只会得到一个 500，不会落到 501 桩）。
+    #[tokio::test]
+    async fn podcast_detail_and_programs_reject_missing_rid() {
+        let (root, dir) = isolated_public_dir("mineradio-podcast-detail");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 缺 rid → 400，形状各不相同。
+        let (status, _, body) = request(port, &host, "/api/podcast/detail", &[]).await;
+        assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["error"], serde_json::json!("Missing podcast id"));
+        assert!(
+            value.get("podcast").is_none(),
+            "400 不该带 podcast 键：{value}"
+        );
+
+        let (status, _, body) = request(port, &host, "/api/podcast/programs", &[]).await;
+        assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["error"], serde_json::json!("Missing podcast id"));
+        assert_eq!(value["programs"], serde_json::json!([]));
+
+        // `?id=` 空串 + `?rid=` → 走 rid，不是 400（出网与否都可能，但绝不是 501）。
+        for path in [
+            "/api/podcast/detail?rid=3001",
+            "/api/podcast/programs?id=&rid=3001",
+        ] {
+            let (status, _, body) = request(port, &host, path, &[]).await;
+            let text = String::from_utf8_lossy(&body).to_string();
+            assert!(
+                !text.contains("NOT_IMPLEMENTED"),
+                "{path} 落到了 501 桩：{text}"
+            );
+            assert_ne!(status, 400, "{path} 不该被判成缺 id：{text}");
+        }
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&root);

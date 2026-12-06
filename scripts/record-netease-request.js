@@ -277,6 +277,14 @@ async function main() {
   await recordRequest('eapi/options.e_r=true', '/api/song/detail', { ids: '[1]' }, { e_r: true });
   await recordRequest('eapi/options.e_r=false 覆盖 data', '/api/song/detail', { e_r: true }, { e_r: false });
   await recordRequest('eapi/空 data', '/api/song/detail', {}, {});
+  // `/api/logout` 是 `createOption(query)`（**没传 crypto 实参**），靠 APP_CONF.encrypt
+  // 落成 eapi —— 与 login_status 那组的 weapi 不同。这条把它钉住。
+  await recordRequest(
+    'eapi/logout（空 data + cookie 字符串）',
+    '/api/logout',
+    {},
+    { cookie: 'MUSIC_U=abc; __csrf=xyz' },
+  );
   await recordRequest('eapi/data 是数组', '/api/song/detail', [1, 2, 3], {});
   await recordRequest('eapi/uri 没有 /api/ 前缀', '/openapi/xyz', { a: 1 }, {});
   await recordRequest('eapi/requestId 随机数=0.007', '/api/song/detail', {}, {}, { randoms: [0.007] });

@@ -99,7 +99,49 @@ fn recorded_request_construction_matches_js() {
         assert_eq!(built.payload, result["payload"], "{note}（payload）");
         checked += 1;
     }
-    assert_eq!(checked, 38, "fixture 条数变了，同步更新断言");
+    assert_eq!(checked, 39, "fixture 条数变了，同步更新断言");
+}
+
+/// `/api/logout` 走的是 **eapi**，不是 eapi 那组登录路由用的 weapi。
+///
+/// `module/logout.js` 只有 `createOption(query)`，没给 `'weapi'` 实参，
+/// `request.js` 于是按 `APP_CONF.encrypt = true` 落成 eapi。写成 weapi 会打到
+/// `/weapi/logout`（404），而这个路由 `catch (e) {}` 吞掉一切上游错误 ——
+/// 表现为「点了退出，网易云那边永远没收到通知」，其它测试全绿也发现不了。
+#[test]
+fn logout_request_goes_through_eapi() {
+    let case = cases()
+        .into_iter()
+        .find(|case| case["note"] == "eapi/logout（空 data + cookie 字符串）")
+        .expect("缺少 eapi/logout 用例");
+    let args = &case["args"];
+    let result = &case["result"];
+    let built = mineradio_core::netease_logout::build_logout_request(
+        &args["options"]["cookie"],
+        args["options"]["ua"].as_str().unwrap_or(""),
+        &seeds_of(&args["seeds"]),
+        &NeteaseConfig::default(),
+    );
+    assert_eq!(built.crypto, "eapi", "登出必须是 eapi");
+    assert_eq!(
+        built.url, "https://interface.music.163.com/eapi/logout",
+        "URL 不一致"
+    );
+    assert_eq!(
+        built.url,
+        result["url"].as_str().unwrap_or(""),
+        "URL 与 JS 不一致"
+    );
+    assert_eq!(
+        built.headers,
+        header_pairs(&result["headers"]),
+        "headers 与 JS 不一致"
+    );
+    assert_eq!(
+        built.body,
+        result["body"].as_str().unwrap_or(""),
+        "请求体（密文）与 JS 不一致"
+    );
 }
 
 /// cookie 头里的 `deviceId=undefined` 是最容易被「顺手修掉」的一处。

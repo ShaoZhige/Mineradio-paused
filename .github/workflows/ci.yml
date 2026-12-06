@@ -253,6 +253,23 @@ jobs:
         run: npm run neteaselogin:check
       - name: Netease QR login fixtures match JS behaviour
         run: npm run neteaseqrlogin:check
+      - name: Netease logout fixtures match JS behaviour
+        run: npm run neteaselogout:check
+
+      # `/api/platform/capabilities` 10 条：路由块与汽水登录判定都从 JS 原文切；
+      # fixture 另存 `bodyText`，Rust 侧拿 `to_string` 逐字节比，键顺序也被钉住。
+      - name: Platform capabilities fixtures match JS behaviour
+        run: npm run platformcaps:check
+
+      # `/api/weather/ip-location` 18 条：`fetchIpWeatherLocation` 原文切出，
+      # `requestJson` 换成桩，于是「什么算失败」由 JS 自己算。
+      - name: Weather IP location fixtures match JS behaviour
+        run: npm run weatherip:check
+
+      # `/api/podcast/{detail,programs}`：路由体与 `mapPodcast*` 都从 `server.js` 原文切，
+      # 上游 `dj_detail` / `dj_program` 换成桩。
+      - name: Podcast detail fixtures match JS behaviour
+        run: npm run podcastdetail:check
 
       # `/api/beatmap/cache/status` 20 条：映射是 `if` 块里的内联表达式，录制器按
       # `if (pn === …)` 切出整块原文再 eval，所以 expect 是 JS 自己算的。

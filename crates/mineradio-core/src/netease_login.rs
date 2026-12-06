@@ -356,16 +356,10 @@ fn regex_vip(text: &str) -> bool {
 }
 
 /// `Number` 形状的 JSON 值：整数写成整数（`vipType` 常是 `0`，写成 `0.0` 前端会看到 `0.0`）。
+///
+/// 规则已抽到 [`crate::js::json_number`]（天气那条路由也要用同一套）。
 fn number_value(value: f64) -> Value {
-    if value.is_finite() && value.fract() == 0.0 && value.abs() < 9.007_199_254_740_992e15 {
-        Value::from(value as i64)
-    } else if value.is_finite() {
-        serde_json::Number::from_f64(value)
-            .map(Value::Number)
-            .unwrap_or(Value::Null)
-    } else {
-        Value::Null
-    }
+    crate::js::json_number(value)
 }
 
 /// `normalizeLoginInfo(profile, account, extra)`。
