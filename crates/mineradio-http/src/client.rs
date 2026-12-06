@@ -254,6 +254,31 @@ impl HttpClient {
         for (name, value) in &request.headers {
             builder = builder.header(name.as_str(), value.as_str());
         }
+        // 🔴 **POST 带 body 时必须自己补 `Content-Type`**。
+        //
+        // JS 侧走 axios：`data` 是 `new URLSearchParams(...)` 时 axios 自动加
+        // `application/x-www-form-urlencoded`。reqwest 不猜，缺这个头时网易云的
+        // eapi / weapi 会回 **200 + 空 body**（不是错误码，所以从状态码看不出来）。
+        // 2026-12-06 实测：`/api/search` 一直返回空列表，就是缺这个头。
+        //
+        // 调用方显式设了 Content-Type 就不覆盖（汽水 / Spotify 的 JSON 体靠这个）。
+        let has_content_type = request
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+        if request.body.is_some() && !has_content_type {
+            let method_allows_body = !matches!(
+                request
+                    .method
+                    .as_deref()
+                    .map(str::to_ascii_uppercase)
+                    .as_deref(),
+                None | Some("GET") | Some("HEAD")
+            );
+            if method_allows_body {
+                builder = builder.header("content-type", "application/x-www-form-urlencoded");
+            }
+        }
         if let Some(body) = &request.body {
             // Node 的 `req.write(body)` + `req.end()` 发的是 **chunked** —— 它不设
             // Content-Length（除非调用方自己设）。而 reqwest 对定长 body 会自动算出
