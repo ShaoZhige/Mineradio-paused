@@ -28,6 +28,7 @@ use mineradio_core::beatmap_cache::{
     beat_cache_root_info, beat_cache_status_body, beat_map_cache_file_name,
     compact_beat_map_cache_payload, node_path_root, resolve_beat_cache_dir,
 };
+use mineradio_core::kugou_login::{self, KugouLoginIo, KugouRequest};
 use mineradio_core::listen_report::normalize_listen_report_provider;
 use mineradio_core::netease_album::{AlbumIo, AlbumResponse};
 use mineradio_core::netease_artist::{ArtistIo, ArtistResponse};
@@ -54,6 +55,8 @@ use mineradio_core::podcast_detail::{
     clamp_program_offset, podcast_radio_id, PodcastDetailIo, DJ_DETAIL_URI, DJ_PROGRAM_URI,
 };
 use mineradio_core::podcast_hot::{PodcastIo, PodcastResponse};
+use mineradio_core::qishui_status::{self, OAuthInput, StatusDeps};
+use mineradio_core::qq_login::{self, parse_json_text, QqLoginIo};
 use mineradio_core::update_fetch::{UpdateIo, UpdateResponse};
 use mineradio_core::weather_ip_location::{
     fetch_ip_weather_location, IpLocationIo, WEATHER_IP_LOCATION_TIMEOUT_MS,
@@ -91,6 +94,13 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         || (path == "/api/cuefield/feedback" && method == Method::POST)
         // `/api/login/cookie` 是 POST JSON（没有方法校验，与 JS 的路由一致）。
         || path == "/api/login/cookie"
+        || path == "/api/qq/login/cookie"
+        || path == "/api/kugou/login/cookie"
+        // `/api/spotify/config` 是 POST JSON，缺体时按空对象处理（校验自然走到
+        // "Client ID 不合法"，与 JS 的 `input = {}` 一致）。
+        || (path == "/api/spotify/config" && method == Method::POST)
+        // `/api/apple-music/request` 是 POST JSON（`{operation, params}`）。
+        || path == "/api/apple-music/request"
     {
         match axum::body::to_bytes(req.into_body(), BEATMAP_CACHE_BODY_LIMIT).await {
             Ok(bytes) => Some(bytes),
@@ -98,6 +108,12 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
                 // `req.on('error')` 在 JS 里也是 `resolve({})` —— 校验自然走到 400。
                 if path == "/api/login/cookie" {
                     return Some(netease_login_cookie(state, None).await);
+                }
+                if path == "/api/qq/login/cookie" {
+                    return Some(qq_login_cookie(state, None).await);
+                }
+                if path == "/api/kugou/login/cookie" {
+                    return Some(kugou_login_cookie(state, None).await);
                 }
                 // 两条路由的失败应答不同：beatmap 回 200 + 错误码，cuefield 回 400。
                 return Some(if path == "/api/cuefield/feedback" {
@@ -135,6 +151,34 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/song/url" => Some(netease_song_url(state, &query).await),
         "/api/login/status" => Some(netease_login_status(state).await),
         "/api/login/cookie" => Some(netease_login_cookie(state, body.as_deref()).await),
+        "/api/qq/login/cookie" => Some(qq_login_cookie(state, body.as_deref()).await),
+        "/api/qq/login/status" => Some(qq_login_status(state, &query).await),
+        "/api/kugou/login/cookie" => Some(kugou_login_cookie(state, body.as_deref()).await),
+        "/api/kugou/login/status" => Some(kugou_login_status(state).await),
+        // 这两条要真窗口：没有后端（裸跑服务）就走下面的 501 兜底。
+        "/api/qishui/login/qrcode" if state.qishui_qr.get().is_some() => {
+            Some(qishui_qr_code(state).await)
+        }
+        "/api/qishui/login/check" if state.qishui_qr.get().is_some() => {
+            Some(qishui_qr_check(state, &query).await)
+        }
+        "/api/qishui/status" => Some(qishui_status_route(state).await),
+        "/api/qishui/login/status" => Some(qishui_status_route(state).await),
+        "/api/qishui/logout" => Some(qishui_logout(state).await),
+        "/api/qishui/signature/status" => Some(qishui_signature_status(state).await),
+        "/api/spotify/status" => Some(spotify_status_route(state)),
+        "/api/spotify/config" => Some(spotify_config_route(state, &method, body.as_deref())),
+        "/api/spotify/logout" => Some(spotify_logout(state)),
+        "/api/apple-music/request" => Some(apple_music_request(state, &method, body.as_deref())),
+        "/api/apple-music/search" => Some(apple_music_search(state, &query).await),
+        "/api/apple-music/playlists" => Some(apple_music_playlists(state, &query).await),
+        "/api/apple-music/playlist/counts" => {
+            Some(apple_music_playlist_counts(state, &query).await)
+        }
+        "/api/apple-music/playlist/tracks" => {
+            Some(apple_music_playlist_tracks(state, &query).await)
+        }
+        "/api/apple-music/lyric" => Some(apple_music_lyric(state, &query).await),
         "/api/login/qr/key" => Some(netease_qr_key(state).await),
         "/api/login/qr/create" => Some(netease_qr_create(&query)),
         "/api/login/qr/check" => Some(netease_qr_check(state, &query).await),
@@ -240,6 +284,1102 @@ async fn weather_ip_location_route(state: &AppState) -> Response {
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
     }
+}
+
+// ---------------------------------------------------------------- QQ 登录
+
+/// `.qq-cookie` 的路径。`QQ_COOKIE_FILE` 可覆盖，与 JS 的 `getQQCookieFile()` 一致。
+fn qq_cookie_path(state: &AppState) -> std::path::PathBuf {
+    if let Ok(custom) = std::env::var("QQ_COOKIE_FILE") {
+        if !custom.is_empty() {
+            return std::path::PathBuf::from(custom);
+        }
+    }
+    state
+        .public_dir
+        .parent()
+        .map(|root| root.join(".qq-cookie"))
+        .unwrap_or_else(|| std::path::PathBuf::from(".qq-cookie"))
+}
+
+fn read_qq_cookie(state: &AppState) -> String {
+    std::fs::read_to_string(qq_cookie_path(state))
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn write_qq_cookie(state: &AppState, text: &str) {
+    let path = qq_cookie_path(state);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    // 写失败不该把登录拖垮（JS 的 `saveConfiguredCookieFile` 也吞异常）。
+    let _ = std::fs::write(&path, text);
+}
+
+/// [`QqLoginIo`] 的 reqwest 实现。
+struct ReqwestQqIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+    force_vip: bool,
+}
+
+impl ReqwestQqIo<'_> {
+    /// 发一趟并解 JSON。非 2xx 也把 body 交回去 —— JS 的 `requestText` 不看状态码，
+    /// 由上层看 `body.code`。
+    async fn send(&self, url: &str, request: HttpRequest) -> Result<Value, String> {
+        let text = match self.client.request_text(url, &request).await {
+            Ok(text) => text,
+            Err(error) => match error.status_code() {
+                Some(_) => error.body().unwrap_or_default().to_string(),
+                None => return Err(error.message()),
+            },
+        };
+        parse_json_text(&text)
+    }
+}
+
+impl QqLoginIo for ReqwestQqIo<'_> {
+    async fn request_profile(&self, url: &str) -> Result<Value, String> {
+        // `forceVip` 时超时收紧到 6.5s（JS 的 `timeoutMs: options.forceVip ? 6500 : 10000`）。
+        let timeout = if self.force_vip { 6_500 } else { 10_000 };
+        let mut request = HttpRequest::get()
+            .timeout(std::time::Duration::from_millis(timeout))
+            .header("referer", "https://y.qq.com/")
+            .header("user-agent", DESKTOP_CHROME_UA);
+        if !self.cookie.is_empty() {
+            request = request.header("cookie", self.cookie.as_str());
+        }
+        self.send(url, request).await
+    }
+
+    async fn request_musicu(&self, payload: &Value) -> Result<Value, String> {
+        let body = serde_json::to_string(payload).unwrap_or_else(|_| "null".to_string());
+        let mut request = HttpRequest::get()
+            .method("POST")
+            .timeout(std::time::Duration::from_millis(4_200))
+            .header("referer", "https://y.qq.com/")
+            .header("user-agent", DESKTOP_CHROME_UA)
+            .header("content-type", "application/json;charset=UTF-8")
+            .body(body);
+        if !self.cookie.is_empty() {
+            request = request.header("cookie", self.cookie.as_str());
+        }
+        self.send(qq_login::QQ_MUSICU_URI, request).await
+    }
+}
+
+/// `/api/qq/login/cookie`：归一化 → 校验 → 落盘 → 取资料。
+async fn qq_login_cookie(state: &AppState, body: Option<&[u8]>) -> Response {
+    let body = body.map(parse_json_or_form).unwrap_or_else(|| json!({}));
+    let check = qq_login::check_cookie(&body);
+    if !check.playback_ready {
+        return send_json(qq_login::rejection_body(&check), StatusCode::BAD_REQUEST);
+    }
+    write_qq_cookie(state, &check.normalized);
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "qq", "loggedIn": false, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestQqIo {
+        client,
+        cookie: check.normalized.clone(),
+        force_vip: true,
+    };
+    let mut info = qq_login::login_info(&io, &check.normalized, now_millis() as i64).await;
+    // `{ ...info, saved: true }`
+    if let Value::Object(map) = &mut info {
+        map.insert("saved".to_string(), Value::Bool(true));
+    }
+    send_json(info, StatusCode::OK)
+}
+
+/// `/api/qq/login/status`：读已落盘的 cookie 再走同一套编排。
+///
+/// `forceVip` / `force` 只影响两件事：资料超时收紧（6.5s）与「无条件重探」。
+/// 这边没有 JS 的两层缓存，所以「重探」本来就是默认行为。
+async fn qq_login_status(state: &AppState, query: &Map<String, Value>) -> Response {
+    let raw = query
+        .get("forceVip")
+        .filter(|value| mineradio_core::js::js_truthy(value))
+        .or_else(|| {
+            query
+                .get("force")
+                .filter(|value| mineradio_core::js::js_truthy(value))
+        })
+        .map(mineradio_core::js::js_string)
+        .unwrap_or_default();
+    let force_vip = matches!(raw.to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+    let cookie = read_qq_cookie(state);
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "qq", "loggedIn": false, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestQqIo {
+        client,
+        cookie: cookie.clone(),
+        force_vip,
+    };
+    let info = qq_login::login_info(&io, &cookie, now_millis() as i64).await;
+    send_json(info, StatusCode::OK)
+}
+
+fn kugou_cookie_path(state: &AppState) -> std::path::PathBuf {
+    if let Ok(custom) = std::env::var("KUGOU_COOKIE_FILE") {
+        if !custom.is_empty() {
+            return std::path::PathBuf::from(custom);
+        }
+    }
+    state
+        .public_dir
+        .parent()
+        .map(|root| root.join(".kugou-cookie"))
+        .unwrap_or_else(|| std::path::PathBuf::from(".kugou-cookie"))
+}
+
+fn read_kugou_cookie(state: &AppState) -> String {
+    std::fs::read_to_string(kugou_cookie_path(state))
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn write_kugou_cookie(state: &AppState, text: &str) {
+    let path = kugou_cookie_path(state);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    // 写失败不该把登录拖垮（JS 的 `saveKugouCookie` 里也是吞异常）。
+    let _ = std::fs::write(&path, text);
+}
+
+/// [`KugouLoginIo`] 的 reqwest 实现。
+///
+/// 酷狗这边失败语义与 QQ 不同：JS 的 `requestText` 在 **HTTP >= 400** 时直接 throw，
+/// 不看 body —— 所以这里也回 `Err`，交给上层各自 catch。
+struct ReqwestKugouIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl KugouLoginIo for ReqwestKugouIo<'_> {
+    async fn request_json(&self, request: &KugouRequest) -> Result<Value, String> {
+        // JS：`Math.max(250, Number(opts.timeoutMs) || 12000)`。
+        let timeout =
+            std::time::Duration::from_millis(request.timeout_ms.unwrap_or(12_000).max(250));
+        let mut http = HttpRequest::get()
+            .method(request.method.clone())
+            .timeout(timeout);
+        for (name, value) in &request.headers {
+            http = http.header(name.clone(), value.clone());
+        }
+        if let Some(body) = &request.body {
+            http = http.body(body.clone());
+        }
+        // `client.request_json` = `requestText` + `JSON.parse`，与 JS 的 `requestJson` 同形。
+        self.client
+            .request_json(&request.url, &http)
+            .await
+            .map_err(|error| match error.status_code() {
+                Some(code) => format!("HTTP {code}"),
+                None => error.message(),
+            })
+    }
+}
+
+/// `/api/kugou/login/cookie`：归一化 → 校验 → 落盘 → 取资料。
+///
+/// 放行条件是 `auth.loggedIn || parseCookieString(normalized).kg_mid` ——
+/// **只有 `kg_mid` 也能存**（那是游客态的设备 id），此时 `partial` 为 `false`。
+async fn kugou_login_cookie(state: &AppState, body: Option<&[u8]>) -> Response {
+    let body = body.map(parse_json_or_form).unwrap_or_else(|| json!({}));
+    let check = kugou_login::check_cookie(&body);
+    if !check.accepted() {
+        return send_json(kugou_login::rejection_body(), StatusCode::BAD_REQUEST);
+    }
+    write_kugou_cookie(state, &check.normalized);
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "kugou", "loggedIn": false, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestKugouIo { client };
+    // 会员历史要跨请求共享，所以整段编排持着锁跑（JS 是单线程，语义一致）。
+    let mut history = kugou_login::shared_history().lock().await;
+    let mut info =
+        kugou_login::login_info(&io, &check.normalized, now_millis(), &mut *history).await;
+    drop(history);
+    // `{ ...info, saved: true, partial: auth.loggedIn && !auth.playbackReady }`
+    if let Value::Object(map) = &mut info {
+        map.insert("saved".to_string(), Value::Bool(true));
+        map.insert(
+            "partial".to_string(),
+            Value::Bool(check.logged_in && !check.playback_ready),
+        );
+    }
+    send_json(info, StatusCode::OK)
+}
+
+/// `/api/kugou/login/status`：读已落盘的 cookie 再走同一套编排。
+async fn kugou_login_status(state: &AppState) -> Response {
+    let cookie = read_kugou_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "kugou", "loggedIn": false, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestKugouIo { client };
+    let mut history = kugou_login::shared_history().lock().await;
+    let info = kugou_login::login_info(&io, &cookie, now_millis(), &mut *history).await;
+    drop(history);
+    send_json(info, StatusCode::OK)
+}
+
+fn qishui_token_path(state: &AppState) -> std::path::PathBuf {
+    if let Ok(custom) = std::env::var("QISHUI_TOKEN_FILE") {
+        if !custom.is_empty() {
+            return std::path::PathBuf::from(custom);
+        }
+    }
+    state
+        .public_dir
+        .parent()
+        .map(|root| root.join(".qishui-token"))
+        .unwrap_or_else(|| std::path::PathBuf::from(".qishui-token"))
+}
+
+fn read_qishui_cookie(state: &AppState) -> String {
+    std::fs::read_to_string(qishui_cookie_path(state))
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn write_qishui_cookie(state: &AppState, text: &str) {
+    let path = qishui_cookie_path(state);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&path, text);
+}
+
+/// `qishuiAccessTokenInfo()` 的宿主半边：先看三个环境变量，再看令牌文件。
+///
+/// 🔴 **加密信封解不开**。JS 用 `safeStorage` 派生主密钥解 `.qishui-token` 的 `MR1` 信封；
+/// Rust 壳目前没有那条主密钥链路（P4 的凭据层才管这个），所以读到信封时按"没有令牌"处理，
+/// 而不是把密文当令牌发出去。明文令牌（环境变量 / 手写的文件）照常工作。
+fn read_qishui_token(state: &AppState) -> (String, String) {
+    for key in [
+        "QISHUI_ACCESS_TOKEN",
+        "DOUYIN_ACCESS_TOKEN",
+        "DOUYIN_OPEN_ACCESS_TOKEN",
+    ] {
+        if let Ok(raw) = std::env::var(key) {
+            let token = qishui_status::normalize_token(&raw);
+            if !token.is_empty() {
+                return (token, format!("env:{key}"));
+            }
+        }
+    }
+    let file = qishui_token_path(state);
+    let Ok(raw) = std::fs::read_to_string(&file) else {
+        return (String::new(), String::new());
+    };
+    let trimmed = raw.trim();
+    if mineradio_core::credential_store::is_credential_envelope(&serde_json::Value::String(
+        trimmed.to_string(),
+    )) {
+        return (String::new(), String::new());
+    }
+    let token = qishui_status::normalize_token(trimmed);
+    if token.is_empty() {
+        (String::new(), String::new())
+    } else {
+        (token, "file".to_string())
+    }
+}
+
+/// 组装 [`StatusDeps`]：宿主只管把环境变量与令牌文件翻译成结构化状态。
+///
+/// OAuth 的**配置文件**（`.qishui-oauth.json`）这一版没读：DEV 环境基本都走环境变量，
+/// 而文件配置的解密同样卡在主密钥上。缺的三项会原样出现在 `oauthMissing` 里。
+fn qishui_deps(state: &AppState) -> StatusDeps {
+    let (token, token_source) = read_qishui_token(state);
+
+    let first_env = |keys: &[&str]| -> String {
+        keys.iter()
+            .filter_map(|key| std::env::var(key).ok())
+            .map(|value| value.trim().to_string())
+            .find(|value| !value.is_empty())
+            .unwrap_or_default()
+    };
+    let client_key = first_env(&[
+        "QISHUI_OAUTH_CLIENT_KEY",
+        "QISHUI_CLIENT_KEY",
+        "DOUYIN_CLIENT_KEY",
+    ]);
+    let client_secret = first_env(&[
+        "QISHUI_OAUTH_CLIENT_SECRET",
+        "QISHUI_CLIENT_SECRET",
+        "DOUYIN_CLIENT_SECRET",
+    ]);
+    let redirect_uri = first_env(&[
+        "QISHUI_OAUTH_REDIRECT_URI",
+        "QISHUI_REDIRECT_URI",
+        "DOUYIN_REDIRECT_URI",
+    ]);
+    let scope = first_env(&["QISHUI_OAUTH_SCOPE", "DOUYIN_OAUTH_SCOPE"]);
+    let config_source = if client_key.is_empty()
+        && client_secret.is_empty()
+        && redirect_uri.is_empty()
+        && scope.is_empty()
+    {
+        String::new()
+    } else {
+        "env".to_string()
+    };
+
+    let (oauth_configured, oauth_missing, oauth_scope, oauth_config_source) =
+        qishui_status::oauth_config(&OAuthInput {
+            client_key,
+            client_secret,
+            redirect_uri,
+            scope,
+            config_source,
+        });
+
+    StatusDeps {
+        token,
+        token_file: qishui_token_path(state).display().to_string(),
+        token_source,
+        oauth_configured,
+        oauth_missing,
+        oauth_scope,
+        oauth_config_source,
+        signature_bridge: crate::qishui_host::FsBridgeHost::new().probe_status(),
+        public_enabled: std::env::var("QISHUI_PUBLIC_ENABLED")
+            .map(|value| value != "0")
+            .unwrap_or(true),
+    }
+}
+
+/// `/api/qishui/status` 与 `/api/qishui/login/status`。
+///
+/// # 与 JS 的一处刻意偏差（没有 profile 增强）
+///
+/// JS 的 `handleQishuiStatus` 在 `webSession` 为真时还会去打一组 `/luna/pc/*` 拿真实昵称
+/// 与会员状态；**失败时整单降级成 `qishuiSessionFailure`，那个分支会把 `loggedIn` 强行
+/// 改成 `false`**。Rust 这一版没有那层增强（它连带 `fetchQishuiWebLibrary` 的整套 mapping），
+/// 所以已登录时直接回本地状态：`loggedIn: true`、昵称为占位的「汽水音乐账号」。
+///
+/// 宁可少几个 profile 字段，也不能因为"验证还没实现"就报未登录 —— 浏览、搜索、歌单、
+/// 歌词走的都只是 web 通道（带 cookie），不依赖那层增强。补增强时把它做成**可选**：
+/// 成功才覆盖字段，失败保持本地状态，不要退回到 JS 的"失败即未登录"。
+async fn qishui_status_route(state: &AppState) -> Response {
+    let cookie = read_qishui_cookie(state);
+    crate::handlers::send_json(qishui_status_value(state, &cookie), StatusCode::OK)
+}
+
+/// 状态体本身。`/check` 确认登录后要把这份状态摊进应答里，所以抽出来共用 ——
+/// `get_status` 是纯本地计算（不打上游），两次调用代价可以忽略。
+fn qishui_status_value(state: &AppState, cookie: &str) -> Value {
+    let normalized = mineradio_http::cookies::normalize_cookie_header(
+        &mineradio_http::cookies::CookieInput::text(cookie.to_string()),
+    );
+    let deps = qishui_deps(state);
+    qishui_status::get_status(&normalized, &deps)
+}
+
+/// `String(data[key] || '')`。
+fn qishui_text(data: &Value, key: &str) -> String {
+    match data.get(key) {
+        Some(value) if mineradio_core::js::js_truthy(value) => mineradio_core::js::js_string(value),
+        _ => String::new(),
+    }
+}
+
+/// `Number(data[key] || 0)`。
+fn qishui_number(data: &Value, key: &str) -> f64 {
+    match data.get(key) {
+        Some(value) if mineradio_core::js::js_truthy(value) => mineradio_core::js::js_number(value),
+        _ => 0.0,
+    }
+}
+
+/// 同上，但按 JS 的字面量落成 JSON 值。
+///
+/// 🔴 `f64` 直接进 `json!` 会输出 `2.0`，而 JS 的 `Number(2)` 输出 `2`。
+/// JSON 层面两者等价（前端 `JSON.parse` 都得到同一个数），但契约文档与回放比对是按
+/// **字节**看的，`2.0` 会在 diff 里刺眼地跳出来。整数值落成整数。
+fn qishui_number_json(data: &Value, key: &str) -> Value {
+    let value = qishui_number(data, key);
+    if value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {
+        json!(value as i64)
+    } else {
+        json!(value)
+    }
+}
+
+/// `/api/qishui/logout`：删令牌文件 + 清空 cookie，然后回空状态。
+///
+/// 顺序照 JS：`await qishuiQrLogin.clear()` → `saveQishuiCookie('')` → `clearQishuiAccessToken()`。
+/// `qishuiQrLogin.clear()` 只是把扫码会话卡的代次推进一格（本地文件），
+/// 在 Rust 侧属于扫码路由的地盘（`qishui_qr_login`），这一版还没有它的实例，跳过即可 ——
+/// 效果是"上一次扫码的确认结果不会被复用"，而登出后本来就要重新扫。
+async fn qishui_logout(state: &AppState) -> Response {
+    // 顺序与 `server.js` 一致：先让会话卡 `clear()`（它会顺手清扫码分区、把 cookie 与
+    // msToken 从配置文件里抹掉、代次 +1 让在飞的轮询立刻作废），再删令牌、再清 cookie。
+    //
+    // 槽是空的（裸跑服务、测试）就跳过这一步 —— 没有扫码窗口，也就没有分区可清。
+    // 填了槽但 `clear()` 报错时照 JS 回 500：分区没清干净而谎报成功，用户会以为
+    // 已经登出，下次扫码却还挂在旧账号上。
+    if let Some(backend) = state.qishui_qr.get() {
+        if let Err(error) = backend.clear().await {
+            return send_json(
+                json!({
+                    "provider": "qishui",
+                    "ok": false,
+                    "error": if error.message.is_empty() {
+                        "QISHUI_LOGOUT_FAILED".to_string()
+                    } else {
+                        error.message.clone()
+                    },
+                }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            );
+        }
+    }
+    let token_path = qishui_token_path(state);
+    let _ = std::fs::remove_file(&token_path);
+    write_qishui_cookie(state, "");
+    let body = qishui_status::logout_body(&qishui_deps(state));
+    crate::handlers::send_json(body, StatusCode::OK)
+}
+
+/// `/api/qishui/signature/status`：`{ provider, bridge }`，纯本机探测、不出网。
+async fn qishui_signature_status(_state: &AppState) -> Response {
+    let bridge = crate::qishui_host::FsBridgeHost::new().probe_status();
+    crate::handlers::send_json(
+        serde_json::json!({ "provider": "qishui", "bridge": bridge }),
+        StatusCode::OK,
+    )
+}
+
+/// 凭据文件落在**项目根**（`public/` 的上一级），与 JS 的 `path.join(__dirname, '..')`
+/// 同一个位置。两版必须指向同一份文件，否则用户换版本后要重新授权。
+fn spotify_root(state: &AppState) -> std::path::PathBuf {
+    state
+        .public_dir
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| state.public_dir.clone())
+}
+
+/// `handleSpotifyStatus()` 的本地部分。
+///
+/// 账号资料（`/v1/me`）这一刀**不接**：那要打上游、要 429 冷却、要后台刷新，
+/// 是独立的一层。这里如实交出 `nickname: "Spotify"` + `membershipKnown: false`，
+/// 登录态则完全由本地令牌决定 —— JS 版也是这个优先级（令牌在就是已登录，
+/// 绝不拿 `/v1/me` 当状态探测，那是每 45 秒烧一次共享配额）。
+fn spotify_status_value(state: &AppState) -> Value {
+    let root = spotify_root(state);
+    let env = crate::spotify_store::env_snapshot();
+    let config = crate::spotify_store::get_config(&env, &root);
+    let token = crate::spotify_store::read_stored_token(&env, &root);
+
+    let token_text = |key: &str| -> String {
+        token
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let token_number = |key: &str| -> f64 {
+        token
+            .get(key)
+            .map(mineradio_core::js::js_number)
+            .unwrap_or(0.0)
+    };
+    let access_token = token_text("accessToken");
+    let refresh_token = token_text("refreshToken");
+    let has_token = !(access_token.is_empty() && refresh_token.is_empty());
+    let logged_in = has_token;
+
+    let scopes =
+        mineradio_core::spotify_mapping::normalize_scopes(&Value::String(token_text("scope")));
+    let missing_write_scopes: Vec<Value> = [
+        "user-library-modify",
+        "playlist-modify-private",
+        "playlist-modify-public",
+    ]
+    .iter()
+    .filter(|scope| !scopes.iter().any(|item| item == *scope))
+    .map(|scope| json!(scope))
+    .collect();
+
+    let mut map = match config {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
+    mineradio_core::js::js_assign_into(
+        &mut map,
+        &mineradio_core::spotify_mapping::normalize_profile(&Value::Null),
+    );
+
+    let client_credentials = map
+        .get("clientCredentialsConfigured")
+        .map(mineradio_core::js::js_truthy)
+        .unwrap_or(false);
+    let like_write = logged_in && scopes.iter().any(|scope| scope == "user-library-modify");
+    let playlist_write = logged_in
+        && scopes
+            .iter()
+            .any(|scope| scope == "playlist-modify-private" || scope == "playlist-modify-public");
+    let account_write_ready = logged_in && missing_write_scopes.is_empty();
+
+    // `capabilities` 是 `Object.assign({}, config.capabilities, {...})`：在原有键上覆盖，
+    // 不能整块替换（外层还留着 `lyric` / `playableUrl` 与将来的键）。
+    let mut capabilities = match map.get("capabilities") {
+        Some(Value::Object(items)) => items.clone(),
+        _ => Map::new(),
+    };
+    capabilities.insert("search".to_string(), json!(client_credentials || logged_in));
+    capabilities.insert(
+        "metadata".to_string(),
+        json!(client_credentials || logged_in),
+    );
+    capabilities.insert("userPlaylists".to_string(), json!(logged_in));
+    capabilities.insert("likedTracks".to_string(), json!(logged_in));
+    capabilities.insert("likeWrite".to_string(), json!(like_write));
+    capabilities.insert("playlistWrite".to_string(), json!(playlist_write));
+
+    let base_message = map
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let message = if logged_in {
+        if missing_write_scopes.is_empty() {
+            "Spotify 登录态已保存，可同步会员状态、喜欢和歌单；播放仍会自动换源。".to_string()
+        } else {
+            "Spotify 已连接；重新授权一次后可写入喜欢和歌单。播放仍会自动换源。".to_string()
+        }
+    } else {
+        base_message
+    };
+
+    map.insert("clientSecret".to_string(), json!(""));
+    map.insert("loggedIn".to_string(), json!(logged_in));
+    map.insert(
+        "configured".to_string(),
+        json!(
+            map.get("configured")
+                .map(mineradio_core::js::js_truthy)
+                .unwrap_or(false)
+                || logged_in
+        ),
+    );
+    map.insert("profileReady".to_string(), json!(logged_in));
+    map.insert("tokenConfigured".to_string(), json!(has_token));
+    map.insert(
+        "tokenReady".to_string(),
+        json!(
+            !access_token.is_empty()
+                && crate::spotify_store::now_ms() < token_number("expiresAt") - 30_000.0
+        ),
+    );
+    map.insert(
+        "authorizedAt".to_string(),
+        json!(token_number("authorizedAt")),
+    );
+    map.insert("stale".to_string(), json!(!logged_in && has_token));
+    map.insert("reauthRequired".to_string(), json!(false));
+    map.insert("rateLimited".to_string(), json!(false));
+    map.insert("retryAfterSeconds".to_string(), json!(0));
+    map.insert("error".to_string(), json!(""));
+    map.insert("errorMessage".to_string(), json!(""));
+    map.insert("capabilities".to_string(), Value::Object(capabilities));
+    map.insert(
+        "missingWriteScopes".to_string(),
+        Value::Array(missing_write_scopes),
+    );
+    map.insert("accountWriteReady".to_string(), json!(account_write_ready));
+    // pathfinder 通道这一刀没接，如实报 web-api，不让界面以为压过限流。
+    map.insert("channel".to_string(), json!("web-api"));
+    map.insert("partnerError".to_string(), json!(""));
+    map.insert("message".to_string(), json!(message));
+
+    Value::Object(map)
+}
+
+fn spotify_status_route(state: &AppState) -> Response {
+    crate::handlers::send_json(spotify_status_value(state), StatusCode::OK)
+}
+
+/// `/api/spotify/config`：保存 Client ID / 回调地址。
+///
+/// 与 JS 一致：**先保存再重新算一遍状态**，应答是"状态 + 保存回执"的合并体。
+/// 校验失败的状态码按 `SPOTIFY_(CLIENT_ID|REDIRECT_URI)_` 前缀分成 400 / 500。
+fn spotify_config_route(state: &AppState, method: &Method, body: Option<&[u8]>) -> Response {
+    if *method != Method::POST {
+        return send_json(
+            json!({ "provider": "spotify", "ok": false, "error": "METHOD_NOT_ALLOWED" }),
+            StatusCode::METHOD_NOT_ALLOWED,
+        );
+    }
+    let input = match body {
+        Some(bytes) if !bytes.is_empty() => {
+            serde_json::from_slice::<Value>(bytes).unwrap_or_else(|_| json!({}))
+        }
+        _ => json!({}),
+    };
+    let root = spotify_root(state);
+    let env = crate::spotify_store::env_snapshot();
+    match crate::spotify_store::save_config(&env, &root, &input) {
+        Ok(saved) => {
+            let mut body = spotify_status_value(state);
+            if let Value::Object(map) = &mut body {
+                mineradio_core::js::js_assign_into(map, &saved);
+            }
+            let logged_in = body
+                .get("loggedIn")
+                .map(mineradio_core::js::js_truthy)
+                .unwrap_or(false);
+            let message = if logged_in {
+                body.get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            } else {
+                "Spotify Client ID 已保存，可打开官方 OAuth 授权。".to_string()
+            };
+            body["ok"] = json!(true);
+            body["configured"] = json!(true);
+            body["oauthConfigured"] = json!(true);
+            body["message"] = json!(message);
+            crate::handlers::send_json(body, StatusCode::OK)
+        }
+        Err(error) => {
+            let code = error
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("SPOTIFY_CONFIG_SAVE_FAILED")
+                .to_string();
+            let status = if code.starts_with("SPOTIFY_CLIENT_ID_")
+                || code.starts_with("SPOTIFY_REDIRECT_URI_")
+            {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            let message = match code.as_str() {
+                "SPOTIFY_CLIENT_ID_REQUIRED" | "SPOTIFY_CLIENT_ID_INVALID" => {
+                    "Client ID 格式不正确，请只复制 Spotify Dashboard 中的 Client ID。".to_string()
+                }
+                "SPOTIFY_REDIRECT_URI_INVALID" | "SPOTIFY_REDIRECT_URI_MISSING" => {
+                    "回调地址无效，请使用 Mineradio 显示的 127.0.0.1 回调地址。".to_string()
+                }
+                _ => error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Spotify 配置保存失败。")
+                    .to_string(),
+            };
+            let config = crate::spotify_store::get_config(&env, &root);
+            send_json(
+                json!({
+                    "provider": "spotify",
+                    "ok": false,
+                    "configured": config
+                        .get("configured")
+                        .map(mineradio_core::js::js_truthy)
+                        .unwrap_or(false),
+                    "loggedIn": false,
+                    "error": code,
+                    "message": message,
+                    "missing": error.get("missing").cloned().unwrap_or_else(|| json!([])),
+                }),
+                status,
+            )
+        }
+    }
+}
+
+/// `/api/spotify/logout`：删令牌文件。
+///
+/// 只清令牌，**不动配置**（Client ID 是用户的设置，不是凭据）。扫码 / 授权窗口的
+/// 分区由 Tauri 侧的登录模块自己清，与 JS 的 `clearSpotifyMusicLoginSession` 分工一致。
+fn spotify_logout(state: &AppState) -> Response {
+    let root = spotify_root(state);
+    let env = crate::spotify_store::env_snapshot();
+    crate::handlers::send_json(
+        crate::spotify_store::clear_token(&env, &root),
+        StatusCode::OK,
+    )
+}
+
+/// `/api/qishui/login/qrcode`：起窗口、算签名、出码。
+///
+/// 应答体逐字段照 `server.js` 的同一分支。`qrcode` 是 SVG 的 data URL（JS 那边是 PNG，
+/// 前端是 `<img src>`，两种都认）。
+async fn qishui_qr_code(state: &AppState) -> Response {
+    let Some(backend) = state.qishui_qr.get() else {
+        return crate::api::not_implemented("/api/qishui/login/qrcode", "GET");
+    };
+    match backend.create_qr_code().await {
+        Ok(result) => {
+            let data = result.get("data").cloned().unwrap_or_else(|| json!({}));
+            send_json(
+                json!({
+                    "provider": "qishui",
+                    "token": qishui_text(&data, "token"),
+                    "qrcode": qishui_text(&data, "qrcode"),
+                    "qrcodeIndexUrl": qishui_text(&data, "qrcode_index_url"),
+                    "expireTime": qishui_number_json(&data, "expire_time"),
+                    "message": "请用汽水音乐 App 扫码并确认登录",
+                }),
+                StatusCode::OK,
+            )
+        }
+        Err(error) => {
+            let code = if error.code.is_empty() {
+                "QISHUI_QR_CREATE_FAILED".to_string()
+            } else {
+                error.code.clone()
+            };
+            send_json(
+                json!({
+                    "provider": "qishui",
+                    "token": "",
+                    "qrcode": "",
+                    "error": code,
+                    "message": if error.message.is_empty() {
+                        "汽水音乐二维码生成失败".to_string()
+                    } else {
+                        error.message.clone()
+                    },
+                }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+        }
+    }
+}
+
+/// `/api/qishui/login/check`：轮询扫码状态，确认后把会话 cookie 落盘。
+///
+/// 三种结局各走一条分支，与 JS 一一对应：
+///
+/// * **确认**（`confirmed && error_code === 0 && 会话卡说已登录`）→ 进一步看本地状态：
+///   `reauth_required` / `verifying` / 成功落盘。
+/// * **还没确认** → 把上游的 `status` 归一化成 `waiting` / `scanned` / `expired` /
+///   `rate_limited` / `verifying`。
+/// * **二次验证被取消** → 409 + `mfa_cancelled`（前端据此提示"验证未完成"，不是"失败"）。
+async fn qishui_qr_check(state: &AppState, query: &Map<String, Value>) -> Response {
+    let Some(backend) = state.qishui_qr.get() else {
+        return crate::api::not_implemented("/api/qishui/login/check", "GET");
+    };
+    let token = query_str(query, "token").trim().to_string();
+    if token.is_empty() {
+        return send_json(
+            json!({
+                "provider": "qishui",
+                "loggedIn": false,
+                "status": "missing_token",
+                "error": "QISHUI_QR_TOKEN_REQUIRED",
+                "message": "二维码登录 token 缺失",
+            }),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+
+    let result = match backend.check_qr_connect(&token).await {
+        Ok(result) => result,
+        Err(error) => {
+            let cancelled = error.code == mineradio_core::qishui_auth::ERR_MFA_CANCELLED;
+            let code = if error.code.is_empty() {
+                "QISHUI_QR_CHECK_FAILED".to_string()
+            } else {
+                error.code.clone()
+            };
+            return send_json(
+                json!({
+                    "provider": "qishui",
+                    "loggedIn": false,
+                    "status": if cancelled { "mfa_cancelled" } else { "error" },
+                    "error": code,
+                    "message": if error.message.is_empty() {
+                        "汽水音乐登录状态检查失败".to_string()
+                    } else {
+                        error.message.clone()
+                    },
+                }),
+                if cancelled {
+                    StatusCode::CONFLICT
+                } else {
+                    StatusCode::INTERNAL_SERVER_ERROR
+                },
+            );
+        }
+    };
+
+    let data = result.get("data").cloned().unwrap_or_else(|| json!({}));
+    let error_code = qishui_number(&data, "error_code");
+    let confirmed = data.get("confirmed") == Some(&Value::Bool(true));
+    let card = backend.status();
+    let card_logged_in = card.get("loggedIn") == Some(&Value::Bool(true));
+
+    if confirmed && error_code == 0.0 && card_logged_in {
+        let cookie = backend.cookie();
+        if !mineradio_core::qishui_qr_login::has_login_cookie(&cookie) {
+            return send_json(
+                json!({
+                    "provider": "qishui",
+                    "loggedIn": false,
+                    "status": "error",
+                    "error": "QISHUI_QR_CHECK_FAILED",
+                    "message": "QISHUI_QR_SESSION_COOKIE_MISSING",
+                }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            );
+        }
+        let status = qishui_status_value(state, &cookie);
+        let reauth = status.get("reauthRequired") == Some(&Value::Bool(true));
+        let logged_in = status.get("loggedIn") == Some(&Value::Bool(true));
+        if reauth {
+            let mut body = status;
+            body["ok"] = Value::Bool(false);
+            body["status"] = json!("reauth_required");
+            return send_json(body, StatusCode::OK);
+        }
+        if !logged_in {
+            let mut body = status;
+            body["ok"] = Value::Bool(false);
+            body["status"] = json!("verifying");
+            return send_json(body, StatusCode::OK);
+        }
+        write_qishui_cookie(state, &cookie);
+        let mut body = status;
+        body["provider"] = json!("qishui");
+        body["ok"] = Value::Bool(true);
+        body["loggedIn"] = Value::Bool(true);
+        body["webSession"] = Value::Bool(true);
+        body["cookieReady"] = Value::Bool(true);
+        body["status"] = json!("confirmed");
+        body["errorCode"] = json!(0);
+        body["error_code"] = json!(0);
+        body["message"] = json!("登录成功");
+        return send_json(body, StatusCode::OK);
+    }
+
+    // `String(data.status || '').trim()` 之后按 error_code 与字面量归一化。
+    let raw = qishui_text(&data, "status").trim().to_string();
+    let status_text = if error_code == 2.0 {
+        "expired"
+    } else if error_code == 7.0 {
+        "rate_limited"
+    } else if raw == "2" || raw == "scanned" {
+        "scanned"
+    } else if raw == "3" || raw == "confirmed" {
+        // 上游确认了，但会话 cookie 还没落到本地。老实说"正在验证"，
+        // 否则前端会一直停在"等待扫码确认"，看着像码没扫上。
+        "verifying"
+    } else if raw.is_empty() || raw == "1" || raw == "new" {
+        "waiting"
+    } else {
+        // 认不出的状态原样透出（JS 里 `status` 就是那个字符串）。
+        raw.as_str()
+    };
+    let message = {
+        let from_result = result
+            .get("message")
+            .map(mineradio_core::js::js_string)
+            .unwrap_or_default();
+        if from_result.is_empty() {
+            qishui_text(&data, "description")
+        } else {
+            from_result
+        }
+    };
+    send_json(
+        json!({
+            "provider": "qishui",
+            "loggedIn": false,
+            "status": status_text,
+            "errorCode": qishui_number_json(&data, "error_code"),
+            "error_code": qishui_number_json(&data, "error_code"),
+            "retryAfterMs": if error_code == 7.0 { 60000 } else { 0 },
+            "message": message,
+        }),
+        StatusCode::OK,
+    )
+}
+
+// ── Apple Music ─────────────────────────────────────────────────────────────
+
+/// Apple Music 的六条路由。
+///
+/// 🔴 **这一版没有 companion 宿主**。`NoRequester` 让每条路由如实回
+/// `APPLE_MUSIC_RUNTIME_UNAVAILABLE` / `configured: false` —— 与 Electron 版「宿主没编出来」
+/// 时的应答**完全一致**，前端据此把 AM 面板标成 runtime-unavailable 并禁用按钮。
+/// 这比 501 强：501 会被读成「这个版本还没搬」，而真话是「本机没有宿主」。
+///
+/// 剩下的一步是 `Requester` 的实现：宿主是**独立原生进程**（随安装包放在
+/// `resources/apple-music/windows/`），走 stdin/stdout 的逐行 JSON ——
+/// 发 `{id, operation, ...}`，收 `{id, ok, data|error}`。业务操作在父进程里被翻成
+/// **页内脚本**：`companionRequests.cjs` 的 `requestExpression` 把 `readFromPage` 等
+/// 六个函数 `toString()` 嵌进表达式。那 462 行 JS 不适合重写成 Rust，计划是用
+/// `include_str!` 原样带着那份脚本（`server/` 侧只维护一份），Rust 只做进程管理与调度。
+fn apple_music_api(
+    state: &AppState,
+) -> mineradio_core::apple_music_api::AppleMusicApi<
+    mineradio_core::apple_music_api::NoRequester,
+    mineradio_core::apple_music_api::SystemClock,
+> {
+    mineradio_core::apple_music_api::AppleMusicApi::new(
+        mineradio_core::apple_music_api::NoRequester,
+        mineradio_core::apple_music_api::SystemClock,
+    )
+    .with_lyric_cache(std::sync::Arc::clone(&state.apple_music_lyrics))
+}
+
+/// `Math.max(min, Math.min(max, parseInt(v || default, 10) || default))`。
+fn clamped_query_int(
+    query: &Map<String, Value>,
+    key: &str,
+    min: i64,
+    max: i64,
+    fallback: i64,
+) -> i64 {
+    let raw = query_str(query, key).trim();
+    let parsed = if raw.is_empty() {
+        fallback
+    } else {
+        raw.parse::<i64>().unwrap_or(0)
+    };
+    let value = if parsed == 0 { fallback } else { parsed };
+    value.clamp(min, max)
+}
+
+/// `/api/apple-music/request`：通用转发。
+///
+/// 没有宿主时回 503 —— 这是 JS 的原文分支（`runtime-unavailable`），不是"未搬"。
+fn apple_music_request(state: &AppState, method: &Method, body: Option<&[u8]>) -> Response {
+    let _ = (state, body);
+    if *method != Method::POST {
+        return send_json(
+            json!({ "provider": "appleMusic", "ok": false, "error": "METHOD_NOT_ALLOWED" }),
+            StatusCode::METHOD_NOT_ALLOWED,
+        );
+    }
+    send_json(
+        json!({ "provider": "appleMusic", "ok": false, "error": "runtime-unavailable" }),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+}
+
+async fn apple_music_search(state: &AppState, query: &Map<String, Value>) -> Response {
+    let keywords = {
+        let given = query_str(query, "keywords");
+        if given.is_empty() {
+            query_str(query, "q")
+        } else {
+            given
+        }
+    };
+    let limit = clamped_query_int(query, "limit", 1, 20, 10);
+    let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
+    let api = apple_music_api(state);
+    match api
+        .search(&json!(keywords), &json!(limit), &json!(offset))
+        .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(_) => send_json(
+            json!({
+                "provider": "applemusic",
+                "configured": false,
+                "error": "request-failed",
+                "songs": [],
+            }),
+            StatusCode::BAD_GATEWAY,
+        ),
+    }
+}
+
+async fn apple_music_playlists(state: &AppState, query: &Map<String, Value>) -> Response {
+    let limit = clamped_query_int(query, "limit", 1, 100, 25);
+    let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
+    let api = apple_music_api(state);
+    match api.playlists(&json!(limit), &json!(offset)).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(_) => send_json(
+            json!({
+                "provider": "applemusic",
+                "configured": false,
+                "error": "request-failed",
+                "playlists": [],
+            }),
+            StatusCode::BAD_GATEWAY,
+        ),
+    }
+}
+
+async fn apple_music_playlist_counts(state: &AppState, query: &Map<String, Value>) -> Response {
+    // `String(ids || '').split(',').filter(Boolean)`
+    let raw = query_str(query, "ids");
+    let ids: Vec<Value> = raw
+        .split(',')
+        .map(|item| item.trim())
+        .filter(|item| !item.is_empty())
+        .map(|item| json!(item))
+        .collect();
+    let api = apple_music_api(state);
+    send_json(
+        api.playlist_counts(&Value::Array(ids)).await,
+        StatusCode::OK,
+    )
+}
+
+async fn apple_music_playlist_tracks(state: &AppState, query: &Map<String, Value>) -> Response {
+    let id = query_str(query, "id");
+    let limit = clamped_query_int(query, "limit", 1, 100, 25);
+    let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
+    let api = apple_music_api(state);
+    match api
+        .playlist_tracks(&json!(id), &json!(limit), &json!(offset))
+        .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(_) => send_json(
+            json!({
+                "provider": "applemusic",
+                "configured": false,
+                "error": "request-failed",
+                "songs": [],
+            }),
+            StatusCode::BAD_GATEWAY,
+        ),
+    }
+}
+
+async fn apple_music_lyric(state: &AppState, query: &Map<String, Value>) -> Response {
+    // `id || catalogId`
+    let id = {
+        let given = query_str(query, "id");
+        if given.is_empty() {
+            query_str(query, "catalogId")
+        } else {
+            given
+        }
+    };
+    let api = apple_music_api(state);
+    send_json(api.lyric(&json!(id)).await, StatusCode::OK)
 }
 
 /// 更新下载一族：Electron 时代就停用了，恒定 410。

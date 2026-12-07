@@ -3458,6 +3458,171 @@ rid 只看 `id`、limit 用 hot 区间、radio 兜底漏掉 `rid` 键、detail �
 > 也没有可靠的当前时区来源，硬塞 UTC 小时会让凌晨的 mood 判成白天 —— 比留着 501 更糟。
 > 等 P4 的原生层把时区能力接进来再动这条，不要在 core 里自己猜。
 
+### 第十刀：QQ 登录（`/api/qq/login/cookie` + `login/status`）
+
+**为什么这条路先做**：六平台里只有它和酷狗是纯服务端（其余三个要 WebView2 / 浏览器回调 /
+完整宿主）。而登录窗口宿主（第九刀）已经把 cookie 送到手上了 —— 差的只是"拿 cookie
+去换一份资料"这一段。
+
+**录制怎么绕开网络**：`getQQLoginInfo` 有两个出口，正好都换成桩 ——
+`requestText`（资料那一趟）与 `fetchQQVipStatus`（三条 musicu 探头）。
+于是一条 fixture 只要给出「资料体 / vip 对象」，剩下的合流规则仍由 JS 原文算。
+会员层的纯逻辑不切原文，直接 `require('../server/qq-vip-api.js')` —— 那 786 行本来就是
+`qq_vip.rs` 的对照物（已有 92 条回放），重复切一遍只会引入第二份真相。
+
+**Rust 侧为什么要多一个 `compose`**：录制把 `fetchQQVipStatus` 整个桩掉了，
+于是回放拿不到"三条 probes 跑出来的 vip"。所以要能把「profile 结果 + vip」当成入参传进去 ——
+`compose(profile, vip, cookie_object, cookie_text, now)` 就是那段同步编排。
+线上走 `login_info`（内部并发探测，再调 `compose`），回放走 `compose`。
+**这不是为测试改结构**：把网络与编排分开，本来就该这么切。
+
+### 四个当场抓住的偏差
+
+| # | 我一开始写的 | 真相 |
+|---|---|---|
+| 1 | "`qqmusic_key` 只算网页会话，不算播放票据" | `qqCookiePlaybackKey` 收 `qm_keyst / qqmusic_key / music_key / wxskey` —— `qqmusic_key` **就是**播放票据；只算网页会话的是 `p_skey` / `skey`。回放第 5 条直接 200，断言当场红 |
+| 2 | `Number(code) === 1000` | JS 是 `=== 1000` 严格相等，`"1000"` 不算。回放里专门一条 |
+| 3 | 资料不可用 = 失败 | 不失败：退回 cookie 兜底 + `profileUnavailable: true`，仍然 200（昵称从 `ptnick_*`，头像从 `q1.qlogo.cn` 拼） |
+| 4 | uin 原样用 | `normalizeQQUin` 去非数字 + 去前导零（`o000123456` → `123456`）；微信登录走 `wxuin` |
+
+### 刻意没搬的缓存
+
+`fetchQQVipStatus` 有两层缓存：`qqVipInfoCache` 的 2 分钟 TTL，以及
+`preserveQQVipStalePositive` 的"陈旧正例宽限 10 分钟"。两者都只影响**打几趟**，
+不影响任何字段值。第一版不搬 —— 等接播放链路（`/api/qq/song/url` 那批）时，
+真正需要它省请求的地方再补。
+
+### 第十一刀：酷狗登录（`/api/kugou/login/cookie` + `login/status`）
+
+与 QQ 同形，但录制手法换了 —— 库比 QQ 深一层，切函数切不干净。
+
+**为什么不能照 QQ 那样切**：QQ 的两个网络出口就是两个具名函数；酷狗的
+`getKugouLoginInfo` 串了「歌单 / roleinfo / 六条探头」三段，而六条探头又藏在
+`kugouGatewayRequest` 里按数组遍历 —— 手切会把依赖图（`normalizeKugouVipPayloadV2`
+→ `collectKugouVipObjects` → `recordState` → …）一并拖进来。
+
+**做法**：整模块只换**一个**出口。`server/kugou-api.js` 全文读进来，用
+`extractSourceFunction` 定位 `requestJson` 原文并原地替换成"按 URL 子串匹配、先到先得"的桩，
+再把 `server.js` 的两条路由块接在后面，写进 `ztest/.probe-kugou-login.js` 后 require。
+**每条用例 `delete require.cache` 重新 require** —— 模块级的 `kugouProfileCache` /
+`kugouVipCache` / `kugouVerifiedVipHistory` 因此都是干净的，与"第一次打这些接口"一致。
+
+**因此回放比 QQ 严**：fixture 同时录了发出去的请求（URL / 方法 / 体 / **每个头** / 超时）
+与最终应答。URL 里含 `signature`，所以签名算法一漂立刻红；趟数也钉着（第 7 条用例真的打 8 趟）。
+
+### 六条探头的真实顺序（不是"随便试"）
+
+| # | 路径 | 参数 | 备注 |
+|---|---|---|---|
+| 0 | `/v1/get_union_vip` | `busi_type=concept` | **抢跑**：`Promise.race` 1.5s |
+| 1 | `/v1/vipuser_sub` | `busi_type=concept` | 与 2~5 并发 |
+| 2 | `/kugouvip/v2/batch_union_vipinfo` | `busi_type=concept` + `userids` | `userids` 是**字符串** |
+| 3 | `/kugouvip/v1/batch_union_vipinfo` | 同上 | |
+| 4 | `/mobile/vipinfo` | `plat=0` | **只有它不用 `busi_type`** |
+| 5 | `/v1/get_union_vip`（`kugouvip.kugou.com`） | `busi_type=concept` | 同路径换域名 |
+
+选结论的规则是"第一个 `isVip` 赢；没人说会员时，只有**全部**都说'不是会员'才回非会员，
+否则回未知"。这一条照抄 JS 的 `allCompletedAreKnownOrdinary` 与 `knownNonMember` 两个变量，
+别简化成"取第一个非会员"。
+
+### 跨请求的会员历史要用 tokio 的锁
+
+`stabilizeKugouVipProbe` 的语义是「刚验证过会员 → 上游改口说不知道 → 回 `stale_positive`」，
+所以历史必须**跨请求**存活（JS 是模块级 `Map`）。Rust 侧做成
+`OnceLock<tokio::sync::Mutex<InMemoryVipHistory>>`：要**持锁跨 `await`** 跑完整段编排，
+std 的 guard 不是 `Send`，axum handler 会直接编不过 —— 这个坑在 `shared_history()` 的注释里。
+
+**已知偏差**：JS 的 1.5s / 5s 两个计时器是"到点收手"；Rust 侧 `join_all` 等全部落地
+（每条请求仍有 12s 上限）。慢网下会多等几秒，结论不变。
+
+### 第十二刀：汽水本地状态层（`status` / `login/status` / `logout` / `signature/status`）
+
+汽水与 QQ / 酷狗的根本区别：**它的登录不许走 cookie 旁路**。
+
+仓库里有一条产品红线测试（`tests/qishui-passport-qr-login.test.js` 第三个用例）：
+
+```js
+assert.doesNotMatch(server, /pn === '\/api\/qishui\/login\/cookie'/);
+assert.doesNotMatch(ui, /openQishuiMusicLogin/);
+assert.doesNotMatch(main, /ipcMain\.handle\('qishui-music-open-login'/);
+assert.doesNotMatch(preload, /openQishuiMusicLogin/);
+```
+
+理由在 `qishui-api.js` 的注释里：旧版 OpenAPI token 可以支撑目录与推荐，但
+**绝不能绕过官方扫码登录去冒充用户**。所以"开官方窗口抓 cookie 然后立即登录"这条路
+（本刀一开始写完的那一版）**已被红线否掉并全部回退**——包括 `server.js` 的路由、
+前端 `openQishuiWebLogin`、桥的 `openQishuiMusicLogin`、登录窗口的 `LoginProvider::Qishui`。
+
+留下的只有本地状态层：
+
+| 层 | 文件 | 说明 |
+|---|---|---|
+| 纯逻辑 | `mineradio-core/src/qishui_status.rs` | `get_status` 的字段合成、`normalize_token`、`oauth_config`、`cookie_user_id`（sha1 前 12 + `web:`）、`logout_body` |
+| 宿主 | `mineradio-server/src/qishui_host.rs` | `BridgeHost` 的 `std::fs` 实现；原生签名模块三方法返回失败（`ready` 恒假） |
+
+**录制手法第三次换**：QQ 是"切函数 + 换两个出口"，酷狗是"整模块只换一个出口"，
+汽水是**直接 require 真模块**（`getQishuiStatus` / `clearQishuiAccessToken` 都在导出里）。
+代价是**加载期常量**（`QISHUI_PUBLIC_ENABLED`）不认运行时设的 env ——
+必须每条用例清 `require.cache` 重新 require。第一次录就踩了：`public-search-off` 的
+`search` 仍是 `true`。
+
+**依赖从应答反推**：`qishuiAccessToken` / `qishuiAccessTokenInfo` 没有导出，而它们读的是
+环境变量 + 令牌文件。所以录制时把 `tokenConfigured` / `tokenFile` / `tokenSource` /
+`oauth*` / `signatureBridge` 从应答里取出来当 `StatusDeps` —— 回放因此证明的是
+**字段合成规则**，不是"环境解析"。整套做法与 QQ 的 `compose` 同一个角色。
+
+**三处刻意偏差**
+
+1. **没有 profile 增强**。JS 的 `handleQishuiStatus` 在 `webSession` 为真时会打一组
+   `/luna/pc/*` 拿真实昵称与会员状态；**失败会整单降级成 `qishuiSessionFailure`，
+   那个分支把 `loggedIn` 强行改成 `false`**。Rust 没这层，所以已登录时直接回本地状态
+   （昵称是占位的「汽水音乐账号」）。宁可少几个 profile 字段，也不能因为"验证还没实现"
+   就报未登录 —— 补增强时要让它**可选**（成功才覆盖，失败保持本地状态）。
+2. **加密信封解不开**。`.qishui-token` 的 `MR1` 信封要 `safeStorage` 派生的主密钥，
+   Rust 壳还没有那条链路，读到信封按"没有令牌"处理，不会把密文当令牌发出去。
+3. **OAuth 配置文件没读**。只认环境变量三组；`.qishui-oauth.json` 的解密同样卡在主密钥上。
+
+**下一个真问题**：`AuthHost` 的 6 个宿主方法 —— 已在第十三刀落地，见下。
+
+### 第十三刀：汽水扫码登录（`login/qrcode` / `login/check` + AuthHost）
+
+`qishui_auth::Runtime` 的纯逻辑（116 条回放）早就在了，这一刀补的是**只有窗口才做得了**的
+六件事，以及把结果接到 `/api` 上的两条路由。
+
+| 层 | 文件 | 说明 |
+|---|---|---|
+| 资产 + 回传通道 | `src-tauri/src/qishui_assets.rs` | 六个资产的本地 HTTP（随机端口 + 36 位 hex 前缀）、`bdms.js` 本地重定向、`POST __reply` |
+| 宿主 | `src-tauri/src/qishui_auth_host.rs` | `AuthHost` 九个方法 + `QrConfigStore` 明文实现 + `SystemRng` |
+| 装配 | `src-tauri/src/qishui_qr.rs` | 三层串联 + 服务端后端槽适配（专用线程） |
+| 服务端 | `mineradio-server` | `QishuiQrBackend` trait、`qishui_qr_slot()`、两条路由 |
+
+**为什么回传通道不是 `eval_with_callback`**：Tauri 2.12 有 `eval_with_callback`（结果序列化成
+JSON 回调），但它**不认 Promise** —— `__qishuiRequest` / `__qishuiSecondVerify` 都返回 Promise，
+序列化出来是 `{}`。三条备选（IPC invoke / `location.href` / `fetch`）里只有最后一条不导航、
+不限长度、且天然走本地资产服务器。`AuthBridge` 用 `oneshot` 把 `{id, ok, value|error}` 收回来。
+
+**四条踩过才知道的坑**
+
+1. 🔴 **`Promise.resolve(源码)` 只认单表达式**。`localStorage.setItem(...); …; true` 这种多语句体
+   嵌进去就是语法错误，整段包装脚本一行都不跑 → 报"页面没有回传结果"，看不出原因。
+   **必须 `eval(<JSON 字符串>)`**：返回 completion value，与 `executeJavaScript(script, true)` 同义。
+2. 🔴 **不能轮询 `document.readyState` 判页面就绪**。导航途中旧文档仍是 `complete`，
+   第一条探针在旧上下文里立刻为真，紧接着的求值落进正在拆掉的上下文 → "第一条成功、
+   第二条必超时"。用 `WebviewWindowBuilder::on_page_load` 的 `Finished` 事件。
+3. 🔴 **独立 data 目录 + `--disable-web-security`，且不带 `--remote-debugging-port`**。
+   独立目录是隔离（复用主窗口那份会把主窗口 cookie/localStorage 一起清空）；
+   `--disable-web-security` 对应 JS 的 `webSecurity: false`（带凭据的跨站请求遇上上游
+   `ACAO: *` 会被拒）；不带调试端口是因为独立目录会建第二个 WebView2 environment，
+   端口已被主窗口占用时第二个起不来（窗口壳建好、里面没 webview）。
+4. 🔴 **non-`Send` 的 future 交给专用线程**。`qishui_qr_login` 的 `BoxFuture` 刻意不带 `Send`
+   （注释原文：P3 桥接层再在调用侧包专用线程）。axum handler 必须 `Send`，所以
+   `spawn_blocking` + 线程内自建单线程运行时跑完整段，只回传 `Result<Value, QrLoginError>`。
+   **core 里三份 `AuthHost` 实现一行没改**。
+
+**实跑结论**（`ztest/qishui-probe.js`，真起隐藏窗口）：`seed 页就绪 → msToken 写回 →
+安全页就绪 → bdms 就绪`，`GET /api/qishui/login/qrcode` 回 200 且带真令牌与 SVG 二维码。
+证明资产服务器、本地 `bdms` 重定向、签名注入、`a_bogus` 44 位校验、上游下发**全部成立**；
+只剩真人扫一次码。
 
 ---
 
@@ -3473,6 +3638,47 @@ rid 只看 `id`、limit 用 hot 区间、radio 兜底漏掉 `rid` 键、detail �
 | **L4 e2e 冒烟** | 启动 → 搜索 → 播放 → 歌词 → 桌面歌词 → 壁纸 → 退出 | 1 条主链 + 3 条分支 | `tauri-driver` + msedgedriver（Windows） |
 
 **明确放弃**：把 204 个源码字符串断言移植成 Rust。它们在 Electron 侧防的是"有人手滑改了 `.js`"，Rust 侧换语言后前提消失，重新写等于复制噪音。`docs/GUARD-LEDGER.md` 转只读。
+
+---
+
+### 第十四刀：汽水 logout 的 `clear()` + Spotify 配置 / 令牌 / OAuth
+
+**汽水**：`/api/qishui/logout` 补上 `qishuiQrLogin.clear()` 的等价物 ——
+`backend.clear()`（代次 +1、清 active/confirmed、抹配置里的 cookie/msToken、清分区）→
+删令牌 → 写空 cookie。槽空则跳过；`clear()` 失败回 500（分区没清干净不能谎报成功）。
+
+**Spotify**：三层一次接通。
+
+| 层 | 文件 | 说明 |
+|---|---|---|
+| 存储 | `crates/mineradio-server/src/spotify_store.rs` | 两份 JSON 的读写删；`MR1` 信封读作空、写前备份 |
+| 纯逻辑 | `mineradio_core::spotify_auth` | `pkce_pair` / `oauth_state`（base64url 无填充） |
+| 路由 | `handlers.rs` | `/api/spotify/{status,config,logout}` |
+| OAuth 宿主 | `src-tauri/src/spotify_login.rs` | 本机回调监听 + 系统浏览器 + 换码 + 落盘 |
+| 桥 | `src-tauri/src/bridge/commands.js` | 四个方法 + `spotify-oauth-url` 事件 |
+
+**四条定下来的规矩**
+
+1. 🔴 **`MR1` 信封读作空、写前备份**：加密本体是 Electron `safeStorage`（app 绑定），
+   Rust 没有对应物；直接覆盖会抹掉旧版授权且无法回滚。
+2. 🔴 **`code_challenge` 必须 base64url 无填充**：标准 base64 会被 `invalid_request` 拒，
+   错误里不说字母表的问题。
+3. 🔴 **`state` 不对的回调只回一句话，不终结本次**；**同一时刻只允许一次授权**
+   （Windows `SO_REUSEADDR` 允许重复 bind，回调会落到先绑的那个）。
+4. **登出只删令牌，不动配置**（Client ID 是设置，不是凭据）。
+
+### 第十五刀：Apple Music 六条路由接真实语义
+
+`AppleMusicApi<R: Requester>` 早已搬完并有 recorded 回放，缺 `Requester` 真实现。
+这一刀先接 `NoRequester`，让六条路由从 501 变成**正确的失败语义**
+（`APPLE_MUSIC_RUNTIME_UNAVAILABLE`，与 Electron 未装宿主时完全一致）。
+501 会被读成"还没搬"并隐藏入口；两者混淆就永远分不清是没搬还是没装。
+
+**下一步**：`Requester` = 独立原生进程 + stdin/stdout 逐行 JSON（`{id, operation, ...}` /
+`{id, ok, data|error}`，并发 24、`native_<n>`）。业务操作不直接透传 —— 父进程要用
+`companionRequests.cjs` 的 `requestExpression` 把 `readFromPage` 等六个函数
+`toString()` 嵌进页内表达式（462 行）。计划 `include_str!` 原样带着那份脚本，
+Rust 只做进程管理与调度；宿主二进制在 P5 随 `resources/apple-music/` 发出。
 
 ---
 

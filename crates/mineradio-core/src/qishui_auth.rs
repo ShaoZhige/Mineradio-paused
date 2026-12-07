@@ -417,6 +417,43 @@ pub const QR_STYLE: QrStyle = QrStyle {
     light: "#ffffff",
 };
 
+/// `QRCode.toDataURL(text, style)` 的替身：SVG + base64 data URL。
+///
+/// 与 `netease_login_qr::qr_data_url` 的分工：那个是给网易云的固定样式，这里是
+/// **参数化**版本（汽水的宿主实现要用 [`QR_STYLE`] 里的颜色与边长）。
+///
+/// 两处刻意偏差，都是渲染器能力决定的：
+///
+/// 1. **输出是 SVG，不是 PNG**。前端是 `<img src>`，两种都认（网易云那条已经在用 SVG）。
+/// 2. **留白按模块数算，不是按像素**。`margin: 2` 在 JS 里是 2 像素；这里
+///    `quiet_zone` 只有"有/无"（有就是标准要求的 4 模块）。像素级留白对扫码没有影响，
+///    不做逐像素比对 —— 与网易云那条同一个口径。
+pub fn qr_data_url(text: &str, style: &QrStyle) -> Result<String, AuthError> {
+    use base64::Engine;
+    use qrcode::render::svg;
+
+    let level = match style.error_correction_level {
+        "L" => qrcode::EcLevel::L,
+        "Q" => qrcode::EcLevel::Q,
+        "H" => qrcode::EcLevel::H,
+        // 默认 M：JS 侧也只有这一个取值。
+        _ => qrcode::EcLevel::M,
+    };
+    let code = qrcode::QrCode::with_error_correction_level(text.as_bytes(), level)
+        .map_err(|error| AuthError::new(format!("二维码内容超出容量：{error}")))?;
+    let mut renderer = code.render::<svg::Color>();
+    renderer
+        .quiet_zone(style.margin > 0)
+        .min_dimensions(style.width, style.width)
+        .dark_color(svg::Color(style.dark))
+        .light_color(svg::Color(style.light));
+    let svg = renderer.build();
+    Ok(format!(
+        "data:image/svg+xml;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(svg.as_bytes())
+    ))
+}
+
 // ---------- 宿主 ----------
 
 /// 一次 passport 请求的完整形状。宿主只负责"把它发出去"，怎么发不管。
@@ -1266,6 +1303,40 @@ mod tests {
         assert_eq!(digits.len(), 4);
         assert_eq!(digits, "5555");
         assert_eq!(digits.chars().next().unwrap(), '5', "首位落在 [1,8] 之内");
+    }
+
+    #[test]
+    fn qr_data_url_renders_a_svg_with_the_given_palette() {
+        let url = qr_data_url(
+            "https://bff-pc.qishui.com/light/invoke/scan_login?token=t",
+            &QR_STYLE,
+        )
+        .expect("正常内容");
+        assert!(url.starts_with("data:image/svg+xml;base64,"), "{url}");
+
+        use base64::Engine;
+        let encoded = url.trim_start_matches("data:image/svg+xml;base64,");
+        let svg = String::from_utf8(
+            base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .expect("base64"),
+        )
+        .expect("utf-8");
+        // `min_dimensions` 是**下限**：渲染器把模块边长取整到整数像素，所以实际边长
+        // 会是 360 向上取整到"模块数 × 整数倍"。只要不小于 360 就是这条参数生效了。
+        let width: u32 = svg
+            .split("width=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(0);
+        assert!(width >= 360, "min_dimensions 生效（实际 {width}）：{svg}");
+        assert!(svg.contains("#000000"), "dark 色进 SVG");
+        assert!(svg.contains("#ffffff"), "light 色进 SVG");
+
+        // 超长内容 → 编码失败，错误是"装不下"，不是 panic。
+        let error = qr_data_url(&"x".repeat(10_000), &QR_STYLE).unwrap_err();
+        assert!(error.message.contains("超出容量"), "{}", error.message);
     }
 
     #[test]

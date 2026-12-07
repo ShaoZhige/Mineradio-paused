@@ -14,8 +14,17 @@ tauri = { version = "2", features = [] }
 mineradio-core = { path = "../crates/mineradio-core" }
 mineradio-server = { path = "../crates/mineradio-server" }
 mineradio-log = { path = "../crates/mineradio-log" }
+# Spotify 的 OAuth 换码与 `web api` 调用都走这一层（含「POST 必须自己补 Content-Type」
+# 那条修正，见 mineradio_http::client 的注释）。
+mineradio-http = { path = "../crates/mineradio-http" }
+# 回调地址的解析与查询串解码（`URL` / `URLSearchParams` 的等价物）。
+url = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
+# 汽水登录的设备身份与 trace id 要真随机（`crypto.randomBytes` / `crypto.randomUUID`）。
+# 两个都已经在依赖树里（rsa / uuid 各自带进来的），提到直接依赖不新增下载。
+getrandom = "0.3"
+uuid = { version = "1", features = ["v4"] }
 
 [[bin]]
 name = "mineradio-desktop"

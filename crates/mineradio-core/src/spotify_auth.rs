@@ -18,11 +18,14 @@
 //! 3. **`URLSearchParams` 的编码是 form-urlencoded**：空格写 `+`、`~` 写 `%7E`，
 //!    与 `encodeURIComponent` 不同。`authorize_url` 与 `token_body` 都走这套。
 
+use base64::Engine as _;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use url::form_urlencoded;
 use url::Url;
 
 use crate::js::{js_number, js_number_to_string, js_round, js_string, js_truthy, num};
+use crate::qishui_auth::Rng;
 use crate::spotify_mapping::{
     error_details, inspect_redirect_uri, normalize_scopes, normalize_text, unique_list,
 };
@@ -44,6 +47,35 @@ pub const DEFAULT_SCOPES: [&str; 8] = [
     "playlist-modify-private",
     "playlist-modify-public",
 ];
+
+/// `base64Url(buffer)`：`+/` 换 `-_`，去掉尾部 `=`。
+///
+/// PKCE 的 `code_verifier` 与 `code_challenge` 都必须是这个字母表 —— 用标准 base64 会被
+/// Spotify 以 `invalid_request` 拒掉，而且错误里不会说"你用了错的字母表"。
+fn base64_url(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// `createSpotifyPkcePair()`。
+///
+/// `code_verifier` = 48 字节随机数的 base64url（64 字符，落在 RFC 7636 的 43–128 内）；
+/// `code_challenge` = 它自己的 SHA-256 再 base64url（S256）。
+pub fn pkce_pair(rng: &dyn Rng) -> Value {
+    let verifier = base64_url(&rng.bytes(48));
+    let digest = Sha256::digest(verifier.as_bytes());
+    json!({
+        "codeVerifier": verifier,
+        "codeChallenge": base64_url(&digest),
+    })
+}
+
+/// `crypto.randomBytes(16).toString('hex')`：32 位小写十六进制。
+pub fn oauth_state(rng: &dyn Rng) -> String {
+    rng.bytes(16)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 
 /// 冷却下限：短于这个值的退避会被滚动窗口立刻再撞一次。
 pub const RATE_LIMIT_MIN_COOLDOWN_MS: f64 = 20_000.0;
@@ -777,6 +809,42 @@ mod tests {
         assert!(is_transient(&json!({ "code": "ETIMEDOUT" })));
         assert!(is_transient(&json!({ "message": "read ECONNRESET" })));
         assert!(!is_transient(&json!({ "statusCode": 404 })));
+    }
+
+    struct FixedRng(u8);
+
+    impl Rng for FixedRng {
+        fn int(&self, min: u64, _max: u64) -> u64 {
+            min
+        }
+        fn bytes(&self, size: usize) -> Vec<u8> {
+            vec![self.0; size]
+        }
+        fn uuid(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn pkce_verifier_is_url_safe_and_the_challenge_is_its_sha256() {
+        let pair = pkce_pair(&FixedRng(0xFF));
+        let verifier = pair["codeVerifier"].as_str().expect("verifier");
+        // 48 字节 → 64 个字符、无填充（48 能被 3 整除，所以没有 `=`）。
+        assert_eq!(verifier.len(), 64);
+        assert!(!verifier.contains('='), "PKCE 不许带填充：{verifier}");
+        assert!(verifier
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        // 0xFF 落在 URL_SAFE 字母表的尾部：标准表这里是 `/`。
+        assert!(verifier.starts_with("____"), "{verifier}");
+        let expected = base64_url(Sha256::digest(verifier.as_bytes()).as_slice());
+        assert_eq!(pair["codeChallenge"], json!(expected));
+    }
+
+    #[test]
+    fn oauth_state_is_32_lowercase_hex_characters() {
+        let state = oauth_state(&FixedRng(0x0A));
+        assert_eq!(state, "0a".repeat(16));
     }
 
     #[test]

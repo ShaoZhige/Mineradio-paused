@@ -156,9 +156,7 @@ pub async fn open_provider_login_window(app: AppHandle, provider: String) -> Res
     .map_err(|error| format!("派发建窗任务失败：{error}"))?;
 
     // 两层 ?：外层是 oneshot 的 RecvError，内层是 build() 自己的 Err。
-    let window = rx
-        .await
-        .map_err(|_| "建窗任务被丢弃".to_string())??;
+    let window = rx.await.map_err(|_| "建窗任务被丢弃".to_string())??;
 
     // 用户点 X 之后不是立刻销毁，而是打标 —— cookie 只能在窗口活着的时候读。
     let close_requested = Arc::new(AtomicBool::new(false));

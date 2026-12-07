@@ -137,6 +137,55 @@
   api.openQQMusicLogin = function () { return openProviderLogin('qq'); };
   api.openKugouMusicLogin = function () { return openProviderLogin('kugou'); };
 
+  // ---- Spotify：系统浏览器 + PKCE + 本机 5588 回调 ----
+  //
+  // 与上面三个不是同一条路：那三个开的是**应用内的 WebView2 窗口**，Spotify 必须用
+  // 用户的**系统浏览器**完成授权（官方只认这条）。所以这一组是「Rust 起本机回调
+  // 监听 → 拉浏览器 → 等 code → 换令牌 → 落盘」，对应 `desktop/spotify-login.js`。
+  //
+  // `verifySpotifyMusicSetup` 与 `clearSpotifyMusicLogin` 在占位桥里是
+  // NOT_IMPLEMENTED，前端会把它当成"没有桥"，所以三个都要覆写。
+  function listenTauriEvent(event, handler) {
+    if (typeof handler !== 'function' || typeof internals.transformCallback !== 'function') {
+      return function () {};
+    }
+    var handlerId = internals.transformCallback(function (message) {
+      try {
+        handler(message && message.payload);
+      } catch (_) {}
+    });
+    var off = function () {};
+    invoke('plugin:event|listen', {
+      event: event,
+      // 2.x 的 target 是结构化的：`Any` 表示不限窗口标签。
+      target: { kind: 'Any' },
+      handler: handlerId,
+    })
+      .then(function (eventId) {
+        off = function () {
+          try {
+            invoke('plugin:event|unlisten', { event: event, eventId: eventId });
+          } catch (_) {}
+        };
+      })
+      .catch(function () {});
+    return function () {
+      try {
+        off();
+      } catch (_) {}
+    };
+  }
+
+  api.openSpotifyMusicLogin = function () { return invoke('spotify_open_login'); };
+  api.verifySpotifyMusicSetup = function () { return invoke('spotify_verify_setup'); };
+  api.clearSpotifyMusicLogin = function () { return invoke('spotify_clear_login'); };
+  api.openSpotifyAuthUrl = function (url) {
+    return invoke('open_external_url', { url: String(url || '') });
+  };
+  api.onSpotifyOAuthUrl = function (handler) {
+    return listenTauriEvent('spotify-oauth-url', handler);
+  };
+
   // ---- 拖动 ----
   // 前端为 Electron 写的 `-webkit-app-region: drag` 在 WebView2 里不生效（那是
   // Electron 主进程的私有实现）。Tauri 认 `data-tauri-drag-region`，这里在页面

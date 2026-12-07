@@ -84,6 +84,10 @@ mod tests {
             "login_easter_egg_status",
             "login_easter_egg_unlock",
             "login_easter_egg_reset",
+            "spotify_open_login",
+            "spotify_verify_setup",
+            "spotify_clear_login",
+            "open_external_url",
         ] {
             assert!(shim.contains(command), "补丁缺少命令 {command}");
         }

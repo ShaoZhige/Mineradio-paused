@@ -16,6 +16,10 @@
 mod bridge;
 mod commands;
 mod login_window;
+mod qishui_assets;
+mod qishui_auth_host;
+mod qishui_qr;
+mod spotify_login;
 mod sysinfo;
 
 use std::path::PathBuf;
@@ -50,6 +54,49 @@ pub(crate) fn locate_user_data_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("Mineradio"))
 }
 
+/// Spotify 的凭据文件落在**项目根**（`public/` 的上一级）。
+///
+/// 与 `server/spotify-api.js` 的 `path.join(__dirname, '..')` 同一个位置 ——
+/// 两版必须共享 `.spotify-credentials.json` 与 `.spotify-token.json`，
+/// 否则用户换版本就得重新授权。
+fn spotify_root(public_dir: &std::path::Path) -> PathBuf {
+    public_dir
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| public_dir.to_path_buf())
+}
+
+/// 汽水扫码登录的会话卡（`.qishui-qr-login.json`）。
+///
+/// 与 `server/qishui-qr-login.js` 的 `DEFAULT_CONFIG_FILE` 同一个文件：`<项目根>/.qishui-qr-login.json`
+/// （`public/` 的上一级），并支持 `QISHUI_QR_CONFIG_FILE` 覆盖。**位置必须一致** ——
+/// 这是两版共享 `deviceId` / `cookie` 的唯一通道。
+fn locate_qishui_config(public_dir: &std::path::Path) -> PathBuf {
+    if let Ok(custom) = std::env::var("QISHUI_QR_CONFIG_FILE") {
+        if !custom.trim().is_empty() {
+            return PathBuf::from(custom);
+        }
+    }
+    public_dir
+        .parent()
+        .map(|root| root.join(".qishui-qr-login.json"))
+        .unwrap_or_else(|| PathBuf::from(".qishui-qr-login.json"))
+}
+
+/// 汽水登录窗口独占的 WebView2 user data 目录。
+///
+/// 目录名必须是 `qishui-auth-v6`：`QishuiAuthHost::clear_storage` 会按这个名字做一层
+/// 校验才肯递归删除（防止以后有人改路径时把整个 `userdata/` 交出去）。
+fn locate_qishui_profile() -> PathBuf {
+    locate_user_data_dir()
+        .map(|dir| dir.join("qishui-auth-v6"))
+        .unwrap_or_else(|| {
+            std::env::temp_dir()
+                .join("mineradio")
+                .join("qishui-auth-v6")
+        })
+}
+
 /// 主窗口实际使用的 WebView2 环境（参数串 + user data 目录）。
 ///
 /// 后来创建的窗口（官方登录窗口）**必须**整套复用：
@@ -68,7 +115,7 @@ pub(crate) struct WebviewEnv {
 ///
 /// 照抄 `wry-0.57.3/src/webview2/mod.rs` —— 一旦我们调用 `additional_browser_args`
 /// 就会**整体替换**这串默认值，漏掉它右键菜单和 SmartScreen 弹窗会重新冒出来。
-const WEBVIEW2_DEFAULT_ARGS: &str =
+pub(crate) const WEBVIEW2_DEFAULT_ARGS: &str =
     "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
 
 /// 开发期调试通道：设了 `MINERADIO_WEBVIEW2_DEBUG_PORT=9333` 才返回 (端口, 专属 data dir)。
@@ -97,7 +144,7 @@ fn webview_debug_settings() -> Option<(String, PathBuf)> {
 ///
 /// 串起来之前必须保留 [`WEBVIEW2_DEFAULT_ARGS`]：`additional_browser_args` 是**整体替换**
 /// 而不是追加，漏掉默认串会让 mini menu 与 SmartScreen 拦截自己回来。
-fn webview_extra_args() -> Option<String> {
+pub(crate) fn webview_extra_args() -> Option<String> {
     std::env::var("MINERADIO_WEBVIEW2_ARGS")
         .ok()
         .map(|value| value.trim().to_string())
@@ -134,9 +181,13 @@ fn main() {
     }
 
     let public_dir = locate_public_dir();
-    let server = match runtime.block_on(mineradio_server::start_with_logger(
+    // 汽水扫码的后端要 `AppHandle`，而那是 `setup` 里才有的 —— 所以先带着空槽起服务，
+    // 等 `setup` 再把实现填进去。见 `mineradio_server::qishui_qr_slot` 的注释。
+    let qishui_slot = mineradio_server::qishui_qr_slot();
+    let server = match runtime.block_on(mineradio_server::start_with_qishui_qr(
         public_dir.clone(),
         logger.clone(),
+        Arc::clone(&qishui_slot),
     )) {
         Ok(server) => server,
         Err(err) => {
@@ -221,6 +272,27 @@ fn main() {
                 // user data folder 始终配同一套 browser args。
                 builder = builder.data_directory(data_dir.clone());
             }
+            // 汽水扫码：把窗口宿主装起来塞进服务端的槽。这里只是构造（不建 WebView2），
+            // 真正的窗口要等用户点"扫码登录"才起 —— 没登录过的人永远不付这份开销。
+            let login = qishui_qr::build(
+                app.handle().clone(),
+                locate_qishui_config(&public_dir),
+                locate_qishui_profile(),
+            );
+            if qishui_slot
+                .set(Arc::new(qishui_qr::QishuiQrHandler::new(login)))
+                .is_err()
+            {
+                println!("[mineradio] setup：汽水扫码后端槽已被填过，跳过");
+            }
+            // Spotify 的浏览器授权：把登录宿主交给 managed state。这里只构造
+            // （一个出网客户端 + 两把锁），不起监听 —— 端口要等用户真的点登录才绑。
+            match spotify_login::SpotifyLogin::new(spotify_root(&public_dir)) {
+                Ok(login) => {
+                    let _ = app.manage(login);
+                }
+                Err(error) => println!("[mineradio] setup：Spotify 登录宿主初始化失败：{error}"),
+            }
             println!("[mineradio] setup：开始创建窗口");
             let window = builder.build()?;
             println!("[mineradio] setup：窗口就绪（label={}）", window.label());
@@ -235,6 +307,10 @@ fn main() {
             commands::login_easter_egg_unlock,
             commands::login_easter_egg_reset,
             login_window::open_provider_login_window,
+            spotify_login::spotify_open_login,
+            spotify_login::spotify_verify_setup,
+            spotify_login::spotify_clear_login,
+            spotify_login::open_external_url,
         ])
         .build(tauri::generate_context!())
         .expect("构建 Tauri 应用失败")

@@ -16,10 +16,12 @@
 
 mod api;
 mod handlers;
+mod qishui_host;
+pub mod spotify_store;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Context;
 use axum::extract::{Request, State};
@@ -28,10 +30,11 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::{Json, Router};
-use serde_json::json;
+use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
+use mineradio_core::qishui_qr_login::QrLoginError;
 use mineradio_core::static_assets;
 use mineradio_log::{Fields, Level, Logger};
 
@@ -91,6 +94,20 @@ struct AppState {
     track_index_cache: Arc<mineradio_core::netease_playlist_tracks::TrackIndexCache>,
     /// 日志出口；`None` = 这条链路没接日志（测试、裸跑服务）。
     logger: Option<Arc<Logger>>,
+    /// 汽水扫码登录的后端。空槽 = 裸跑服务（没有窗口），两条扫码路由回 501。
+    ///
+    /// 为什么走 trait 而不是直接依赖宿主：`/api/qishui/login/qrcode` 要在一个**真实的
+    /// Chromium 页面**里算 `a_bogus` 签名，这是 Tauri 侧才有的能力；服务 crate 刻意
+    /// 不依赖 tauri（见 mineradio-core 的 Cargo.toml 头注释）。
+    ///
+    /// 为什么是 `OnceLock` 而不是 `Option`：后端要 `AppHandle`，而 `AppHandle` 只有
+    /// `tauri::Builder::setup` 里才有 —— 那时服务**已经**在跑了（窗口 URL 要端口）。
+    /// 于是服务先带着一个空槽启动，`setup` 里再把后端填进去。两条扫码路由都是窗口
+    /// 侧发起的，填槽必然早于第一次请求。
+    qishui_qr: Arc<OnceLock<Arc<dyn QishuiQrBackend>>>,
+    /// Apple Music 的歌词缓存（30 分钟 / 200 条）。与 JS 的模块级
+    /// `appleMusicLyricCache` 一致：**不绑 requester**，换一次 API 实例仍然命中。
+    apple_music_lyrics: Arc<std::sync::Mutex<mineradio_core::apple_music_api::LyricCache>>,
 }
 
 impl AppState {
@@ -128,12 +145,42 @@ impl ServerHandle {
     }
 }
 
+/// 汽水扫码登录的宿主能力。
+///
+/// 四个方法对应 `qishui_qr_login.js` 里 `createQishuiQrLoginBridge` 的四个出口：
+/// `createQrCode` / `checkQrConnect` / `getStatus` / `clear`。**只有这四个** ——
+/// 路由层要的另外两样（当前 cookie、是否已登录）从 `status()` 里取。
+///
+/// 为什么不是 `async fn in trait`：要能 `Arc<dyn ...>` 放进 [`AppState`]，
+/// 而带 `async fn` 的 trait 不是 dyn-compatible。
+pub trait QishuiQrBackend: Send + Sync {
+    fn create_qr_code(&self) -> QrFuture<'_, Result<Value, QrLoginError>>;
+    fn check_qr_connect<'a>(&'a self, token: &'a str) -> QrFuture<'a, Result<Value, QrLoginError>>;
+    fn clear(&self) -> QrFuture<'_, Result<Value, QrLoginError>>;
+    /// `getStatus()`：`{ loggedIn, cookieReady, qrPending, qrConfirmed, ... }`。
+    fn status(&self) -> Value;
+    /// `getCookie()`：会话卡里存的那份 Cookie 头。
+    fn cookie(&self) -> String;
+}
+
+/// [`QishuiQrBackend`] 的返回类型别名。
+pub type QrFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
 /// 绑定 `127.0.0.1:0`（系统分配端口）并开始服务。
 ///
 /// 只绑回环地址是刻意的：Electron 时代的服务也是本地私有的，Tauri 侧不能因为"反正本机"
 /// 就监听到 0.0.0.0 —— 那会把整个曲库接口暴露到局域网。
 pub async fn start(public_dir: PathBuf) -> anyhow::Result<ServerHandle> {
-    start_inner(0, public_dir, None, GateConfig::from_env(), None, None).await
+    start_inner(
+        0,
+        public_dir,
+        None,
+        GateConfig::from_env(),
+        None,
+        None,
+        qishui_qr_slot(),
+    )
+    .await
 }
 
 /// 同上，但接一条 logger：`app` 作用域的 `<userdata>/app.log`。
@@ -141,12 +188,30 @@ pub async fn start_with_logger(
     public_dir: PathBuf,
     logger: Option<Arc<Logger>>,
 ) -> anyhow::Result<ServerHandle> {
-    start_inner(0, public_dir, logger, GateConfig::from_env(), None, None).await
+    start_inner(
+        0,
+        public_dir,
+        logger,
+        GateConfig::from_env(),
+        None,
+        None,
+        qishui_qr_slot(),
+    )
+    .await
 }
 
 /// 同上，但可以指定端口（`0` = 系统分配）。指定端口只用于调试。
 pub async fn start_with_port(port: u16, public_dir: PathBuf) -> anyhow::Result<ServerHandle> {
-    start_inner(port, public_dir, None, GateConfig::from_env(), None, None).await
+    start_inner(
+        port,
+        public_dir,
+        None,
+        GateConfig::from_env(),
+        None,
+        None,
+        qishui_qr_slot(),
+    )
+    .await
 }
 
 /// **仅供测试**：显式指定彩蛋门文件，绕开进程级环境变量。
@@ -168,6 +233,7 @@ pub async fn start_with_gate(
         },
         None,
         None,
+        qishui_qr_slot(),
     )
     .await
 }
@@ -186,6 +252,7 @@ pub async fn start_with_beat_cache(
         GateConfig::from_env(),
         Some(cache_dir),
         None,
+        qishui_qr_slot(),
     )
     .await
 }
@@ -206,8 +273,35 @@ pub async fn start_with_cuefield_feedback(
         GateConfig::from_env(),
         None,
         Some(feedback_file),
+        qishui_qr_slot(),
     )
     .await
+}
+
+/// 同上，但把汽水扫码登录的宿主交进来。
+///
+/// 交进来的实现持有一个隐藏的 WebView2 窗口（见 `src-tauri` 的 `qishui_auth_host`），
+/// 所以只有桌面壳能调这个入口；裸跑服务、测试一律走 [`start`] 系列，两条扫码路由回 501。
+pub async fn start_with_qishui_qr(
+    public_dir: PathBuf,
+    logger: Option<Arc<Logger>>,
+    slot: Arc<OnceLock<Arc<dyn QishuiQrBackend>>>,
+) -> anyhow::Result<ServerHandle> {
+    start_inner(
+        0,
+        public_dir,
+        logger,
+        GateConfig::from_env(),
+        None,
+        None,
+        slot,
+    )
+    .await
+}
+
+/// 一个空的后端槽。桌面壳先拿它起服务，再在 `setup` 里 `set` 进真正的实现。
+pub fn qishui_qr_slot() -> Arc<OnceLock<Arc<dyn QishuiQrBackend>>> {
+    Arc::new(OnceLock::new())
 }
 
 async fn start_inner(
@@ -217,6 +311,7 @@ async fn start_inner(
     gate: GateConfig,
     beat_cache_dir: Option<PathBuf>,
     cuefield_feedback_file: Option<PathBuf>,
+    qishui_qr: Arc<OnceLock<Arc<dyn QishuiQrBackend>>>,
 ) -> anyhow::Result<ServerHandle> {
     if !public_dir.is_dir() {
         anyhow::bail!("静态目录不存在：{}", public_dir.display());
@@ -245,6 +340,10 @@ async fn start_inner(
             mineradio_core::netease_playlist_tracks::TrackIndexCache::new(),
         ),
         logger: logger.clone(),
+        qishui_qr,
+        apple_music_lyrics: Arc::new(std::sync::Mutex::new(
+            mineradio_core::apple_music_api::LyricCache::default(),
+        )),
     };
     let token = state.token.clone();
 
@@ -991,7 +1090,7 @@ mod tests {
         let version = mineradio_core::api_routes::LOGIN_EASTER_EGG_GATE_VERSION;
         let gate_file = dir.join("gate.json");
 
-        // 1) 门文件里四个条件全对 → 放行，登录路由走到 501 桩
+        // 1) 门文件里四个条件全对 → 放行，登录路由走到真 handler
         std::fs::write(
             &gate_file,
             format!(
@@ -1004,9 +1103,14 @@ mod tests {
             .unwrap();
         let port = handle.addr.port();
         let host = format!("127.0.0.1:{port}");
-        // 用 QQ 那条：网易云这四条已经接了真 handler，不再是 501 桩。
-        let (status, _, _) = request(port, &host, "/api/qq/login/cookie", &[]).await;
-        assert_eq!(status, 501, "解锁后应走到 handler");
+        // 用 QQ 那条：它已经接了真 handler，空请求体应当落到 `INVALID_QQ_COOKIE` 的 400。
+        let (status, _, body) = request(port, &host, "/api/qq/login/cookie", &[]).await;
+        assert_eq!(status, 400, "解锁后应走到 handler");
+        assert!(
+            String::from_utf8_lossy(&body).contains("\"error\":\"INVALID_QQ_COOKIE\""),
+            "{}",
+            String::from_utf8_lossy(&body)
+        );
 
         // 2) `unlocked` 变 false → 423
         std::fs::write(
@@ -1060,13 +1164,347 @@ mod tests {
             &[],
         )
         .await;
-        assert_eq!(status, 501, "未配置门应放行");
+        assert_eq!(status, 400, "未配置门应放行（空体 → INVALID_QQ_COOKIE）");
         handle.shutdown().await;
 
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 起一个极小的上游服务器，返回 (端口, 收到的请求头收集器)。
+    /// `/api/qq/login/cookie`：两种 400 形状 + `status` 在没 cookie 时**一次都不出网**。
+    ///
+    /// 成功路径（落盘 + 资料 + VIP）由 `mineradio-core` 的 29 条回放钉着，
+    /// 这里只验接线：路由认得请求体、判定分支对、`status` 读的是 `.qq-cookie`。
+    #[tokio::test]
+    async fn qq_login_routes_wire_the_cookie_file() {
+        let (root, dir) = isolated_public_dir("mineradio-qq-login-route");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 只有 uin：缺播放票据，`partial: false`
+        let payload = br#"{"cookie":"uin=123456789"}"#;
+        let head = format!(
+            "POST /api/qq/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        );
+        let (status, _, body) = raw_exchange(port, &head, payload).await;
+        assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            parse_body(&body)["error"],
+            serde_json::json!("INVALID_QQ_COOKIE")
+        );
+        assert!(!root.join(".qq-cookie").exists(), "校验失败不该落盘");
+
+        // 2) uin + p_skey：账号同步完成但播放票据没生成，`partial: true`
+        let payload = br#"{"cookie":"p_uin=123456789; p_skey=P"}"#;
+        let head = format!(
+            "POST /api/qq/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        );
+        let (status, _, body) = raw_exchange(port, &head, payload).await;
+        assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(
+            value["error"],
+            serde_json::json!("QQ_PLAYBACK_AUTH_INCOMPLETE")
+        );
+        assert_eq!(value["partial"], serde_json::json!(true));
+
+        // 3) 没有 `.qq-cookie` 时 status 必须立刻回 `hasCookie: false`（不出网、不超时）
+        let (status, _, body) = request(port, &host, "/api/qq/login/status", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["hasCookie"], serde_json::json!(false));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `/api/kugou/login/*`：接线 + 两种放行语义。
+    ///
+    /// 成功路径（六条探头、web roleinfo、歌单补昵称）由 `mineradio-core` 的 11 条
+    /// 回放钉着；这里只验路由认得请求体、400 的判定分支对、`status` 读的是
+    /// `.kugou-cookie`。
+    #[tokio::test]
+    async fn kugou_login_routes_wire_the_cookie_file() {
+        let (root, dir) = isolated_public_dir("mineradio-kugou-login-route");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 既没登录也没 kg_mid → 400，且不该落盘
+        let payload = br#"{"cookie":"theme=dark"}"#;
+        let head = format!(
+            "POST /api/kugou/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        );
+        let (status, _, body) = raw_exchange(port, &head, payload).await;
+        assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            parse_body(&body)["error"],
+            serde_json::json!("INVALID_KUGOU_COOKIE")
+        );
+        assert!(!root.join(".kugou-cookie").exists(), "校验失败不该落盘");
+
+        // 2) 只有 kg_mid 也算放行（游客态设备 id），落盘且 `partial: false`
+        let payload = br#"{"cookie":"kg_mid=abcdef0123456789abcdef0123456789"}"#;
+        let head = format!(
+            "POST /api/kugou/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        );
+        let (status, _, body) = raw_exchange(port, &head, payload).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["saved"], serde_json::json!(true));
+        assert_eq!(value["partial"], serde_json::json!(false));
+        assert_eq!(
+            std::fs::read_to_string(root.join(".kugou-cookie")).unwrap(),
+            "kg_mid=abcdef0123456789abcdef0123456789"
+        );
+
+        // 3) status 读的是刚落的盘（不出网：没登录就不会打任何上游）
+        let (status, _, body) = request(port, &host, "/api/kugou/login/status", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["hasCookie"], serde_json::json!(true));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `/api/qishui/*` 的四条：状态、登录状态、登出、签名桥状态。
+    ///
+    /// 这些都不出网（`signatureBridge` 是纯本机探测），所以能整条在测试里跑完。
+    /// 汽水的**扫码登录**（`/api/qishui/login/qrcode` / `check`）要 WebView2 宿主，
+    /// 不在这一层，仍是 501 桩。
+    #[tokio::test]
+    async fn qishui_status_and_logout_read_the_cookie_file() {
+        let (root, dir) = isolated_public_dir("mineradio-qishui-status");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 没有 cookie：未登录，但公开搜索默认开着（`QISHUI_PUBLIC_ENABLED` 未设）
+        let (status, _, body) = request(port, &host, "/api/qishui/status", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("qishui"));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["webSession"], serde_json::json!(false));
+        assert_eq!(value["cookieReady"], serde_json::json!(false));
+
+        // 2) 塞一份 passport cookie：两条 status 路由看到的是同一个文件
+        std::fs::write(root.join(".qishui-cookie"), "sessionid=abc; uid_tt=u123456").unwrap();
+        let (status, _, body) = request(port, &host, "/api/qishui/login/status", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["loggedIn"], serde_json::json!(true));
+        assert_eq!(value["playbackMode"], serde_json::json!("direct-url"));
+        let user_id = value["userId"].as_str().unwrap_or_default();
+        assert!(
+            user_id.starts_with("web:"),
+            "userId 应该是哈希后的：{user_id}"
+        );
+        assert!(!user_id.contains("u123456"), "原始 uid 不该出现在应答里");
+
+        // 3) 签名桥状态：纯本机探测，形状是 `{ provider, bridge }`
+        let (status, _, body) = request(port, &host, "/api/qishui/signature/status", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("qishui"));
+        assert!(value["bridge"].is_object(), "bridge 应该是对象：{value}");
+
+        // 4) 登出：清空 cookie 文件、删掉令牌文件（若在），回空状态 + ok
+        std::fs::write(root.join(".qishui-token"), "legacy-token-1234567890").unwrap();
+        let (status, _, body) = request(port, &host, "/api/qishui/logout", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["ok"], serde_json::json!(true));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(
+            std::fs::read_to_string(root.join(".qishui-cookie")).unwrap(),
+            ""
+        );
+        assert!(!root.join(".qishui-token").exists(), "登出应删掉令牌文件");
+
+        // 5) 登出后再问状态：仍然是未登录（幂等）
+        let (status, _, body) = request(port, &host, "/api/qishui/status", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(parse_body(&body)["loggedIn"], serde_json::json!(false));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Spotify 的配置 / 状态 / 登出共用**项目根**上的两份文件。
+    ///
+    /// 这条测试钉住三件事：默认用的是内置客户端（不需要任何文件）、保存后配置文件
+    /// 立刻被 status 读到、登出只删令牌不删配置。
+    #[tokio::test]
+    async fn spotify_config_status_and_logout_share_the_credential_file() {
+        let (root, dir) = isolated_public_dir("mineradio-spotify");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 初始状态：内置客户端就配好了，只是没登录。
+        let (status, _, body) = request(port, &host, "/api/spotify/status", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("spotify"));
+        assert_eq!(value["configured"], serde_json::json!(true));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["configSource"], serde_json::json!("bundled"));
+        assert_eq!(
+            value["clientId"],
+            serde_json::json!(mineradio_core::spotify_auth::DEFAULT_CLIENT_ID)
+        );
+        assert_eq!(value["clientSecret"], serde_json::json!(""));
+        assert_eq!(value["profileReady"], serde_json::json!(false));
+        assert_eq!(value["channel"], serde_json::json!("web-api"));
+
+        // 2) 保存一份"自己的应用"配置（Client ID + 它自己的回调）。
+        let payload =
+            br#"{"clientId":"0123456789abcdef","redirectUri":"http://127.0.0.1:43879/callback"}"#;
+        let head = format!(
+            "POST /api/spotify/config HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        );
+        let (status, _, body) = raw_exchange(port, &head, payload).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["ok"], serde_json::json!(true));
+        assert_eq!(value["saved"], serde_json::json!(true));
+        assert_eq!(value["clientId"], serde_json::json!("0123456789abcdef"));
+        assert_eq!(value["oauthConfigured"], serde_json::json!(true));
+
+        // 3) status 立刻能看到那份配置，且回退规则没有误伤。
+        let (status, _, body) = request(port, &host, "/api/spotify/status", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["clientId"], serde_json::json!("0123456789abcdef"));
+        assert_eq!(value["configSource"], serde_json::json!("file"));
+        assert_eq!(value["ignoredCustomClient"], serde_json::json!(false));
+
+        // 4) 塞一份令牌：登录态由**本地令牌**决定，零网络。
+        std::fs::write(
+            root.join(".spotify-token.json"),
+            br#"{"accessToken":"a1","refreshToken":"r1","expiresAt":99999999999999,"scope":"user-read-private user-library-modify playlist-modify-private playlist-modify-public","authorizedAt":1770000000000}"#,
+        )
+        .unwrap();
+        let (status, _, body) = request(port, &host, "/api/spotify/status", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["loggedIn"], serde_json::json!(true));
+        assert_eq!(value["tokenConfigured"], serde_json::json!(true));
+        assert_eq!(value["tokenReady"], serde_json::json!(true));
+        assert_eq!(value["accountWriteReady"], serde_json::json!(true));
+        assert_eq!(
+            value["capabilities"]["likedTracks"],
+            serde_json::json!(true)
+        );
+        assert_eq!(value["capabilities"]["likeWrite"], serde_json::json!(true));
+
+        // 5) 登出：令牌文件没了，配置文件还在（Client ID 是设置，不是凭据）。
+        let (status, _, body) = request(port, &host, "/api/spotify/logout", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(parse_body(&body)["loggedIn"], serde_json::json!(false));
+        assert!(!root.join(".spotify-token.json").exists(), "登出应删令牌");
+        assert!(
+            root.join(".spotify-credentials.json").exists(),
+            "登出不该动配置"
+        );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Apple Music：没有宿主时六条路由都如实报 runtime-unavailable。
+    ///
+    /// 这条测试的价值在于**区分两件事**：501 是"这个版本还没搬"，
+    /// `APPLE_MUSIC_RUNTIME_UNAVAILABLE` 是"本机没有宿主"。前端对前者会隐藏入口，
+    /// 对后者会显示可重试的提示 —— 混淆了就永远修不好。
+    #[tokio::test]
+    async fn apple_music_routes_report_runtime_unavailable_without_a_host() {
+        let (root, dir) = isolated_public_dir("mineradio-apple-music");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) =
+            request(port, &host, "/api/apple-music/search?keywords=x", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("applemusic"));
+        assert_eq!(value["configured"], serde_json::json!(false));
+        assert_eq!(
+            value["error"],
+            serde_json::json!("APPLE_MUSIC_RUNTIME_UNAVAILABLE")
+        );
+        assert_eq!(value["songs"], serde_json::json!([]));
+
+        let (status, _, body) = request(port, &host, "/api/apple-music/playlists", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["playlists"], serde_json::json!([]));
+        assert_eq!(
+            value["error"],
+            serde_json::json!("APPLE_MUSIC_RUNTIME_UNAVAILABLE")
+        );
+
+        let (status, _, body) =
+            request(port, &host, "/api/apple-music/playlist/counts?ids=1,2", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["counts"], serde_json::json!({}));
+
+        let (status, _, body) =
+            request(port, &host, "/api/apple-music/playlist/tracks?id=1", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        // 正常分支的字段是 `tracks`（`songs` 只出现在路由层的 catch 里）。
+        assert_eq!(value["tracks"], serde_json::json!([]));
+        assert_eq!(
+            value["error"],
+            serde_json::json!("APPLE_MUSIC_RUNTIME_UNAVAILABLE")
+        );
+
+        // 歌词：id 不是纯数字时先被本地拒掉（不打宿主），这条与宿主在不在无关。
+        let (status, _, body) = request(port, &host, "/api/apple-music/lyric?id=i.abc", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["error"], serde_json::json!("invalid-song-id"));
+
+        let (status, _, body) =
+            request(port, &host, "/api/apple-music/lyric?id=1588262504", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["configured"], serde_json::json!(false));
+        assert_eq!(
+            value["error"],
+            serde_json::json!("APPLE_MUSIC_RUNTIME_UNAVAILABLE")
+        );
+
+        // 通用转发：GET 是 405，POST 是 503 —— 两条分支都在 JS 里。
+        let (status, _, _) = request(port, &host, "/api/apple-music/request", &[]).await;
+        assert_eq!(status, 405);
+        let payload = br#"{"operation":"accountStatus","params":{}}"#;
+        let head = format!(
+            "POST /api/apple-music/request HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        );
+        let (status, _, body) = raw_exchange(port, &head, payload).await;
+        assert_eq!(status, 503, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("appleMusic"));
+        assert_eq!(value["error"], serde_json::json!("runtime-unavailable"));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
     ///
     /// `/api/audio` 与 `/api/cover` 是**代理**，光测 Rust 侧算出来的头不够 ——
     /// 真正要证明的是"上游收到的头对不对、上游的状态与体有没有原样转出去"。

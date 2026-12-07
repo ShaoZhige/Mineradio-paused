@@ -103,6 +103,9 @@
     "neteaseqrlogin:check": "node scripts/record-netease-login-qr.js --check",
     "neteaselogout:check": "node scripts/record-netease-logout.js --check",
     "platformcaps:check": "node scripts/record-platform-capabilities.js --check",
+    "qqlogin:check": "node scripts/record-qq-login-cookie.js --check",
+    "kugoulogin:check": "node scripts/record-kugou-login-cookie.js --check",
+    "qishuistatus:check": "node scripts/record-qishui-status.js --check",
 
     "desktop:build": "cmd /c ztest\\cargo.bat build -p mineradio-desktop",
     "desktop:run": "cmd /c ztest\\run-desktop.bat",

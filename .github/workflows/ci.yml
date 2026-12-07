@@ -271,6 +271,23 @@ jobs:
       - name: Podcast detail fixtures match JS behaviour
         run: npm run podcastdetail:check
 
+      # `/api/qq/login/{cookie,status}` 29 条：两个网络出口（资料 / VIP 探测）换桩，
+      # 会员层直接 require 真的 `server/qq-vip-api.js`，所以合流规则不是复述。
+      - name: QQ login fixtures match JS behaviour
+        run: npm run qqlogin:check
+
+      # `/api/kugou/login/{cookie,status}` 11 条：整模块只换 `requestJson` 一个出口，
+      # 所以「六条探头按什么顺序打、`signature` 是多少」都是 JS 自己跑出来的。
+      - name: Kugou login fixtures match JS behaviour
+        run: npm run kugoulogin:check
+
+      # 汽水的**本地状态层**（`getQishuiStatus` / `clearQishuiAccessToken`）12 条：
+      # 不需要切函数、不需要桩 —— 那两个函数就在 `qishui-api.js` 的导出里，
+      # 按用例设环境变量后重载模块即可（`QISHUI_PUBLIC_ENABLED` 是加载期常量，
+      # 所以每条用例都要清 require 缓存）。
+      - name: Qishui status fixtures match JS behaviour
+        run: npm run qishuistatus:check
+
       # `/api/beatmap/cache/status` 20 条：映射是 `if` 块里的内联表达式，录制器按
       # `if (pn === …)` 切出整块原文再 eval，所以 expect 是 JS 自己算的。
       - name: Beatmap status mapping fixtures match JS behaviour
