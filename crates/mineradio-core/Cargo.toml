@@ -29,7 +29,9 @@ sha1 = { workspace = true }
 url = { workspace = true }
 # 播客分析的串行闸。只用到 sync feature 的 Mutex（FIFO 等待队列），不拉 runtime ——
 # 这一层只提供「排队」的原语，谁开 runtime 由调用方决定（axum / tauri / cargo test）。
-tokio = { workspace = true, features = ["sync"] }
+# `time` 是 Apple Music 宿主的请求预算：`tokio::time::timeout` 需要一个跑着的 runtime，
+# 但**不建** runtime（core 仍然只是"借"原语）。
+tokio = { workspace = true, features = ["sync", "time"] }
 serde_json = { workspace = true }
 # 汽水公开搜索的排序键（`qishuiSearchComparable`）要先做 NFKC：全角与兼容字符的
 # 折叠表无法手写，且搜索命中率直接依赖它。

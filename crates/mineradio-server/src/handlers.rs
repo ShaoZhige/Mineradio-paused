@@ -1224,25 +1224,28 @@ async fn qishui_qr_check(state: &AppState, query: &Map<String, Value>) -> Respon
 
 /// Apple Music 的六条路由。
 ///
-/// 🔴 **这一版没有 companion 宿主**。`NoRequester` 让每条路由如实回
+/// requester 是 [`mineradio_core::apple_music_host::Companion`]：宿主是**独立原生进程**
+/// （随安装包放在 `resources/apple-music/windows/`），走 stdin/stdout 的逐行 JSON。
+/// 业务操作在父进程里被翻成**页内脚本** —— `companionRequests.cjs` 的
+/// `requestExpression` 把 `readFromPage` 等六个函数 `toString()` 嵌进表达式，那六个函数
+/// 的源码由 `scripts/gen-apple-music-expressions.js` 生成成 Rust 常量
+/// （`apple_music_page.rs`），所以页面里跑的就是 JS 写的同一份逻辑。
+///
+/// exe 不在盘上时 `Companion::available()` 是 `false`，六条路由如实回
 /// `APPLE_MUSIC_RUNTIME_UNAVAILABLE` / `configured: false` —— 与 Electron 版「宿主没编出来」
 /// 时的应答**完全一致**，前端据此把 AM 面板标成 runtime-unavailable 并禁用按钮。
 /// 这比 501 强：501 会被读成「这个版本还没搬」，而真话是「本机没有宿主」。
 ///
-/// 剩下的一步是 `Requester` 的实现：宿主是**独立原生进程**（随安装包放在
-/// `resources/apple-music/windows/`），走 stdin/stdout 的逐行 JSON ——
-/// 发 `{id, operation, ...}`，收 `{id, ok, data|error}`。业务操作在父进程里被翻成
-/// **页内脚本**：`companionRequests.cjs` 的 `requestExpression` 把 `readFromPage` 等
-/// 六个函数 `toString()` 嵌进表达式。那 462 行 JS 不适合重写成 Rust，计划是用
-/// `include_str!` 原样带着那份脚本（`server/` 侧只维护一份），Rust 只做进程管理与调度。
+/// 这一层只接五个**读**操作（search / playlists / playlistTracks / playlistTrackCount /
+/// lyrics）。播放、账号、电台、登录窗口都在渲染层的 `appleMusicRequest` 桥里，不在服务端。
 fn apple_music_api(
     state: &AppState,
 ) -> mineradio_core::apple_music_api::AppleMusicApi<
-    mineradio_core::apple_music_api::NoRequester,
+    mineradio_core::apple_music_host::Companion,
     mineradio_core::apple_music_api::SystemClock,
 > {
     mineradio_core::apple_music_api::AppleMusicApi::new(
-        mineradio_core::apple_music_api::NoRequester,
+        mineradio_core::apple_music_host::Companion::clone(&state.apple_music_companion),
         mineradio_core::apple_music_api::SystemClock,
     )
     .with_lyric_cache(std::sync::Arc::clone(&state.apple_music_lyrics))
@@ -1268,7 +1271,11 @@ fn clamped_query_int(
 
 /// `/api/apple-music/request`：通用转发。
 ///
-/// 没有宿主时回 503 —— 这是 JS 的原文分支（`runtime-unavailable`），不是"未搬"。
+/// **仍然是 503**，但理由变了：这一条不是"没有宿主"，而是"宿主客户端只接了五个读操作"。
+/// 它转发的是播放/账号/电台/收藏这类渲染层操作（`appleMusicRequest` 桥），需要
+/// `keepVisible`、播放串行链与 `prepareNext` 代次 —— 都在 `nativeSpawn.cjs` 里，
+/// 这一刀没搬（见 `apple_music_host.rs` 头注释）。回 503 + `runtime-unavailable`
+/// 与 JS 在宿主没起来时的分支逐字一致，前端仍会走重试提示而不是把入口藏起来。
 fn apple_music_request(state: &AppState, method: &Method, body: Option<&[u8]>) -> Response {
     let _ = (state, body);
     if *method != Method::POST {

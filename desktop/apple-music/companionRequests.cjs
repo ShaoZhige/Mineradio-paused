@@ -676,4 +676,8 @@ function createRequestDispatcher(getContents, timeoutMs = 20000, getGeneration =
     };
 }
 
-module.exports = { validateRequest, requestExpression, createRequestDispatcher, operationKind, HOST_OPERATIONS, READ_OPERATIONS };
+// `readFromPage` 也导出：Tauri 侧（Rust）要把同一份函数源码原样带进页内表达式，
+// 由 `scripts/gen-apple-music-expressions.js` 在构建前抽成 Rust 常量，改这里就改了那边。
+// `readFromPage` is exported too: the Rust side embeds the very same source through the
+// generator script, so this file stays the single source of truth for the page expression.
+module.exports = { validateRequest, requestExpression, createRequestDispatcher, operationKind, HOST_OPERATIONS, READ_OPERATIONS, readFromPage };

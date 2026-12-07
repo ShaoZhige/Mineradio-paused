@@ -108,6 +108,13 @@ struct AppState {
     /// Apple Music 的歌词缓存（30 分钟 / 200 条）。与 JS 的模块级
     /// `appleMusicLyricCache` 一致：**不绑 requester**，换一次 API 实例仍然命中。
     apple_music_lyrics: Arc<std::sync::Mutex<mineradio_core::apple_music_api::LyricCache>>,
+    /// Apple Music 的 companion 宿主客户端（WebView2 独立进程）。
+    ///
+    /// 这里放的是**客户端**，不是宿主本身：进程要等第一次请求才 spawn（`Companion`
+    /// 的懒启动），没登录过 Apple Music 的用户永远不付这份开销。exe 不在盘上时
+    /// [`mineradio_core::apple_music_host::Companion::available`] 为 `false`，六条路由
+    /// 回 `APPLE_MUSIC_RUNTIME_UNAVAILABLE` —— 与 Electron 版「宿主没编出来」一致。
+    apple_music_companion: Arc<mineradio_core::apple_music_host::Companion>,
 }
 
 impl AppState {
@@ -325,6 +332,21 @@ async fn start_inner(
 
     // `public/` 的上一级就是仓库根，`package.json` 在那里。
     let app_package = Arc::new(read_package_json(&public_dir));
+    // 宿主的 exe 在 `<仓库根>/build/apple-music-native/windows/` 下（开发树）或
+    // `<exe 同级>/resources/apple-music/windows/`（打包后）；profile 默认在
+    // `%APPDATA%\Mineradio\apple-music-companion`，与 Electron 版同一个目录。
+    // `public_dir` 在这里还没被 move 走，所以先算好。
+    let apple_music_paths = {
+        let root = public_dir
+            .parent()
+            .unwrap_or(public_dir.as_path())
+            .to_path_buf();
+        let user_data = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .map(|base| base.join("Mineradio"))
+            .unwrap_or_else(|| root.join("userdata"));
+        mineradio_core::apple_music_host::HostPaths::resolve(&root, &user_data)
+    };
     let state = AppState {
         port: addr.port(),
         token: random_token(),
@@ -343,6 +365,9 @@ async fn start_inner(
         qishui_qr,
         apple_music_lyrics: Arc::new(std::sync::Mutex::new(
             mineradio_core::apple_music_api::LyricCache::default(),
+        )),
+        apple_music_companion: Arc::new(mineradio_core::apple_music_host::Companion::new(
+            apple_music_paths,
         )),
     };
     let token = state.token.clone();
@@ -1505,6 +1530,7 @@ mod tests {
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&root);
     }
+
     ///
     /// `/api/audio` 与 `/api/cover` 是**代理**，光测 Rust 侧算出来的头不够 ——
     /// 真正要证明的是"上游收到的头对不对、上游的状态与体有没有原样转出去"。

@@ -40,6 +40,8 @@
     "djworker:check": "node scripts/record-dj-worker.js --check",
     "amapi:record": "node scripts/record-apple-music-api.js --write",
     "amapi:check": "node scripts/record-apple-music-api.js --check",
+    "applemusicexpr:gen": "node scripts/gen-apple-music-expressions.js",
+    "applemusicexpr:check": "node scripts/gen-apple-music-expressions.js --check",
     "spotifycdp:record": "node scripts/record-spotify-cdp.js --write",
     "spotifycdp:check": "node scripts/record-spotify-cdp.js --check",
     "cdpbridge:record": "node scripts/record-spotify-cdp-bridge.js --write",

@@ -6,7 +6,9 @@
 pub mod api_routes;
 pub mod app_info;
 pub mod apple_music_api;
+pub mod apple_music_host;
 pub mod apple_music_lyrics;
+pub mod apple_music_page;
 pub mod audio_proxy;
 pub mod beatmap_cache;
 pub mod credential_store;
