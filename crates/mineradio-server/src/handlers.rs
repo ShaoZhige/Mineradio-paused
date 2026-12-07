@@ -141,6 +141,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/beatmap/cache/status" => Some(beatmap_cache_status(state)),
         "/api/update/latest" => Some(update_latest(state).await),
         "/api/search" => Some(netease_search(state, &query).await),
+        "/api/discover/home" => Some(discover_home_route(state).await),
         "/api/lyric" => Some(netease_lyric(state, &query).await),
         "/api/album/detail" => Some(netease_album_detail(state, &query).await),
         "/api/podcast/hot" => Some(podcast_hot(state, &query).await),
@@ -2157,6 +2158,136 @@ async fn netease_podcast_programs(state: &AppState, query: &Map<String, Value>) 
     }
 }
 
+/// `/api/discover/home`（网易云）：首页推荐。
+///
+/// 编排在 [`mineradio_core::discover_home`]（32 条回放钉着），这里只做 cookie、
+/// 登录态、真实 HTTP 客户端与状态码。
+///
+/// ## 两条早退
+///
+/// 1. `.cookie` 为空 → 直接 starter，**一次都不出网**（JS 的 `getLoginInfo` 早退）。
+/// 2. cookie 在但登录态探测说未登录 → 同样 starter，三条上游也不问。
+async fn discover_home_route(state: &AppState) -> Response {
+    use mineradio_core::discover_home::{discover_home, discover_user, starter_discover_body};
+
+    let cookie = read_cookie(state);
+    let now = now_millis() as i64;
+    if cookie.is_empty() {
+        return send_json(starter_discover_body(now), StatusCode::OK);
+    }
+    let info = match login_info_for(state, &cookie).await {
+        Ok(info) => info,
+        Err(error) => {
+            return send_json(
+                json!({
+                    "error": error,
+                    "loggedIn": false,
+                    "dailySongs": [],
+                    "playlists": [],
+                    "podcasts": [],
+                }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+        }
+    };
+    if info.get("loggedIn") != Some(&Value::Bool(true)) {
+        return send_json(starter_discover_body(now), StatusCode::OK);
+    }
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({
+                "error": "TLS backend unavailable",
+                "loggedIn": false,
+                "dailySongs": [],
+                "playlists": [],
+                "podcasts": [],
+            }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestDiscoverIo {
+        client,
+        cookie: Value::String(cookie.clone()),
+    };
+    match discover_home(&io, true, &discover_user(&info), now).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({
+                "error": error,
+                "loggedIn": false,
+                "dailySongs": [],
+                "playlists": [],
+                "podcasts": [],
+            }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// [`DiscoverIo`] 的 reqwest 实现。三条上游都是 **weapi**（`createOption(query, 'weapi')`）。
+struct ReqwestDiscoverIo<'a> {
+    client: &'a HttpClient,
+    cookie: Value,
+}
+
+impl ReqwestDiscoverIo<'_> {
+    /// 发一条 weapi 并交出解析后的 `body`。
+    ///
+    /// `Err` 只在**传输层**失败时出现 —— JS 的 `NeteaseCloudMusicApi` 对非 2xx
+    /// 也返回 `{ status, body }` 不抛，而 `handleDiscoverHome` 不看 `status`。
+    async fn call(&self, uri: &str, data: &Value) -> Result<Value, String> {
+        use mineradio_core::netease_request::{build_request, RequestOptions};
+        let options = RequestOptions {
+            crypto: "weapi".to_string(),
+            cookie: self.cookie.clone(),
+            ua: DESKTOP_CHROME_UA.to_string(),
+            real_ip: String::new(),
+            e_r: None,
+            domain: String::new(),
+            check_token: false,
+            headers: Vec::new(),
+        };
+        let seeds = netease_seeds();
+        let config = NeteaseConfig::default();
+        let built = build_request(uri, data, &options, &seeds, &config);
+        let io = ReqwestNeteaseIo {
+            client: self.client,
+        };
+        let response = SearchIo::send(&io, &built).await;
+        if let Some(error) = response.error {
+            return Err(error);
+        }
+        Ok(response.body)
+    }
+}
+
+impl mineradio_core::discover_home::DiscoverIo for ReqwestDiscoverIo<'_> {
+    async fn personalized(&self, limit: i64) -> Result<Value, String> {
+        // `{ limit: query.limit || 30, total: true, n: 1000 }`（路由传 8）
+        self.call(
+            mineradio_core::discover_home::PERSONALIZED_URI,
+            &json!({ "limit": limit, "total": true, "n": 1000 }),
+        )
+        .await
+    }
+
+    async fn recommend_resource(&self) -> Result<Value, String> {
+        self.call(
+            mineradio_core::discover_home::RECOMMEND_RESOURCE_URI,
+            &json!({}),
+        )
+        .await
+    }
+
+    async fn recommend_songs(&self) -> Result<Value, String> {
+        self.call(
+            mineradio_core::discover_home::RECOMMEND_SONGS_URI,
+            &json!({}),
+        )
+        .await
+    }
+}
+
 /// `/api/album/detail`（网易云）：专辑详情。
 ///
 /// 编排在 [`mineradio_core::netease_album`]（26 条回放钉着），这里只做 cookie、
@@ -3304,31 +3435,42 @@ async fn netease_login_status(state: &AppState) -> Response {
     if cookie.is_empty() {
         return send_json(logged_out_info_without_cookie(), StatusCode::OK);
     }
+    match login_info_for(state, &cookie).await {
+        Ok(info) => send_json(info, StatusCode::OK),
+        Err(error) => send_json(json!({ "error": error }), StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
 
+/// `getLoginInfo()`：带 30 秒缓存与「凭据失效落一次清 cookie」的副作用。
+///
+/// 三条路由共用（`/api/login/status`、`/api/discover/home`、以及以后要读登录态的）。
+///
+/// `Err` 只表示 TLS 后端不可用（JS 那边是 `fetch` 抛错 → 路由 500）；登录态探测本身
+/// **不抛**：上游挂了会走兜底 `{ loggedIn: false, … }`。
+async fn login_info_for(state: &AppState, cookie: &str) -> Result<Value, String> {
+    if cookie.is_empty() {
+        return Ok(logged_out_info_without_cookie());
+    }
     let cache = login_cache();
     let now = now_millis();
-    if let Some(hit) = cache.read(&cookie, now) {
-        return send_json(hit, StatusCode::OK);
+    if let Some(hit) = cache.read(cookie, now) {
+        return Ok(hit);
     }
-
     let Some(client) = state.http.as_deref() else {
-        return send_json(
-            json!({ "error": "TLS backend unavailable" }),
-            StatusCode::INTERNAL_SERVER_ERROR,
-        );
+        return Err("TLS backend unavailable".to_string());
     };
     let io = ReqwestLoginIo {
         client,
-        cookie: cookie.clone(),
+        cookie: cookie.to_string(),
     };
-    let outcome = fetch_login_info(&io, &cookie, now).await;
+    let outcome = fetch_login_info(&io, cookie, now).await;
     if outcome.clear_cookie {
         write_cookie(state, "");
         cache.clear();
     } else {
-        cache.write(&cookie, &outcome.info, now);
+        cache.write(cookie, &outcome.info, now);
     }
-    send_json(outcome.info, StatusCode::OK)
+    Ok(outcome.info)
 }
 
 /// [`LoginIo`] 的 reqwest 实现。

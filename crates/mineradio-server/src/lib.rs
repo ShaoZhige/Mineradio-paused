@@ -1531,6 +1531,58 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `/api/discover/home`：没有 `.cookie` 时是 starter 形状，且**一次都不出网**。
+    ///
+    /// 这条只测接线与早退：`loggedIn: false` + `mode: starter` + 空列表。
+    /// 「三路并发 + 映射」的语义在 `discover_home` 的 32 条回放里。
+    #[tokio::test]
+    async fn discover_home_without_a_cookie_is_the_starter_shape() {
+        let (root, dir) = isolated_public_dir("mineradio-discover");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/discover/home", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["user"], serde_json::Value::Null);
+        assert_eq!(value["dailySongs"], serde_json::json!([]));
+        assert_eq!(value["dailySongTotal"], serde_json::json!(0));
+        assert_eq!(value["dailySongsComplete"], serde_json::json!(true));
+        assert_eq!(value["playlists"], serde_json::json!([]));
+        assert_eq!(value["podcasts"], serde_json::json!([]));
+        assert_eq!(value["mode"], serde_json::json!("starter"));
+        assert!(
+            value["updatedAt"].as_i64().unwrap_or(0) > 1_600_000_000_000,
+            "updatedAt 应当是毫秒时间戳"
+        );
+        // 键序也是契约（`mode` 在 `updatedAt` 之前）。
+        let keys: Vec<&str> = value
+            .as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "loggedIn",
+                "user",
+                "dailySongs",
+                "dailySongTotal",
+                "dailySongsComplete",
+                "playlists",
+                "podcasts",
+                "mode",
+                "updatedAt",
+            ]
+        );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     ///
     /// `/api/audio` 与 `/api/cover` 是**代理**，光测 Rust 侧算出来的头不够 ——
     /// 真正要证明的是"上游收到的头对不对、上游的状态与体有没有原样转出去"。

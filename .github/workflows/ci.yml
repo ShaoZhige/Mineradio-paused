@@ -298,6 +298,11 @@ jobs:
       - name: Beatmap status mapping fixtures match JS behaviour
         run: npm run beatmapstatus:check
 
+      # `/api/discover/home` 32 条：切 `handleDiscoverHome` 与四个映射函数原文，
+      # `getLoginInfo` 与三条上游换桩（`Promise.allSettled` 的语义就是 JS 自己跑出来的）。
+      - name: Discover home fixtures match JS behaviour
+        run: npm run discoverhome:check
+
   required-gate:
     if: always()
     needs: [test-node]

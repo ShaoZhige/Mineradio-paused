@@ -13,6 +13,7 @@ pub mod audio_proxy;
 pub mod beatmap_cache;
 pub mod credential_store;
 pub mod cuefield_feedback;
+pub mod discover_home;
 pub mod dj_analyzer;
 pub mod dj_pipeline;
 pub mod dj_worker;

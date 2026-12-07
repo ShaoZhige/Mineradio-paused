@@ -3680,6 +3680,55 @@ JSON 回调），但它**不认 Promise** —— `__qishuiRequest` / `__qishuiSe
 `toString()` 嵌进页内表达式（462 行）。计划 `include_str!` 原样带着那份脚本，
 Rust 只做进程管理与调度；宿主二进制在 P5 随 `resources/apple-music/` 发出。
 
+### 第十六刀：Apple Music 的 `Requester` 真实现（`apple_music_host.rs`）
+
+第十五刀之后唯一缺的就是这个。实现没有重写那 462 行 JS：`scripts/gen-apple-music-expressions.js`
+从 `desktop/apple-music/*.cjs` 里 `Function.prototype.toString()` 抽六个函数的源码，
+生成 `crates/mineradio-core/src/apple_music_page.rs`（610 行 raw string），Rust 在
+`request_expression` 里把它们拼回 `requestExpression` 的同一条表达式。`applemusicexpr:check`
+（第 56 个 `*:check`）比对生成物与 JS 源码，改一边不改另一边就红。
+
+进程侧只做：懒启动 / 复用 / 断开、JSON 行协议、`document` 事件（代数 + URL）、
+预算与 `not-ready`/`busy` 重试、超时断开。**只接五个读操作**（search / playlists /
+playlistTracks / playlistTrackCount / lyrics）—— 播放、账号、电台在渲染层的
+`appleMusicRequest` 桥里，`keepVisible` / 播放串行链 / `prepareNext` 代次都没搬。
+
+三个坑：
+1. **行协议必须带 `\n`**：宿主按 `\n` 切行，少了它就一直等下一段字符，父进程只能等到超时，
+   两侧都没有任何错误可看（`evaluate("1+1")` 白等 20s）。
+2. **父进程绝不能主动 `navigate` 去拉起页面**：宿主 `Start()` 自己会 `Navigate`，
+   父进程再发一条会让 `NavigationCompleted` 判失败 → 宿主 `Stop()`（实测 745ms 退出）。
+3. **`evaluate` 表达式上限 100 KB**（`Encoding.UTF8.GetByteCount`）：六个函数 + JSON
+   约 42 KB，安全，但以后往里加函数要先算这笔账。
+
+验收：`cargo test -p mineradio-core --test apple_music_host_live -- --ignored`（真宿主，
+临时 profile，未登录 → `auth-required`，与 `ztest/am-node-baseline.js` 走 JS 版的答案
+逐字相同）。`/api/apple-music/request` 仍是 503：它转发的是播放/账号/电台/
+收藏，不在这一层。
+
+---
+
+### 第十七刀：网易云首页推荐 `/api/discover/home`（`discover_home.rs`）
+
+501 桩里少数「自己就能出结果」的一条：三条上游都是网易云读取，cookie 从 `.cookie` 来，
+不碰渲染层。`scripts/record-discover-home.js` 切 `handleDiscoverHome` 与
+`mapDiscoverPlaylist` / `mapDailyRecommendationSongs` / `mapSongRecord` / `mapArtists`
+的原文，桩替换 `getLoginInfo` 与三条上游，产 32 条回放。
+
+三个不对称点（都是 JS 的现状，别"顺手统一"）：
+
+1. **未登录一次都不出网**：`getLoginInfo()` 在 `userCookie` 空时早退，路由给 starter
+   形状（多一个 `mode: 'starter'`）。回放里那条的请求序列只有 `login`。
+2. **`personalized` 的 raw 没有 `Array.isArray` 保护**，`resource` 与 `songs` 有。
+   前者在 `result` 不是数组时抛 `TypeError` → 500，后两者落空列表。
+3. **`playlists` 是私人推荐（≤6）在前、公开歌单（≤8）在后**，合并后 `slice(0, 10)`。
+
+URI：`personalized` → `/api/personalized/playlist`；`recommend_resource` →
+`/api/v1/discovery/recommend/resource`；`recommend_songs` → **`/api/v3/…`**（v3 不是 v1）。
+
+副产物：`getLoginInfo()` 抽成 `handlers.rs` 的 `login_info_for`（缓存 + 失效清 cookie），
+`/api/login/status` 也改用它 —— 两条路由共用同一份 30 秒缓存。
+
 ---
 
 ## 9. 构建与发布

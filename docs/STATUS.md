@@ -1,4 +1,4 @@
-# Mineradio 当前状态（2026-12-06 19:20 实测核验）
+# Mineradio 当前状态（2026-12-07 21:10 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
@@ -8,25 +8,129 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十八刀）。**服务端 parity 尚未达成**：126 条 `/api` 里
-**53 条**接了真实 handler，其余 73 条仍是 501 桩。第五十一~五十八刀、窗口外壳/状态、
+**54 条**接了真实 handler，其余 72 条仍是 501 桩。第五十一~五十八刀、窗口外壳/状态、
 登录卡样式、入口脚本改造、登录窗口宿主**全部已提交并推送**（六笔：
-`06ffa1c` `5155dd1` `78cde8f` `3880a7c` `d775092` `489e096`），
-工作区现在有**第十刀 ~ 第十五刀**（QQ / 酷狗各两条登录路由 + 汽水本地状态层四条 +
-汽水扫码登录两条路由与 AuthHost + Spotify 三条本地路由与浏览器 OAuth + Apple Music
-六条路由，见 §0.6 ~ §0.13）。
+`06ffa1c` `5155dd1` `78cde8f` `3880a7c` `d775092` `489e096`），第十~十五刀已提交
+（`11f4a71`，33 文件 / 9,577 行），**第十六刀（Apple Music 真宿主）与第十七刀
+（网易云首页推荐）在工作区、未提交**。
 
-- 分支：`tauri-rewrite` · HEAD `489e096`（已推送）
+- 分支：`tauri-rewrite` · HEAD `11f4a71`（已推送）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
-  `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）
-- 未提交：**第十刀 = QQ 登录**（`qq_login.rs` + 29 条回放 + 6 条单测 +
-  2 条服务端路由测试；`login/cookie` 与 `login/status` 两条）
-- 未提交：**第十一刀 = 酷狗登录**（`kugou_login.rs` + 11 条回放 + 6 条单测 +
-  1 条服务端路由测试；同样两条）
-- 未提交：**第十二刀 = 汽水本地状态层**（`qishui_status.rs` + `qishui_host.rs` +
-  12 条回放 + 16 条单测 + 1 条服务端路由测试；`status` / `login/status` /
-  `logout` / `signature/status` 四条）
+  `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
+- 未提交：**第十六刀 = Apple Music 真宿主**（`apple_music_host.rs` 900 行 /
+  `apple_music_page.rs` 生成物 42 KB / 生成脚本 + `applemusicexpr:check` / 8 条单测 +
+  1 条 `#[ignore]` 端到端；六条路由的 requester 从 `NoRequester` 换成真进程）
+- 未提交：**第十七刀 = 网易云首页推荐**（`discover_home.rs` + 32 条回放 + 5 条回放测试 +
+  1 条服务端路由测试；`/api/discover/home` 从 501 变成真编排）
 - 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**
+
+## 0.12 第十六刀：Apple Music 的 `Requester` 真实现（2026-12-07，工作区，未提交）
+
+第十五刀把六条路由接到了 `NoRequester`（无宿主时如实回 `APPLE_MUSIC_RUNTIME_UNAVAILABLE`）。
+这一刀把 `NoRequester` 换成真进程 —— 六条路由现在**在有登录态的机器上真的能搜索 / 拉歌单 /
+拉歌词**。
+
+| 层 | 文件 | 内容 |
+|---|---|---|
+| 进程 + 管道 + 调度 | `crates/mineradio-core/src/apple_music_host.rs`（新，约 900 行 + 8 条单测） | 懒启动 / 复用 / 断开；JSON 行协议；`document` 事件代数与 URL；预算与 `not-ready`/`busy` 重试；超时断开；`HostPaths` 的三处候选与 profile 定位 |
+| 页内表达式 | `crates/mineradio-core/src/apple_music_page.rs`（**生成物**，42 KB） | `readFromPage` 等六个函数的源码原文，来自 `desktop/apple-music/*.cjs` |
+| 生成器 | `scripts/gen-apple-music-expressions.js` + `npm run applemusicexpr:{gen,check}` | 从 `Function.prototype.toString()` 抽源码；`--check` 进 CI（第 56 个 `*:check`，现在的第 57 个是 `discoverhome:check`） |
+| 接线 | `mineradio-server/src/lib.rs` + `handlers.rs` | `AppState.apple_music_companion`；`apple_music_api()` 的类型换成 `AppleMusicApi<Companion, SystemClock>` |
+
+**实测（真宿主，本机 WebView2）**：
+
+```
+live search -> {"ok":false,"error":"auth-required"}     （临时 profile = 未登录）
+```
+
+`auth-required` 这个答案本身就说明整条链成立：宿主 → 页面 → MusicKit → 上游。
+页面没起来会是 `not-ready` 超时，表达式写错会是 `request-failed`。同一台机器上用
+**同一份 JS**（`ztest/am-node-baseline.js`，走 `companionClient.cjs`）跑，答案逐字相同。
+
+### 🔴 这一刀踩的三个坑（都写进了注释）
+
+1. **🔴🔴 行协议必须带 `\n`**。宿主按 `\n` 切行（`jsonLineProtocol.cs` 的 `Read`），
+   少了换行它就一直等下一段字符 —— 父进程只能等到超时，**没有任何错误可看**
+   （宿主那边也不报错）。这一条吃掉了一整轮排查：`evaluate("1+1")` 活活等了 20s。
+2. **父进程绝不能主动 `navigate` 去"把页面拉起来"**。宿主启动时自己
+   `Core.Navigate("https://music.apple.com/")`；父进程再发一条 `navigate` 会让
+   `NavigationCompleted` 走到 `!IsSuccess` 分支，宿主直接 `Stop()` 退出（实测 745ms）。
+3. **`evaluate` 的表达式有 100 KB 上限**（`webViewHost.Evaluate` 的
+   `Encoding.UTF8.GetByteCount(expression) > 100 * 1024`）。六个函数的源码 + JSON 一共
+   约 42 KB，安全；但以后要往页内塞新函数得先算这笔账，超了只回 `not-ready`。
+
+### 与 JS 的两处有意偏差
+
+1. **超时直接换进程，不先换文档**。JS 读超时先 `navigate(about:blank)` + 回首页
+   （`recover()`），救不回才断开。这里直接断开、下次重新 spawn：profile 在磁盘上，
+   重 spawn 不丢会话，只是页面重载；也少一条「导航失败会让宿主整个退出」的路径。
+2. **没有 `READ_TIMEOUT_STRIKES` 的计数**。JS 那个 3 次计数是为了「窗口可见时别换掉
+   用户正在填的登录表单」；服务端这一侧不驱动登录窗口。
+
+### 这一层刻意没搬的（接播放时要补）
+
+`nativeSpawn.cjs` 的三件事**全部不在这条链上**：起播可见性（`keepVisible`）、播放串行链
+（只对 `PLAYBACK_COMMANDS` 排队）、`prepareNext` 的代次淘汰。`/api/apple-music/request`
+因此仍是 503 —— 它转发的是播放/账号/电台/收藏，那些都在渲染层 `appleMusicRequest` 桥里。
+
+**怎么验**：
+
+```bash
+# 单测（不需要 WebView2 / 宿主）
+cargo test -p mineradio-core --lib apple_music_host
+# 端到端（本机有 exe；临时 profile，不碰用户登录态）
+WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--no-sandbox \
+  cargo test -p mineradio-core --test apple_music_host_live -- --ignored --nocapture
+```
+
+⚠️ 本机 Chromium 沙箱坏着（见 §0.2 坑二），跑端到端与 `desktop:*` 都要
+`--no-sandbox`。宿主与 Electron 版同一份源码（`build/apple-music-native/windows/`），
+所以这个环境问题两版一样。
+
+## 0.13 第十七刀：网易云首页推荐 `/api/discover/home`（2026-12-07 21:10，工作区，未提交）
+
+这条在 501 桩里算「能自己出结果」的一类：三条上游都是网易云读取，cookie 由
+`.cookie` 提供，不需要渲染层。规模与 `podcast_hot` 一个量级，但有三个不对称点必须照抄。
+
+| 层 | 文件 | 内容 |
+|---|---|---|
+| 编排 + 映射 | `crates/mineradio-core/src/discover_home.rs`（新，约 400 行） | 三条上游的 `allSettled` 结算、`mapDiscoverPlaylist`、`mapDailyRecommendationSongs`、两套形状（starter / 登录） |
+| 录制 | `scripts/record-discover-home.js` + `discoverhome:check` | 切 `handleDiscoverHome` 与四个映射函数原文，桩替换 `getLoginInfo` 与三条上游；`Date.now()` 钉成 1700000000000 |
+| 回放 | `crates/mineradio-core/tests/discover_home_recorded.rs` | 32 条用例 + 5 条断言（含键序两条） |
+| 接线 | `mineradio-server/src/handlers.rs` | `discover_home_route` + `ReqwestDiscoverIo`（三条 weapi）；顺带把 `getLoginInfo()` 抽成 `login_info_for`，`/api/login/status` 也改用它 |
+
+**三个不对称点**：
+
+1. **未登录时一次都不出网**。`getLoginInfo()` 在 `.cookie` 为空时立刻回
+   `{ loggedIn: false }`，路由直接给 starter 形状 —— 三条上游都不碰。所以回放里
+   「未登录」那条的 `requests` 只有 `login` 一项。
+2. **`personalized` 的 raw 没有 `Array.isArray` 保护，另两条有**。
+   `(personalizedBody.result || personalizedBody.data || []).map(...)` 在 `result` 是
+   字符串时直接抛 `TypeError` → 路由 500；而 `resource` 是 `Array.isArray(raw) ? raw : []`、
+   `songs` 是 `Array.isArray(raw) ? raw : []`，非数组只落空列表。这个不对称是 JS 的现状。
+3. **`playlists` 是「私人推荐」在前、「推荐歌单」在后**，各截 6 / 8，合并后再 `slice(0, 10)`。
+   顺序反了会得到不同的 10 条。
+
+**上游 URI 的一处小坑**：`recommend_songs` 是 `/api/v3/discovery/recommend/songs`
+（**v3**），`recommend_resource` 是 `/api/v1/…`（v1），`personalized` 是
+`/api/personalized/playlist`。照抄 `node_modules/NeteaseCloudMusicApi/module/*.js`。
+
+**`updatedAt`** 在 JS 里是 `Date.now()`，录制时钉死成固定值；Rust 侧由 handler 传
+`now_millis()`。这是唯一「每跑一次都会变」的字段，回放里必须固定。
+
+**没搬的部分**：`handleDiscoverHome` 的 `podcasts` 恒为 `[]`（JS 也从不填），
+所以这一条不接播客；`mode: 'starter'` 只在未登录分支出现，登录分支没有这个键。
+
+**实测（本机真登录态，`desktop:smoke` 第 10 条）**：
+
+```
+OK  200 /api/discover/home   14932B  {"loggedIn":true,"user":{"userId":540781088,"nickname":"少之歌",…}}
+     首页推荐：loggedIn=true，歌单 10 个，今日推荐 32 首
+```
+
+`ztest/smoke-desktop.js`（本地工具，整个 `ztest/` 被 `.gitignore` 排除，不入库）也加了这条，
+以后每刀冒烟都覆盖（未登录的机器上会是 `loggedIn:false` + starter，同样 200）。
 
 ## 0.3 第七刀：用户在界面上复查出的四个问题（2026-12-06 12:34）
 
@@ -385,14 +489,14 @@ backend.clear() → 删 .qishui-token → 写空 .qishui-cookie → logout_body(
 `APPLE_MUSIC_RUNTIME_UNAVAILABLE` 是「本机没有宿主」—— 与 Electron 版宿主没编出来时
 **完全一致**，前端显示可重试的提示。两件事混了，就永远分不清是没搬还是没装。
 
-### 下一步（明确，不含糊）
+### 下一步：已完成（见 §0.12）
 
-`Requester` 的真实现 = **独立原生进程** + stdin/stdout 逐行 JSON：
-发 `{id, operation, ...}`，收 `{id, ok, data|error}`，并发上限 24、`native_<n>` 编号。
-但业务操作不是直接透传 —— 父进程要用 `companionRequests.cjs` 的 `requestExpression`
-把 `readFromPage` 等**六个函数 `toString()` 嵌进页内表达式**（462 行）。
-那 462 行不适合重写成 Rust，计划是 `include_str!` 原样带着那份脚本（`server/` 侧只维护
-一份），Rust 只做进程管理与调度。宿主二进制在 P5 打包时随 `resources/apple-music/` 发出。
+`Requester` 的真实现已于第十六刀接通：独立原生进程 + stdin/stdout 逐行 JSON
+（`{id, operation, …}` / `{id, ok, data|error}`），业务操作由父进程翻成页内表达式。
+那 462 行 JS **没有重写**：六个函数的源码由 `scripts/gen-apple-music-expressions.js`
+从 `desktop/apple-music/*.cjs` 抽成 Rust 常量（`applemusic:check` 守着漂移）。
+宿主二进制在 P5 打包时随 `resources/apple-music/` 发出（`package.json` 的
+`build.win.extraResources` 已有那条映射）。
 
 → **汽水登录的真实下一步是 `AuthHost`**：隐藏 WebView2（`show: false`、
 `persist:mineradio-qishui-auth-v6`、`--disable-web-security`）+ 页面内跑 `bdms` 算 `a_bogus`。
@@ -538,19 +642,20 @@ npm run desktop:probe     # 走 WebView2 CDP，验桥接命令（彩蛋一整圈
 剩下 108 个仍返回 `NOT_IMPLEMENTED` ——
 托盘、桌面歌词、壁纸、全局热键、本地音乐库这些宿主能力都还没有。
 
-## 1. 本次核验的闸门（2026-12-06 19:20 实跑）
+## 1. 本次核验的闸门（2026-12-07 21:10 实跑）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **66 个测试二进制全绿 / 746 passed**，exit 0 |
-| 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed**（汽水宿主 / 资产服务器 / Spotify OAuth 回调） |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **72 个测试二进制全绿 / 760 passed / 1 ignored**，exit 0 |
+| 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed** |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
 | 静态检查（壳） | `cargo clippy -p mineradio-desktop --all-targets -- -D warnings` | ✅ 干净（**单 crate 可以跑**，`--workspace` 不行） |
-| 一致性脚本 | 55 个 `*:check` 逐个跑 | ✅ **55/55 一致**（0 失败，`ztest/run-all-checks.js` 24.8s） |
-| 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（60s） |
+| 一致性脚本 | 57 个 `*:check` 逐个跑 | ✅ **57/57 一致**（0 失败，`ztest/run-all-checks.js` 24.0s） |
+| 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（61s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
-| **真实启动** | `npm run desktop:smoke` | ✅ **0 失败**（9 条路由，2026-12-06 12:40 实测） |
+| **真宿主** | `cargo test -p mineradio-core --test apple_music_host_live -- --ignored` | ✅ 1 passed：WebView2 真页面回 `auth-required`（4.2s，与 JS 基线逐字相同） |
+| **真实启动** | `npm run desktop:smoke` | ✅ **0 失败**（10 条路由，2026-12-07 21:24 实测；真登录态下搜索/歌词/播放地址/播客/**首页推荐**都通） |
 | **桥接命令** | `npm run desktop:probe`（CDP 注入页面实测） | ✅ **17/17**（彩蛋一整圈 + 拖拽区 + 透明底 + 圆角 + **全屏三类状态** + `window_close` 退进程） |
 
 `contract:check` 仍与 v3.3.0 一致：**125 路由 / 130 桥项 / 10 事件**（这一刀只加实现，
@@ -618,14 +723,16 @@ npm run desktop:probe     # 走 WebView2 CDP，验桥接命令（彩蛋一整圈
 | `mineradio-server` | 5,124（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
 | **合计** | **64,973 行 / 130 个 `.rs`** |
 
-测试资源：`mineradio-core` 下 **58 个集成测试文件 / 63 份 fixture**；`package.json` 里
-**55 个 `*:check`** 全部接进 CI。
+测试资源：`mineradio-core` 下 **59 个集成测试文件 / 62 份 fixture**（另加一条
+`#[ignore]` 的 AM 真宿主端到端）；`package.json` 里 **57 个 `*:check`** 全部接进 CI。
+第十六刀之后 `mineradio-core` 多了 1,484 行，其中 **610 行是生成物**
+（`apple_music_page.rs`，六个 JS 函数的源码原文）。
 
 ## 3. 未完成
 
 ### 3.1 服务端 handler 接线（下一步主线）
 
-`/api` 共 126 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **53 条**：
+`/api` 共 126 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **54 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
@@ -702,11 +809,19 @@ npm run desktop:probe     # 走 WebView2 CDP，验桥接命令（彩蛋一整圈
   `spotify_store.rs` 9 条单测 + `spotify_auth::pkce_pair` 2 条单测 +
   1 条服务端路由测试；配置文件的 `MR1` 信封**读作空、写前备份**）
 - `/api/apple-music/{request,search,playlists,playlist/counts,playlist/tracks,lyric}` ——
-  AM 六条接上 `AppleMusicApi<NoRequester>`：没有宿主时如实回
-  `APPLE_MUSIC_RUNTIME_UNAVAILABLE`（与 Electron 未装宿主一致），不再是 501
-  （第十五刀，**未提交**；1 条服务端路由测试覆盖六条的失败形状与 `/request` 的 405/503）
+  六条路由接 **`AppleMusicApi<Companion>`**：`Companion` 是 WebView2 宿主的进程客户端，
+  页内表达式由 `apple_music_page.rs`（生成的六个 JS 函数源码）拼成。
+  **没装宿主**（exe 不在盘上）时如实回 `APPLE_MUSIC_RUNTIME_UNAVAILABLE`，与 Electron 版一致
+  （第十六刀，**未提交**；`apple_music_host.rs` 8 条单测 + 1 条 `#[ignore]` 端到端，
+  实测未登录 profile 回 `auth-required`，与 JS 基线逐字相同；`/request` 仍是 503 ——
+  播放/账号/电台不在这一层）
+- `/api/discover/home` —— 网易云首页推荐：`personalized` / `recommend_resource` /
+  `recommend_songs` 三条上游 `Promise.allSettled` 并发（任一条抛错只影响它自己），
+  私人推荐在前、公开歌单在后，合并后 `slice(0, 10)`；未登录**一次都不出网**，直接
+  starter 形状（第十七刀，**未提交**；`discover_home.rs` + 32 条回放 + 5 条回放测试 +
+  1 条服务端路由测试）
 
-**剩余 73 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
+**剩余 72 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
 
