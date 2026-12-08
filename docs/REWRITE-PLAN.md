@@ -3729,6 +3729,87 @@ URI：`personalized` → `/api/personalized/playlist`；`recommend_resource` →
 副产物：`getLoginInfo()` 抽成 `handlers.rs` 的 `login_info_for`（缓存 + 失效清 cookie），
 `/api/login/status` 也改用它 —— 两条路由共用同一份 30 秒缓存。
 
+### 第十八刀：QQ 音乐搜索 `/api/qq/search`（`qq_search.rs`）
+
+播放器在 QQ 源上「能切平台、不能搜」的一刀。三段上游全是**匿名**读取：
+
+| 步骤 | 通道 | 备注 |
+|---|---|---|
+| `qqFullSongSearch` | `POST musics.fcg?sign=` | 手机端接口，`comm` 20 个字段 |
+| `qqSmartboxSearch` | `GET smartbox_new.fcg` | 仅当全量搜索空**且** `offset === 0` |
+| `qqSongDetail` | `POST musicu.fcg` | 每首一次，`Promise.all` 并发 |
+
+**签名吃键序**：`qq_common::qq_search_sign` 对 `JSON.stringify(payload)` 做 SHA1，
+再从摘要里按固定下标取字符、与 20 个字节常量异或、base64 去 `[/+=]`。
+所以 `search_payload` 的插入顺序就是协议 —— 单测
+`search_payload_keeps_the_signed_key_order` 钉着 `comm.ct/cv/v/…` 与
+`param.searchid/query/page_num/num_per_page/…` 两段前缀与后缀。
+`searchid` = `String(Date.now()) + String(Math.random()).slice(2, 8)`，
+录制时两者都钉死（`1700000000000123456`），否则 fixture 每次都漂。
+
+**四处不对称**：
+
+1. 三层 clamp：路由 `max(4, min(30, …))`、`handleQQSearch` 与 `qqFullSongSearch`
+   各 `max(1, min(30, …))`。
+2. 只有全量搜索的错被 `catch` 吞；smartbox 的错直达 500。
+3. 兜底条件带 `offset === 0`。
+4. `requestJson` 严格 `JSON.parse`（不剥 JSONP），`parseJSONText` 剥 ——
+   为了这条，`QqSearchIo` 只发请求、只回文本，解析留在编排层。
+
+**回放钉请求序列**：`tests/qq_search_recorded.rs` 逐条比 URL / 方法 / 头 / 体，
+再比最终歌曲表；20 条 fixture 覆盖三种 `item_song` 变体（`body` / `song.list` /
+`list`，以及 `data` 直接当 body）、两条去重路径、JSONP（smartbox 与 detail）、
+detail 空 `track_info`、smartbox 502、`limit=0→12` / `limit=99→30` /
+`offset=25→page_num=3`。
+
+URL 编码用 `url::form_urlencoded`（`URLSearchParams` 的序列化器，空格 → `+`），
+`smartbox_url` 的参数顺序即契约。
+
+**实测**：`desktop:smoke` 第 11 条真出网拿到 4 首「七里香」/ 周杰伦 /
+`mid=004Z8Ihr0JIu5s`。签名错的话上游只回空结果（静默失败），命中本身就是证明。
+
+---
+
+### 第十九刀：酷狗搜索 `/api/kugou/search`（`kugou_search.rs`）
+
+一趟上游（`song_search.kugou.com/song_search_v2`），没有签名键序、没有并发。
+真正要照抄的是三件事：
+
+1. **分页对齐**：`skip = start % lim`，先回退到页边界取一页；第一页满才补第二页，
+   不满就 `slice(skip)` 直接收工（否则翻到末尾永远多打一次上游）。
+2. **缓存键带身份**：`vip|<sha256(userid\ntoken\nmid\ndfid)>:小写关键词:lim:start`，
+   2 分钟 / 120 条，「写入后 size > 120 删 `at` 最老的一条」。
+3. **空关键词零请求**（连带不查缓存）。
+
+`KugouSearchIo` 与 QQ 那条同构：只发请求、只回文本，解析与
+`Invalid JSON from <url>` 的文案留在编排层。
+
+**回放**：18 条，逐条比 URL（14 个参数的顺序）/ 方法 / 头（`Cookie` 永远在）/
+歌曲表；`repeat: 2` 的那条钉「同 key 只出网一次」。
+
+**🔴 真上游探针**（`tests/kugou_search_live.rs`，`#[ignore]`）：**不是 TLS 问题**。
+当时的判断是「Node 拿 `total: 480`，reqwest / Python / curl 拿 `total: 0`，已排除代理、编码、
+请求头、HTTP 版本、TLS 版本与套件，只剩 ClientHello 指纹差异」，于是怀疑腾讯 KWS 的
+「非白名单指纹 → 空结果」策略。**19:00 复核把这个判断证伪了**：第二十刀的可切换 TLS 栈让
+schannel 与 rustls 并排跑，命中率一样（各 1/5），而 **Node 自己也只有 1/4**（`0,0,480,0`）；
+固定到 `120.233.110.105` 时能拿 480，其余三个解析地址 0/3；同一 IP 也会 `480,0,0`。
+真因是**上游边缘实例间歇返回空结果**，客户端改什么都没用。复核表见 `docs/STATUS.md` §0.15。
+探针已改成最多 3 次尝试（每次换新 cache，空结果会被缓存 2 分钟）。
+
+### 附：第二十刀的取舍（TLS 栈可切换，`docs/STATUS.md` §0.16 有完整清单）
+
+- **两条腿同时编译**：`reqwest` 的 `tls_backend_native()` / `tls_backend_rustls()` 是运行期选择，
+  不是 Cargo feature 二选一 —— 否则「切一下试试」要重编整个工作区。
+- **rustls 用 `rustls-no-provider` + 自己的 `ring`**：`aws-lc-rs` 要 cmake + NASM，本机没有；
+  `ring` 只调 MSVC 的 `cl`，`ztest/cargo.bat` 已配好 PATH。
+- **TLS 配置进 `reqwest::Client` 的缓存键**。不进的话「同一个 `HttpClient` 先后用两套栈」
+  会静默复用第一套，表现是「改了 env 却没变化」。
+- **`from_env()` 对非法值报错而不是回退**：静默回退会让「切了栈但没生效」伪装成
+  「换了后端也一样被挡」——正是这次差点误判的形态。（服务端装配处仍回退，但会打红字，
+  因为 `new_http_client()` 返回 `Option`，没有往上抛错的通道。）
+- **诊断器与正式路径共用 `TlsConfig::apply_to`**，避免「探针能用、服务不能用」。
+  `--resolve` 存在的理由是把 DNS 也控住：酷狗解析出 4 个地址，只有其中一个有时给数据。
+
 ---
 
 ## 9. 构建与发布

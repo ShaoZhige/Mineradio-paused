@@ -1,4 +1,4 @@
-# Mineradio 当前状态（2026-12-07 21:10 实测核验）
+# Mineradio 当前状态（2026-12-08 19:20 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
@@ -8,24 +8,27 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十八刀）。**服务端 parity 尚未达成**：126 条 `/api` 里
-**54 条**接了真实 handler，其余 72 条仍是 501 桩。第五十一~五十八刀、窗口外壳/状态、
+**56 条**接了真实 handler，其余 70 条仍是 501 桩。第五十一~五十八刀、窗口外壳/状态、
 登录卡样式、入口脚本改造、登录窗口宿主**全部已提交并推送**（六笔：
-`06ffa1c` `5155dd1` `78cde8f` `3880a7c` `d775092` `489e096`），第十~十五刀已提交
-（`11f4a71`，33 文件 / 9,577 行），**第十六刀（Apple Music 真宿主）与第十七刀
-（网易云首页推荐）在工作区、未提交**。
+`06ffa1c` `5155dd1` `78cde8f` `3880a7c` `d775092` `489e096`），第十~十五刀（`11f4a71`）、
+第十六刀 Apple Music 真宿主（`34dc71c`）、第十七刀网易云首页推荐（`172aff7`）全部已提交推送；
+**第十八刀 QQ 搜索、第十九刀酷狗搜索、第二十刀可切换 TLS 栈在工作区、未提交**。
 
-- 分支：`tauri-rewrite` · HEAD `11f4a71`（已推送）
+- 分支：`tauri-rewrite` · HEAD `172aff7`（已推送）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
   `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
-- 未提交：**第十六刀 = Apple Music 真宿主**（`apple_music_host.rs` 900 行 /
-  `apple_music_page.rs` 生成物 42 KB / 生成脚本 + `applemusicexpr:check` / 8 条单测 +
-  1 条 `#[ignore]` 端到端；六条路由的 requester 从 `NoRequester` 换成真进程）
-- 未提交：**第十七刀 = 网易云首页推荐**（`discover_home.rs` + 32 条回放 + 5 条回放测试 +
-  1 条服务端路由测试；`/api/discover/home` 从 501 变成真编排）
+  → **AM 真宿主（`34dc71c`）** → **首页推荐（`172aff7`）**
+- 未提交：**第十八刀 = QQ 音乐搜索**（`qq_search.rs` + 20 条回放 + 5 条单测 +
+  `tests/qq_search_recorded.rs` 2 条 + 1 条服务端路由测试；`/api/qq/search` 从 501 变成真编排）
+- 未提交：**第十九刀 = 酷狗搜索**（`kugou_search.rs` + 18 条回放 + 7 条单测 +
+  `tests/kugou_search_recorded.rs` 1 条 + `tests/kugou_search_live.rs` 探针（`#[ignore]`，3 次重试）+
+  1 条服务端路由测试；`/api/kugou/search` 从 501 变成真编排）
+- 未提交：**第二十刀 = 可切换 TLS 栈**（`mineradio-http/src/tls.rs` + `HttpClient` 带
+  TLS 配置 + `examples/tls_probe.rs`；`MINERADIO_TLS_BACKEND=system|rustls`）
 - 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**
 
-## 0.12 第十六刀：Apple Music 的 `Requester` 真实现（2026-12-07，工作区，未提交）
+## 0.12 第十六刀：Apple Music 的 `Requester` 真实现（2026-12-07，已推送 `34dc71c`）
 
 第十五刀把六条路由接到了 `NoRequester`（无宿主时如实回 `APPLE_MUSIC_RUNTIME_UNAVAILABLE`）。
 这一刀把 `NoRequester` 换成真进程 —— 六条路由现在**在有登录态的机器上真的能搜索 / 拉歌单 /
@@ -88,7 +91,7 @@ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--no-sandbox \
 `--no-sandbox`。宿主与 Electron 版同一份源码（`build/apple-music-native/windows/`），
 所以这个环境问题两版一样。
 
-## 0.13 第十七刀：网易云首页推荐 `/api/discover/home`（2026-12-07 21:10，工作区，未提交）
+## 0.13 第十七刀：网易云首页推荐 `/api/discover/home`（2026-12-07 21:10，已推送 `172aff7`）
 
 这条在 501 桩里算「能自己出结果」的一类：三条上游都是网易云读取，cookie 由
 `.cookie` 提供，不需要渲染层。规模与 `podcast_hot` 一个量级，但有三个不对称点必须照抄。
@@ -426,6 +429,44 @@ GET /api/qishui/login/qrcode -> 200 {token:"e7f02de86fe379ec65eeff03e2bb295b_hl"
 `/api/qishui/logout` 的后端 `clear()` **已在第十四刀补上**（见 §0.10）。
 留下的只有与红线不冲突的本地状态层。
 
+## 0.14 第十八刀：QQ 音乐搜索 `/api/qq/search`（2026-12-07 22:00，工作区，未提交）
+
+网易云的 `/api/search` 接完之后，播放器在 QQ 源上仍然只能看到 501 桩 —— 平台切换器
+是通的，搜索不是。这一刀补上，**三段上游、全程匿名**（`handleQQSearch` 连 cookie 都不收）。
+
+| 步骤 | 通道 | 关键点 |
+|---|---|---|
+| `qqFullSongSearch` | `POST u.y.qq.com/cgi-bin/musics.fcg?sign=…` | 手机端接口；`sign` 是 `qq_common::qq_search_sign`（SHA1 + 数组置换 + base64 去字符）**吃整个 body 的键序** |
+| `qqSmartboxSearch` | `GET c.y.qq.com/…/smartbox_new.fcg` | 只在「全量搜索空**且** `offset === 0`」时兜底；URL 参数顺序即契约 |
+| `qqSongDetail` | `POST u.y.qq.com/cgi-bin/musicu.fcg` | 每首一次、`Promise.all` 并发；单个失败保底原 item |
+
+**四处不能「顺手统一」的不对称**（都是 JS 现状）：
+
+1. **三次 clamp 不同**：路由层 `Math.max(4, Math.min(30, …))`、`handleQQSearch` 与
+   `qqFullSongSearch` 各再 `Math.max(1, Math.min(30, …))`。core 只照抄后两层，
+   路由层留在 handler（服务端路由测试钉着 `limit=1 → 4`）。
+2. **只有全量搜索的错被吞**（`catch` → `base = []`）。smartbox 的错**直达路由 500**，
+   只有 detail 的错逐个吞。
+3. **兜底条件带 `offset === 0`** —— 翻页后空结果不再兜底，否则第 2 页永远回第 1 页内容。
+4. **`requestJson` 不剥 JSONP、`parseJSONText` 剥**：全量搜索严格 `JSON.parse`
+   （上游回 `callback(...)` 就抛「Invalid JSON」→ 被吞成空 → 走 smartbox），
+   smartbox 与 detail 都剥壳。为了这条不对称，`QqSearchIo` **只发请求、只回文本**，
+   解析留在编排层 —— 拆成 `post_json` 就看不见这个差别了。
+
+**实测（本机真出网，`desktop:smoke` 第 11 条）**：
+
+```
+OK  200 /api/qq/search?keywords=七里香&limit=4   2115B  {"provider":"qq","songs":[…4 首…]}
+     QQ 搜索：4 首，首条「七里香」/ 周杰伦 mid=004Z8Ihr0JIu5s playable=false
+```
+
+签名错的话上游只会回空结果（「静默失败」），所以 4 首命中本身就是签名正确的证明。
+
+**回放钉的是「请求序列」不只结果**：`tests/qq_search_recorded.rs` 逐条比
+URL / 方法 / 头 / 体，再比最终歌曲表 —— 20 条 fixture 覆盖三种 `item_song` 变体、
+两条去重路径、smartbox 的 JSONP 剥壳、`detail` 空 `track_info`、smartbox 502，
+以及 `limit=0→12` / `limit=99→30` / `offset=25→page_num=3` 三个 clamp。
+
 ## 0.10 第十四刀：汽水 logout 的 `clear()` + Spotify 配置 / 令牌 / OAuth（2026-12-06 21:40，工作区，未提交）
 
 ### 汽水 logout 补上后端 `clear()`
@@ -637,25 +678,124 @@ npm run desktop:probe     # 走 WebView2 CDP，验桥接命令（彩蛋一整圈
 
 **能测**：网易云搜索 / 歌词 / 播放地址 / 专辑详情 / 歌单曲目 / 歌手详情 / 播客热门+详情+节目 /
 登录态查询 / 手填 cookie 登录 / 扫码登录 / 登出 / 平台能力表 / 天气 IP 定位 / beatmap 缓存 / 更新检查。
-**不能测**：其余 96 条 `/api`（501）；`desktopWindow` 的 116 个桥项里只接了 **8 个**
+**不能测**：其余 70 条 `/api`（501）；`desktopWindow` 的 116 个桥项里只接了 **8 个**
 （`minimize` / `toggleFullscreen` / `close` / `getState` / `onStateChange` / 登录彩蛋三条），
 剩下 108 个仍返回 `NOT_IMPLEMENTED` ——
 托盘、桌面歌词、壁纸、全局热键、本地音乐库这些宿主能力都还没有。
 
-## 1. 本次核验的闸门（2026-12-07 21:10 实跑）
+## 0.15 第十九刀：酷狗搜索 `/api/kugou/search`（2026-12-08 12:40，工作区，未提交）
+
+QQ 搜完就轮到酷狗。这条比 QQ 简单得多：**一趟上游**，没有签名键序、没有并发；
+难点在**分页对齐**和一层**按身份分的缓存**。
+
+| 步骤 | 通道 | 关键点 |
+|---|---|---|
+| `kugouSearch` | `GET songsearch.kugou.com/song_search_v2` | 14 个查询参数，顺序即契约；`page = floor(offset/pagesize)+1` |
+| `handleKugouSearch` | — | `skip = start % lim`：先回退到页边界取一页，**只有满页**才补第二页 |
+| `kugouSearchCache` | — | 2 分钟 / 120 条，键是 `vip|<sha256(userid\ntoken\nmid\ndfid)>:小写关键词:lim:start` |
+
+**三处不能「顺手统一」的不对称**：
+
+1. **分页对齐**：上游只认整页，所以 `offset=5&limit=10` 会先取第 1 页丢掉前 5 条；
+   第一页不满（`first.length < lim`）就直接 `slice(skip)`，**不补**第二页 ——
+   否则翻到末尾时永远多打一次上游。
+2. **缓存键里带身份**：换账号 / 换 `kg_mid` 就换命名空间（`vip_cache_key` 是
+   `sha256(userid\ntoken\nmid\ndfid)`）。抄成「只按关键词」会把别人的结果喂给你。
+3. **空关键词零请求**：`String(keywords).trim()` 之后为空就早退，连缓存都不查。
+
+**回放钉的是请求序列**：`tests/kugou_search_recorded.rs` 逐条比 URL（参数顺序）/
+方法 / 头（`Cookie` 永远在，空 cookie 也会拼出 `kg_mid=…; kg_dfid=-`）/ 歌曲表，
+18 条 fixture 覆盖 `Singers` 数组与 `SingerName` 拆分两条映射路径、
+`status !== 1` / `lists` 非数组 / HTTP 502 / 非 JSON 四条错路、满页与不满页两种分页、
+三个 clamp（`limit 0→10`、`99→20`、`offset -7→0`），以及「同 key 连打两次只出网一次」。
+
+### 🔴 `total: 0` 是上游边缘实例返回空，**与 TLS 栈无关**（18:50 复核，12:40 的判断已证伪）
+
+`tests/kugou_search_live.rs`（`#[ignore]`）打真上游时常拿到
+`{"status":1,"data":{"total":0,"lists":[]}}`。12:40 的结论是「被腾讯 KWS 按 TLS
+ClientHello 指纹挡」，**18:50 用 `examples/tls_probe` 控制变量复核后不成立**。
+
+原始观测（这部分仍然成立）：
+
+| 客户端 | 结果 |
+|---|---|
+| Node `https.get`（OpenSSL） | 当时 `total: 480` / 4 首 |
+| Python `ssl` 手写 GET（OpenSSL） | 当时 `total: 0` |
+| reqwest + schannel | 当时 `total: 0` |
+
+### 复核：把「后端」和「节点」两个变量分开
+
+| 变量 | 观测（2026-12-08 18:40–19:00） |
+|---|---|
+| 后端 `system`（schannel）× 5 | `4,0,0,0,0` → **1/5 命中** |
+| 后端 `rustls` × 5 | `0,0,0,0,0` → **0/5** |
+| 固定 `120.233.110.105` × 3 | `480,0,0` |
+| 固定 `120.233.110.154` / `.139` / `120.232.67.122` 各 × 3 | `0,0,0` |
+| 冷却 30 秒再打（排除短时限流） | 仍 `0` |
+| **Node `https.get` 同一 URL × 4** | `0,0,480,0` → **1/4** |
+
+三点结论：
+
+1. **不是 TLS 指纹**。schannel 与 rustls 的 ClientHello 差别极大，命中率却一样；
+   更关键的是 **Node 自己也只有 1/4** —— 客户端换成谁都一样。
+2. **不是请求头 / 编码 / 代理 / HTTP 版本**（12:40 排掉的这几项继续成立）。
+3. 是**上游某个边缘入口（或其后端实例）返回空结果**：同一 IP 也会 `480,0,0`，
+   说明是集群内部实例级的不稳定，Rust 侧无从控制。
+
+**一个差点又踩进去的坑**：最初用 `ztest\cargo.bat run -- --url $u …` 传 URL 时，
+URL 里的 `&` 被 cmd 当成命令分隔符，`tls_probe` 实际只收到 `…?keyword=七里香`，
+而**只带 keyword 的请求每次都回 480** —— 差点得出「完整 URL 才被挡」的又一个错误结论。
+给 `.bat` 传含 `&` 的参数要么走 exe 直调，要么落进文件。
+
+**给后面的人**：不要在业务层为酷狗加 TLS 补丁，**也不要**为它去换 BoringSSL / 浏览器桥。
+搜索拿到空结果是上游行为；探针已改成**最多 3 次尝试**（每次换新 cache，因为空结果会被
+缓存 2 分钟）。
+
+## 0.16 第二十刀：`mineradio-http` 的 TLS 栈可切换（2026-12-08，工作区）
+
+起因是上面那个被证伪的怀疑，但这一层本身是独立成立的底座能力：**同一份业务代码能换
+传输层**，且换的时候能被观测到。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-http/src/tls.rs`（新，462 行 + 7 条单测） | `TlsBackend`（`System` / `Rustls`）、`TlsVersion`、`TlsConfig`（版本区间 / 是否跳过证书校验 / `describe` / `from_env` / `apply_to`）、`ensure_rustls_provider` |
+| `crates/mineradio-http/src/client.rs` | `HttpClient` 带 `TlsConfig`；缓存键从 `millis` 变成 `(millis, TlsConfig)`；新增 `with_tls` / `from_env` / `tls()`；+2 条单测 |
+| `crates/mineradio-http/examples/tls_probe.rs`（新，155 行） | 手工诊断器：`--backend` / `--resolve` / `--header` / `--timeout-ms`，打印 `status` / `remote` / `body.total` |
+| `Cargo.toml`（workspace） | `reqwest` 加 `rustls-no-provider`；新增 `rustls 0.23`（`ring`，不用 `aws-lc-rs` —— 后者要 cmake + NASM） |
+
+**开关**（非法值报错，不静默回退 —— 「以为切了栈其实没切」是这里最贵的故障）：
+
+```text
+MINERADIO_TLS_BACKEND=system|rustls     # 默认 system
+MINERADIO_TLS_MIN_VERSION=1.2|1.3
+MINERADIO_TLS_MAX_VERSION=1.2|1.3
+MINERADIO_TLS_ACCEPT_INVALID_CERTS=0|1  # 只给抓包/自签
+```
+
+**两条腿都是编译进来的**：`reqwest` 的 `tls_backend_native()` / `tls_backend_rustls()`
+是运行时选择，不是 Cargo feature 二选一。`rustls-no-provider` 不带密码学实现，由
+`tls.rs` 装一次 `ring` 的 `CryptoProvider`（`OnceLock`，重复调用不算失败）。
+
+**为什么默认仍是 schannel**：已搬完的十几个平台全在它上面实测通过；换默认会动到
+`test:ci` / 冒烟的全套基线，收益为零。
+
+**没做的**：BoringSSL（`boring` crate）能做到 Chrome 式指纹伪装，但 `boring-sys` 要
+cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 里加一个分支。
+
+## 1. 本次核验的闸门（2026-12-08 19:20 实跑）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **72 个测试二进制全绿 / 760 passed / 1 ignored**，exit 0 |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **75 个测试二进制全绿 / 787 passed / 0 failed / 2 ignored**，exit 0 |
 | 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed** |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
 | 静态检查（壳） | `cargo clippy -p mineradio-desktop --all-targets -- -D warnings` | ✅ 干净（**单 crate 可以跑**，`--workspace` 不行） |
-| 一致性脚本 | 57 个 `*:check` 逐个跑 | ✅ **57/57 一致**（0 失败，`ztest/run-all-checks.js` 24.0s） |
+| 一致性脚本 | 59 个 `*:check` 逐个跑 | ✅ **59/59 一致**（0 失败，`ztest/run-all-checks.js` 22.6s） |
 | 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（61s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
 | **真宿主** | `cargo test -p mineradio-core --test apple_music_host_live -- --ignored` | ✅ 1 passed：WebView2 真页面回 `auth-required`（4.2s，与 JS 基线逐字相同） |
-| **真实启动** | `npm run desktop:smoke` | ✅ **0 失败**（10 条路由，2026-12-07 21:24 实测；真登录态下搜索/歌词/播放地址/播客/**首页推荐**都通） |
+| **真实启动** | `npm run desktop:smoke` | ✅ **0 失败**（12 条路由，2026-12-08 12:50 实测；真登录态下搜索/歌词/播放地址/播客/首页推荐/QQ 搜索/**酷狗搜索**都通 —— 酷狗那一条上游回 0 首，原因见 §0.15：上游边缘实例间歇返回空，与 TLS 无关） |
 | **桥接命令** | `npm run desktop:probe`（CDP 注入页面实测） | ✅ **17/17**（彩蛋一整圈 + 拖拽区 + 透明底 + 圆角 + **全屏三类状态** + `window_close` 退进程） |
 
 `contract:check` 仍与 v3.3.0 一致：**125 路由 / 130 桥项 / 10 事件**（这一刀只加实现，
@@ -724,7 +864,7 @@ npm run desktop:probe     # 走 WebView2 CDP，验桥接命令（彩蛋一整圈
 | **合计** | **64,973 行 / 130 个 `.rs`** |
 
 测试资源：`mineradio-core` 下 **59 个集成测试文件 / 62 份 fixture**（另加一条
-`#[ignore]` 的 AM 真宿主端到端）；`package.json` 里 **57 个 `*:check`** 全部接进 CI。
+`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **59 个 `*:check`** 全部接进 CI。
 第十六刀之后 `mineradio-core` 多了 1,484 行，其中 **610 行是生成物**
 （`apple_music_page.rs`，六个 JS 函数的源码原文）。
 
@@ -732,7 +872,7 @@ npm run desktop:probe     # 走 WebView2 CDP，验桥接命令（彩蛋一整圈
 
 ### 3.1 服务端 handler 接线（下一步主线）
 
-`/api` 共 126 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **54 条**：
+`/api` 共 126 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **56 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
@@ -812,16 +952,27 @@ npm run desktop:probe     # 走 WebView2 CDP，验桥接命令（彩蛋一整圈
   六条路由接 **`AppleMusicApi<Companion>`**：`Companion` 是 WebView2 宿主的进程客户端，
   页内表达式由 `apple_music_page.rs`（生成的六个 JS 函数源码）拼成。
   **没装宿主**（exe 不在盘上）时如实回 `APPLE_MUSIC_RUNTIME_UNAVAILABLE`，与 Electron 版一致
-  （第十六刀，**未提交**；`apple_music_host.rs` 8 条单测 + 1 条 `#[ignore]` 端到端，
+  （第十六刀，已推送 `34dc71c`；`apple_music_host.rs` 8 条单测 + 1 条 `#[ignore]` 端到端，
   实测未登录 profile 回 `auth-required`，与 JS 基线逐字相同；`/request` 仍是 503 ——
   播放/账号/电台不在这一层）
 - `/api/discover/home` —— 网易云首页推荐：`personalized` / `recommend_resource` /
   `recommend_songs` 三条上游 `Promise.allSettled` 并发（任一条抛错只影响它自己），
   私人推荐在前、公开歌单在后，合并后 `slice(0, 10)`；未登录**一次都不出网**，直接
-  starter 形状（第十七刀，**未提交**；`discover_home.rs` + 32 条回放 + 5 条回放测试 +
+  starter 形状（第十七刀，已推送 `172aff7`；`discover_home.rs` + 32 条回放 + 5 条回放测试 +
+  1 条服务端路由测试）
+- `/api/qq/search` —— QQ 音乐搜索：全量搜索（`musics.fcg?sign=`，签名吃整个 body 的键序）
+  → 逐首 `detail` 并发（`Promise.all`，每个失败保底原 item）→ 去重 + 丢无名条目；
+  全量搜索**空结果且 `offset === 0`** 才走 smartbox 兜底，而 smartbox 的错**不吞**（直达 500）；
+  三段全程匿名，不读 `.qq-cookie`（第十八刀，**未提交**；`qq_search.rs` + 20 条回放 +
+  `tests/qq_search_recorded.rs` 2 条 + 1 条服务端路由测试）
+- `/api/kugou/search` —— 酷狗搜索：一趟 `song_search_v2`（14 个参数、顺序即契约），
+  分页先回退到页边界、**只有满页才补第二页**；结果按 2 分钟 / 120 条缓存，键是
+  `vip|<sha256(userid\ntoken\nmid\ndfid)>:小写关键词:lim:start`（换账号就不命中）；
+  空关键词零请求（第十九刀，**未提交**；
+  `kugou_search.rs` + 18 条回放 + 7 条单测 + 真上游探针（`#[ignore]`，现红，见 §0.15）+
   1 条服务端路由测试）
 
-**剩余 72 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
+**剩余 70 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
 
