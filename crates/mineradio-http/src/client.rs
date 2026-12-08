@@ -33,11 +33,23 @@
 //!    `server.js` 里 `classifyUpdateError` 已经在按文本正则分类，搬过去时要照着改。
 //! 3. **`Content-Length` 与实际不符时**两边报的错不同（见 `scripts/http-parity.js` 的
 //!    `truncated` 用例），都属于"网络层故障"，上层都是同一个兜底分支。
+//!
+//! # TLS 栈是可切换的
+//!
+//! 默认走系统栈（Windows 上 schannel），与已经搬完的十几个平台一致。
+//! `MINERADIO_TLS_BACKEND=rustls` 可整体切到 rustls 跑 A/B —— 起因是酷狗搜索
+//! 间歇返回空结果时怀疑过 ClientHello 指纹，后来被证伪（见 `crate::tls` 的模块
+//! 文档与 `docs/STATUS.md` §0.15）。注意 TLS 配置**进** `reqwest::Client` 的缓存键：
+//! 切了后端必须换桶，否则会静默复用旧栈。
 
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Mutex;
 use std::time::Duration;
+
+#[cfg(test)]
+use crate::tls::TlsBackend;
+use crate::tls::TlsConfig;
 
 /// `requestText` 的默认超时：`opts.timeoutMs || 10000`。
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -181,35 +193,58 @@ impl RawResponse {
     }
 }
 
-/// 按超时值缓存 `reqwest::Client`。
+/// 按 (超时, TLS 配置) 缓存 `reqwest::Client`。
 ///
-/// `read_timeout` 是 **Client 级**配置，没法单请求覆盖。而 `requestText` 的调用点里
-/// 少数会传 `timeoutMs`（音频探测、更新检查），多数用默认值。所以按毫秒值分桶缓存：
-/// 默认桶常驻，其余按需建。`reqwest::Client` 内部是 Arc，clone 只加引用计数。
+/// `read_timeout` 与整套 TLS 参数都是 **Client 级**配置，没法单请求覆盖。而
+/// `requestText` 的调用点里少数会传 `timeoutMs`（音频探测、更新检查），多数用默认值。
+/// 所以按毫秒值分桶缓存：默认桶常驻，其余按需建。`reqwest::Client` 内部是 Arc，
+/// clone 只加引用计数。
+///
+/// TLS 配置进键是必须的：同一个 `HttpClient` 上如果先后用 schannel 和 rustls 建
+/// 连接，共用桶会让第二次静默复用第一次的栈 —— 表现就是「改了 env 却没变化」。
 pub struct HttpClient {
     default_timeout: Duration,
-    clients: Mutex<HashMap<u64, reqwest::Client>>,
+    tls: TlsConfig,
+    clients: Mutex<HashMap<(u64, TlsConfig), reqwest::Client>>,
 }
 
 impl HttpClient {
-    /// 用默认 10 秒超时构造。
+    /// 用默认 10 秒超时 + 系统 TLS 栈构造。
     pub fn new() -> Result<Self, HttpError> {
         Self::with_default_timeout(DEFAULT_TIMEOUT)
     }
 
-    /// 指定默认超时（对应 `opts.timeoutMs` 的缺省值）。
+    /// 指定默认超时（对应 `opts.timeoutMs` 的缺省值）。TLS 栈保持系统默认。
     pub fn with_default_timeout(default_timeout: Duration) -> Result<Self, HttpError> {
-        let client = build_client(default_timeout)?;
+        Self::with_tls(default_timeout, TlsConfig::system())
+    }
+
+    /// 指定默认超时**和** TLS 配置。
+    pub fn with_tls(default_timeout: Duration, tls: TlsConfig) -> Result<Self, HttpError> {
+        tls.validate()?;
+        let client = build_client(default_timeout, &tls)?;
         let mut clients = HashMap::new();
-        clients.insert(millis(default_timeout), client);
+        clients.insert((millis(default_timeout), tls.clone()), client);
         Ok(HttpClient {
             default_timeout,
+            tls,
             clients: Mutex::new(clients),
         })
     }
 
+    /// 从环境变量读 TLS 配置（见 [`TlsConfig::from_env`]）。**非法值会返回错误**，
+    /// 不静默回退 —— 调用方应把它当启动失败处理。
+    pub fn from_env() -> Result<Self, HttpError> {
+        Self::with_tls(DEFAULT_TIMEOUT, TlsConfig::from_env()?)
+    }
+
+    /// 当前这份客户端用的 TLS 配置。日志与探针靠它自报「用的哪条腿」。
+    pub fn tls(&self) -> &TlsConfig {
+        &self.tls
+    }
+
     fn client_for(&self, timeout: Duration) -> Result<reqwest::Client, HttpError> {
-        let key = millis(timeout);
+        let key = (millis(timeout), self.tls.clone());
         // 锁只在这一小段里持有，绝不跨 await。
         {
             let clients = self.clients.lock().expect("client 缓存锁被毒化");
@@ -217,7 +252,7 @@ impl HttpClient {
                 return Ok(client.clone());
             }
         }
-        let client = build_client(timeout)?;
+        let client = build_client(timeout, &self.tls)?;
         let mut clients = self.clients.lock().expect("client 缓存锁被毒化");
         // 并发首用时可能已经有人建好了，用先到的那个。
         Ok(clients.entry(key).or_insert(client).clone())
@@ -367,8 +402,8 @@ fn millis(timeout: Duration) -> u64 {
     timeout.as_millis().max(1) as u64
 }
 
-fn build_client(timeout: Duration) -> Result<reqwest::Client, HttpError> {
-    reqwest::Client::builder()
+fn build_client(timeout: Duration, tls: &TlsConfig) -> Result<reqwest::Client, HttpError> {
+    let builder = reqwest::Client::builder()
         // `req.setTimeout(N)` 是 **socket 空闲**超时：只要还有字节在流动就重置。
         // `read_timeout` 管的就是这个；`timeout()` 是总时长，语义不同，不能用。
         //
@@ -386,13 +421,17 @@ fn build_client(timeout: Duration) -> Result<reqwest::Client, HttpError> {
         // Node 的 https.request 不读任何代理设置（环境变量、系统代理都不看）。
         // reqwest 只要启了 system-proxy 就会读 —— 本机恰好有 http_proxy 环境变量，
         // 不关掉的话所有请求都会被塞进代理，测试结果与线上完全不同。
-        .no_proxy()
-        // 不启用 cookie 存储：四个平台各自手动拼 Cookie 头（有的还要做归一化、
-        // 有的要区分 session 与持久 cookie），交给 Client 管会互相污染。
-        .build()
-        .map_err(|err| HttpError::Client {
-            detail: err.to_string(),
-        })
+        .no_proxy();
+
+    // TLS 栈的选择（含 provider 安装、版本区间、跳过校验）在 `tls.rs` 里，
+    // `examples/tls_probe.rs` 走同一段代码。
+    let builder = tls.apply_to(builder)?;
+
+    // 不启用 cookie 存储：四个平台各自手动拼 Cookie 头（有的还要做归一化、
+    // 有的要区分 session 与持久 cookie），交给 Client 管会互相污染。
+    builder.build().map_err(|err| HttpError::Client {
+        detail: err.to_string(),
+    })
 }
 
 fn map_transport_error(err: reqwest::Error) -> HttpError {
@@ -458,6 +497,7 @@ mod tests {
     #[test]
     fn client_caches_by_timeout_bucket() {
         let client = HttpClient::new().expect("建 client 不该失败");
+        assert_eq!(client.tls().backend(), TlsBackend::System);
         let first = client.client_for(DEFAULT_TIMEOUT).expect("默认桶");
         let again = client.client_for(DEFAULT_TIMEOUT).expect("默认桶");
         let other = client
@@ -466,5 +506,27 @@ mod tests {
         // reqwest::Client 是 Arc 包装，没有公开的指针比较手段；用"数量"证明缓存生效。
         assert_eq!(client.clients.lock().unwrap().len(), 2);
         let _ = (first, again, other);
+    }
+
+    /// 换 TLS 后端要真能建出客户端 —— 这条同时是 `rustls-no-provider` 的冒烟测试：
+    /// provider 没装好时 `build()` 会 panic，而不是返回 Err。
+    #[test]
+    fn rustls_backend_builds_its_own_client() {
+        let client = HttpClient::with_tls(DEFAULT_TIMEOUT, TlsConfig::rustls())
+            .expect("rustls 后端应当能建 client");
+        assert_eq!(client.tls().backend(), TlsBackend::Rustls);
+        assert_eq!(client.tls().describe(), "rustls");
+        client.client_for(DEFAULT_TIMEOUT).expect("rustls 桶");
+    }
+
+    /// 超时相同、TLS 不同 → 必须是两个桶。共用桶会让第二次静默复用第一套栈。
+    #[test]
+    fn cache_key_separates_tls_backends() {
+        let system = HttpClient::with_tls(DEFAULT_TIMEOUT, TlsConfig::system()).expect("system");
+        let rustls = HttpClient::with_tls(DEFAULT_TIMEOUT, TlsConfig::rustls()).expect("rustls");
+        assert_ne!(system.tls(), rustls.tls());
+        // 各自只有一个桶，互不共用。
+        assert_eq!(system.clients.lock().unwrap().len(), 1);
+        assert_eq!(rustls.clients.lock().unwrap().len(), 1);
     }
 }

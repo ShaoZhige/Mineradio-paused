@@ -1,12 +1,15 @@
 //! Mineradio 的出网底座。
 //!
-//! 三块，都是"后面每个 handler 都要用、越晚补越多地方要改"的东西：
+//! 四块，都是"后面每个 handler 都要用、越晚补越多地方要改"的东西：
 //!
 //! - [`cookies`]：把用户粘贴的任意形状收敛成一条 `Cookie:` 头。四个平台共用。
 //! - [`ua`]：跨平台共用的 UA 常量。
 //! - [`client`]：`requestText` / `requestJson` 的移植。**每个 reqwest 选项都显式关掉
 //!   或改写**，因为它的默认值与 Node 的 `https.request` 几乎条条相反（压缩、代理、
 //!   HTTP/2、字符集、超时语义）。差异清单在模块头部。
+//! - [`tls`]：可切换的 TLS 栈（系统 schannel / rustls）。默认不变；主要用于
+//!   「怀疑上游按 ClientHello 指纹区别对待」时的 A/B 与诊断 —— 酷狗搜索曾这样怀疑过，
+//!   复核后已证伪（`docs/STATUS.md` §0.15）。
 //!
 //! # 行为证明
 //!
@@ -21,8 +24,10 @@
 
 pub mod client;
 pub mod cookies;
+pub mod tls;
 pub mod ua;
 
 pub use client::{HttpClient, HttpError, RawResponse, Request, DEFAULT_TIMEOUT};
 pub use cookies::{normalize_cookie_header, raw_cookie_fallback, CookieInput};
+pub use tls::{TlsBackend, TlsConfig, TlsVersion};
 pub use ua::DESKTOP_CHROME_UA;

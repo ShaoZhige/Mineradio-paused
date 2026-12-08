@@ -9,6 +9,9 @@ description = "Mineradio 的出网底座：Cookie 头归一化、UA 常量，后
 [dependencies]
 reqwest = { workspace = true }
 serde_json = { workspace = true }
+# 只为了 `rustls::crypto::ring::default_provider()` —— `rustls-no-provider` 不带
+# 密码学实现，得由这里装一次（见 src/tls.rs 的 `ensure_rustls_provider`）。
+rustls = { workspace = true }
 # 只用 tokio::time::timeout 补上"等待响应头"那一段超时（reqwest 没有单独的 API）。
 tokio = { workspace = true, features = ["time"] }
 futures-util = { workspace = true }

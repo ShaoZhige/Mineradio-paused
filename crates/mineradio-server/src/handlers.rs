@@ -3393,9 +3393,20 @@ fn empty_with_no_store(status: StatusCode) -> Response {
 }
 
 /// 建一个带默认超时的 HTTP 客户端。服务启动时建一次，所有 handler 共用
-/// （`HttpClient` 内部按超时值缓存 `reqwest::Client`，复用才有意义）。
+/// （`HttpClient` 内部按 (超时, TLS 配置) 缓存 `reqwest::Client`，复用才有意义）。
+///
+/// TLS 栈由 `MINERADIO_TLS_BACKEND` 等环境变量决定（见 `mineradio_http::tls`）。
+/// 配置非法时**打一行红字再回退系统栈**：这里返回 `Option`，没有把错误抛给启动流程的
+/// 通道，而让整个服务起不来比"用默认栈继续"更糟。要拿到硬错误请用探针
+/// （`examples/tls_probe`，它走 `TlsConfig::from_env` 并直接退出）。
 pub(crate) fn new_http_client() -> Option<HttpClient> {
-    HttpClient::new().ok()
+    match HttpClient::from_env() {
+        Ok(client) => Some(client),
+        Err(err) => {
+            eprintln!("[http] TLS 配置非法，回退系统栈：{}", err.message());
+            HttpClient::new().ok()
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

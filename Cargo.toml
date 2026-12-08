@@ -37,9 +37,21 @@ num-bigint = "0.4"
 # HTTP 客户端。feature 组合是刻意挑的，见 crates/mineradio-http/src/client.rs 头部：
 #   native-tls-no-alpn → 走 Windows schannel（信任系统证书库，与 Node 的
 #                        applySystemCertificateAuthorities 意图一致），且不发 ALPN
+#   rustls-no-provider → 第二条腿：纯 Rust 的 TLS 栈。**故意不要 provider**，
+#                        由 mineradio-http 自己装 ring（见下面 rustls 那条注释）。
+#                        两个后端同时编译，运行时用 `ClientBuilder::tls_backend_*` 选，
+#                        不是编译期二选一 —— 这是「可切换」的实现方式。
 #   default-features = false → 关掉 http2 / charset / system-proxy / gzip
 #   stream → 只为了 Body::wrap_stream，让请求体走 chunked（Node 的 req.write 就是 chunked）
-reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn", "rustls-no-provider", "stream"] }
+# 可切换 TLS 栈的第二条腿。版本必须与 reqwest 0.13.5 内部依赖的 rustls 一致（0.23），
+# 否则 `CryptoProvider::install_default` 装的是另一个 crate 实例，reqwest 看不到，
+# 表现为「建 Client 时 panic: no process-level CryptoProvider」。
+#
+# 挑 ring 而不是默认的 aws-lc-rs：aws-lc-sys 要 cmake + NASM，本机两个都没有
+# （2026-12-08 实测 `command -v cmake nasm` 皆空）；ring 只调 MSVC 的 cl，
+# 由 ztest/cargo.bat 配好的 PATH 就能编。`logging` 是为了让握手失败时能打出原因。
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring", "logging"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # QQ 会员的会话缓存键要 sha256，与 JS 的 crypto.createHash('sha256') 必须逐字节一致。
 sha2 = "0.10"
