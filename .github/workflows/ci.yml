@@ -315,6 +315,12 @@ jobs:
       - name: Kugou search fixtures match JS behaviour
         run: npm run kugousearch:check
 
+      # `/api/song/like{,/check}` 17 条：切两条路由块与 `requireLogin`，上游三个模块
+      # （`like` / `song_like_check` / `likelist`）换桩，断言**调用序列**与最终回包。
+      # 值钱的是 check 的两级兜底：直接问失败就退到 `likelist`，而**首选的失败被吞**。
+      - name: Netease like fixtures match JS behaviour
+        run: npm run neteaselike:check
+
   required-gate:
     if: always()
     needs: [test-node]

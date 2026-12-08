@@ -1656,6 +1656,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `/api/song/like` 与 `/api/song/like/check`：没有 `.cookie` 时**先 401、零出网**。
+    ///
+    /// 两条路由的第一句都是 `requireLogin(res)`，而 `getLoginInfo()` 在没有 cookie 时
+    /// 早退成未登录。所以这里的断言只看「有没有在探测登录态之前就把请求放过去」——
+    /// 参数校验（400 `Missing song id`）必须排在登录之后，顺序反了会泄露「这条路由存在」。
+    #[tokio::test]
+    async fn song_like_routes_require_login_first() {
+        let (root, dir) = isolated_public_dir("mineradio-song-like");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 连 id 都不给：仍然是 401，不是 400 —— 登录判定在前。
+        let (status, _, body) = request(port, &host, "/api/song/like", &[]).await;
+        assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["error"], serde_json::json!("LOGIN_REQUIRED"));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+
+        let (status, _, body) = request(port, &host, "/api/song/like/check?ids=1,2", &[]).await;
+        assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["error"], serde_json::json!("LOGIN_REQUIRED"));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     ///
     /// `/api/audio` 与 `/api/cover` 是**代理**，光测 Rust 侧算出来的头不够 ——
     /// 真正要证明的是"上游收到的头对不对、上游的状态与体有没有原样转出去"。

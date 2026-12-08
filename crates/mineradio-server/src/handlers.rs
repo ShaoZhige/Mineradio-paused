@@ -32,6 +32,7 @@ use mineradio_core::kugou_login::{self, KugouLoginIo, KugouRequest};
 use mineradio_core::listen_report::normalize_listen_report_provider;
 use mineradio_core::netease_album::{AlbumIo, AlbumResponse};
 use mineradio_core::netease_artist::{ArtistIo, ArtistResponse};
+use mineradio_core::netease_like::LikeResponse;
 use mineradio_core::netease_login::{
     fetch_login_info, logged_out_info_without_cookie, wrap_login_status_body, LoginInfoCache,
     LoginIo, LoginResponse, LOGIN_STATUS_URI, USER_ACCOUNT_URI, VIP_INFO_URI, VIP_INFO_V2_URI,
@@ -101,6 +102,9 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         || (path == "/api/spotify/config" && method == Method::POST)
         // `/api/apple-music/request` 是 POST JSON（`{operation, params}`）。
         || path == "/api/apple-music/request"
+        // `/api/song/like` 只在 POST 时读体（GET 全靠 query，与 JS 的
+        // `req.method === 'POST' ? await readRequestBody(req) : {}` 一致）。
+        || (path == "/api/song/like" && method == Method::POST)
     {
         match axum::body::to_bytes(req.into_body(), BEATMAP_CACHE_BODY_LIMIT).await {
             Ok(bytes) => Some(bytes),
@@ -114,6 +118,11 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
                 }
                 if path == "/api/kugou/login/cookie" {
                     return Some(kugou_login_cookie(state, None).await);
+                }
+                // `/api/song/like`：体读不出来就当没给体（`readRequestBody` 在 JS 里也是
+                // 出错即 resolve 空对象），参数自然退到 query。
+                if path == "/api/song/like" {
+                    return Some(netease_song_like(state, &query, None).await);
                 }
                 // 两条路由的失败应答不同：beatmap 回 200 + 错误码，cuefield 回 400。
                 return Some(if path == "/api/cuefield/feedback" {
@@ -152,6 +161,8 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/artist/detail" => Some(netease_artist_detail(state, &query).await),
         "/api/playlist/tracks" => Some(netease_playlist_tracks(state, &query).await),
         "/api/song/url" => Some(netease_song_url(state, &query).await),
+        "/api/song/like" => Some(netease_song_like(state, &query, body.as_deref()).await),
+        "/api/song/like/check" => Some(netease_song_like_check(state, &query).await),
         "/api/login/status" => Some(netease_login_status(state).await),
         "/api/login/cookie" => Some(netease_login_cookie(state, body.as_deref()).await),
         "/api/qq/login/cookie" => Some(qq_login_cookie(state, body.as_deref()).await),
@@ -3595,6 +3606,194 @@ fn empty_with_no_store(status: StatusCode) -> Response {
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
+}
+
+// ---------------------------------------------------------------------------
+// 红心：`/api/song/like` 与 `/api/song/like/check`
+// ---------------------------------------------------------------------------
+
+/// `requireLogin(res)`：未登录直接 401 `{ error: 'LOGIN_REQUIRED', loggedIn: false }`。
+///
+/// `login_info_for` 的 `Err` 只表示 TLS 后端不可用（JS 那边 `getLoginInfo` 抛错 →
+/// 落到路由的 `catch`，同样是 500），所以两种失败分别对应两种状态码。
+/// `Result` 的 `Err` 是**已构造好的**应答，所以装箱：`Response` 很大，
+/// clippy 的 `result_large_err` 不允许它裸着进 `Err`。
+async fn require_netease_login(state: &AppState) -> Result<(String, Value), Box<Response>> {
+    let cookie = read_cookie(state);
+    let info = match login_info_for(state, &cookie).await {
+        Ok(info) => info,
+        Err(error) => {
+            return Err(Box::new(send_json(
+                json!({ "error": error }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )))
+        }
+    };
+    let logged_in = info
+        .get("loggedIn")
+        .map(mineradio_core::js::js_truthy)
+        .unwrap_or(false);
+    let user_id = info.get("userId").cloned().unwrap_or(Value::Null);
+    // `if (!info.loggedIn || !info.userId)` —— `userId` 是 0 或空串也算没登录。
+    if !logged_in || !mineradio_core::js::js_truthy(&user_id) {
+        return Err(Box::new(send_json(
+            json!({ "error": "LOGIN_REQUIRED", "loggedIn": false }),
+            StatusCode::UNAUTHORIZED,
+        )));
+    }
+    Ok((cookie, info))
+}
+
+/// [`mineradio_core::netease_like::LikeIo`] 的 reqwest 实现。
+struct ReqwestLikeIo<'a> {
+    client: &'a HttpClient,
+    uid: Value,
+}
+
+impl mineradio_core::netease_like::LikeIo for ReqwestLikeIo<'_> {
+    fn seeds(&self) -> RequestSeeds {
+        netease_seeds()
+    }
+
+    fn config(&self) -> NeteaseConfig {
+        NeteaseConfig::default()
+    }
+
+    fn likelist_uid(&self) -> Option<Value> {
+        if mineradio_core::js::js_truthy(&self.uid) {
+            Some(self.uid.clone())
+        } else {
+            None
+        }
+    }
+
+    async fn send(&self, built: &BuiltRequest) -> Result<LikeResponse, String> {
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if built.crypto != "api" {
+            request = request.method("POST").body(built.body.clone());
+        }
+        match self.client.request_json(&built.url, &request).await {
+            // `requestJson` 严格 `JSON.parse`：非 JSON 一律回落成空对象（上游的
+            // 200 空体在网易云这边很常见，`body.code` 于是不存在 → code 走 200）。
+            Ok(body) => Ok(LikeResponse { status: 200, body }),
+            Err(error) => match error.status_code() {
+                // 有状态码 = 上游答了（4xx / 5xx 也照样算「答了」），体原样交给编排层。
+                Some(status) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+                    Ok(LikeResponse {
+                        status: i64::from(status),
+                        body,
+                    })
+                }
+                // 没有状态码 = 根本没连上（JS 那边 `fetch` 是 reject）。
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+/// `/api/song/like`：`like_song({ id, like, cookie })`。
+///
+/// JS 允许 GET（`body` 退化成空对象，参数全从 query 取），只管 `POST` 时读体。
+async fn netease_song_like(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    use mineradio_core::netease_like::{like_flag, like_song};
+
+    let (cookie, info) = match require_netease_login(state).await {
+        Ok(pair) => pair,
+        Err(response) => return *response,
+    };
+    let payload = body
+        .and_then(|raw| serde_json::from_slice::<Value>(raw).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+
+    // `const id = body.id || url.searchParams.get('id');`
+    let id = payload
+        .get("id")
+        .filter(|value| mineradio_core::js::js_truthy(value))
+        .cloned()
+        .or_else(|| query.get("id").cloned())
+        .unwrap_or(Value::Null);
+    if !mineradio_core::js::js_truthy(&id) {
+        return send_json(
+            json!({ "error": "Missing song id" }),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let next_like = like_flag(
+        payload.get("like"),
+        query.get("like").and_then(Value::as_str),
+    );
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestLikeIo {
+        client,
+        uid: info.get("userId").cloned().unwrap_or(Value::Null),
+    };
+    match like_song(&io, &id, next_like, &cookie).await {
+        Ok(payload) => send_json(payload, StatusCode::OK),
+        Err(error) => send_json(json!({ "error": error }), StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+/// `/api/song/like/check`：先逐 id 问，问不出来退到 `likelist` 拉全表。
+async fn netease_song_like_check(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::netease_like::check_likes;
+
+    let (cookie, info) = match require_netease_login(state).await {
+        Ok(pair) => pair,
+        Err(response) => return *response,
+    };
+    // `String(url.searchParams.get('ids') || url.searchParams.get('id') || '')`
+    //
+    // ⚠️ `get()` 返回空串时 `||` 也会落到下一个键，所以「`ids=` 空值」要当成没给。
+    let raw = query
+        .get("ids")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .or_else(|| query.get("id").and_then(Value::as_str))
+        .unwrap_or("");
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestLikeIo {
+        client,
+        uid: info.get("userId").cloned().unwrap_or(Value::Null),
+    };
+    match check_likes(&io, Some(raw), &cookie).await {
+        Ok(payload) => {
+            // `ids` 为空时 core 回 `Missing song id` 那个体，JS 给的是 400。
+            let missing = payload
+                .get("error")
+                .and_then(Value::as_str)
+                .is_some_and(|text| text == "Missing song id");
+            let status = if missing {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::OK
+            };
+            send_json(payload, status)
+        }
+        Err(error) => send_json(json!({ "error": error }), StatusCode::INTERNAL_SERVER_ERROR),
+    }
 }
 
 /// 建一个带默认超时的 HTTP 客户端。服务启动时建一次，所有 handler 共用

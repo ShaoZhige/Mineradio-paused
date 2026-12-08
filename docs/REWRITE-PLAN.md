@@ -3905,6 +3905,35 @@ Win11 自带 WebView2；Win10 绝大多数有。v1 目标 Win x64 → 用 `embed
 
 ---
 
+### 第二十刀（服务端 parity 系列）：`mineradio-http` 的 TLS 栈可切换（`tls.rs`）
+
+`HttpClient` 带一份 `TlsConfig`（后端 / 版本区间 / 是否跳过证书校验），
+native-tls 与 rustls **同时编译**，运行期用 `MINERADIO_TLS_BACKEND` 挑一条
+（`reqwest` 的 `tls_backend_native` / `tls_backend_rustls` 本来就是运行期选择）。
+缓存键从「超时」变成「(超时, TLS 配置)」，否则两条栈共用连接池。
+`examples/tls_probe` 是配套的手工诊断器（`--backend` / `--resolve` / `--header`）。
+
+这套开关的起因是酷狗 `total: 0`，但**结论被推翻了**：两个后端命中率一样，
+Node 的 `https.get` 自己也只有 1/4 —— 是上游边缘实例间歇返回空，与 ClientHello 无关。
+复核过程与「`&` 被 cmd 截断」的坑见 `docs/STATUS.md` §0.15。
+
+### 第二十一刀：网易云红心 `/api/song/like{,/check}`（`netease_like.rs`）
+
+三个上游、两种加密：`like` 走 **weapi**，`song_like_check` 与 `likelist` 走 **eapi**
+（后两个的 `createOption(query)` 少个实参，与 `/api/logout` 同一个坑）。
+
+`/api/song/like/check` 有**两级**：先把 `JSON.stringify(ids.map(Number).filter(Boolean))`
+喂给 `song_like_check`；一个都没答上来就退到 `likelist` 拉全表求交集。
+**首选的失败被吞**（`catch { console.warn }`），兜底那趟才抛成 500 —— 所以
+`LikeIo::send` 返回 `Result`，两个调用点对它的处理**故意不一样**。
+
+`/api/song/like` 的 `like` 只认字面量 `"false"`：
+`String(body.like ?? (query.like || 'true')) !== 'false'`。
+
+登录判定在参数校验**之前**（`requireLogin` 是第一句）：缺 id 且未登录时回 401 而不是 400，
+路由测试专门钉这个顺序。17 条回放记的是「上游收到什么 + 路由回什么」，其中 3 条断言
+400 之前**一次都不出网**。
+
 ## 附录 A：125 路由清单（按域，P2 搬运顺序）
 
 `app` → `cover` / `audio` → `lyric` → `search` → `song` → `album` → `artist` → `playlist` → `user` → `login`(网易云) → `qq` → `kugou` → `podcast` → `discover` → `weather` → `listen` → `beatmap` → `custom-source` → `cuefield` → `update` → `apple-music` → `qishui`（需 WebView2 扫码）→ `spotify`（CDP，最后）

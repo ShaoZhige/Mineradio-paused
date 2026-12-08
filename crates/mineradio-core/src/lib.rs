@@ -29,6 +29,7 @@ pub mod login_window;
 pub mod netease_album;
 pub mod netease_artist;
 pub mod netease_crypto;
+pub mod netease_like;
 pub mod netease_login;
 pub mod netease_login_qr;
 pub mod netease_logout;

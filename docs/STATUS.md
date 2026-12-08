@@ -1,4 +1,4 @@
-# Mineradio 当前状态（2026-12-08 19:20 实测核验）
+# Mineradio 当前状态（2026-12-08 21:40 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
@@ -12,7 +12,8 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 登录卡样式、入口脚本改造、登录窗口宿主**全部已提交并推送**（六笔：
 `06ffa1c` `5155dd1` `78cde8f` `3880a7c` `d775092` `489e096`），第十~十五刀（`11f4a71`）、
 第十六刀 Apple Music 真宿主（`34dc71c`）、第十七刀网易云首页推荐（`172aff7`）全部已提交推送；
-**第十八刀 QQ 搜索、第十九刀酷狗搜索、第二十刀可切换 TLS 栈在工作区、未提交**。
+**第十八刀 QQ 搜索、第十九刀酷狗搜索、第二十刀可切换 TLS 栈已提交**（`25b3144` `a2a2adc` `1c8174e` + 文档 `1ccf8a6`）；
+**第二十一刀 网易云红心两条在工作区、未提交**。
 
 - 分支：`tauri-rewrite` · HEAD `172aff7`（已推送）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
@@ -782,16 +783,48 @@ MINERADIO_TLS_ACCEPT_INVALID_CERTS=0|1  # 只给抓包/自签
 **没做的**：BoringSSL（`boring` crate）能做到 Chrome 式指纹伪装，但 `boring-sys` 要
 cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 里加一个分支。
 
-## 1. 本次核验的闸门（2026-12-08 19:20 实跑）
+## 0.17 第二十一刀：网易云红心 `/api/song/like{,/check}`（2026-12-08 21:40，工作区，未提交）
+
+红心按钮一直是 501。这一刀把它接上，顺带把「登录判定必须先于参数校验」钉成测试。
+
+| 上游 | URI | 加密 | 用在哪 |
+|---|---|---|---|
+| `like` | `/api/radio/like` | **weapi** | `/api/song/like` |
+| `song_like_check` | `/api/song/like/check` | **eapi** | `check` 的首选 |
+| `likelist` | `/api/song/like/get` | **eapi** | `check` 的兜底 |
+
+三处照抄 JS 的地方：
+
+1. **加密方式不统一**：`like.js` 写的是 `createOption(query, 'weapi')`，而
+   `song_like_check.js` / `likelist.js` 只写 `createOption(query)` —— `APP_CONF.encrypt`
+   是 `true`，后两条落在 **eapi**。跟 `/api/logout` 同一个坑（少个实参就换协议）。
+2. **`check` 的两级兜底**：先把 id 列表（`JSON.stringify(ids.map(Number).filter(Boolean))`）
+   喂给 `song_like_check`；只要一个都没答上来（抛错 / 空数组 / 空对象）就退到 `likelist`
+   拉全表求交集。**首选的失败是吞掉的**（`catch { console.warn }`），兜底那趟才抛到路由 500。
+3. **`like` 只认字面量 `"false"`**：`String(body.like != null ? body.like : (query.like || 'true')) !== 'false'`。
+   所以布尔 `false` 与字符串 `"false"` 等价，而 `0` / `"False"` 都算「要红心」。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/netease_like.rs`（新，约 560 行 + 9 条单测） | 三个请求构造器、`parse_ids` / `ids_payload_json` / `like_flag`、`check_likes`（两级兜底）与 `like_song` |
+| `crates/mineradio-core/tests/netease_like_recorded.rs`（新） | 17 条回放（14 条真跑 + 3 条「400 之前零出网」）：断言**调用序列**（种类 + `trackIds` / `uid` / `like`）与最终回包 |
+| `scripts/record-netease-like.js`（新） | 切两条路由块 + `requireLogin`，三个上游换桩；`neteaselike:check` 守漂移 |
+| `crates/mineradio-server/src/handlers.rs` | `require_netease_login`（401 前置，`Err` 装箱避免 `result_large_err`）、`ReqwestLikeIo`、两条路由；`/api/song/like` 进 POST 读体白名单 |
+| `crates/mineradio-server/src/lib.rs` | 1 条路由测试：无 cookie 时两条路由都是 **401 且零出网**，且**登录判定在参数校验之前**（缺 id 也是 401，不是 400） |
+
+⚠️ `ids.map(Number).filter(Boolean)` 会把 `0` 与非数字丢掉，但**回包里的 `ids` 仍是原始
+字符串**（`["abc","0"]` → `trackIds` 是 `"[]"`，`liked` 里两个键都 `false`）—— 回放里专门有一条钉它。
+
+## 1. 本次核验的闸门（2026-12-08 21:40 实跑）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **75 个测试二进制全绿 / 787 passed / 0 failed / 2 ignored**，exit 0 |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **76 个测试二进制全绿 / 799 passed / 0 failed / 2 ignored**，exit 0 |
 | 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed** |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
 | 静态检查（壳） | `cargo clippy -p mineradio-desktop --all-targets -- -D warnings` | ✅ 干净（**单 crate 可以跑**，`--workspace` 不行） |
-| 一致性脚本 | 59 个 `*:check` 逐个跑 | ✅ **59/59 一致**（0 失败，`ztest/run-all-checks.js` 22.6s） |
+| 一致性脚本 | 60 个 `*:check` 逐个跑 | ✅ **60/60 一致**（0 失败，`ztest/run-all-checks.js` 23.7s） |
 | 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（61s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
 | **真宿主** | `cargo test -p mineradio-core --test apple_music_host_live -- --ignored` | ✅ 1 passed：WebView2 真页面回 `auth-required`（4.2s，与 JS 基线逐字相同） |
@@ -972,7 +1005,13 @@ cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 
   `kugou_search.rs` + 18 条回放 + 7 条单测 + 真上游探针（`#[ignore]`，现红，见 §0.15）+
   1 条服务端路由测试）
 
-**剩余 70 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
+- `/api/song/like` / `/api/song/like/check` —— 网易云红心：
+  `like`（weapi）与 `song_like_check` + `likelist`（**eapi**）三个上游；
+  `check` 先逐 id 问，问不出来才拉全表，**首选的失败被吞**；
+  `like` 只认字面量 `"false"`（第二十一刀，**未提交**；
+  `netease_like.rs` + 17 条回放 + 9 条单测 + 1 条路由测试）
+
+**剩余 68 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
 
