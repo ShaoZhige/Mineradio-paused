@@ -303,6 +303,12 @@ jobs:
       - name: Discover home fixtures match JS behaviour
         run: npm run discoverhome:check
 
+      # `/api/qq/search` 20 条：切四段上游与签名原文，断言**请求序列**（URL / 方法 / 头 / 体）
+      # 与最终歌曲表。`musics.fcg?sign=` 吃整个 body 的键序 —— 键序错了签名就错，
+      # 而签名错了上游只回空，「静默失败」全靠这一层拦。
+      - name: QQ search fixtures match JS behaviour
+        run: npm run qqsearch:check
+
   required-gate:
     if: always()
     needs: [test-node]

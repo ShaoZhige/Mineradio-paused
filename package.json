@@ -109,6 +109,7 @@
     "kugoulogin:check": "node scripts/record-kugou-login-cookie.js --check",
     "qishuistatus:check": "node scripts/record-qishui-status.js --check",
     "discoverhome:check": "node scripts/record-discover-home.js --check",
+    "qqsearch:check": "node scripts/record-qq-search.js --check",
 
     "desktop:build": "cmd /c ztest\\cargo.bat build -p mineradio-desktop",
     "desktop:run": "cmd /c ztest\\run-desktop.bat",

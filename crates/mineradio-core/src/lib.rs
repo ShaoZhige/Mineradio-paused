@@ -53,6 +53,7 @@ pub mod qishui_status;
 pub mod qishui_stream;
 pub mod qq_common;
 pub mod qq_login;
+pub mod qq_search;
 pub mod qq_vip;
 pub mod server_common;
 pub mod spotify_auth;

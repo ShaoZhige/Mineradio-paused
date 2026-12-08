@@ -1583,6 +1583,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `/api/qq/search`：空关键词是 200 + 空列表，且**一次都不出网**。
+    ///
+    /// 「三段上游 + 签名 + 映射」的语义在 `qq_search` 的 20 条回放里；这里只测接线、
+    /// 参数 clamp 与应答外壳。
+    #[tokio::test]
+    async fn qq_search_with_empty_keywords_is_an_empty_list() {
+        let (root, dir) = isolated_public_dir("mineradio-qq-search");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // `keywords` 全是空格 → `String(keywords).trim()` 之后为空 → 早退。
+        let (status, _, body) = request(port, &host, "/api/qq/search?keywords=%20%20", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("qq"));
+        assert_eq!(value["songs"], serde_json::json!([]));
+        assert_eq!(value["offset"], serde_json::json!(0));
+        assert_eq!(value["limit"], serde_json::json!(12));
+        assert_eq!(value["nextOffset"], serde_json::json!(0));
+        assert_eq!(value["hasMore"], serde_json::json!(false));
+
+        // 路由层的 clamp 下限是 4（`Math.max(4, …)`），不是 core 里的 1。
+        let (status, _, body) = request(port, &host, "/api/qq/search?limit=1&offset=-5", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["limit"], serde_json::json!(4));
+        assert_eq!(value["offset"], serde_json::json!(0));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     ///
     /// `/api/audio` 与 `/api/cover` 是**代理**，光测 Rust 侧算出来的头不够 ——
     /// 真正要证明的是"上游收到的头对不对、上游的状态与体有没有原样转出去"。

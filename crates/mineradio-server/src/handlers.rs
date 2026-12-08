@@ -141,6 +141,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/beatmap/cache/status" => Some(beatmap_cache_status(state)),
         "/api/update/latest" => Some(update_latest(state).await),
         "/api/search" => Some(netease_search(state, &query).await),
+        "/api/qq/search" => Some(qq_search(state, &query).await),
         "/api/discover/home" => Some(discover_home_route(state).await),
         "/api/lyric" => Some(netease_lyric(state, &query).await),
         "/api/album/detail" => Some(netease_album_detail(state, &query).await),
@@ -2285,6 +2286,122 @@ impl mineradio_core::discover_home::DiscoverIo for ReqwestDiscoverIo<'_> {
             &json!({}),
         )
         .await
+    }
+}
+
+/// `/api/qq/search`：QQ 音乐搜索。
+///
+/// 编排在 [`mineradio_core::qq_search`]（20 条回放钉着 **请求序列**与**签名 URL**），
+/// 这里只做参数 clamp、真实 HTTP 与状态码。
+///
+/// 三段上游**全程匿名** —— `handleQQSearch(keywords, limit, offset)` 连 cookie 都不收，
+/// 所以这里**不读** `.qq-cookie`（登录态只影响播放票据，不影响搜索）。
+async fn qq_search(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::qq_search::handle_qq_search;
+
+    // 路由层的下限是 4（`Math.max(4, Math.min(30, …))`），比 core 里的 `Math.max(1, …)` 宽一档。
+    let limit = clamped_query_int(query, "limit", 4, 30, 12);
+    let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
+    let keywords = query_str(query, "keywords");
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "qq", "error": "TLS backend unavailable", "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+
+    // `String(Date.now()) + String(Math.random()).slice(2, 8)` —— 它是签名输入的一部分。
+    let search_id = format!("{}{}", now_millis() as i64, random_six_digits());
+    let io = ReqwestQqSearchIo { client };
+    match handle_qq_search(&io, keywords, limit, offset, &search_id).await {
+        Ok(songs) => {
+            let count = songs.len() as i64;
+            send_json(
+                json!({
+                    "provider": "qq",
+                    "songs": songs,
+                    "offset": offset,
+                    "limit": limit,
+                    "nextOffset": offset + count,
+                    "hasMore": count >= limit,
+                }),
+                StatusCode::OK,
+            )
+        }
+        // 只有 `qqSmartboxSearch` 的错会走到这里（全量搜索与 detail 的错都在编排层吞了）。
+        Err(error) => send_json(
+            json!({ "provider": "qq", "error": error, "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `String(Math.random()).slice(2, 8)`：6 位数字（可能带前导零）。
+///
+/// 不引 `rand`：`Math.random` 本来也不是密码学随机，只要「每请求不同」即可。
+/// 与 [`random_token`] 同一套混合手法，只保留低 6 位。
+fn random_six_digits() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mixed = nanos ^ (seq + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    format!("{:06}", mixed % 1_000_000)
+}
+
+/// [`QqSearchIo`] 的 reqwest 实现：**只发请求、只回文本**。
+///
+/// 解析（严格 `JSON.parse` 还是剥 JSONP）留给 `qq_search` 的编排层 —— 那才是
+/// 与 JS 的 `requestJson` / `qqMusicRequest` 一一对应的地方。
+struct ReqwestQqSearchIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl ReqwestQqSearchIo<'_> {
+    /// `requestText`：非 2xx 时 reject `HTTP <status>`（JS 就是这条文本）。
+    async fn send(&self, request: HttpRequest, url: &str) -> Result<String, String> {
+        match self.client.request_text(url, &request).await {
+            Ok(text) => Ok(text),
+            Err(error) => match error.status_code() {
+                Some(status) => Err(format!("HTTP {status}")),
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+impl mineradio_core::qq_search::QqSearchIo for ReqwestQqSearchIo<'_> {
+    async fn get_text(
+        &self,
+        url: &str,
+        headers: &[(&'static str, String)],
+    ) -> Result<String, String> {
+        // `requestText` 的默认超时是 `opts.timeoutMs || 10000`。
+        let mut request = HttpRequest::get().timeout(std::time::Duration::from_millis(10_000));
+        for (name, value) in headers {
+            request = request.header(*name, value.as_str());
+        }
+        self.send(request, url).await
+    }
+
+    async fn post_text(
+        &self,
+        url: &str,
+        headers: &[(&'static str, String)],
+        body: &str,
+    ) -> Result<String, String> {
+        let mut request = HttpRequest::get()
+            .method("POST")
+            .timeout(std::time::Duration::from_millis(10_000))
+            .body(body.to_string());
+        for (name, value) in headers {
+            request = request.header(*name, value.as_str());
+        }
+        self.send(request, url).await
     }
 }
 
