@@ -142,6 +142,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/update/latest" => Some(update_latest(state).await),
         "/api/search" => Some(netease_search(state, &query).await),
         "/api/qq/search" => Some(qq_search(state, &query).await),
+        "/api/kugou/search" => Some(kugou_search(state, &query).await),
         "/api/discover/home" => Some(discover_home_route(state).await),
         "/api/lyric" => Some(netease_lyric(state, &query).await),
         "/api/album/detail" => Some(netease_album_detail(state, &query).await),
@@ -2402,6 +2403,93 @@ impl mineradio_core::qq_search::QqSearchIo for ReqwestQqSearchIo<'_> {
             request = request.header(*name, value.as_str());
         }
         self.send(request, url).await
+    }
+}
+
+/// `/api/kugou/search`：酷狗搜索。
+///
+/// 编排在 [`mineradio_core::kugou_search`]（18 条回放钉着 **请求序列**、映射与分页），
+/// 这里只做参数 clamp、真实 HTTP、共享缓存与状态码。
+///
+/// 与 QQ 那条不同：**要读 `.kugou-cookie`**。搜索本身不校验登录，但请求串里的
+/// `userid` / `token` / `mid`（以及 `Cookie:` 头）都来自它 —— 登录态影响的是
+/// 上游给的 `Privilege`（进而 `playable`），所以同一句关键词换个账号结果不同。
+async fn kugou_search(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::kugou_search::handle_kugou_search;
+
+    // 路由层的 clamp：`Math.max(4, Math.min(20, …))` / `Math.max(0, …)`（比 core 宽一档）。
+    let limit = clamped_query_int(query, "limit", 4, 20, 12);
+    let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
+    let keywords = query_str(query, "keywords");
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "kugou", "error": "TLS backend unavailable", "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+
+    let io = ReqwestKugouSearchIo { client };
+    let cookie = Value::String(read_kugou_cookie(state));
+    let outcome = handle_kugou_search(
+        &io,
+        &Value::String(keywords.to_string()),
+        &json!(limit),
+        &cookie,
+        &json!(offset),
+        &state.kugou_search_cache,
+        now_millis(),
+    )
+    .await;
+    match outcome {
+        Ok(songs) => {
+            let count = songs.len() as i64;
+            send_json(
+                json!({
+                    "provider": "kugou",
+                    "songs": songs,
+                    "offset": offset,
+                    "limit": limit,
+                    "nextOffset": offset + count,
+                    "hasMore": count >= limit,
+                }),
+                StatusCode::OK,
+            )
+        }
+        // 上游 `status !== 1` / 形状不对 / HTTP 错误都走这里（JS 的 catch 只有这一层）。
+        Err(error) => send_json(
+            json!({ "provider": "kugou", "error": error, "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// [`KugouSearchIo`] 的 reqwest 实现：**只发请求、只回文本**。
+///
+/// 解析（严格 `JSON.parse` 与那句 `Invalid JSON from <url>`）留给编排层 ——
+/// 与 QQ 那一刀同一个约定，这里只把 HTTP 状态码翻成 `HTTP <status>`。
+struct ReqwestKugouSearchIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl mineradio_core::kugou_search::KugouSearchIo for ReqwestKugouSearchIo<'_> {
+    async fn get_text(
+        &self,
+        url: &str,
+        headers: &[(&'static str, String)],
+    ) -> Result<String, String> {
+        // 酷狗自己的 `requestText` 默认超时是 `opts.timeoutMs || 12000`（不是 qq 那边的 10000）。
+        let mut request = HttpRequest::get().timeout(std::time::Duration::from_millis(12_000));
+        for (name, value) in headers {
+            request = request.header(*name, value.as_str());
+        }
+        match self.client.request_text(url, &request).await {
+            Ok(text) => Ok(text),
+            Err(error) => match error.status_code() {
+                Some(status) => Err(format!("HTTP {status}")),
+                None => Err(error.message()),
+            },
+        }
     }
 }
 

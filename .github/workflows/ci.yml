@@ -309,6 +309,12 @@ jobs:
       - name: QQ search fixtures match JS behaviour
         run: npm run qqsearch:check
 
+      # `/api/kugou/search` 18 条：切一趟上游 + 身份/cookie 拼装 + 映射原文，断言
+      # **请求序列**（URL 参数顺序即契约）与歌曲表。分页对齐那条最值钱 ——
+      # `offset % limit` 不对齐时先回退到页边界，只有满页才补第二页。
+      - name: Kugou search fixtures match JS behaviour
+        run: npm run kugousearch:check
+
   required-gate:
     if: always()
     needs: [test-node]

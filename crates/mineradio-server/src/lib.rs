@@ -92,6 +92,10 @@ struct AppState {
     /// `/api/playlist/tracks` 的曲目索引缓存（10 分钟 / 8 条）。与 JS 的模块级
     /// `neteasePlaylistTrackIndexCache` 一致。
     track_index_cache: Arc<mineradio_core::netease_playlist_tracks::TrackIndexCache>,
+    /// `/api/kugou/search` 的结果缓存（2 分钟 / 120 条）。与 JS 的模块级
+    /// `kugouSearchCache` 一致：键里带身份（`vip|<sha256>:关键词:limit:offset`），
+    /// 换账号就换命名空间。**必须放这层**：handler 里 new 一个等于每次请求都是新缓存。
+    kugou_search_cache: Arc<mineradio_core::kugou_search::KugouSearchCache>,
     /// 日志出口；`None` = 这条链路没接日志（测试、裸跑服务）。
     logger: Option<Arc<Logger>>,
     /// 汽水扫码登录的后端。空槽 = 裸跑服务（没有窗口），两条扫码路由回 501。
@@ -361,6 +365,7 @@ async fn start_inner(
         track_index_cache: Arc::new(
             mineradio_core::netease_playlist_tracks::TrackIndexCache::new(),
         ),
+        kugou_search_cache: Arc::new(mineradio_core::kugou_search::KugouSearchCache::new()),
         logger: logger.clone(),
         qishui_qr,
         apple_music_lyrics: Arc::new(std::sync::Mutex::new(
@@ -1607,6 +1612,41 @@ mod tests {
 
         // 路由层的 clamp 下限是 4（`Math.max(4, …)`），不是 core 里的 1。
         let (status, _, body) = request(port, &host, "/api/qq/search?limit=1&offset=-5", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["limit"], serde_json::json!(4));
+        assert_eq!(value["offset"], serde_json::json!(0));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 「一趟上游 + 分页对齐 + 身份缓存」的语义在 `kugou_search` 的 18 条回放里；
+    /// 这里只测接线、参数 clamp 与应答外壳。
+    ///
+    /// 这两条断言都**不出网**：空关键词在 core 里早退，第二次也是（cookie 为空、
+    /// 关键词缺失）。真上游的验证在 `desktop:smoke`。
+    #[tokio::test]
+    async fn kugou_search_with_empty_keywords_is_an_empty_list() {
+        let (root, dir) = isolated_public_dir("mineradio-kugou-search");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) =
+            request(port, &host, "/api/kugou/search?keywords=%20%20", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("kugou"));
+        assert_eq!(value["songs"], serde_json::json!([]));
+        assert_eq!(value["offset"], serde_json::json!(0));
+        assert_eq!(value["limit"], serde_json::json!(12));
+        assert_eq!(value["nextOffset"], serde_json::json!(0));
+        assert_eq!(value["hasMore"], serde_json::json!(false));
+
+        // 路由层的 clamp 是 4..20（`Math.max(4, Math.min(20, …))`），默认 12。
+        let (status, _, body) =
+            request(port, &host, "/api/kugou/search?limit=1&offset=-5", &[]).await;
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
         let value = parse_body(&body);
         assert_eq!(value["limit"], serde_json::json!(4));
