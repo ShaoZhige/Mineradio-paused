@@ -1,4 +1,4 @@
-# Mineradio 当前状态（2026-12-08 21:40 实测核验）
+# Mineradio 当前状态（2026-12-09 01:20 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
@@ -8,25 +8,27 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十八刀）。**服务端 parity 尚未达成**：126 条 `/api` 里
-**56 条**接了真实 handler，其余 70 条仍是 501 桩。第五十一~五十八刀、窗口外壳/状态、
+**59 条**接了真实 handler，其余 67 条仍是 501 桩。第五十一~五十八刀、窗口外壳/状态、
 登录卡样式、入口脚本改造、登录窗口宿主**全部已提交并推送**（六笔：
 `06ffa1c` `5155dd1` `78cde8f` `3880a7c` `d775092` `489e096`），第十~十五刀（`11f4a71`）、
 第十六刀 Apple Music 真宿主（`34dc71c`）、第十七刀网易云首页推荐（`172aff7`）全部已提交推送；
-**第十八刀 QQ 搜索、第十九刀酷狗搜索、第二十刀可切换 TLS 栈已提交**（`25b3144` `a2a2adc` `1c8174e` + 文档 `1ccf8a6`）；
-**第二十一刀 网易云红心两条在工作区、未提交**。
+**第十八~二十二刀已提交但未推送**（`25b3144` TLS `a2a2adc` QQ `1c8174e` 酷狗 `1ccf8a6` 文档 `968ac65` 红心）；
+**第二十二刀 网易云「我的歌单」在工作区、未提交**。
 
 - 分支：`tauri-rewrite` · HEAD `172aff7`（已推送）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
   `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
   → **AM 真宿主（`34dc71c`）** → **首页推荐（`172aff7`）**
-- 未提交：**第十八刀 = QQ 音乐搜索**（`qq_search.rs` + 20 条回放 + 5 条单测 +
+- 已提交 · `a2a2adc`：**第十八刀 = QQ 音乐搜索**（`qq_search.rs` + 20 条回放 + 5 条单测 +
   `tests/qq_search_recorded.rs` 2 条 + 1 条服务端路由测试；`/api/qq/search` 从 501 变成真编排）
-- 未提交：**第十九刀 = 酷狗搜索**（`kugou_search.rs` + 18 条回放 + 7 条单测 +
+- 已提交 · `1c8174e`：**第十九刀 = 酷狗搜索**（`kugou_search.rs` + 18 条回放 + 7 条单测 +
   `tests/kugou_search_recorded.rs` 1 条 + `tests/kugou_search_live.rs` 探针（`#[ignore]`，3 次重试）+
   1 条服务端路由测试；`/api/kugou/search` 从 501 变成真编排）
-- 未提交：**第二十刀 = 可切换 TLS 栈**（`mineradio-http/src/tls.rs` + `HttpClient` 带
+- 已提交 · `25b3144`：**第二十刀 = 可切换 TLS 栈**（`mineradio-http/src/tls.rs` + `HttpClient` 带
   TLS 配置 + `examples/tls_probe.rs`；`MINERADIO_TLS_BACKEND=system|rustls`）
+- 未提交：**第二十二刀 = 网易云「我的歌单」**（`netease_user_playlists.rs` + 23 条回放 +
+  9 条单测 + 1 条路由测试 + `scripts/record-netease-user-playlists.js`；`/api/user/playlists` 从 501 变成真编排）
 - 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**
 
 ## 0.12 第十六刀：Apple Music 的 `Requester` 真实现（2026-12-07，已推送 `34dc71c`）
@@ -783,7 +785,7 @@ MINERADIO_TLS_ACCEPT_INVALID_CERTS=0|1  # 只给抓包/自签
 **没做的**：BoringSSL（`boring` crate）能做到 Chrome 式指纹伪装，但 `boring-sys` 要
 cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 里加一个分支。
 
-## 0.17 第二十一刀：网易云红心 `/api/song/like{,/check}`（2026-12-08 21:40，工作区，未提交）
+## 0.17 第二十一刀：网易云红心 `/api/song/like{,/check}`（2026-12-08 21:40，已提交 `968ac65`）
 
 红心按钮一直是 501。这一刀把它接上，顺带把「登录判定必须先于参数校验」钉成测试。
 
@@ -815,16 +817,56 @@ cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 
 ⚠️ `ids.map(Number).filter(Boolean)` 会把 `0` 与非数字丢掉，但**回包里的 `ids` 仍是原始
 字符串**（`["abc","0"]` → `trackIds` 是 `"[]"`，`liked` 里两个键都 `false`）—— 回放里专门有一条钉它。
 
-## 1. 本次核验的闸门（2026-12-08 21:40 实跑）
+## 0.18 第二十二刀：网易云「我的歌单」`/api/user/playlists`（2026-12-09 01:20，工作区，未提交）
+
+左侧歌单栏一直是 501。这一条只有**一个**上游（`user_playlist` → `POST /weapi/user/playlist`），
+但分出两条完全不同的路，而且两个分支的判断条件都是 falsy 陷阱。
+
+| 分支 | 触发条件 | 行为 |
+|---|---|---|
+| 全量 | 三个参数都"假" | `offset=0` 起翻，每页 **200**、最多 **80** 页，按 id 去重，回 `{loggedIn, userId, playlists}` |
+| 分页 | `requestedLimit \|\| requestedOffset \|\| has('paged')` | 只发一趟，回 `total` / `offset` / `limit` / `nextOffset` / `hasMore` + `partial: true` |
+
+四个照抄 JS 的地方（每一个都能单独把行为改错）：
+
+1. **未登录不是 401**：回 **200** + `{ loggedIn: false, playlists: [] }`。红心那两条是 401，
+   两者守卫不同 —— 别顺手统一成 `require_netease_login`。
+2. **`?offset=0` 走的是全量**：`requestedOffset` 是 `0`（falsy），既不用分页也不用它当偏移。
+   同理 `?limit=0` 也是全量。回放里两条分别钉住。
+3. **`?paged=`（空值）算分页**：判断用的是 `searchParams.has('paged')`，不是 `get()`。
+4. **`parseInt(x || '0', 10) || 0` 是前缀解析**：`limit=12abc` → 12（→ 分页，limit=12）；
+   `limit=abc` → `NaN` → 0（→ 全量）；`limit=-3` → 被 `Math.max(0, ·)` 夹成 0（→ 全量）；
+   `limit=5000` → 分页那趟被 `Math.min(200, ·)` 夹到 200。
+
+还有两处只有回放能兜住的**回包形状**：
+
+- **没有 `id` 键的歌单**：`mapNeteasePlaylistMeta(pl, pl && pl.id)` 两边都是 `undefined`，
+  `JSON.stringify` 会把整个 `id` 键**丢掉**（不是 `null`）。Rust 的
+  `map_netease_playlist_meta` 照 `None` 会给 `id: null`，所以本模块的 `map_one` 补了一步
+  `shift_remove("id")`。全量那条路到不了这个边界（去重按 `String(pl.id||'')` 先把无 id 的丢了），
+  只有**分页**能走到 —— 回放用例专门走分页。
+- **`pl === null`**：fallback 是 `null` 本身，`id: null` 反而**保留**。与上一条是相反形状，
+  两条用例一左一右钉着。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/netease_user_playlists.rs`（新，约 640 行 + 9 条单测） | 请求构造、`requested_number`（`parseInt(x\|\|'0',10)\|\|0`）、`clamp_page_limit` / `clamp_page_offset`、`fetch_page` / `fetch_all`（三条 break 顺序即契约）、`map_one`（`undefined` vs `null`）、`handle_user_playlists` |
+| `crates/mineradio-core/src/js.rs` | 新增 `js_parse_int`（前缀解析 + `NaN`）—— 这是唯一不能拿 `js_number` 顶替的语义 |
+| `crates/mineradio-core/tests/netease_user_playlists_recorded.rs`（新） | 23 条回放：断言**出网趟数** + 每趟 `(uid, limit, offset)` + 最终回包（500 那条比错误文案）；另 1 条单测钉 URI / weapi / 四个 data 字段 |
+| `scripts/record-netease-user-playlists.js`（新） | 切路由块 + **四个辅助函数原文**（`fetchAll…` / `fetchNeteaseUserPlaylistsPage` / `mergeUnique…` / `mapNeteasePlaylistMeta`）+ 两个常量，只把 `user_playlist` 换桩；`neteaseuserplaylists:check` 守漂移 |
+| `crates/mineradio-server/src/handlers.rs` | `ReqwestUserPlaylistsIo`、`netease_user_playlists`（用 `login_info_for` 而不是 `require_netease_login`）；`/api/user/playlists` 进路由表 |
+| `crates/mineradio-server/src/lib.rs` | 1 条路由测试：无 cookie 时 `plain` / `?limit&offset` / `?paged=` / `?limit=abc&offset=-5` 四种形态都是 **200 + 空列表** |
+
+## 1. 本次核验的闸门（2026-12-09 01:20 实跑）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **76 个测试二进制全绿 / 799 passed / 0 failed / 2 ignored**，exit 0 |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **77 个测试二进制全绿 / 812 passed / 0 failed / 2 ignored**，exit 0 |
 | 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed** |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
 | 静态检查（壳） | `cargo clippy -p mineradio-desktop --all-targets -- -D warnings` | ✅ 干净（**单 crate 可以跑**，`--workspace` 不行） |
-| 一致性脚本 | 60 个 `*:check` 逐个跑 | ✅ **60/60 一致**（0 失败，`ztest/run-all-checks.js` 23.7s） |
+| 一致性脚本 | 61 个 `*:check` 逐个跑 | ✅ **61/61 一致**（0 失败，`ztest/run-all-checks.js` 23.2s） |
 | 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（61s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
 | **真宿主** | `cargo test -p mineradio-core --test apple_music_host_live -- --ignored` | ✅ 1 passed：WebView2 真页面回 `auth-required`（4.2s，与 JS 基线逐字相同） |
@@ -1001,17 +1043,23 @@ cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 
 - `/api/kugou/search` —— 酷狗搜索：一趟 `song_search_v2`（14 个参数、顺序即契约），
   分页先回退到页边界、**只有满页才补第二页**；结果按 2 分钟 / 120 条缓存，键是
   `vip|<sha256(userid\ntoken\nmid\ndfid)>:小写关键词:lim:start`（换账号就不命中）；
-  空关键词零请求（第十九刀，**未提交**；
+  空关键词零请求（第十九刀，已提交 `1c8174e`；
   `kugou_search.rs` + 18 条回放 + 7 条单测 + 真上游探针（`#[ignore]`，现红，见 §0.15）+
   1 条服务端路由测试）
 
 - `/api/song/like` / `/api/song/like/check` —— 网易云红心：
   `like`（weapi）与 `song_like_check` + `likelist`（**eapi**）三个上游；
   `check` 先逐 id 问，问不出来才拉全表，**首选的失败被吞**；
-  `like` 只认字面量 `"false"`（第二十一刀，**未提交**；
+  `like` 只认字面量 `"false"`（第二十一刀，已提交 `968ac65`；
   `netease_like.rs` + 17 条回放 + 9 条单测 + 1 条路由测试）
 
-**剩余 68 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
+- `/api/user/playlists` —— 网易云「我的歌单」：单上游 `user_playlist`（**weapi**）
+  两条路（全量翻页 / 分页只发一趟）；**未登录回 200 空列表而不是 401**；
+  `?offset=0` 与 `?limit=0` 都是 falsy → 走全量，`?paged=` 空值算分页，
+  `parseInt` 是前缀解析（第二十二刀，**未提交**；
+  `netease_user_playlists.rs` + 23 条回放 + 9 条单测 + 1 条路由测试）
+
+**剩余 67 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
 

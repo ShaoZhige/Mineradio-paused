@@ -1684,6 +1684,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `/api/user/playlists` 未登录时**不是 401**：回 200 + 空列表。
+    ///
+    /// 这条与红心那两条的守卫**故意不同**（JS 源码就是这样），放到一起看才不会被
+    /// 「顺手统一成 requireLogin」改坏。带 `?paged=` 的几种形态也一并确认：
+    /// 参数不该影响未登录那条分支。
+    #[tokio::test]
+    async fn user_playlists_without_cookie_is_empty_not_401() {
+        let (root, dir) = isolated_public_dir("mineradio-user-playlists");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        for path in [
+            "/api/user/playlists",
+            "/api/user/playlists?limit=10&offset=20",
+            "/api/user/playlists?paged=",
+            "/api/user/playlists?limit=abc&offset=-5",
+        ] {
+            let (status, _, body) = request(port, &host, path, &[]).await;
+            assert_eq!(status, 200, "{path}: {}", String::from_utf8_lossy(&body));
+            let value = parse_body(&body);
+            assert_eq!(value["loggedIn"], serde_json::json!(false), "{path}");
+            assert_eq!(
+                value["playlists"],
+                serde_json::json!([]),
+                "{path}：未登录要给空数组，不是缺字段"
+            );
+        }
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     ///
     /// `/api/audio` 与 `/api/cover` 是**代理**，光测 Rust 侧算出来的头不够 ——
     /// 真正要证明的是"上游收到的头对不对、上游的状态与体有没有原样转出去"。

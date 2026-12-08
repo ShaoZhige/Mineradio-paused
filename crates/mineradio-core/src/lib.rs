@@ -40,6 +40,7 @@ pub mod netease_playlist_tracks;
 pub mod netease_request;
 pub mod netease_search;
 pub mod netease_song_url;
+pub mod netease_user_playlists;
 pub mod platform_capabilities;
 pub mod podcast_detail;
 pub mod podcast_hot;

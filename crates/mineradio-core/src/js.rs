@@ -473,6 +473,47 @@ pub fn js_round(value: f64) -> f64 {
     }
 }
 
+/// JS 的 `parseInt(text, 10)`：**前缀**解析，解析不出返回 `NaN`。
+///
+/// 与 [`js_number`] 的区别是本质的：`Number('12abc')` 是 `NaN`，而 `parseInt('12abc')`
+/// 是 `12`；`Number('')` 是 `0`，`parseInt('')` 是 `NaN`。路由里到处是
+/// `parseInt(raw || '0', 10) || 0`，这一层不能拿 `Number` 顶替。
+///
+/// 只实现了 `radix == 10`（目录里所有调用点都传 10），其它基数走 `debug_assert`
+/// 后按十进制处理 —— 真需要时再补，别无声降级成"看起来对"的结果。
+pub fn js_parse_int(text: &str, radix: u32) -> f64 {
+    debug_assert_eq!(radix, 10, "js_parse_int 只实现了十进制");
+    // `WhiteSpace` + `LineTerminator`：ASCII 那几个就够（查询串里不会有 U+00A0）。
+    let trimmed = text.trim_start_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}');
+    let mut chars = trimmed.chars().peekable();
+    let mut sign = 1.0;
+    if let Some(first) = chars.peek() {
+        if *first == '-' {
+            sign = -1.0;
+            chars.next();
+        } else if *first == '+' {
+            chars.next();
+        }
+    }
+    let mut digits = String::new();
+    for ch in chars {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else {
+            break;
+        }
+    }
+    if digits.is_empty() {
+        return f64::NAN;
+    }
+    // 逐位累加成 f64：JS 的 parseInt 也是 double，超长数字同样会丢精度。
+    let mut value = 0.0_f64;
+    for ch in digits.chars() {
+        value = value * 10.0 + f64::from(ch as u8 - b'0');
+    }
+    sign * value
+}
+
 /// `firstPopulatedObject(list)`：第一个「是对象且有自有键」的候选，没有就给 `{}`。
 ///
 /// 数组也算 `typeof 'object'`，但源码专门排除掉了 —— `Array.isArray(item)` 为真时跳过。
@@ -597,5 +638,20 @@ mod tests {
         let mut by_bytes: Vec<&str> = stamps.to_vec();
         by_bytes.sort_unstable();
         assert_eq!(by_collation, by_bytes);
+    }
+
+    /// `parseInt` 是前缀解析：这是它与 `Number()` 唯一不能互相顶替的地方。
+    #[test]
+    fn js_parse_int_reads_a_prefix_and_gives_nan_for_nothing() {
+        assert_eq!(js_parse_int("12", 10), 12.0);
+        assert_eq!(js_parse_int("12abc", 10), 12.0);
+        assert_eq!(js_parse_int("  -34.9", 10), -34.0);
+        assert_eq!(js_parse_int("+8", 10), 8.0);
+        // `, 10` 的基数：十六进制前缀读到 `x` 就停。
+        assert_eq!(js_parse_int("0x10", 10), 0.0);
+        assert!(js_parse_int("", 10).is_nan());
+        assert!(js_parse_int("abc", 10).is_nan());
+        assert!(js_parse_int("-", 10).is_nan());
+        assert!(js_parse_int("   ", 10).is_nan());
     }
 }

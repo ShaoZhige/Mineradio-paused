@@ -3917,6 +3917,33 @@ native-tls 与 rustls **同时编译**，运行期用 `MINERADIO_TLS_BACKEND` �
 Node 的 `https.get` 自己也只有 1/4 —— 是上游边缘实例间歇返回空，与 ClientHello 无关。
 复核过程与「`&` 被 cmd 截断」的坑见 `docs/STATUS.md` §0.15。
 
+### 第二十二刀：网易云「我的歌单」`/api/user/playlists`（`netease_user_playlists.rs`）
+
+单上游（`user_playlist` → `POST /weapi/user/playlist`，data 是
+`{uid, limit, offset, includeVideo: true}`），但两条路：
+
+- **全量**：`offset=0` 起翻，每页 200、最多 80 页，按 `String(pl.id||'').trim()` 去重。
+  三条 break 的**顺序**是契约：够 `maxItems` → 本页不满 → 到 `total`。
+- **分页**：`requestedLimit || requestedOffset || has('paged')` 任一成立时只发一趟，
+  回 `total`（会被抬到 `offset + 本页条数`）/ `nextOffset` / `hasMore` + `partial: true`。
+
+四个 falsy 陷阱（每一条都能单独把行为改错）：
+
+1. **未登录回 200** + `{loggedIn:false, playlists:[]}`，**不是 401**（红心那两条才是 401）。
+2. `?offset=0` 与 `?limit=0` 都是 falsy → 走**全量**；`?paged=`（空值）反而算分页，
+   因为判断用的是 `has()` 不是 `get()`。
+3. `parseInt(x || '0', 10) || 0` 是**前缀**解析：`12abc` → 12、`abc` → NaN → 0、
+   `-3` → 夹成 0、`5000` → 分页那趟夹到 200。为此在 `js.rs` 新增了 `js_parse_int`
+   ——`Number()` 在这个位置是错的（`Number('12abc')` 是 NaN）。
+4. **回包形状**：无 `id` 键的歌单，`pl.id || (pl && pl.id)` 两边都是 `undefined`，
+   `JSON.stringify` 会把 `id` 键**整个丢掉**；而 `pl === null` 时保留 `id: null`。
+   `map_netease_playlist_meta` 只会给 `null`，所以本模块的 `map_one` 补了
+   `shift_remove("id")`。全量那条路到不了这个边界（去重先丢无 id 的），只有分页能走到。
+
+23 条回放同时断言「出网趟数 + 每趟 (uid, limit, offset) + 最终回包」；
+`record-netease-user-playlists.js` 抽的是**四个辅助函数原文**（含两个常量），
+只把 `user_playlist` 换桩 —— 翻页 / 去重 / total 兜底这些规则不手抄。
+
 ### 第二十一刀：网易云红心 `/api/song/like{,/check}`（`netease_like.rs`）
 
 三个上游、两种加密：`like` 走 **weapi**，`song_like_check` 与 `likelist` 走 **eapi**

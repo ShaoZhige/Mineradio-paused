@@ -321,6 +321,14 @@ jobs:
       - name: Netease like fixtures match JS behaviour
         run: npm run neteaselike:check
 
+      # `/api/user/playlists` 23 条：切路由块 + **四个辅助函数原文**（翻页 / 分页 /
+      # 去重 / 映射），只把 `user_playlist` 换成桩，断言出网趟数与每趟的
+      # (uid, limit, offset) 加最终回包。几条反直觉的都在这儿：`?offset=0` 走的是
+      # 全量（0 是 falsy）、`?paged=` 空值算分页、`limit=12abc` 前缀解析成 12、
+      # 无 id 的歌单在回包里 `id` 键整个消失。
+      - name: Netease user playlists fixtures match JS behaviour
+        run: npm run neteaseuserplaylists:check
+
   required-gate:
     if: always()
     needs: [test-node]

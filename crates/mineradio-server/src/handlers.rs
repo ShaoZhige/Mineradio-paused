@@ -163,6 +163,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/song/url" => Some(netease_song_url(state, &query).await),
         "/api/song/like" => Some(netease_song_like(state, &query, body.as_deref()).await),
         "/api/song/like/check" => Some(netease_song_like_check(state, &query).await),
+        "/api/user/playlists" => Some(netease_user_playlists(state, &query).await),
         "/api/login/status" => Some(netease_login_status(state).await),
         "/api/login/cookie" => Some(netease_login_cookie(state, body.as_deref()).await),
         "/api/qq/login/cookie" => Some(qq_login_cookie(state, body.as_deref()).await),
@@ -3793,6 +3794,106 @@ async fn netease_song_like_check(state: &AppState, query: &Map<String, Value>) -
             send_json(payload, status)
         }
         Err(error) => send_json(json!({ "error": error }), StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+/// [`mineradio_core::netease_user_playlists::UserPlaylistsIo`] 的 reqwest 实现。
+struct ReqwestUserPlaylistsIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl mineradio_core::netease_user_playlists::UserPlaylistsIo for ReqwestUserPlaylistsIo<'_> {
+    fn seeds(&self) -> RequestSeeds {
+        netease_seeds()
+    }
+
+    fn config(&self) -> NeteaseConfig {
+        NeteaseConfig::default()
+    }
+
+    async fn send(
+        &self,
+        built: &BuiltRequest,
+    ) -> Result<mineradio_core::netease_user_playlists::PlaylistResponse, String> {
+        use mineradio_core::netease_user_playlists::PlaylistResponse;
+
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if built.crypto != "api" {
+            request = request.method("POST").body(built.body.clone());
+        }
+        match self.client.request_json(&built.url, &request).await {
+            Ok(body) => Ok(PlaylistResponse { status: 200, body }),
+            Err(error) => match error.status_code() {
+                Some(status) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+                    Ok(PlaylistResponse {
+                        status: i64::from(status),
+                        body,
+                    })
+                }
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+/// `/api/user/playlists`：网易云「我的歌单」。
+///
+/// ⚠️ 未登录**不是** 401：这条回 200 + `{ loggedIn: false, playlists: [] }`
+/// （红心那两条才是 401）。所以这里不用 `require_netease_login`。
+async fn netease_user_playlists(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::netease_user_playlists::{
+        handle_user_playlists, PlaylistsLogin, PlaylistsQuery,
+    };
+
+    let cookie = read_cookie(state);
+    let info = match login_info_for(state, &cookie).await {
+        Ok(info) => info,
+        // JS：`getLoginInfo()` 抛错 → 外层 `catch` → 500 `{ error, loggedIn: false, playlists: [] }`
+        Err(error) => {
+            return send_json(
+                json!({ "error": error, "loggedIn": false, "playlists": [] }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+        }
+    };
+    let login = PlaylistsLogin {
+        logged_in: info
+            .get("loggedIn")
+            .map(mineradio_core::js::js_truthy)
+            .unwrap_or(false),
+        user_id: info.get("userId").cloned().unwrap_or(Value::Null),
+    };
+
+    // `url.searchParams.get('limit')` / `get('offset')`：缺键是 `null`。
+    let limit = query.get("limit").and_then(Value::as_str);
+    let offset = query.get("offset").and_then(Value::as_str);
+    // `url.searchParams.has('paged')`：**有键就算**，`?paged=` 空值也算分页。
+    let paged = query.contains_key("paged");
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable", "loggedIn": false, "playlists": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestUserPlaylistsIo { client };
+    let query = PlaylistsQuery {
+        limit,
+        offset,
+        paged,
+    };
+    match handle_user_playlists(&io, &login, query, &cookie).await {
+        Ok(payload) => send_json(payload, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "error": error, "loggedIn": false, "playlists": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
     }
 }
 
