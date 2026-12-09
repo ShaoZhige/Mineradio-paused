@@ -1743,6 +1743,101 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// 播客三条：未登录**不是 401**。
+    ///
+    /// `my` 回三条空集合的 meta、`my/items` 回 `{loggedIn:false, items:[]}`，
+    /// 与 `/api/user/playlists` 一起构成「200 + 空」那一族。`search` 的守卫更松：
+    /// 空关键词连 http client 都不用，直接 200 空表。
+    #[tokio::test]
+    async fn podcast_routes_are_not_login_gated() {
+        let (root, dir) = isolated_public_dir("mineradio-podcast");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/podcast/my", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        let collections = value["collections"].as_array().expect("collections 是数组");
+        assert_eq!(collections.len(), 3);
+        assert_eq!(collections[0]["key"], serde_json::json!("collect"));
+        assert_eq!(collections[0]["count"], serde_json::json!(0));
+        assert_eq!(collections[2]["key"], serde_json::json!("liked"));
+        assert_eq!(collections[2]["itemType"], serde_json::json!("voice"));
+
+        let (status, _, body) = request(port, &host, "/api/podcast/my/items", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["items"], serde_json::json!([]));
+
+        // 空关键词：零出网，200 空表（不是 500，也不是 401）。
+        for path in [
+            "/api/podcast/search",
+            "/api/podcast/search?keywords=",
+            "/api/podcast/search?keywords=%20",
+        ] {
+            let (status, _, body) = request(port, &host, path, &[]).await;
+            assert_eq!(status, 200, "{path}：{}", String::from_utf8_lossy(&body));
+            assert_eq!(
+                parse_body(&body)["podcasts"],
+                serde_json::json!([]),
+                "{path}"
+            );
+        }
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 订阅 / 评论点赞四条：没有 `.cookie` 时**先 401、零出网**。
+    ///
+    /// 与红心、建歌单同一套守卫（`requireLogin`）。特别测两个容易改坏的先后顺序：
+    /// 缺 `ids` / 缺 `commentId` 时仍然是 401（不是 400），以及 `album/subscribe/check`
+    /// 的「空 ids → 200 空表」只有**登录之后**才走得到。
+    #[tokio::test]
+    async fn subscribe_routes_require_login_first() {
+        let (root, dir) = isolated_public_dir("mineradio-subscribe");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let login_required = serde_json::json!("LOGIN_REQUIRED");
+        for path in [
+            // 参数合法 / 缺参数 / query 里带 `?cid=`（那不是 commentId）
+            "/api/album/subscribe?id=1",
+            "/api/album/subscribe",
+            "/api/album/subscribe/check?ids=1,2",
+            "/api/album/subscribe/check",
+            "/api/playlist/subscribe?id=2",
+            "/api/playlist/subscribe",
+            "/api/song/comments/like?id=22&commentId=33",
+            "/api/song/comments/like?id=22&cid=33",
+            "/api/song/comments/like",
+        ] {
+            let (status, _, body) = request(port, &host, path, &[]).await;
+            assert_eq!(status, 401, "{path}：{}", String::from_utf8_lossy(&body));
+            let value = parse_body(&body);
+            assert_eq!(value["error"], login_required, "{path}");
+            assert_eq!(value["loggedIn"], serde_json::json!(false), "{path}");
+        }
+
+        // POST 带体也一样：登录判定在解析体之前。
+        for (path, body_text) in [
+            ("/api/album/subscribe", r#"{"id":1}"#),
+            ("/api/playlist/subscribe", r#"{"id":2}"#),
+            ("/api/song/comments/like", r#"{"id":22,"commentId":33}"#),
+        ] {
+            let (status, _, body) = request_body(port, &host, "POST", path, body_text).await;
+            assert_eq!(status, 401, "{path}：{}", String::from_utf8_lossy(&body));
+            assert_eq!(parse_body(&body)["error"], login_required, "{path}");
+        }
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// `/api/user/playlists` 未登录时**不是 401**：回 200 + 空列表。
     ///
     /// 这条与红心那两条的守卫**故意不同**（JS 源码就是这样），放到一起看才不会被

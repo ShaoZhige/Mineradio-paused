@@ -335,6 +335,10 @@ jobs:
       # （URI / 加密 / data）与最终回包 —— 这两条都是**写操作**，回放是唯一的行为证据。
       - name: Netease playlist edit fixtures match JS behaviour
         run: npm run playlistedit:check
+      - name: Netease subscribe fixtures match JS behaviour
+        run: npm run neteasesubscribe:check
+      - name: Netease podcast fixtures match JS behaviour
+        run: npm run neteasepodcast:check
 
   required-gate:
     if: always()

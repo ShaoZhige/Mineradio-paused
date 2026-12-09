@@ -108,6 +108,12 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         // 建歌单 / 收藏单曲同理：只有 POST 才读体。
         || ((path == "/api/playlist/create" || path == "/api/playlist/add-song")
             && method == Method::POST)
+        // 订阅 / 评论点赞：同样只有 POST 才读体（`album/subscribe/check` 是纯 GET，
+        // 不进白名单）。
+        || ((path == "/api/album/subscribe"
+            || path == "/api/playlist/subscribe"
+            || path == "/api/song/comments/like")
+            && method == Method::POST)
     {
         match axum::body::to_bytes(req.into_body(), BEATMAP_CACHE_BODY_LIMIT).await {
             Ok(bytes) => Some(bytes),
@@ -132,6 +138,16 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
                 }
                 if path == "/api/playlist/add-song" {
                     return Some(netease_playlist_add_song(state, &query, None).await);
+                }
+                // 体读不出来就当没给体（`readRequestBody` 出错即 resolve 空对象）。
+                if path == "/api/album/subscribe" {
+                    return Some(netease_album_subscribe(state, &query, None).await);
+                }
+                if path == "/api/playlist/subscribe" {
+                    return Some(netease_playlist_subscribe(state, &query, None).await);
+                }
+                if path == "/api/song/comments/like" {
+                    return Some(netease_song_comment_like(state, &query, None).await);
                 }
                 // 两条路由的失败应答不同：beatmap 回 200 + 错误码，cuefield 回 400。
                 return Some(if path == "/api/cuefield/feedback" {
@@ -167,12 +183,25 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/podcast/hot" => Some(podcast_hot(state, &query).await),
         "/api/podcast/detail" => Some(netease_podcast_detail(state, &query).await),
         "/api/podcast/programs" => Some(netease_podcast_programs(state, &query).await),
+        "/api/podcast/search" => Some(netease_podcast_search(state, &query).await),
+        "/api/podcast/my" => Some(netease_podcast_my(state).await),
+        "/api/podcast/my/items" => Some(netease_podcast_my_items(state, &query).await),
         "/api/artist/detail" => Some(netease_artist_detail(state, &query).await),
         "/api/playlist/tracks" => Some(netease_playlist_tracks(state, &query).await),
         "/api/song/url" => Some(netease_song_url(state, &query).await),
         "/api/song/like" => Some(netease_song_like(state, &query, body.as_deref()).await),
         "/api/song/like/check" => Some(netease_song_like_check(state, &query).await),
         "/api/user/playlists" => Some(netease_user_playlists(state, &query).await),
+        "/api/album/subscribe" => {
+            Some(netease_album_subscribe(state, &query, body.as_deref()).await)
+        }
+        "/api/album/subscribe/check" => Some(netease_album_subscribe_check(state, &query).await),
+        "/api/playlist/subscribe" => {
+            Some(netease_playlist_subscribe(state, &query, body.as_deref()).await)
+        }
+        "/api/song/comments/like" => {
+            Some(netease_song_comment_like(state, &query, body.as_deref()).await)
+        }
         "/api/playlist/create" => {
             Some(netease_playlist_create(state, &query, body.as_deref()).await)
         }
@@ -4052,13 +4081,294 @@ async fn netease_playlist_add_song(
     send_json(payload, status_of(status))
 }
 
-/// 建一个带默认超时的 HTTP 客户端。服务启动时建一次，所有 handler 共用
-/// （`HttpClient` 内部按 (超时, TLS 配置) 缓存 `reqwest::Client`，复用才有意义）。
+/// [`mineradio_core::netease_subscribe::SubscribeIo`] 的实现。
 ///
-/// TLS 栈由 `MINERADIO_TLS_BACKEND` 等环境变量决定（见 `mineradio_http::tls`）。
-/// 配置非法时**打一行红字再回退系统栈**：这里返回 `Option`，没有把错误抛给启动流程的
-/// 通道，而让整个服务起不来比"用默认栈继续"更糟。要拿到硬错误请用探针
-/// （`examples/tls_probe`，它走 `TlsConfig::from_env` 并直接退出）。
+/// 出网那一套与 [`ReqwestPlaylistEditIo`] 完全一样（同一个 `HttpClient`、同一份
+/// 状态码折叠），所以这里直接转调，不再抄一份。
+impl mineradio_core::netease_subscribe::SubscribeIo for ReqwestPlaylistEditIo<'_> {
+    fn seeds(&self) -> RequestSeeds {
+        netease_seeds()
+    }
+
+    fn config(&self) -> NeteaseConfig {
+        NeteaseConfig::default()
+    }
+
+    async fn send(
+        &self,
+        built: &BuiltRequest,
+    ) -> Result<mineradio_core::netease_playlist_edit::EditResponse, String> {
+        <Self as mineradio_core::netease_playlist_edit::PlaylistEditIo>::send(self, built).await
+    }
+}
+
+/// [`mineradio_core::netease_podcast_my::PodcastIo`] 的实现 —— 与订阅那四条共用
+/// 同一套出网（转调 [`ReqwestPlaylistEditIo`]）。
+impl mineradio_core::netease_podcast_my::PodcastIo for ReqwestPlaylistEditIo<'_> {
+    fn seeds(&self) -> RequestSeeds {
+        netease_seeds()
+    }
+
+    fn config(&self) -> NeteaseConfig {
+        NeteaseConfig::default()
+    }
+
+    async fn send(
+        &self,
+        built: &BuiltRequest,
+    ) -> Result<mineradio_core::netease_playlist_edit::EditResponse, String> {
+        <Self as mineradio_core::netease_playlist_edit::PlaylistEditIo>::send(self, built).await
+    }
+}
+
+/// `/api/podcast/search`：按关键词搜播客电台。
+///
+/// 不需要登录（未登录也照搜，只是 cookie 为空）。
+async fn netease_podcast_search(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::netease_podcast_my::{handle_podcast_search, PodcastSearchRequest};
+
+    // `const kw = String(...).trim(); if (!kw) { sendJSON(res, { podcasts: [] }); return; }`
+    // —— 空关键词**零出网**，所以这条判在拿 client 之前。
+    let keywords = query.get("keywords").and_then(Value::as_str).unwrap_or("");
+    if keywords.trim().is_empty() {
+        return send_json(json!({ "podcasts": [] }), StatusCode::OK);
+    }
+
+    let cookie = read_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable", "podcasts": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestPlaylistEditIo { client };
+    let (payload, status) = handle_podcast_search(
+        &io,
+        &PodcastSearchRequest {
+            keywords,
+            query_limit: query.get("limit").and_then(Value::as_str),
+            cookie: &cookie,
+        },
+    )
+    .await;
+    send_json(payload, status_of(status))
+}
+
+/// `/api/podcast/my`：三条集合的 meta。
+///
+/// ⚠️ 与红心 / 订阅那些守卫**不同**：未登录是 **200 + 三条空集合**（`getLoginInfo`
+/// 而不是 `requireLogin`）。
+async fn netease_podcast_my(state: &AppState) -> Response {
+    use mineradio_core::netease_podcast_my::{handle_podcast_my, PodcastMyRequest};
+
+    let cookie = read_cookie(state);
+    let info = match login_info_for(state, &cookie).await {
+        Ok(info) => info,
+        Err(error) => {
+            return send_json(
+                json!({ "error": error, "collections": [] }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+        }
+    };
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable", "collections": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestPlaylistEditIo { client };
+    let (payload, status) = handle_podcast_my(
+        &io,
+        &PodcastMyRequest {
+            logged_in: info
+                .get("loggedIn")
+                .map(mineradio_core::js::js_truthy)
+                .unwrap_or(false),
+            user_id: info.get("userId").cloned().unwrap_or(Value::Null),
+            cookie: &cookie,
+        },
+    )
+    .await;
+    send_json(payload, status_of(status))
+}
+
+/// `/api/podcast/my/items`：单条集合的完整列表。
+///
+/// 未登录同样是 **200 + `{loggedIn:false, items:[]}`**；但**登录之后**上游挂掉是
+/// 500（这条没有 `my` 那层 try/catch）。
+async fn netease_podcast_my_items(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::netease_podcast_my::{handle_podcast_my_items, PodcastMyItemsRequest};
+
+    let cookie = read_cookie(state);
+    let info = match login_info_for(state, &cookie).await {
+        Ok(info) => info,
+        Err(error) => {
+            return send_json(
+                json!({ "error": error, "items": [] }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+        }
+    };
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable", "items": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestPlaylistEditIo { client };
+    let (payload, status) = handle_podcast_my_items(
+        &io,
+        &PodcastMyItemsRequest {
+            logged_in: info
+                .get("loggedIn")
+                .map(mineradio_core::js::js_truthy)
+                .unwrap_or(false),
+            user_id: info.get("userId").cloned().unwrap_or(Value::Null),
+            query_key: query.get("key").and_then(Value::as_str),
+            query_limit: query.get("limit").and_then(Value::as_str),
+            query_offset: query.get("offset").and_then(Value::as_str),
+            cookie: &cookie,
+        },
+    )
+    .await;
+    send_json(payload, status_of(status))
+}
+
+/// `/api/album/subscribe`：收藏 / 取消收藏专辑。
+async fn netease_album_subscribe(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    use mineradio_core::netease_subscribe::{handle_album_subscribe, SubscribeRequest};
+
+    let (cookie, _info) = match require_netease_login(state).await {
+        Ok(pair) => pair,
+        Err(response) => return *response,
+    };
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let payload = mineradio_core::request_body::parse_request_body(body);
+    let io = ReqwestPlaylistEditIo { client };
+    let (payload, status) = handle_album_subscribe(
+        &io,
+        &SubscribeRequest {
+            body: &payload,
+            primary_key: "id",
+            secondary_key: "albumId",
+            query_id: query.get("id").and_then(Value::as_str),
+            query_subscribed: query.get("subscribed").and_then(Value::as_str),
+            cookie: &cookie,
+        },
+    )
+    .await;
+    send_json(payload, status_of(status))
+}
+
+/// `/api/album/subscribe/check`：在「已收藏专辑」里翻页找命中的 id。
+///
+/// 不读体（JS 那边也没有读过 —— 参数只从 query 来）。
+async fn netease_album_subscribe_check(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::netease_subscribe::{handle_album_subscribe_check, SubscribeCheckRequest};
+
+    let (cookie, _info) = match require_netease_login(state).await {
+        Ok(pair) => pair,
+        Err(response) => return *response,
+    };
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestPlaylistEditIo { client };
+    let (payload, status) = handle_album_subscribe_check(
+        &io,
+        &SubscribeCheckRequest {
+            query_ids: query.get("ids").and_then(Value::as_str),
+            query_id: query.get("id").and_then(Value::as_str),
+            cookie: &cookie,
+        },
+    )
+    .await;
+    send_json(payload, status_of(status))
+}
+
+/// `/api/playlist/subscribe`：收藏 / 取消收藏歌单。
+async fn netease_playlist_subscribe(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    use mineradio_core::netease_subscribe::{handle_playlist_subscribe, SubscribeRequest};
+
+    let (cookie, _info) = match require_netease_login(state).await {
+        Ok(pair) => pair,
+        Err(response) => return *response,
+    };
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let payload = mineradio_core::request_body::parse_request_body(body);
+    let io = ReqwestPlaylistEditIo { client };
+    let (payload, status) = handle_playlist_subscribe(
+        &io,
+        &SubscribeRequest {
+            body: &payload,
+            primary_key: "id",
+            secondary_key: "playlistId",
+            query_id: query.get("id").and_then(Value::as_str),
+            query_subscribed: query.get("subscribed").and_then(Value::as_str),
+            cookie: &cookie,
+        },
+    )
+    .await;
+    send_json(payload, status_of(status))
+}
+
+/// `/api/song/comments/like`：给某条歌曲评论点赞 / 取消点赞。
+async fn netease_song_comment_like(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    use mineradio_core::netease_subscribe::{handle_song_comment_like, CommentLikeRequest};
+
+    let (cookie, _info) = match require_netease_login(state).await {
+        Ok(pair) => pair,
+        Err(response) => return *response,
+    };
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let payload = mineradio_core::request_body::parse_request_body(body);
+    let io = ReqwestPlaylistEditIo { client };
+    let (payload, status) = handle_song_comment_like(
+        &io,
+        &CommentLikeRequest {
+            body: &payload,
+            query_id: query.get("id").and_then(Value::as_str),
+            // ⚠️ query 只认 `commentId`，`?cid=` 取不到（JS 源码就是这样）。
+            query_comment_id: query.get("commentId").and_then(Value::as_str),
+            query_liked: query.get("liked").and_then(Value::as_str),
+            cookie: &cookie,
+        },
+    )
+    .await;
+    send_json(payload, status_of(status))
+}
+
 pub(crate) fn new_http_client() -> Option<HttpClient> {
     match HttpClient::from_env() {
         Ok(client) => Some(client),

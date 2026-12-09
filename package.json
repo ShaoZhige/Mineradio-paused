@@ -114,6 +114,8 @@
     "neteaselike:check": "node scripts/record-netease-like.js --check",
     "neteaseuserplaylists:check": "node scripts/record-netease-user-playlists.js --check",
     "playlistedit:check": "node scripts/record-netease-playlist-edit.js --check",
+    "neteasesubscribe:check": "node scripts/record-netease-subscribe.js --check",
+    "neteasepodcast:check": "node scripts/record-netease-podcast.js --check",
 
     "desktop:build": "cmd /c ztest\\cargo.bat build -p mineradio-desktop",
     "desktop:run": "cmd /c ztest\\run-desktop.bat",
