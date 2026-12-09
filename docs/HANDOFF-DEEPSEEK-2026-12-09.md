@@ -8,8 +8,8 @@
 
 ## 1. 一句话状态
 
-分支 `tauri-rewrite`，HEAD = `fd2bb9b`（已推送）；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`），
-本轮新开的**汽水 14 条路由（第五十八/五十九刀）未提交**（工作区改动都在这一批：`qishui_library.rs` + `qishui_extra.rs`）。
+分支 `tauri-rewrite`，HEAD = `3e5d66c`（已推送）；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`），
+**汽水 14 条路由（第五十八/五十九刀）已提交并推送**（`qishui_library.rs` + `qishui_extra.rs`）。
 Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 98 / 125 条**，剩 27 条 501 桩（Spotify 25 + cuefield + custom-source）。
 网易云系**清零**，**QQ 系清零**，**酷狗系清零**，**汽水系清零**（数据读 14 条全接；`track_v2` 原生签名接口不搬，SEO 兜底）。
 四 crate 全量测试 **以闸门实跑为准**（本轮闸门 931 passed；四 crate 全量见下 §3 回填），一致性脚本 **75/75**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。

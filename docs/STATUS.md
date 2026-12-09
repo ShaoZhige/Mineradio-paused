@@ -16,9 +16,9 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 是两个独立子系统（见 §0.21 末表）。
 第五十一~五十七刀（听歌上报、QQ 曲库/播放、酷狗 K1~K3、酷狗播放地址）
 **全部已提交并推送**（`78cb8d7` `3d83087` `b390760` `46c7e37` `64aa15a` `e44faf1` `fd2bb9b`）；
-**第五十八/五十九刀（汽水 14 条路由）已实现、闸门全绿、在工作区未提交**。
+**第五十八/五十九刀（汽水 14 条路由）已提交并推送（`3e5d66c`）**。
 
-- 分支：`tauri-rewrite` · HEAD `fd2bb9b`（**已推送**；工作区有汽水两刀未提交）
+- 分支：`tauri-rewrite` · HEAD `3e5d66c`（**已推送**，工作区干净）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
   `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
@@ -1222,7 +1222,7 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 | `crates/mineradio-server/src/lib.rs` | 1 条路由测试（GET 缺 id → 400 零出网；POST 无 cookie → 401）；**三条把 `/api/song/comments` 当「501 样本」的旧测试换成 `/api/kugou/lyric`** |
 | `package.json` + `.github/workflows/ci.yml` | `songcomments:check` 进 CI（一致性脚本 65 → **66**） |
 
-## 0.24 第五十八刀：汽水「我的歌单 + 歌单详情」两读（2026-12-09 23:5x，未提交）
+## 0.24 第五十八刀：汽水「我的歌单 + 歌单详情」两读（2026-12-09 23:5x，已提交 `3e5d66c`）
 
 两条路由从 501 变成真编排：`/api/qishui/user/playlists`、`/api/qishui/playlist/tracks`。
 走的是**网页会话**（cookie 里有 `sessionid` 等）那条线，打 `api.qishui.com/luna/pc/*`，
@@ -1368,9 +1368,9 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 - `/api/kugou/song/url` —— H5 签名 → 网页 → 移动 → 网关五档降级 + 试听判定 + 本进程 URL 缓存
   （第五十七刀，已提交 `fd2bb9b`；`kugou_playback.rs` + 8 条回放 + 3 单测；VIP 探测走 `kugou_membership.rs`）
 - `/api/qishui/user/playlists` + `/api/qishui/playlist/tracks` —— 汽水网页会话两读
-  （第五十八刀，未提交；`qishui_library.rs` + 6 条回放 + 4 单测；liked / recent / feed 虚拟歌单 + 90 秒缓存）
+  （第五十八刀，已提交 `3e5d66c`；`qishui_library.rs` + 6 条回放 + 4 单测；liked / recent / feed 虚拟歌单 + 90 秒缓存）
 - `/api/qishui/{search,feed,song/comments,lyric,song/url,song/like{,/check},playlist/{collect,add-song},album/collect,signature/{authorize,revoke}}` —— 汽水剩余 12 条
-  （第五十九刀，未提交；`qishui_extra.rs` 1,257 行 + 11 条回放 + 契约测试。SEO 兜底歌词/播放、
+  （第五十九刀，已提交 `3e5d66c`；`qishui_extra.rs` 1,257 行 + 11 条回放 + 契约测试。SEO 兜底歌词/播放、
   网页会话搜索与推荐流、评论读写、喜欢/收藏/加歌、签名桥授权撤销；`track_v2` 原生签名接口不搬）
 - `/api/beatmap/cache` —— GET/POST + 405 方法守卫（第三十八刀）
 - `/api/beatmap/cache/status` —— 缓存启用状态与盘符（第三十九刀）
@@ -1577,7 +1577,7 @@ DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 36 / 37 两刀合在一个提交里：它们的接缝都在 `mineradio-server/src/lib.rs`
 （`api_dispatch` 的判定与 handler 认领是同一段 match），硬拆出来的中间态不是真实形态。
 
-### 未提交的刀（工作区）
+### 已提交的汽水两刀（`3e5d66c`）
 
 | 刀 | 路由 | 内容 |
 |---|---|---|
