@@ -1,8 +1,9 @@
-# Mineradio 当前状态（2026-12-09 13:56 实测核验）
+# Mineradio 当前状态（2026-12-09 16:05 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
 > 架构冻结说明在 `docs/ARCHITECTURE.md`（Electron 时代 · v3.3.0 终版）。
+> **接手第一天先读 `docs/HANDOFF-DEEPSEEK-2026-12-09.md`**（本机环境坑 / 闸门 / 红线 / 下一刀顺序）。
 
 ## 0. 一句话
 
@@ -17,35 +18,40 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 登录卡样式、入口脚本改造、登录窗口宿主**全部已提交并推送**（六笔：
 `06ffa1c` `5155dd1` `78cde8f` `3880a7c` `d775092` `489e096`），第十~十五刀（`11f4a71`）、
 第十六刀 Apple Music 真宿主（`34dc71c`）、第十七刀网易云首页推荐（`172aff7`）全部已提交推送；
-**第十八~二十七刀已提交但未推送**（`25b3144` TLS `a2a2adc` QQ `1c8174e` 酷狗 `1ccf8a6` 文档
+**第十八~二十七刀全部已推送**（`25b3144` TLS `a2a2adc` QQ `1c8174e` 酷狗 `1ccf8a6` 文档
 `968ac65` 红心 `294080f` 我的歌单 `b07385f` 建歌单/收藏单曲 `c510df1` 订阅/点赞/播客七条
-`0970f16` DJ 解码运行时 `ad66271` 天气电台，外加网易云评论那一笔（最新，SHA 见 `git log`），
-共 11 笔）。
+`0970f16` DJ 解码运行时 `ad66271` 天气电台 `e0ce029` 网易云评论，共 11 笔，
+`172aff7..e0ce029` **一次推完**）。
 
-- 分支：`tauri-rewrite` · HEAD `172aff7`（已推送）
+- 分支：`tauri-rewrite` · HEAD `e0ce029`（**已推送**，工作区干净）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
   `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
-  → **AM 真宿主（`34dc71c`）** → **首页推荐（`172aff7`）**
-- 已提交 · `a2a2adc`：**第十八刀 = QQ 音乐搜索**（`qq_search.rs` + 20 条回放 + 5 条单测 +
+  → **AM 真宿主（`34dc71c`）** → **首页推荐（`172aff7`）** → 第十八~二十七刀（见下）
+- 已推送 · `a2a2adc`：**第十八刀 = QQ 音乐搜索**（`qq_search.rs` + 20 条回放 + 5 条单测 +
   `tests/qq_search_recorded.rs` 2 条 + 1 条服务端路由测试；`/api/qq/search` 从 501 变成真编排）
-- 已提交 · `1c8174e`：**第十九刀 = 酷狗搜索**（`kugou_search.rs` + 18 条回放 + 7 条单测 +
+- 已推送 · `1c8174e`：**第十九刀 = 酷狗搜索**（`kugou_search.rs` + 18 条回放 + 7 条单测 +
   `tests/kugou_search_recorded.rs` 1 条 + `tests/kugou_search_live.rs` 探针（`#[ignore]`，3 次重试）+
   1 条服务端路由测试；`/api/kugou/search` 从 501 变成真编排）
-- 已提交 · `25b3144`：**第二十刀 = 可切换 TLS 栈**（`mineradio-http/src/tls.rs` + `HttpClient` 带
+- 已推送 · `25b3144`：**第二十刀 = 可切换 TLS 栈**（`mineradio-http/src/tls.rs` + `HttpClient` 带
   TLS 配置 + `examples/tls_probe.rs`；`MINERADIO_TLS_BACKEND=system|rustls`）
-- 已提交 · `294080f`：**第二十二刀 = 网易云「我的歌单」**（`netease_user_playlists.rs` + 23 条回放 +
+- 已推送 · `294080f`：**第二十二刀 = 网易云「我的歌单」**（`netease_user_playlists.rs` + 23 条回放 +
   9 条单测 + 1 条路由测试 + `scripts/record-netease-user-playlists.js`；`/api/user/playlists` 从 501 变成真编排）
-- 已提交 · `b07385f`：**第二十三刀 = 建歌单 / 收藏单曲**（`netease_playlist_edit.rs` + `request_body.rs` +
+- 已推送 · `b07385f`：**第二十三刀 = 建歌单 / 收藏单曲**（`netease_playlist_edit.rs` + `request_body.rs` +
   30 条回放 + 4 条单测 + 5 条 `request_body` 单测 + 1 条路由测试 +
   `scripts/record-netease-playlist-edit.js`；`/api/playlist/create` 与 `/api/playlist/add-song` 从 501 变成真编排）
-- 未提交：**第二十四刀 = 订阅 / 点赞 / 播客七条**（`netease_subscribe.rs` + `netease_podcast_my.rs` +
+- 已推送 · `c510df1`：**第二十四刀 = 订阅 / 点赞 / 播客七条**（`netease_subscribe.rs` + `netease_podcast_my.rs` +
   72 条回放 + 6 条单测 + 2 条路由测试 + 两个录制脚本；`album/subscribe{,/check}`、
   `playlist/subscribe`、`song/comments/like`、`podcast/{search,my,my/items}` 从 501 变成真编排）
-- 未提交：**第二十五刀 = 播客 DJ 解码运行时**（`dj_decoder.rs` 自己切帧 + symphonia `MpaDecoder`；
+- 已推送 · `0970f16`：**第二十五刀 = 播客 DJ 解码运行时**（`dj_decoder.rs` 自己切帧 + symphonia `MpaDecoder`；
   `AudioIo` 改成 `impl Future + Send`；`ReqwestAudioIo` + `/api/podcast/dj-beatmap` 接线；
   12 条解码器单测 + 2 条端到端 + 1 条路由测试）
+- 已推送 · `ad66271`：**第二十六刀 = 天气电台**（`weather_open_meteo.rs` 791 行 + 6 单测 +
+  15 条回放 + 1 条 `weather_radio_params` 单测；`/api/weather/radio` 从 501 变成真编排）
+- 已推送 · `e0ce029`：**第二十七刀 = 网易云评论**（`netease_song_comments.rs` 402 行 + 15 条回放 +
+  3 单测 + 1 条路由测试；`/api/song/comments` 从 501 变成真编排，**网易云系清零**）
 - 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**
+- 📌 **接手人先读 `docs/HANDOFF-DEEPSEEK-2026-12-09.md`**（环境坑 / 闸门 / 下一刀顺序 / 红线）
 
 ## 0.12 第十六刀：Apple Music 的 `Requester` 真实现（2026-12-07，已推送 `34dc71c`）
 
@@ -1230,7 +1236,7 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
 | 静态检查（壳） | `cargo clippy -p mineradio-desktop --all-targets -- -D warnings` | ✅ 干净（**单 crate 可以跑**，`--workspace` 不行）（本轮未重跑） |
-| 一致性脚本 | 66 个 `*:check` 逐个跑 | ✅ **66/66 一致**（0 失败，`ztest/run-all-checks.js` 25.3s） |
+| 一致性脚本 | 66 个 `*:check` 逐个跑 | ✅ **66/66 一致**（0 失败，`ztest/run-all-checks.js` 25.7s） |
 | 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（60s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
 | **真宿主** | `cargo test -p mineradio-core --test apple_music_host_live -- --ignored` | ✅ 1 passed：WebView2 真页面回 `auth-required`（4.2s，与 JS 基线逐字相同；**本轮未重跑**） |

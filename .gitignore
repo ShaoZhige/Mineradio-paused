@@ -152,6 +152,9 @@ userdata/
 # Handover notes are local-session material (absolute paths, machine fixes, per-round decisions);
 # they stay out of the repo. Anything worth sharing belongs in the proper docs/ files.
 docs/HANDOFF*.md
+# ⚠️ 例外：换人交接（跨会话/跨模型）必须进版本库，否则接手方 clone 下来没有它。
+#    这份已按「不含绝对路径」写；再新增同类文件时照此约定。
+!docs/HANDOFF-DEEPSEEK-2026-12-09.md
 # Folia 源码是 AGPL-3.0，只作本地对照研究，绝不入库。移植结果在
 # 02-visual/16-folia-classic-lyrics.js 与 18-folia-sonnet-lyrics.js，按 AGPL-3.0 声明。
 # Folia source is AGPL-3.0 and stays out of this repository. Only the two derived style

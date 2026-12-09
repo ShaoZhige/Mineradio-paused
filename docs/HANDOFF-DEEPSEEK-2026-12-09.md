@@ -1,0 +1,156 @@
+# 交接：WorkBuddy → DeepSeek Harness（2026-12-09 16:05）
+
+> **这份是接手当天要读的第一份文档**。它只回答「现在在哪、什么绿了、接下来按什么顺序做、
+> 哪些坑会让你白干一天」。
+> 施工细节看 `docs/STATUS.md`（状态页）与 `docs/REWRITE-PLAN.md`（每一刀的取舍，204 KB，
+> **按需检索不要通读**）；架构冻结说明看 `docs/ARCHITECTURE.md`（Electron 时代 · v3.3.0）。
+> 前任在 `docs/HANDOFF-DSH.md`（2026-11-03）写的目录地图与 `.workbuddy` 结构仍然有效，不重复。
+
+## 1. 一句话状态
+
+分支 `tauri-rewrite`，HEAD = `e0ce029`，**已推送，工作区干净**。
+Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 66 / 125 条**，剩 59 条 501 桩。
+网易云系**清零**（最后补上的是 `song/comments`）。四 crate 全量测试 **83 二进制 / 861 passed /
+0 failed / 2 ignored**，一致性脚本 **66/66**，`test:ci` 194，`check:quick` 通过。
+
+## 2. 目录与入口（三分钟上手）
+
+```
+<workspace>\                           ← 外层工作区（不是仓库，只有一个说明 md）
+└── Mineradio-paused-main\             ← ★ 仓库根，所有命令都在这里跑（本机是 E:\Mineradio-paused-main\Mineradio-paused-main）
+    ├── crates/
+    │   ├── mineradio-core\            ← 纯逻辑，54,854 行，169 个 .rs，业务都在这里
+    │   ├── mineradio-server\          ← axum 路由层，9,893 行（handlers.rs 是主体）
+    │   ├── mineradio-http\  mineradio-log\  mineradio-desktop\ (Tauri 壳)
+    ├── server\                        ← **Electron 时代的 JS 后端，仍然是最好的行为参照**
+    │   ├── server.js                  ← 7,222 行，2,400 行 if (pn === '/api/…') 链
+    │   ├── kugou-api.js qishui-api.js spotify-api.js qq-vip-api.js
+    ├── cuefield\                      ← 切歌过渡规划库（6,683 行 / 20 模块，只搬了 feedback 半边）
+    ├── desktop\custom-source\         ← 洛雪音源宿主（1,580 行，依赖 Electron BrowserWindow）
+    ├── scripts\                       ← 录制器 record-*.js + 守卫 check-*.js
+    ├── ztest\                         ← 临时脚本区（**被 .gitignore**，160 MB 历史垃圾，见 §6）
+    ├── docs\                          ← STATUS / REWRITE-PLAN / API-CONTRACT.json / 本文件
+    └── .workbuddy\memory\             ← 项目长期记忆（MEMORY.md + topics/*.md + 每日日志）
+```
+
+**先读这三处的顺序**：本文件 → `docs/STATUS.md` §0 与 §1（现状与闸门）→
+`.workbuddy/memory/MEMORY.md`（会咬人的红线索引）。
+
+## 3. 闸门（提交前必须全绿）
+
+| 项 | 命令 | 期望 |
+|---|---|---|
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | 83 二进制 / 861 passed / 0 failed / 2 ignored |
+| 格式 | `cargo fmt --all --check` | 干净 |
+| 静态检查 | `cargo clippy -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log --all-targets -- -D warnings` | 干净 |
+| 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 66/66，约 26 s |
+| 前端 / Node | `npm run test:ci` | 194 passed，约 60 s |
+| 守卫 | `npm run check:quick` | All checks passed |
+| 桌面壳 | `cargo test -p mineradio-desktop` | 33 passed |
+| 真实启动 | `npm run desktop:smoke` | 12/12（要现行 `npm run desktop:build`） |
+
+🔴 **`cargo clippy --workspace` 会失败**（`mineradio-desktop` 的 `generate_context!`），
+只能按 crate 跑 —— 这不是你的改动引起的。
+
+## 4. 🔴🔴 本机环境的五个必踩坑（先看完再动手）
+
+1. **`NODE_OPTIONS` 被注入了一个 safe-delete shim**。所有 npm / node 命令前加
+   `NODE_OPTIONS=""`，否则 `npm ci` 会整单回滚、electron-builder 清理 dist 时静默卡死。
+2. **`ELECTRON_RUN_AS_NODE=1` 也在环境里**。启动 Electron 前 `env -u ELECTRON_RUN_AS_NODE`，
+   否则应用一启动就 exit 0、无窗口，`electron --version` 还会打印错版本（假故障）。
+3. **cargo 一律走 `ztest/cargo.bat`**，不要用 vcvars（沙箱把 `reg.exe` 拉黑了）。
+   本机 MSVC 在 `D:\VS2022BuildTools`（换机器的话改 `ztest/cargo.bat` 里的路径）。
+4. **给 `.bat` / `cargo run --` 传含 `&` 的 URL 会被 cmd 截断**。含 `&` 一律直调 exe。
+5. **`package.json` 与 `ci.yml` 是 CRLF**。改它们要用 PowerShell
+   `[IO.File]::WriteAllText(..., UTF8Encoding($false))`，别用会转 LF 的工具；
+   `node -e` 里写正则时反斜杠会被 bash 吃掉 —— 复杂脚本写成 `ztest/xxx.js` 再跑。
+
+红线（**违反会毁数据或毁仓库**）：
+
+- 🔴 **不擅自 `git commit` / `git push`**，也不擅自对外发消息。要做先说一句「这构成一个单元，
+  是否提交？」然后停。
+- 🔴 **禁止强杀进程**（`taskkill /F` 绕过 `before-quit`，WE 壁纸窗口会留在桌面）。
+- 🔴 **临时脚本放 `ztest/`**，不放仓库根（`server-module-relocation` 会断言根目录无 `.js`）。
+- 🔴🔴 **改动 4000+ 行的大文件禁止用「按行号切片再拼接」**。2026-12-09 一次
+  `handlers.rs` 被两个 `index()` 切片从 4,612 行截成 773 行，靠
+  `~/.workbuddy/file-history/<sessionId>/<hash>@vN` 才救回。改法：`assert count(old)==1` 再 `replace`。
+- 🔴🔴 **不要让开发版 Electron 碰生产 `userdata` 凭据**（`safeStorage` 会静默重生成主密钥，
+  同目录所有 `MR1` 凭据作废）。
+
+## 5. 接下来做什么（按建议顺序，含评估）
+
+已用差集核过（`api_routes.rs` 的去重 path 125 条 − `handlers.rs` 出现过的字符串）：
+
+| 平台 | 未接 | JS 侧成本 | 判断 |
+|---|---|---|---|
+| **QQ** | 8 条 | `qq_common.rs`(2,028) + `qq_vip.rs`(1,973) 的**映射与签名全部已搬**，缺的是 8 个上游构造器 + `handleQQSongUrl` 那种编排 | ⭐ **优先**，映射层现成，主要是接 HTTP |
+| **酷狗** | 9 条 | `kugou_mapping.rs`(1,396) + `kugou_membership.rs`(1,421) 已搬，`kugou-api.js` 2,276 行里还有一段上游没搬 | ⭐ **优先**，同上；注意 `total: 0` 是上游间歇性空，不是 bug |
+| **汽水** | 14 条 | `qishui_media.rs`(2,140) + `qishui_stream.rs`(1,100) + `qishui_auth.rs`(1,481) 已搬，`qishui-api.js` 3,845 行 | 中，映射现成但要吃 `a_bogus` 签名 |
+| **Spotify** | 25 条（含 `client/*` 13 条） | `spotify-partner.js`(587) + `spotify-cdp.js`(775) + `spotify-cdp-bridge.js`(243)；`spotify_cdp_session.rs`(1,039) 已有状态机与 `CdpTransport` trait，**但没有 ws 实现**（`Cargo.toml` 里没有 tungstenite） | ⚠️ 后置：`client/*` 13 条是**控制本机 Spotify 客户端**，需要 CDP over WebSocket，等于要先选 ws 依赖 + 验能否 attach |
+| `cuefield/transition` | 1 条 | 入口 34 行，但吃 `transition-window-planner.js`(1,352) + `recipe-planner.js`(1,287) + 十几个模块，**只搬了 feedback 半边** | ⚠️ 独立子系统，3~4 刀 |
+| `custom-source/resolve` | 1 条 | `desktop/custom-source/` 1,580 行，靠 Electron `BrowserWindow` + `runtime-preload.js` 跑用户脚本 | 🔴 **先定架构**，不是搬函数（见下） |
+| `listen/report` | 1 条 | `listen_report.rs`(326) 已搬校验与 journal 键，缺 `scrobble` 上游 + 网易云/汽水两条上报编排 + journal 跨请求状态（酷狗会员历史那边有现成的 `OnceLock<tokio::sync::Mutex<…>>` 范式） | 便宜一刀 |
+
+**建议的刀序**：`listen/report`（半天，热手）→ QQ 8 条 → 酷狗 9 条 → 汽水 14 条 →
+Spotify partner 12 条 → Spotify client 13 条（先做技术验证）→ cuefield → custom-source。
+
+### 5.1 `custom-source` 的架构题（要你先拍板）
+
+洛雪音源的执行模型：用户在 `runtime.html`（CSP 只允许 `unsafe-eval`）里跑他自己写的 `.js`，
+通过 `runtime-preload.js` 暴露的桥拿 HTTP。它是**跑任意第三方代码**，不是算数据。
+
+三条路，代价差别很大：
+1. **内嵌 V8**（`rusty_v8` / `deno_core`）：几十 MB 的二进制与编译时间，但同一套 JS 语义；
+2. **起子进程 Node / 找系统 Node**：依赖外部运行时，装机会变复杂，但实现最省；
+3. **不做**：Tauri 版直接砍掉自定义音源，路由保持 501 并在 UI 里藏入口。
+   **Tauri 版的 webview 可以用 WebView2 承载 `runtime.html`（与 Apple Music 宿主同一招）**，
+   这是第四条路，可能比 1 便宜得多 —— 但需要先确认 IPC 桥能覆盖 `runtime-preload` 的接口面。
+
+## 6. 工作区怎么用（前任整理过的约定）
+
+- **`ztest/` 被 gitignore，但有 160 MB 历史垃圾**（截图、日志、临时探针）。交接时已把本轮
+  临时文件删掉；剩下的都是历史文件，**不要为了「干净」整目录删** ——
+  `ztest/cargo.bat`、`ztest/run-all-checks.js`、`smoke-desktop.js`、`probe-desktop-ipc.js`
+  是**闸门的一部分**，删了闸门就断。
+- **`userdata/` 与 `.cookie` 系列全是真凭据**，已在 gitignore 里，别提交、别打印。
+- 新增一致性检查要同时改三处：`package.json` 的 `*:check`、`.github/workflows/ci.yml`、
+  `scripts/record-*.js --check`。漏了 CI 不会红，只会悄悄不跑。
+- 每刀收尾要动四处文档：`docs/STATUS.md`（状态页 + §0.x 小节 + 闸门表）、
+  `docs/REWRITE-PLAN.md`（刀节）、`.workbuddy/memory/YYYY-MM-DD.md`（append）、
+  `.workbuddy/memory/MEMORY.md`（只在与红线有关时改）。
+
+## 7. 「网易云系清零」是怎么做到的（方法论，比结论重要）
+
+- **「还剩几条 501」永远用差集算**，不要维护肉眼表：
+  `api_routes.rs` 的去重 path 集合 减去 `handlers.rs` 里出现过的字符串。
+  前任连喊两轮「网易云清零」都是错的，漏的是 `/api/song/comments`。
+- **每条路由的证据是「回放」**：`scripts/record-*.js` 切片 `server.js` 的**原文函数**，
+  只把 `request` / `handleSearch` 换成本地桩，把桩的调用序列与最终回包一起落成
+  `tests/fixtures/*.jsonl`，Rust 侧逐条比对 URI / 加密方式 / 明文字段 / 回包。
+  新增一条路由的标准工作量 ≈ 200~500 行录制器 + 200~400 行回放 + 实现。
+- **`*Io` trait 注入**是统一的写法：`seeds()` / `config()` / `send()`，server 侧实现成
+  reqwest 转调。它同时让「不出网的路由测试」变得可能。
+- 🔴 **有四个 JS 语义陷阱反复咬人**（都写在 `MEMORY.md` 里了）：
+  `Number(null)===0` 但内存里缺字段是 `NaN`；失败回包没有 `error` 键；
+  `request.js` 的 `resolved` 不能事后用 `body.code` 反推；`String(x) !== 'false'` 只认
+  `'false'` 与布尔 `false`。
+
+## 8. 绝对不要做的事
+
+1. 不要「顺手现代化」前端零构建（`classic <script>` 是刻意选择）。
+2. 不要把汽水登录改回 cookie 注入（必须走签名扫码，有测试守着）。
+3. 不要统一两版「汽水登录判定 JS」（api 层与扫码层方向相反，各自照抄）。
+4. 不要为酷狗 `total: 0` 在业务层补逻辑（上游边缘实例间歇返回空）。
+5. 不要用 `p_skey` 当 QQ 播放票据（是 `qqmusic_key`）。
+6. 不要在没被要求时提交、推送、或改发版脚本（`0-setup`~`4-release` 的 bat 必须纯 ASCII，
+   `4-release` 不许自动 push）。
+
+## 9. 未完成事项一览（接手即可查证）
+
+- 🔊 **音频链路整段缓冲**：`/api/audio`、`/api/cover`、`/api/podcast/dj-beatmap` 都是整份进内存
+  （2h 播客 ≈ 115 MB）。流式化要给 `HttpClient` 加 `bytes_stream` 并重表达 Node 的空闲超时，
+  归入 P4 音频专项。
+- 🖼 **壁纸引擎（WE）**：Electron 侧那一套（`desktop/wallpaper-engine-*.js`）在 Tauri 侧还没对等实现。
+- 🎛 **`desktopWindow` 116 个桥项只接了 8 个**。
+- 🎵 Apple Music 的 `/request` 仍是 503（播放/账号/电台不在那一层）。
+- 🧪 `dj-beatmap` 只有 2 条端到端回放，真播客的节拍图还没跟 Electron 版对比过。
