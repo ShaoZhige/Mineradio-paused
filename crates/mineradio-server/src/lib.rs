@@ -1684,6 +1684,65 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `/api/playlist/create` 与 `/api/playlist/add-song`：没有 `.cookie` 时**先 401、零出网**。
+    ///
+    /// 这两条与红心同一套守卫（`requireLogin`），与 `/api/user/playlists` 的
+    /// 「200 + 空列表」相反。GET 也测一遍：参数校验（400 `Missing playlist id or song id`）
+    /// 必须排在登录之后。
+    #[tokio::test]
+    async fn playlist_edit_routes_require_login_first() {
+        let (root, dir) = isolated_public_dir("mineradio-playlist-edit");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 连 name / pid 都不给：仍然是 401，不是 400。
+        let (status, _, body) = request(port, &host, "/api/playlist/create", &[]).await;
+        assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["error"], serde_json::json!("LOGIN_REQUIRED"));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+
+        let (status, _, body) =
+            request(port, &host, "/api/playlist/add-song?pid=12&id=34", &[]).await;
+        assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            parse_body(&body)["error"],
+            serde_json::json!("LOGIN_REQUIRED")
+        );
+
+        // POST 带体也一样：登录判定在解析体之前。
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/playlist/add-song",
+            r#"{"pid":12,"id":34}"#,
+        )
+        .await;
+        assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            parse_body(&body)["error"],
+            serde_json::json!("LOGIN_REQUIRED")
+        );
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/playlist/create",
+            r#"{"name":"x"}"#,
+        )
+        .await;
+        assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            parse_body(&body)["error"],
+            serde_json::json!("LOGIN_REQUIRED")
+        );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// `/api/user/playlists` 未登录时**不是 401**：回 200 + 空列表。
     ///
     /// 这条与红心那两条的守卫**故意不同**（JS 源码就是这样），放到一起看才不会被

@@ -3917,6 +3917,38 @@ native-tls 与 rustls **同时编译**，运行期用 `MINERADIO_TLS_BACKEND` �
 Node 的 `https.get` 自己也只有 1/4 —— 是上游边缘实例间歇返回空，与 ClientHello 无关。
 复核过程与「`&` 被 cmd 截断」的坑见 `docs/STATUS.md` §0.15。
 
+### 第二十三刀：建歌单 / 收藏单曲 `/api/playlist/create` + `/api/playlist/add-song`（`netease_playlist_edit.rs`）
+
+三条上游、两种加密：`playlist_create` 与 `playlist_track_add` 是**显式 weapi**，
+`playlist_tracks` 只写 `createOption(query)` → 落 **eapi**（连 UA 都从桌面换成
+`UA_API_IPHONE`）。
+
+- **create**：`name` 过 `String(…||'')` 再 `trim()`，空 = 400；`privacy` 缺省 `'0'`。
+  上游只要 `request()` resolve，路由就回 200 —— **不看** `body.code`（502 在白名单里，
+  于是「上游内部错误」也会被当成建成功，JS 就是这样）。
+- **add-song**：首选 `playlist_tracks`（eapi），`code === 512` 时把 `trackIds` **翻倍**
+  重试一次（重试那趟不再接异常）；失败退 `playlist_track_add`（weapi），两趟都失败回
+  409（`code === 401` 时回 401），并带 `attempts` 两条。
+
+最值钱的一条：**`resolved` 不能事后用 `body.code` 反推**。`request.js` 的白名单
+（`201/302/400/502/800/801/802/803`）把 `body.code` 抬成 200 并 resolve，而断网时 axios 的
+`.catch` 构造的是 `{status:502, body:{code:502,msg}}` 再 **reject** —— `code` 恰好也在白名单里。
+于是 `Answer { resolved, value }` 两者一起带着走；只留 `{status,body,cookie}` 会让「连不上」
+被判成成功（回放里 `create: 传输失败 → 500 空体` 立刻打红）。
+
+其余四处：成功时 `body` 是**嵌套**的（`playlist_tracks` 把应答对象又包了一层
+`{status:200, body:{...res}}`），非 512 失败那条是**扁平**的 `error.body`；
+`normalizeApiCode` 是 `body.code || body.body.code || payload.status || 0` 再 `Number()`
+（`NaN` → `null`）；`normalizeApiMessage` 的兜底是**空串**；`success` 还要求体里没有 `error`。
+
+30 条回放（`record-netease-playlist-edit.js`）与别的录制器做法不同：三条上游**直接
+`require` 官方 API 包的真模块**，只把 `request` 换桩 —— 512 翻倍、`[{type:3,id}]` 摊平、
+`createOption` 的实参个数这些规则本身在模块里，手抄等于另写一个实现。白名单那行也是从
+`util/request.js` 正则抠出来的。两条都是写操作，回放是唯一的行为证据。
+
+`request_body.rs` 顺手补了 `readRequestBody` 的「JSON 解析失败退成表单体」；
+`/api/song/like` 目前仍只认 JSON（已知偏差，待下一刀统一）。
+
 ### 第二十二刀：网易云「我的歌单」`/api/user/playlists`（`netease_user_playlists.rs`）
 
 单上游（`user_playlist` → `POST /weapi/user/playlist`，data 是

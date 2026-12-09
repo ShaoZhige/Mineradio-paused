@@ -329,6 +329,13 @@ jobs:
       - name: Netease user playlists fixtures match JS behaviour
         run: npm run neteaseuserplaylists:check
 
+      # `/api/playlist/create` + `/api/playlist/add-song` 30 条：三条上游**直接 require
+      # 官方 API 包的真模块**（512 翻倍重试、`[{type:3,id}]` 摊平、`createOption` 少个
+      # 实参就掉 eapi 都在模块里），只把 `request` 换成按脚本应答的桩。断言出网序列
+      # （URI / 加密 / data）与最终回包 —— 这两条都是**写操作**，回放是唯一的行为证据。
+      - name: Netease playlist edit fixtures match JS behaviour
+        run: npm run playlistedit:check
+
   required-gate:
     if: always()
     needs: [test-node]

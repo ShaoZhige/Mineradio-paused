@@ -105,6 +105,9 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         // `/api/song/like` 只在 POST 时读体（GET 全靠 query，与 JS 的
         // `req.method === 'POST' ? await readRequestBody(req) : {}` 一致）。
         || (path == "/api/song/like" && method == Method::POST)
+        // 建歌单 / 收藏单曲同理：只有 POST 才读体。
+        || ((path == "/api/playlist/create" || path == "/api/playlist/add-song")
+            && method == Method::POST)
     {
         match axum::body::to_bytes(req.into_body(), BEATMAP_CACHE_BODY_LIMIT).await {
             Ok(bytes) => Some(bytes),
@@ -123,6 +126,12 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
                 // 出错即 resolve 空对象），参数自然退到 query。
                 if path == "/api/song/like" {
                     return Some(netease_song_like(state, &query, None).await);
+                }
+                if path == "/api/playlist/create" {
+                    return Some(netease_playlist_create(state, &query, None).await);
+                }
+                if path == "/api/playlist/add-song" {
+                    return Some(netease_playlist_add_song(state, &query, None).await);
                 }
                 // 两条路由的失败应答不同：beatmap 回 200 + 错误码，cuefield 回 400。
                 return Some(if path == "/api/cuefield/feedback" {
@@ -164,6 +173,12 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/song/like" => Some(netease_song_like(state, &query, body.as_deref()).await),
         "/api/song/like/check" => Some(netease_song_like_check(state, &query).await),
         "/api/user/playlists" => Some(netease_user_playlists(state, &query).await),
+        "/api/playlist/create" => {
+            Some(netease_playlist_create(state, &query, body.as_deref()).await)
+        }
+        "/api/playlist/add-song" => {
+            Some(netease_playlist_add_song(state, &query, body.as_deref()).await)
+        }
         "/api/login/status" => Some(netease_login_status(state).await),
         "/api/login/cookie" => Some(netease_login_cookie(state, body.as_deref()).await),
         "/api/qq/login/cookie" => Some(qq_login_cookie(state, body.as_deref()).await),
@@ -3895,6 +3910,146 @@ async fn netease_user_playlists(state: &AppState, query: &Map<String, Value>) ->
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
     }
+}
+
+/// [`mineradio_core::netease_playlist_edit::PlaylistEditIo`] 的 reqwest 实现。
+struct ReqwestPlaylistEditIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl mineradio_core::netease_playlist_edit::PlaylistEditIo for ReqwestPlaylistEditIo<'_> {
+    fn seeds(&self) -> RequestSeeds {
+        netease_seeds()
+    }
+
+    fn config(&self) -> NeteaseConfig {
+        NeteaseConfig::default()
+    }
+
+    async fn send(
+        &self,
+        built: &BuiltRequest,
+    ) -> Result<mineradio_core::netease_playlist_edit::EditResponse, String> {
+        use mineradio_core::netease_playlist_edit::EditResponse;
+
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if built.crypto != "api" {
+            request = request.method("POST").body(built.body.clone());
+        }
+        match self.client.request_json(&built.url, &request).await {
+            Ok(body) => Ok(EditResponse { status: 200, body }),
+            Err(error) => match error.status_code() {
+                // 有状态码 = 上游答了（4xx / 5xx 也照样算「答了」），体原样交给编排层。
+                Some(status) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+                    Ok(EditResponse {
+                        status: i64::from(status),
+                        body,
+                    })
+                }
+                // 没有状态码 = 根本没连上（JS 那边 `request.js` 会包成 502 再 reject）。
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+/// `/api/playlist/create`：建歌单。
+///
+/// ⚠️ 与 `/api/user/playlists` 不同，这条**未登录是 401**（`requireLogin`）。
+async fn netease_playlist_create(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    use mineradio_core::netease_playlist_edit::{handle_playlist_create, CreateRequest, EditLogin};
+
+    let (cookie, info) = match require_netease_login(state).await {
+        Ok(pair) => pair,
+        Err(response) => return *response,
+    };
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    // `req.method === 'POST' ? await readRequestBody(req) : {}` —— 这里由 dispatch 保证
+    // 只有 POST 才会带体过来（GET 时 `body` 是 `None`）。
+    let payload = mineradio_core::request_body::parse_request_body(body);
+    let login = EditLogin {
+        logged_in: true,
+        user_id: info.get("userId").cloned().unwrap_or(Value::Null),
+    };
+    let io = ReqwestPlaylistEditIo { client };
+    let (payload, status) = handle_playlist_create(
+        &io,
+        &login,
+        CreateRequest {
+            body: &payload,
+            query_name: query.get("name").and_then(Value::as_str),
+            query_privacy: query.get("privacy").and_then(Value::as_str),
+            cookie: &cookie,
+        },
+    )
+    .await;
+    send_json(payload, status_of(status))
+}
+
+/// `/api/playlist/add-song`：把单曲收藏进歌单。
+///
+/// 成功后要作废 `/api/playlist/tracks` 的曲目索引缓存 —— JS 路由的最后一步
+/// `invalidateNeteasePlaylistTrackIndex(pid)`（`String(pid || '')` 作键）。
+async fn netease_playlist_add_song(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    use mineradio_core::netease_playlist_edit::{handle_add_song, AddSongRequest, EditLogin};
+
+    let (cookie, info) = match require_netease_login(state).await {
+        Ok(pair) => pair,
+        Err(response) => return *response,
+    };
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let payload = mineradio_core::request_body::parse_request_body(body);
+    let login = EditLogin {
+        logged_in: true,
+        user_id: info.get("userId").cloned().unwrap_or(Value::Null),
+    };
+    let io = ReqwestPlaylistEditIo { client };
+    let (payload, status) = handle_add_song(
+        &io,
+        &login,
+        AddSongRequest {
+            body: &payload,
+            query_pid: query.get("pid").and_then(Value::as_str),
+            query_id: query.get("id").and_then(Value::as_str),
+            query_ids: query.get("ids").and_then(Value::as_str),
+            cookie: &cookie,
+        },
+    )
+    .await;
+    if payload.get("success") == Some(&Value::Bool(true)) {
+        let key = payload
+            .get("pid")
+            .map(mineradio_core::js::js_string)
+            .unwrap_or_default();
+        if !key.is_empty() {
+            state.track_index_cache.invalidate(&key);
+        }
+    }
+    send_json(payload, status_of(status))
 }
 
 /// 建一个带默认超时的 HTTP 客户端。服务启动时建一次，所有 handler 共用

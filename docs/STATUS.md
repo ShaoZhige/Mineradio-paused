@@ -1,4 +1,4 @@
-# Mineradio 当前状态（2026-12-09 01:20 实测核验）
+# Mineradio 当前状态（2026-12-09 02:05 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
@@ -8,12 +8,12 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十八刀）。**服务端 parity 尚未达成**：126 条 `/api` 里
-**59 条**接了真实 handler，其余 67 条仍是 501 桩。第五十一~五十八刀、窗口外壳/状态、
+**61 条**接了真实 handler，其余 65 条仍是 501 桩。第五十一~五十八刀、窗口外壳/状态、
 登录卡样式、入口脚本改造、登录窗口宿主**全部已提交并推送**（六笔：
 `06ffa1c` `5155dd1` `78cde8f` `3880a7c` `d775092` `489e096`），第十~十五刀（`11f4a71`）、
 第十六刀 Apple Music 真宿主（`34dc71c`）、第十七刀网易云首页推荐（`172aff7`）全部已提交推送；
-**第十八~二十二刀已提交但未推送**（`25b3144` TLS `a2a2adc` QQ `1c8174e` 酷狗 `1ccf8a6` 文档 `968ac65` 红心）；
-**第二十二刀 网易云「我的歌单」在工作区、未提交**。
+**第十八~二十三刀已提交但未推送**（`25b3144` TLS `a2a2adc` QQ `1c8174e` 酷狗 `1ccf8a6` 文档
+`968ac65` 红心 `294080f` 我的歌单）；**第二十三刀 建歌单/收藏单曲在工作区、未提交**。
 
 - 分支：`tauri-rewrite` · HEAD `172aff7`（已推送）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
@@ -27,8 +27,11 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
   1 条服务端路由测试；`/api/kugou/search` 从 501 变成真编排）
 - 已提交 · `25b3144`：**第二十刀 = 可切换 TLS 栈**（`mineradio-http/src/tls.rs` + `HttpClient` 带
   TLS 配置 + `examples/tls_probe.rs`；`MINERADIO_TLS_BACKEND=system|rustls`）
-- 未提交：**第二十二刀 = 网易云「我的歌单」**（`netease_user_playlists.rs` + 23 条回放 +
+- 已提交 · `294080f`：**第二十二刀 = 网易云「我的歌单」**（`netease_user_playlists.rs` + 23 条回放 +
   9 条单测 + 1 条路由测试 + `scripts/record-netease-user-playlists.js`；`/api/user/playlists` 从 501 变成真编排）
+- 未提交：**第二十三刀 = 建歌单 / 收藏单曲**（`netease_playlist_edit.rs` + `request_body.rs` +
+  30 条回放 + 4 条单测 + 5 条 `request_body` 单测 + 1 条路由测试 +
+  `scripts/record-netease-playlist-edit.js`；`/api/playlist/create` 与 `/api/playlist/add-song` 从 501 变成真编排）
 - 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**
 
 ## 0.12 第十六刀：Apple Music 的 `Requester` 真实现（2026-12-07，已推送 `34dc71c`）
@@ -817,7 +820,7 @@ cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 
 ⚠️ `ids.map(Number).filter(Boolean)` 会把 `0` 与非数字丢掉，但**回包里的 `ids` 仍是原始
 字符串**（`["abc","0"]` → `trackIds` 是 `"[]"`，`liked` 里两个键都 `false`）—— 回放里专门有一条钉它。
 
-## 0.18 第二十二刀：网易云「我的歌单」`/api/user/playlists`（2026-12-09 01:20，工作区，未提交）
+## 0.18 第二十二刀：网易云「我的歌单」`/api/user/playlists`（2026-12-09 01:20，已提交 `294080f`）
 
 左侧歌单栏一直是 501。这一条只有**一个**上游（`user_playlist` → `POST /weapi/user/playlist`），
 但分出两条完全不同的路，而且两个分支的判断条件都是 falsy 陷阱。
@@ -857,21 +860,71 @@ cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 
 | `crates/mineradio-server/src/handlers.rs` | `ReqwestUserPlaylistsIo`、`netease_user_playlists`（用 `login_info_for` 而不是 `require_netease_login`）；`/api/user/playlists` 进路由表 |
 | `crates/mineradio-server/src/lib.rs` | 1 条路由测试：无 cookie 时 `plain` / `?limit&offset` / `?paged=` / `?limit=abc&offset=-5` 四种形态都是 **200 + 空列表** |
 
-## 1. 本次核验的闸门（2026-12-09 01:20 实跑）
+## 0.19 第二十三刀：建歌单 / 收藏单曲 `/api/playlist/create` + `/api/playlist/add-song`（2026-12-09 02:05，工作区，未提交）
+
+两条写路由。真打一次就动用户账号，所以**回放是唯一的行为证据**：录制脚本不走「切原文再
+手抄一遍」，而是直接 `require` 官方 API 包里的**真模块**，只把 `request` 换成按脚本应答的桩。
+
+| 上游 | URI | 加密 | 谁在用 |
+|---|---|---|---|
+| `playlist_create` | `/api/playlist/create` | **weapi** | `/api/playlist/create` |
+| `playlist_tracks` | `/api/playlist/manipulate/tracks` | **eapi** | `/api/playlist/add-song` 首选 |
+| `playlist_track_add` | `/api/playlist/track/add` | **weapi** | `/api/playlist/add-song` 兜底 |
+
+### 🔴 这一刀最值钱的一条：**`resolved` 不能事后用 `body.code` 反推**
+
+`request.js` 的白名单 `SPECIAL_STATUS_CODES = [201,302,400,502,800,801,802,803]` 会把
+`body.code` 抬成 200 并 **resolve**。而断网时 axios 的 `.catch` 构造的是
+`{status:502, body:{code:502, msg}}` 然后 **reject** —— 它的 `code` 恰好就在白名单里。
+第一版把应答折成 `{status, body, cookie}` 再用 `api_status` 事后判断，于是
+「连不上」被判成「成功」，回放里 `create: 传输失败 → 500 空体` 立刻打红。
+现在 `Answer` 直接把 `resolved` 与应答对象一起带着走。
+
+其余五处照抄 JS（都在回放里钉住）：
+
+1. **`playlist_tracks` 少一个 crypto 实参** → 落 eapi；另两条显式 weapi。eapi 那条的 UA
+   也跟着变成 `UA_API_IPHONE`（`createOption` 的 `ua` 是空串），**别再塞 `UA_WEAPI_PC`**。
+2. **`code === 512` 翻倍重试**：`[...tracks, ...tracks]`。512 不在白名单里，所以它是
+   「reject 被模块自己接住」的那条路；**重试这一趟不接** —— 再失败就直接抛到路由 → 500 `{}`。
+3. **成功时 `body` 是嵌套的**：`playlist_tracks` 把整个应答 `{status, body, cookie}` 又包了
+   一层（`{status:200, body:{...res}}`），失败（非 512）那条回的是**扁平**的 `error.body`。
+   两种形状都照抄，别拍平。
+4. **`normalizeApiCode` = `body.code || body.body.code || payload.status || 0` 再 `Number()`**；
+   取值失败是 `NaN`，`JSON.stringify(NaN)` 是 `null`（走 `json_number`）。
+   `normalizeApiMessage` 的最终兜底是**空串**，`attempts[].message` 会照抄它。
+5. **`success = code === 200 && !body.error`**：上游回 200 但带 `error` 也算失败、要走兜底。
+   两趟都失败才是 409，`code === 401` 时回 401。
+
+参数侧的两个 falsy 陷阱：`String(body.name || get('name') || '')` 后 `trim()`（全空白 = 400），
+`body.privacy || get('privacy') || '0'`（`privacy: 0` 是 falsy → 落 query）。`readRequestBody`
+的「JSON 解析失败退成表单体」也补了（`request_body.rs`），`/api/song/like` 目前还是只认 JSON
+（**已知偏差**，见下方待办）。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/netease_playlist_edit.rs`（新，约 700 行 + 4 条单测） | `Answer`（`resolved` + `{status,body,cookie}`）、`api_status`（白名单只看 `body.code`）、`normalize_api_code` / `normalize_api_message`、三个请求构造器、`handle_playlist_create` / `handle_add_song` |
+| `crates/mineradio-core/src/request_body.rs`（新，5 条单测） | `readRequestBody` 的等价物：空体 → `{}`、JSON 失败退表单、重复键后者覆盖、非对象 JSON 当空 |
+| `crates/mineradio-core/tests/netease_playlist_edit_recorded.rs`（新） | 30 条回放：断言**出网序列**（URI / 加密 / data 的每个 fixture 键）+ 最终回包 + 「成功才作废索引」；另 2 条单测钉三条上游的 crypto 与 eapi 的 iPhone UA |
+| `scripts/record-netease-playlist-edit.js`（新） | 路由块 + `requireLogin` / `normalizeApiCode` / `normalizeApiMessage` 原文，三条上游 `require` **真模块**，`__request` 复刻 `request.js` 的 resolve / reject（白名单那行从真源码里正则抠出来）；`playlistedit:check` 守漂移 |
+| `crates/mineradio-server/src/handlers.rs` | `ReqwestPlaylistEditIo`、`netease_playlist_create` / `netease_playlist_add_song`（都过 `require_netease_login`）；成功后 `track_index_cache.invalidate(String(pid))`；两条路由进路由表 + POST 读体白名单 |
+| `crates/mineradio-server/src/lib.rs` | 1 条路由测试：无 cookie 时 GET / POST / 带 pid&id 四种形态都是 **401 `LOGIN_REQUIRED`**（登录判定先于参数校验） |
+| `crates/mineradio-core/src/lib.rs` | 注册两个新模块 |
+
+## 1. 本次核验的闸门（2026-12-09 02:05 实跑）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **77 个测试二进制全绿 / 812 passed / 0 failed / 2 ignored**，exit 0 |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **78 个测试二进制全绿 / 825 passed / 0 failed / 2 ignored**，exit 0 |
 | 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed** |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
 | 静态检查（壳） | `cargo clippy -p mineradio-desktop --all-targets -- -D warnings` | ✅ 干净（**单 crate 可以跑**，`--workspace` 不行） |
-| 一致性脚本 | 61 个 `*:check` 逐个跑 | ✅ **61/61 一致**（0 失败，`ztest/run-all-checks.js` 23.2s） |
-| 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（61s） |
+| 一致性脚本 | 62 个 `*:check` 逐个跑 | ✅ **62/62 一致**（0 失败，`ztest/run-all-checks.js` 23.5s） |
+| 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（60s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
-| **真宿主** | `cargo test -p mineradio-core --test apple_music_host_live -- --ignored` | ✅ 1 passed：WebView2 真页面回 `auth-required`（4.2s，与 JS 基线逐字相同） |
-| **真实启动** | `npm run desktop:smoke` | ✅ **0 失败**（12 条路由，2026-12-08 12:50 实测；真登录态下搜索/歌词/播放地址/播客/首页推荐/QQ 搜索/**酷狗搜索**都通 —— 酷狗那一条上游回 0 首，原因见 §0.15：上游边缘实例间歇返回空，与 TLS 无关） |
-| **桥接命令** | `npm run desktop:probe`（CDP 注入页面实测） | ✅ **17/17**（彩蛋一整圈 + 拖拽区 + 透明底 + 圆角 + **全屏三类状态** + `window_close` 退进程） |
+| **真宿主** | `cargo test -p mineradio-core --test apple_music_host_live -- --ignored` | ✅ 1 passed：WebView2 真页面回 `auth-required`（4.2s，与 JS 基线逐字相同；**本轮未重跑**） |
+| **真实启动** | `npm run desktop:smoke` | ✅ **0 失败**（**本轮未重跑** —— 这一刀只加两条路由；上次 2026-12-08 12:50 实测，12 条路由；真登录态下搜索/歌词/播放地址/播客/首页推荐/QQ 搜索/**酷狗搜索**都通 —— 酷狗那一条上游回 0 首，原因见 §0.15：上游边缘实例间歇返回空，与 TLS 无关） |
+| **桥接命令** | `npm run desktop:probe`（CDP 注入页面实测） | ✅ **17/17**（彩蛋一整圈 + 拖拽区 + 透明底 + 圆角 + **全屏三类状态** + `window_close` 退进程；本轮未重跑） |
 
 `contract:check` 仍与 v3.3.0 一致：**125 路由 / 130 桥项 / 10 事件**（这一刀只加实现，
 没动契约）。`public/` 从本刀起**不再逐字节等于 v3.3.0**：只有 `public/css/modal.css`
@@ -882,7 +935,8 @@ cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 
 （缺构建期资源）失败，与代码无关；闸门固定用上面四个 `-p`。
 
 ⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（曾误报 failed）。
-一律 `> /tmp/x.log 2>&1; echo EXIT=$?`。
+一律落到文件再解析：`> ztest/.gate-test.log 2>&1; echo EXIT=$?`（`/tmp` 在这台机器的沙箱里
+写不进去，2026-12-09 实测；用完 `rm -f` 掉，根目录不许留垃圾）。
 
 ## 2. 已完成
 
