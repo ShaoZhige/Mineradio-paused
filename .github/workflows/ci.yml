@@ -249,6 +249,9 @@ jobs:
       # sip×purl 穷举与探测结果、歌词两级兜底、评论 page/offset 换算。
       - name: QQ playback fixtures match JS behaviour
         run: npm run qqplayback:check
+
+      - name: 酷狗歌单录制检查
+        run: npm run kugoulibrary:check
       - name: Cuefield feedback fixtures match JS behaviour
         run: npm run cuefieldfeedback:check
       - name: Update latest orchestration fixtures match JS behaviour

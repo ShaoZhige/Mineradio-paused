@@ -318,6 +318,9 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/qq/song/comments" => Some(qq_song_comments(state, &query).await),
         "/api/kugou/login/cookie" => Some(kugou_login_cookie(state, body.as_deref()).await),
         "/api/kugou/login/status" => Some(kugou_login_status(state).await),
+        "/api/kugou/logout" => Some(kugou_logout(state).await),
+        "/api/kugou/user/playlists" => Some(kugou_user_playlists(state).await),
+        "/api/kugou/playlist/tracks" => Some(kugou_playlist_tracks(state, &query).await),
         // 这两条要真窗口：没有后端（裸跑服务）就走下面的 501 兜底。
         "/api/qishui/login/qrcode" if state.qishui_qr.get().is_some() => {
             Some(qishui_qr_code(state).await)
@@ -1170,6 +1173,103 @@ async fn kugou_login_status(state: &AppState) -> Response {
     let info = kugou_login::login_info(&io, &cookie, now_millis(), &mut *history).await;
     drop(history);
     send_json(info, StatusCode::OK)
+}
+
+/// [`mineradio_core::kugou_library::KugouLibraryIo`] 的 reqwest 实现。
+///
+/// 与 JS 的 `requestJson` 同形：HTTP >= 400 时 `requestText` 先 throw、body 不解析，
+/// 所以这里直接 `Err`（错误文案 `HTTP <status>` 或底层 message）。
+struct ReqwestKugouLibraryIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl mineradio_core::kugou_library::KugouLibraryIo for ReqwestKugouLibraryIo<'_> {
+    async fn request_json(
+        &self,
+        request: &KugouRequest,
+    ) -> Result<Value, mineradio_core::kugou_library::KugouIoError> {
+        let timeout =
+            std::time::Duration::from_millis(request.timeout_ms.unwrap_or(12_000).max(250));
+        let mut http = HttpRequest::get()
+            .method(request.method.clone())
+            .timeout(timeout);
+        for (name, value) in &request.headers {
+            http = http.header(name.clone(), value.clone());
+        }
+        if let Some(body) = &request.body {
+            http = http.body(body.clone());
+        }
+        self.client
+            .request_json(&request.url, &http)
+            .await
+            .map_err(|error| match error.status_code() {
+                Some(code) => {
+                    mineradio_core::kugou_library::KugouIoError::new(format!("HTTP {code}"))
+                }
+                None => mineradio_core::kugou_library::KugouIoError::new(error.message()),
+            })
+    }
+}
+
+/// `/api/kugou/logout`：清 cookie 文件（JS 的 `saveKugouCookie('')`），回 `{ok:true}`。
+async fn kugou_logout(state: &AppState) -> Response {
+    write_kugou_cookie(state, "");
+    send_json(
+        json!({ "provider": "kugou", "loggedIn": false, "ok": true }),
+        StatusCode::OK,
+    )
+}
+
+/// `/api/kugou/user/playlists`：自建 + 收藏歌单。
+async fn kugou_user_playlists(state: &AppState) -> Response {
+    use mineradio_core::kugou_library::handle_user_playlists;
+
+    let cookie = read_kugou_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "kugou", "loggedIn": false, "error": "TLS backend unavailable", "playlists": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestKugouLibraryIo { client };
+    let body = handle_user_playlists(&io, &cookie, now_millis()).await;
+    send_json(body, StatusCode::OK)
+}
+
+/// `/api/kugou/playlist/tracks`：歌单曲目（含 `limit`/`offset` 分页探测）。
+async fn kugou_playlist_tracks(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::kugou_library::handle_playlist_tracks;
+
+    // `const id = url.searchParams.get('id') || url.searchParams.get('global_collection_id') || '';`
+    let id = if !query_str(query, "id").is_empty() {
+        query_str(query, "id")
+    } else {
+        query_str(query, "global_collection_id")
+    };
+    // `paged = url.searchParams.has('limit') || url.searchParams.has('offset')`
+    let paged = query.contains_key("limit") || query.contains_key("offset");
+    let limit = clamped_query_int(query, "limit", 10, 50, 50);
+    let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
+
+    let cookie = read_kugou_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "kugou", "tracks": [], "total": 0, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestKugouLibraryIo { client };
+    let body = handle_playlist_tracks(
+        &io,
+        &Value::String(id.to_string()),
+        &cookie,
+        paged,
+        limit as f64,
+        offset as f64,
+        now_millis(),
+    )
+    .await;
+    send_json(body, StatusCode::OK)
 }
 
 fn qishui_token_path(state: &AppState) -> std::path::PathBuf {

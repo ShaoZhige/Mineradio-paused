@@ -4264,3 +4264,38 @@ status/reason 也录进去，再按 `quality_candidates` 逐步对拍。
 `requests`、`probes`、`probeCalls`。断言三件事：每次 HTTP 调用的
 `{url,method,headers,body}`（去掉 route）逐字节相等；每次探测的 `{url,timeoutMs}` 相等；
 最终 body 或错误文本相等。`random`/`now` 由 fixture 固定，`guid` 才可复现。
+
+## 附录 G：酷狗歌单两读施工记录（2026-12-09，K1，未提交）
+
+产物：`crates/mineradio-core/src/kugou_library.rs`（~700 行）、录制器
+`scripts/record-kugou-library.js`、fixture `kugou-library-cases.jsonl`（12 条）、
+`tests/kugou_library_recorded.rs`、`mineradio-server` 三个 handler + 三条分发臂 + 一条契约测试。
+覆盖 `/api/kugou/logout`、`/api/kugou/user/playlists`、`/api/kugou/playlist/tracks`。
+
+### 抄错的点（按踩坑顺序）
+
+1. **JS 的 `id` 是原始入参**：返回体 `id: String(playlistId || listid)`，不是解析后的数字
+   listid —— 回放抓出过一次（`collection_1_2_1000_4` vs `1000`）。
+2. **`playbackReady` 是两读的硬闸**：没登录/没 token 就回 `KUGOU_AUTH_REQUIRED`，
+   一个网关请求都不发；`authExpired` 恒 `true`。
+3. **分页是「从尾部切」**：先探第 1 页拿 `total`，`origStart = max(0,total-offset-pagesize)`，
+   再按 `pagesize` 折页；`playlistIndex` 的基数是页面 offset（不是接口页起点）。
+4. **非 paged 最多 500 轮**：空页 / 不满页 / 已达 `total` 任一即停，最后统一倒序一次。
+5. **`hasListShape` 六个位置**任一 `Array.isArray` 即可，但 `status` 必须 `Number()===1`；
+   形状不对回 `KUGOU_PLAYLIST_RESPONSE_INVALID`。
+6. **`upstreamCode` 有才出现**：网关 `status===0` 时取 `error_code/err_code/errcode/errno`；
+   普通网络错误没有这个键，`JSON.stringify` 会整键丢掉。
+7. **昵称/头像优先 auth**：`auth.nickname || profile.nickname`（反向），空时是空串，
+   不是 `酷狗 <id>`（后者只属于登录接口）。
+
+### 回放怎么钉
+
+录制器不切函数，直接 `require` 真实 `server/kugou-api.js`，把 `http.request` 换成假实现；
+按 `{url,bodyIncludes}` 匹配场景（分页页码在 body 里，URL 相同）。每条 fixture 带
+`cookie`、`args`、`plan`、`requests`、`result`；测试逐条比对 `{url,method,headers,body}`
+请求序列与返回体，`route_paging` 复刻路由层夹取（limit 10..50 / offset >=0）。
+
+### 还剩什么（K2/K3）
+
+K1 只做了两读 + logout。同文件里还有：`song/url`、`lyric`（K2，含探测）；
+`recommendations`、`song/like`、`song/like/check`、`playlist/add-song`（K3）。

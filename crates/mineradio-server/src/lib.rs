@@ -1494,6 +1494,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `/api/kugou/logout`、`/api/kugou/user/playlists`、`/api/kugou/playlist/tracks`：接线 + 无 cookie 早退。
+    ///
+    /// 登录成功的完整路径由 `kugou-library` 的 12 条回放钉着；这里只验路由认得参数、
+    /// `logout` 真的把 `.kugou-cookie` 清空、无登录时两读都直接回 `KUGOU_AUTH_REQUIRED`。
+    #[tokio::test]
+    async fn kugou_library_routes_early_return_without_cookie() {
+        let (root, dir) = isolated_public_dir("mineradio-kugou-library-route");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 未登录：我的歌单直接回 `KUGOU_AUTH_REQUIRED`，不发任何网关请求
+        let (status, _, body) = request(port, &host, "/api/kugou/user/playlists", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("kugou"));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["error"], serde_json::json!("KUGOU_AUTH_REQUIRED"));
+        assert_eq!(value["playlists"], serde_json::json!([]));
+
+        // 2) 未登录：歌单曲目同一条早退（别名 `global_collection_id` 也认）
+        for path in [
+            "/api/kugou/playlist/tracks?id=collection_1_2_1000_4",
+            "/api/kugou/playlist/tracks?global_collection_id=1000",
+        ] {
+            let (status, _, body) = request(port, &host, path, &[]).await;
+            assert_eq!(status, 200, "{path} {}", String::from_utf8_lossy(&body));
+            let value = parse_body(&body);
+            assert_eq!(value["provider"], serde_json::json!("kugou"));
+            assert_eq!(value["error"], serde_json::json!("KUGOU_AUTH_REQUIRED"));
+            assert_eq!(value["tracks"], serde_json::json!([]));
+        }
+
+        // 3) logout：写空 cookie 文件（JS `saveKugouCookie('')`）并回 ok
+        std::fs::write(root.join(".kugou-cookie"), "userid=1; token=t").unwrap();
+        let (status, _, body) = request(port, &host, "/api/kugou/logout", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("kugou"));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["ok"], serde_json::json!(true));
+        assert!(std::fs::read_to_string(root.join(".kugou-cookie"))
+            .unwrap()
+            .trim()
+            .is_empty());
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// `/api/qishui/*` 的四条：状态、登录状态、登出、签名桥状态。
     ///
     /// 这些都不出网（`signatureBridge` 是纯本机探测），所以能整条在测试里跑完。
