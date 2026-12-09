@@ -196,6 +196,9 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
             || path == "/api/song/comments/like"
             || path == "/api/song/comments")
             && method == Method::POST)
+        // 酷狗喜欢 / 加歌只读 POST 体（GET 走 query）。
+        || ((path == "/api/kugou/song/like" || path == "/api/kugou/playlist/add-song")
+            && method == Method::POST)
     {
         match axum::body::to_bytes(req.into_body(), BEATMAP_CACHE_BODY_LIMIT).await {
             Ok(bytes) => Some(bytes),
@@ -220,6 +223,12 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
                 }
                 if path == "/api/playlist/add-song" {
                     return Some(netease_playlist_add_song(state, &query, None).await);
+                }
+                if path == "/api/kugou/song/like" {
+                    return Some(kugou_song_like(state, &query, None).await);
+                }
+                if path == "/api/kugou/playlist/add-song" {
+                    return Some(kugou_playlist_add_song(state, &query, None).await);
                 }
                 // 体读不出来就当没给体（`readRequestBody` 出错即 resolve 空对象）。
                 if path == "/api/album/subscribe" {
@@ -322,6 +331,12 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/kugou/user/playlists" => Some(kugou_user_playlists(state).await),
         "/api/kugou/playlist/tracks" => Some(kugou_playlist_tracks(state, &query).await),
         "/api/kugou/lyric" => Some(kugou_lyric(state, &query).await),
+        "/api/kugou/recommendations" => Some(kugou_recommendations(state, &query).await),
+        "/api/kugou/song/like/check" => Some(kugou_song_like_check(state, &query).await),
+        "/api/kugou/song/like" => Some(kugou_song_like(state, &query, body.as_deref()).await),
+        "/api/kugou/playlist/add-song" => {
+            Some(kugou_playlist_add_song(state, &query, body.as_deref()).await)
+        }
         // 这两条要真窗口：没有后端（裸跑服务）就走下面的 501 兜底。
         "/api/qishui/login/qrcode" if state.qishui_qr.get().is_some() => {
             Some(qishui_qr_code(state).await)
@@ -1271,6 +1286,214 @@ async fn kugou_playlist_tracks(state: &AppState, query: &Map<String, Value>) -> 
     )
     .await;
     send_json(body, StatusCode::OK)
+}
+
+/// [`mineradio_core::kugou_social::KugouSocialIo`] 与 [`KugouLibraryIo`] 的 reqwest 实现。
+///
+/// K3 的四条路由既走安卓网关（`request_json`），又要借歌单翻页去「我喜欢」里找 fileid，
+/// 所以同一个 io 同时实现两个 trait。
+struct ReqwestKugouSocialIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl ReqwestKugouSocialIo<'_> {
+    async fn request_json_value(&self, request: &KugouRequest) -> Result<Value, String> {
+        let timeout =
+            std::time::Duration::from_millis(request.timeout_ms.unwrap_or(12_000).max(250));
+        let mut http = HttpRequest::get()
+            .method(request.method.clone())
+            .timeout(timeout);
+        for (name, value) in &request.headers {
+            http = http.header(name.clone(), value.clone());
+        }
+        if let Some(body) = &request.body {
+            http = http.body(body.clone());
+        }
+        self.client
+            .request_json(&request.url, &http)
+            .await
+            .map_err(|error| match error.status_code() {
+                Some(code) => format!("HTTP {code}"),
+                None => error.message(),
+            })
+    }
+}
+
+impl mineradio_core::kugou_library::KugouLibraryIo for ReqwestKugouSocialIo<'_> {
+    async fn request_json(
+        &self,
+        request: &KugouRequest,
+    ) -> Result<Value, mineradio_core::kugou_library::KugouIoError> {
+        self.request_json_value(request)
+            .await
+            .map_err(mineradio_core::kugou_library::KugouIoError::new)
+    }
+}
+
+impl mineradio_core::kugou_social::KugouSocialIo for ReqwestKugouSocialIo<'_> {
+    async fn request_json(&self, request: &KugouRequest) -> Result<Value, String> {
+        self.request_json_value(request).await
+    }
+
+    async fn tracks_page(&self, list_id: &str, cookie: &str, offset: f64, now_ms: f64) -> Value {
+        mineradio_core::kugou_social::tracks_page_via_library(self, list_id, cookie, offset, now_ms)
+            .await
+    }
+}
+
+/// `/api/kugou/recommendations`：猜你喜欢（登录门槛按 JS 回 200 + `KUGOU_AUTH_REQUIRED`）。
+async fn kugou_recommendations(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::kugou_social::handle_guess_like;
+
+    // `limit = Math.max(4, Math.min(20, parseInt(limit || '12', 10) || 12))`
+    let limit = clamped_query_int(query, "limit", 4, 20, 12);
+    let cookie = read_kugou_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "kugou", "error": "TLS backend unavailable", "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestKugouSocialIo { client };
+    let body = handle_guess_like(&io, &cookie, limit as f64, now_millis()).await;
+    send_json(body, StatusCode::OK)
+}
+
+/// `/api/kugou/song/like/check`：批量查「喜欢」状态。
+async fn kugou_song_like_check(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::kugou_social::handle_like_check;
+
+    // `hashes = url.searchParams.get('hashes') || url.searchParams.get('hash') || ''`
+    let raw = if !query_str(query, "hashes").is_empty() {
+        query_str(query, "hashes")
+    } else {
+        query_str(query, "hash")
+    };
+    let cookie = read_kugou_cookie(state);
+    // JS 先判 `kugouCookieHasPlayback`：未登录根本不打上游，直接回 200。
+    let auth = mineradio_core::kugou_credentials::extract_auth(&json!(cookie));
+    if !auth.playback_ready {
+        return send_json(
+            json!({ "provider": "kugou", "loggedIn": false, "liked": {}, "error": "KUGOU_AUTH_REQUIRED" }),
+            StatusCode::OK,
+        );
+    }
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "kugou", "liked": {}, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestKugouSocialIo { client };
+    let body = handle_like_check(&io, &cookie, raw, now_millis()).await;
+    send_json(body, StatusCode::OK)
+}
+
+/// `/api/kugou/song/like`：喜欢 / 取消喜欢（未登录时 JS 回 **401**）。
+async fn kugou_song_like(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    use mineradio_core::kugou_social::handle_like_toggle;
+
+    let cookie = read_kugou_cookie(state);
+    let auth = mineradio_core::kugou_credentials::extract_auth(&json!(cookie));
+    if !auth.playback_ready {
+        return send_json(
+            json!({ "provider": "kugou", "success": false, "error": "KUGOU_AUTH_REQUIRED" }),
+            StatusCode::UNAUTHORIZED,
+        );
+    }
+    let parsed: Value = body
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+        .unwrap_or_else(|| json!({}));
+    let song = parsed.get("song").cloned().unwrap_or_else(|| json!({}));
+    // `String(body.like != null ? body.like : (url.searchParams.get('like') || 'true')) !== 'false'`
+    let like_value = parsed.get("like").cloned().unwrap_or(Value::Null);
+    let like_text = if like_value.is_null() {
+        let from_query = query_str(query, "like");
+        if from_query.is_empty() {
+            "true".to_string()
+        } else {
+            from_query.to_string()
+        }
+    } else {
+        match &like_value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        }
+    };
+    let like = like_text != "false";
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "kugou", "success": false, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestKugouSocialIo { client };
+    match handle_like_toggle(&io, &cookie, &song, like, now_millis()).await {
+        Ok(payload) => send_json(payload, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "kugou", "success": false, "error": error }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/kugou/playlist/add-song`：把一首歌加进指定歌单（同样有 401 门槛）。
+async fn kugou_playlist_add_song(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    use mineradio_core::kugou_social::handle_add_song;
+
+    let cookie = read_kugou_cookie(state);
+    let auth = mineradio_core::kugou_credentials::extract_auth(&json!(cookie));
+    if !auth.playback_ready {
+        return send_json(
+            json!({ "provider": "kugou", "success": false, "error": "KUGOU_AUTH_REQUIRED" }),
+            StatusCode::UNAUTHORIZED,
+        );
+    }
+    let parsed: Value = body
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+        .unwrap_or_else(|| json!({}));
+    // `const pid = body.pid || url.searchParams.get('pid') || ''`
+    let pid = parsed
+        .get("pid")
+        .map(|value| match value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| query_str(query, "pid").to_string());
+    if pid.is_empty() {
+        return send_json(
+            json!({ "provider": "kugou", "success": false, "error": "Missing playlist id" }),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    // `const song = body.song || body;`
+    let song = parsed
+        .get("song")
+        .cloned()
+        .unwrap_or_else(|| parsed.clone());
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "kugou", "success": false, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestKugouSocialIo { client };
+    match handle_add_song(&io, &cookie, &pid, &song, now_millis()).await {
+        Ok(payload) => send_json(payload, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "kugou", "success": false, "error": error }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
 }
 
 /// [`mineradio_core::kugou_lyric::KugouLyricIo`] 的 reqwest 实现。

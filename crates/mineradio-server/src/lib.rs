@@ -1549,6 +1549,72 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `/api/kugou/{recommendations,song/like/check,song/like,playlist/add-song}`：
+    /// 未登录时这四条都**不出网**：两条查询回 200 + `KUGOU_AUTH_REQUIRED`，
+    /// 两条写操作在 JS 里是 **401**。
+    #[tokio::test]
+    async fn kugou_social_routes_early_return_without_cookie() {
+        let (root, dir) = isolated_public_dir("mineradio-kugou-social");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 猜你喜欢：未登录 200，`KUGOU_AUTH_REQUIRED`，`songs` 是空数组。
+        let (status, _, body) = request(port, &host, "/api/kugou/recommendations", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("kugou"));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["error"], serde_json::json!("KUGOU_AUTH_REQUIRED"));
+        assert_eq!(value["songs"], serde_json::json!([]));
+
+        // 2) 喜欢状态：同上，`liked` 是空对象。
+        let (status, _, body) = request(
+            port,
+            &host,
+            "/api/kugou/song/like/check?hashes=aaa,bbb",
+            &[],
+        )
+        .await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("kugou"));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["error"], serde_json::json!("KUGOU_AUTH_REQUIRED"));
+        assert_eq!(value["liked"], serde_json::json!({}));
+
+        // 3) 喜欢 / 加歌：写操作，未登录是 **401**（不是 200）。
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/kugou/song/like",
+            r#"{"song":{"hash":"aaa","name":"A"},"like":true}"#,
+        )
+        .await;
+        assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("kugou"));
+        assert_eq!(value["success"], serde_json::json!(false));
+        assert_eq!(value["error"], serde_json::json!("KUGOU_AUTH_REQUIRED"));
+
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/kugou/playlist/add-song",
+            r#"{"pid":"123","song":{"hash":"aaa","name":"A"}}"#,
+        )
+        .await;
+        assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("kugou"));
+        assert_eq!(value["error"], serde_json::json!("KUGOU_AUTH_REQUIRED"));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// `/api/kugou/lyric`：缺 hash 的 400 判定（成功路径由 8 条回放钉着）。
     #[tokio::test]
     async fn kugou_lyric_route_rejects_missing_hash() {

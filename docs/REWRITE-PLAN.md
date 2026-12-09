@@ -4316,3 +4316,29 @@ K1 只做了两读 + logout。同文件里还有：`song/url`、`lyric`（K2，�
 3. **尽力 base64**：解出来必须含 `[` 或 CJK 才算歌词，否则原文返回（上游会给纯文本 LRC）。
 4. **搜索参数顺序**：`ver,man,client,keyword,duration,hash[,album_audio_id]`，下载是
    `ver,client,id,accesskey,fmt,charset`；查询串顺序也进 fixture。
+
+## 附录 I：酷狗社交四路由施工记录（2026-12-09，K3，未提交）
+
+产物：`crates/mineradio-core/src/kugou_social.rs`（~1,050 行，含 4 条单测：签名/资源形状/网关错误/查询串；行为由 8 条回放钉着）、录制器 `scripts/record-kugou-social.js`、
+fixture `kugou-social-cases.jsonl`（8 条）、`tests/kugou_social_recorded.rs`、
+`handlers.rs` 的 `ReqwestKugouSocialIo`（同时实现 `KugouSocialIo` 与 `KugouLibraryIo`）+
+四个 handler + 分发臂 + 一条契约测试。`/api/kugou/{recommendations,song/like/check,song/like,playlist/add-song}`
+从 501 变成真编排。
+
+### 关键语义（照抄 JS 的坑）
+
+1. **安卓签名把请求体当字符串拼**：`signatureAndroidParams(params, bodyObj)` 里
+   `${typeof data === 'object' ? JSON.stringify(data) : data}`，而调用方传的是**已字符串化**的
+   body —— 所以 Rust 侧要传 `js_stringify(body)` 的字符串，传对象会得到 `[object Object]`。
+2. **clienttime 两套单位**：网关 query / params 是 **秒**（`floor(now/1000)`），
+   `get_all_list` 与加歌请求体是 **毫秒**；`guess_like` 的 `clienttime` 是毫秒、`key` 用
+   `sign_params_key`（appid+clientver+clienttime秒+salt）。
+3. **H5 请求体里的 `userid` 是数字**：`Number(auth.userid)`；放字符串会让 `signature_h5_params`
+   的 `JSON.stringify(body)` 少一对引号，签名直接错。
+4. **「我喜欢」fileid 的缓存键是 `hash.toLowerCase()`**，值 `global_collection_id`；翻页探测
+   一次最多 6 页 × 50，命中即停；`typeof global_collection_id === 'number'` 才收。
+5. **加歌成功判定**：`data[0].global_collection_id` 或 `data[0].id` 存在；`like=false` 时调
+   `del_song`，bizcode 同为 200 才算成功；JS 的 `Number(result.bizcode) !== 200` 会把
+   `"200"` 也当 200。
+6. **未登录门槛不一致**：`recommendations`/`like/check` 回 **200** + `KUGOU_AUTH_REQUIRED`，
+   `song/like`/`playlist/add-song` 回 **401**；`add-song` 的 `Missing playlist id` 在 401 之后。
