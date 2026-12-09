@@ -261,6 +261,12 @@ jobs:
 
       - name: 酷狗播放地址录制检查
         run: npm run kugouplayback:check
+
+      - name: 汽水歌单录制检查
+        run: npm run qishuilibrary:check
+
+      - name: 汽水剩余路由录制检查
+        run: npm run qishuiextra:check
       - name: Cuefield feedback fixtures match JS behaviour
         run: npm run cuefieldfeedback:check
       - name: Update latest orchestration fixtures match JS behaviour

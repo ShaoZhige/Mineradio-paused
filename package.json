@@ -149,7 +149,11 @@
     "kugousocial:record": "node scripts/record-kugou-social.js",
     "kugousocial:check": "node scripts/record-kugou-social.js --check",
     "kugouplayback:record": "node scripts/record-kugou-playback.js --write",
-    "kugouplayback:check": "node scripts/record-kugou-playback.js --check"
+    "kugouplayback:check": "node scripts/record-kugou-playback.js --check",
+    "qishuilibrary:record": "node scripts/record-qishui-library.js --write",
+    "qishuilibrary:check": "node scripts/record-qishui-library.js --check",
+    "qishuiextra:record": "node scripts/record-qishui-extra.js --write",
+    "qishuiextra:check": "node scripts/record-qishui-extra.js --check"
   },
   "build": {
     "appId": "com.mineradio.desktop",

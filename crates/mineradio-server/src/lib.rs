@@ -115,6 +115,9 @@ struct AppState {
     /// 与 JS 的模块级 `kugouPlaybackUrlCache` / `kugouPlaybackVipCache` 一致：
     /// 跨请求命中才有意义（前端同一首歌反复点、翻页）。放 handler 里等于没有缓存。
     kugou_playback: Arc<mineradio_core::kugou_playback::KugouPlaybackState>,
+    qishui_library: Arc<mineradio_core::qishui_library::QishuiLibraryCache>,
+    /// 汽水剩余路由的进程级缓存（搜索 120s / 推荐流 90s / 歌词不失效）。
+    qishui_extra: Arc<mineradio_core::qishui_extra::QishuiExtraCache>,
     /// 汽水扫码登录的后端。空槽 = 裸跑服务（没有窗口），两条扫码路由回 501。
     ///
     /// 为什么走 trait 而不是直接依赖宿主：`/api/qishui/login/qrcode` 要在一个**真实的
@@ -424,6 +427,8 @@ async fn start_inner(
         listen_journal,
         qq_liked_cover_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         kugou_playback: Arc::new(mineradio_core::kugou_playback::KugouPlaybackState::new()),
+        qishui_library: Arc::new(mineradio_core::qishui_library::QishuiLibraryCache::new()),
+        qishui_extra: Arc::new(mineradio_core::qishui_extra::QishuiExtraCache::new()),
         logger: logger.clone(),
         qishui_qr,
         apple_music_lyrics: Arc::new(std::sync::Mutex::new(
@@ -1646,6 +1651,96 @@ mod tests {
             parse_body(&body)["error"],
             serde_json::json!("MISSING_HASH")
         );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn qishui_library_routes_return_logged_out_payloads() {
+        let (root, dir) = isolated_public_dir("mineradio-qishui-library-routes");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 没 cookie：不碰上游，直接回本地空壳（JS 的 early return 分支）。
+        let (status, _, body) = request(port, &host, "/api/qishui/user/playlists", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("qishui"));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert!(value["playlists"]
+            .as_array()
+            .is_some_and(|items| items.is_empty()));
+
+        let (status, _, body) = request(
+            port,
+            &host,
+            "/api/qishui/playlist/tracks?id=qishui-liked",
+            &[],
+        )
+        .await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("qishui"));
+        assert!(value["tracks"]
+            .as_array()
+            .is_some_and(|items| items.is_empty()));
+
+        // 无 id：路由层回落到 `qishui-feed`。
+        let (status, _, body) = request(port, &host, "/api/qishui/playlist/tracks", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(parse_body(&body)["provider"], serde_json::json!("qishui"));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn qishui_extra_routes_return_local_payloads_without_cookie() {
+        let (root, dir) = isolated_public_dir("mineradio-qishui-extra-routes");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 空关键词：JS 在发上游之前就返回（`if (!String(keywords || '').trim())`）。
+        let (status, _, body) = request(port, &host, "/api/qishui/search", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("qishui"));
+        assert!(value["songs"]
+            .as_array()
+            .is_some_and(|items| items.is_empty()));
+
+        // 缺 id 的播放/歌词都由核心本地拒绝，不碰上游。
+        let (status, _, body) = request(port, &host, "/api/qishui/song/url", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["playable"], serde_json::json!(false));
+        assert_eq!(value["reason"], serde_json::json!("missing_id"));
+
+        let (status, _, body) = request(port, &host, "/api/qishui/lyric", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["source"], serde_json::json!("none"));
+        assert_eq!(value["error"], serde_json::json!("Missing Qishui id"));
+
+        // 没 cookie 读评论：`handleQishuiComments` 直接回 COOKIE_REQUIRED。
+        let (status, _, body) = request(
+            port,
+            &host,
+            "/api/qishui/song/comments?trackId=track-1",
+            &[],
+        )
+        .await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["error"], serde_json::json!("QISHUI_COOKIE_REQUIRED"));
+
+        // 写操作由路由表 guard 拦住：GET 回 405，方法检查不花钱。
+        let (status, _, _) = request(port, &host, "/api/qishui/song/like", &[]).await;
+        assert_eq!(status, 405);
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&root);

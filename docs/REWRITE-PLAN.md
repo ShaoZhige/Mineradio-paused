@@ -4373,3 +4373,111 @@ fixture `kugou-playback-cases.jsonl`（8 条）、`tests/kugou_playback_recorded
    请求体里干脆没有该字段）。
 8. **探测预算冻结**：JS 的 `budgetDeadline = Date.now()+9000` 在整个循环里会随真实时间推进；
    回放需要确定性，Rust 侧 `now_ms()` 只在入口取一次（写死预算），语义等价但回放可复现。
+
+## 附录 K：汽水「我的歌单 + 歌单详情」施工记录（2026-12-09，Q1，未提交）
+
+**目标**：把 `/api/qishui/user/playlists` 与 `/api/qishui/playlist/tracks` 从 501 变成真编排。
+只走**网页会话**线（cookie 有 `sessionid`），打 `api.qishui.com/luna/pc/*`。
+
+### 为什么不需要 a_bogus
+
+`qishui-api.js` 里 `qishuiWebCommonParams()` / `pc_app_params` 这两套 PC 数据接口参数是固定的
+`device_platform=web / aid=386088 / app_name=luna / version_code=30010000 / ...`，**没有任何签名字段**。
+`a_bogus` 只出现在 `qishuiSignedQuery`（网页歌曲接口）和浏览器桥签名里；`track_v2` 那类原生接口
+还要 `X-Helios` 头，本刀不碰。所以「汽水必须吃签名」是个过时的印象。
+
+### 结构
+
+| 文件 | 作用 |
+|---|---|
+| `crates/mineradio-core/src/qishui_library.rs` | `QishuiLibraryIo{request_json}`、`handle_user_playlists`、`handle_playlist_tracks`、90 秒 library/detail 缓存、cursor 续页（10 分钟、最多 12 个）、`normalize_integral` |
+| `crates/mineradio-core/tests/qishui_library_recorded.rs` | 6 条回放：请求序列（URL/header 顺序/cookie 归一）+ 最终应答 |
+| `scripts/record-qishui-library.js` | patch `https.request`，固定时钟/随机数；6 用例；记录 `status` 与 `upstreams` |
+| `crates/mineradio-server/src/handlers.rs` | `ReqwestQishuiLibraryIo`（client 可为 `None`）+ 两个 handler + 两条分发臂 |
+| `crates/mineradio-server/src/lib.rs` | `AppState.qishui_library` 字段 + 无 cookie 路由测试 |
+
+### 编排要点（照 JS 抄，别「优化」）
+
+- 先 `getQishuiStatus` 结果当输入；`webSession` 或 `token` 都没有 → **纯本地拼装，不碰网络**。
+  失败体 `qishuiSessionFailure`：只置本地字段，`capabilities.feedSongTab = status.tokenConfigured`，
+  其余能力 false。
+- `fetchQishuiWebLibrary`：`/luna/pc/me` 决定 `loggedIn`；然后并行（`Promise.allSettled`）
+  collection / recent / me-collection，各自失败只记 `libraryErrors`；liked 卡从 me / recent 选，
+  选不到给 `buildVirtualPlaylist(QISHUI_LIKED_PLAYLIST_ID, '我喜欢的音乐', ...)`；
+  虚拟 feed 兜底同理；最后去重、过滤失效项、`updatedAt` 降序。
+- `fetchQishuiWebPlaylistTracks`：liked/recent/feed 走虚拟歌单（`getVirtualPlaylistTracks`），
+  其余走 `/luna/pc/playlist/detail` 翻页，cursor 最多 12 个、10 分钟内有效；
+  返回 `{playlist,tracks,offset,limit,nextOffset,hasMore,partial,total}`。
+- 整数值收口：JS `JSON.stringify(3)` 是 `3`，Rust `f64` 会被写成 `3.0`，必须 `normalize_integral`
+  （本刀又踩一次，回放全红）。
+- `Number(opts.limit) || 50`：路由只在 `limit || offset` 非零时传 opts；0 在 handler 里回落 50。
+
+### 偏差（如实记录）
+
+1. 旧 token-only 推荐流分支没搬：web 会话缺失时只回 `QISHUI_TOKEN_REQUIRED` /
+   `QISHUI_FEED_UNAVAILABLE`，不伪造推荐数据。
+2. cache 是值不是 `Promise`，并发请求可能多打一次上游，对结果无影响。
+3. 录制机器产生的 `status` 里有 `tokenFile` / `signatureBridge` 这类机器字段，fixture 原样当输入用；
+   **不要**在 Rust 侧重算 status。
+
+### 数字
+
+parity 84 → **86 / 125**（剩 39 条 501）；core + server 817 条测试；一致性脚本 73 → **74**。
+
+## 附录 L：汽水剩余 12 条施工记录（2026-12-09，Q2，未提交）
+
+把汽水 14 条数据路由里剩下的 12 条一次接完（`user/playlists` + `playlist/tracks` 是附录 K）。
+`track_v2` 原生签名接口**不搬**：它要求官方 SodaMusic 客户端的 `X-Helios`/`X-Medusa` 签名，
+Rust 宿主的 `load_binding` 明确不提供；歌词与播放地址改走公开的 SEO 接口兜底。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/qishui_extra.rs` | 1,257 行：搜索 / 推荐流 / 评论读写 / SEO 歌词 / SEO 播放 / 喜欢三件套 / 收藏 / 加歌 / 签名桥骨架 + 单测 |
+| `crates/mineradio-core/tests/qishui_extra_recorded.rs` | 11 条回放（请求序列 + 结果逐字段） |
+| `crates/mineradio-core/tests/fixtures/qishui-extra-cases.jsonl` | 录制产物，带 `status` 输入与 `upstreams` 计划 |
+| `scripts/record-qishui-extra.js` | 录制器；`--check` 与 fixture 逐字节比对 |
+| `crates/mineradio-server/src/handlers.rs` | 12 个 handler + `qishui_extra_io` + 12 条分发臂 + POST body 白名单 + 契约测试 |
+| `crates/mineradio-server/src/lib.rs` | `AppState.qishui_extra` 字段 + 初始化 |
+
+### 编排要点
+
+- **搜索**：`/luna/pc/search/track`，参数 `q/cursor/count/search_method:'input'`，
+  `limit ∈ [1,18]`（路由先 clamp 到 `[4,20]` 缺省 12），120 秒缓存；空关键词不发请求。
+  结果里 `nextOffset = offset + songs.length`、`hasMore` 由 cursor 与条数共同决定。
+- **推荐流**：先 `/luna/feed/song-tab`，404/空再 `/luna/pc/feed/song-tab`，90 秒缓存；
+  两条都空时退回「liked + recent + 前 4 个歌单详情」拼 12 条，失败体 `QISHUI_WEB_FEED_EMPTY`。
+- **评论**：GET `/luna/pc/comments`（`group_id/cursor/count/group_type:0`），无 cookie 时
+  本地回 `QISHUI_COOKIE_REQUIRED`；POST `/luna/pc/comments/create`，返回带 `comment` 或 `null`。
+- **歌词**：先查缓存，再打 `beta-luna.douyin.com/luna/h5/seo_track`，只取
+  `track.lyric_info.{lyric,tlyric}`；`extract_lyrics` 负责 base64 / 转义 / LRC 归一。
+- **播放地址**：同一条 SEO 接口（3000 ms），`player_info` 里的 `PlayInfoList` 走
+  `collect_track_v2_streams` → `best_stream_candidate` → `seo_playback_result`；
+  拿不到流就回 `unavailable('source_unavailable')`，错误文案里点明「缺官方签名」。
+- **写操作**：喜欢/收藏/加歌都是 `pc_app_params` + JSON body，`strip('qishui:')` 前缀与
+  `like`/`collected` 的字符串 `'false'` 判定照抄 JS。
+- **签名桥**：`authorize` 打开客户端并写本地绑定，`revoke` 只删记录；两者都回
+  `{provider, ok, bridge}`（JS 的 `Object.assign` 顺序）。
+
+### 踩过的坑
+
+1. **`web` 参数不是 `pc_app_params`**：推荐流走 `{aid:386088, app_name:'luna_pc', device_platform:'web', channel:'pc_web'}`
+   + `SodaMusic/3.1.0` UA，base 是 `api5-lq.qishui.com` → `api.qishui.com` 回退；
+   搜索/详情走 `pc_app_params` + LunaPC UA。混用会 403。
+2. **`JSON.stringify(0)` 是 `0`**：`offset/limit/total` 用 `compact_number` 收口，否则回放全是 `0.0`。
+3. **`null` 当字符串**：opts 里缺字段时 `text()` 给他 `"null"`；用 `value_text` 把 `Null` 当空串。
+4. **`status` 是输入不是输出**：fixture 里录的是 JS `getQishuiStatus()` 的结果，Rust 侧原样用；
+   不要重算（机器字段/文件路径都会漂）。
+5. **`handleQishuiFeed` 的 `feedSongTab` 能力位**：`status.feedSongTab` 为 false 时 JS 直接走
+   library 兜底，fixture 里专门录了这条分支。
+
+### 偏差（如实记录）
+
+1. `track_v2` 原生签名通路不搬；歌词/播放只有 SEO 兜底。JS 在有官方客户端时能拿到更好的流，
+   Rust 回 `source_unavailable` 并说明原因。
+2. token-only 搜索/推荐分支不搬（`configured` 有 token 但无 web 会话时回 `QISHUI_TOKEN_REQUIRED`）。
+3. 播放的 `vipRequired`/`privilege` 提示不参与 Rust 判断，会员档位按流自带 tier 走。
+4. 缓存是值不是 Promise（并发可能多打一次）。
+
+### 数字
+
+parity 86 → **98 / 125**（剩 27 条 501）；闸门 core+server 931 条测试；一致性脚本 74 → **75**。

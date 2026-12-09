@@ -59,6 +59,8 @@ use mineradio_core::podcast_detail::{
     clamp_program_offset, podcast_radio_id, PodcastDetailIo, DJ_DETAIL_URI, DJ_PROGRAM_URI,
 };
 use mineradio_core::podcast_hot::{PodcastIo, PodcastResponse};
+use mineradio_core::qishui_extra;
+use mineradio_core::qishui_library::{self, QishuiLibraryIo};
 use mineradio_core::qishui_status::{self, OAuthInput, StatusDeps};
 use mineradio_core::qq_artist_album::{
     handle_qq_album_detail, handle_qq_artist_detail, QqArtistAlbumIo,
@@ -195,6 +197,13 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
             || path == "/api/playlist/subscribe"
             || path == "/api/song/comments/like"
             || path == "/api/song/comments")
+            && method == Method::POST)
+        // 汽水剩余路由里只有这 5 条 POST 要读体（signature 两条无体）。
+        || ((path == "/api/qishui/song/comments"
+            || path == "/api/qishui/song/like"
+            || path == "/api/qishui/playlist/collect"
+            || path == "/api/qishui/playlist/add-song"
+            || path == "/api/qishui/album/collect")
             && method == Method::POST)
         // 酷狗喜欢 / 加歌只读 POST 体（GET 走 query）。
         || ((path == "/api/kugou/song/like" || path == "/api/kugou/playlist/add-song")
@@ -348,6 +357,28 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/qishui/status" => Some(qishui_status_route(state).await),
         "/api/qishui/login/status" => Some(qishui_status_route(state).await),
         "/api/qishui/logout" => Some(qishui_logout(state).await),
+        "/api/qishui/user/playlists" => Some(qishui_user_playlists(state).await),
+        "/api/qishui/playlist/tracks" => Some(qishui_playlist_tracks(state, &query).await),
+        "/api/qishui/search" => Some(qishui_search(state, &query).await),
+        "/api/qishui/feed" => Some(qishui_feed(state, &query).await),
+        "/api/qishui/song/comments" => {
+            Some(qishui_comments(state, &method, &query, body.as_deref()).await)
+        }
+        "/api/qishui/lyric" => Some(qishui_lyric(state, &query).await),
+        "/api/qishui/song/url" => Some(qishui_song_url(state, &query).await),
+        "/api/qishui/song/like/check" => Some(qishui_like_check(state, &query).await),
+        "/api/qishui/song/like" => Some(qishui_like(state, &query, body.as_deref()).await),
+        "/api/qishui/playlist/collect" => {
+            Some(qishui_playlist_collect(state, &query, body.as_deref()).await)
+        }
+        "/api/qishui/playlist/add-song" => {
+            Some(qishui_playlist_add_song(state, &query, body.as_deref()).await)
+        }
+        "/api/qishui/album/collect" => {
+            Some(qishui_album_collect(state, &query, body.as_deref()).await)
+        }
+        "/api/qishui/signature/authorize" => Some(qishui_signature_authorize(state).await),
+        "/api/qishui/signature/revoke" => Some(qishui_signature_revoke(state).await),
         "/api/qishui/signature/status" => Some(qishui_signature_status(state).await),
         "/api/spotify/status" => Some(spotify_status_route(state)),
         "/api/spotify/config" => Some(spotify_config_route(state, &method, body.as_deref())),
@@ -1886,6 +1917,128 @@ async fn qishui_signature_status(_state: &AppState) -> Response {
     )
 }
 
+/// `handleQishuiUserPlaylists` / `handleQishuiPlaylistTracks` 的宿主半边。
+///
+/// 请求构造（URL、header 顺序、cookie 归一）在 core 里，这里只负责发出去并翻译错误：
+/// JS 的 `requestText` 把非 2xx 折成 `HTTP <status>`，`requestJson` 再把 JSON 解析失败
+/// 折成错误 —— 上层要按这个字符串决定是会话失效（401）还是普通失败。
+struct ReqwestQishuiLibraryIo<'a> {
+    client: Option<&'a HttpClient>,
+}
+
+impl QishuiLibraryIo for ReqwestQishuiLibraryIo<'_> {
+    async fn request_json(
+        &self,
+        request: &qishui_library::QishuiRequest,
+    ) -> Result<Value, qishui_library::QishuiIoError> {
+        let Some(client) = self.client else {
+            return Err(qishui_library::QishuiIoError {
+                message: "TLS backend unavailable".to_string(),
+                status: None,
+                code: None,
+            });
+        };
+        let mut builder = HttpRequest::get().timeout(std::time::Duration::from_millis(
+            request.timeout_ms.max(1.0) as u64,
+        ));
+        for (name, value) in &request.headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        if request.method != "GET" || request.body.is_some() {
+            builder = builder.method(request.method.clone());
+        }
+        if let Some(body) = &request.body {
+            builder = builder.body(body.clone());
+        }
+        match client.request_text(&request.url, &builder).await {
+            Ok(text) => {
+                serde_json::from_str(&text).map_err(|error| qishui_library::QishuiIoError {
+                    message: error.to_string(),
+                    status: None,
+                    code: None,
+                })
+            }
+            Err(error) => Err(qishui_library::QishuiIoError {
+                message: match error.status_code() {
+                    Some(status) => format!("HTTP {}", status as i64),
+                    None => error.message(),
+                },
+                status: error.status_code().map(f64::from),
+                code: None,
+            }),
+        }
+    }
+}
+
+/// `/api/qishui/user/playlists`：`handleQishuiUserPlaylists(qishuiCookie)`。
+///
+/// JS 的 catch 用 `getQishuiStatus(qishuiCookie).configured` 填 `loggedIn`/`configured`，
+/// 两个字段同源；这里照抄。
+async fn qishui_user_playlists(state: &AppState) -> Response {
+    let cookie = read_qishui_cookie(state);
+    let status = qishui_status_value(state, &cookie);
+    let io = ReqwestQishuiLibraryIo {
+        client: state.http.as_deref(),
+    };
+    let body = qishui_library::handle_user_playlists(
+        &io,
+        &cookie,
+        &status,
+        &state.qishui_library,
+        now_millis(),
+    )
+    .await;
+    send_json(body, StatusCode::OK)
+}
+
+/// `/api/qishui/playlist/tracks`：`handleQishuiPlaylistTracks(id, opts, qishuiCookie)`。
+///
+/// 路由层的 `opts` 规则：只有 `limit || offset` 非零才传对象，否则传 `{}`；
+/// `limit` 缺省回落 50。查询串按 JS 的 `parseInt(...) || 0` 解析。
+async fn qishui_playlist_tracks(state: &AppState, query: &Map<String, Value>) -> Response {
+    let id = {
+        let raw = query_str(query, "id");
+        if raw.is_empty() {
+            "qishui-feed".to_string()
+        } else {
+            raw.to_string()
+        }
+    };
+    let limit = clamped_query_int(query, "limit", 0, 50, 0);
+    let offset = clamped_query_int(query, "offset", 0, 500, 0);
+    let opts = if limit != 0 || offset != 0 {
+        json!({ "limit": if limit != 0 { limit } else { 50 }, "offset": offset })
+    } else {
+        json!({})
+    };
+    let cookie = read_qishui_cookie(state);
+    let status = qishui_status_value(state, &cookie);
+    let configured = status
+        .get("configured")
+        .cloned()
+        .unwrap_or(Value::Bool(false));
+    let io = ReqwestQishuiLibraryIo {
+        client: state.http.as_deref(),
+    };
+    match qishui_library::handle_playlist_tracks(
+        &io,
+        &json!(id),
+        &opts,
+        &cookie,
+        &status,
+        &state.qishui_library,
+        now_millis(),
+    )
+    .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qishui", "configured": configured, "error": error.message, "tracks": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
 /// 凭据文件落在**项目根**（`public/` 的上一级），与 JS 的 `path.join(__dirname, '..')`
 /// 同一个位置。两版必须指向同一份文件，否则用户换版本后要重新授权。
 fn spotify_root(state: &AppState) -> std::path::PathBuf {
@@ -1894,6 +2047,433 @@ fn spotify_root(state: &AppState) -> std::path::PathBuf {
         .parent()
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| state.public_dir.clone())
+}
+
+// ---------------------------------------------------------------- 汽水剩余路由
+
+/// 搜索/推荐流的主机半边：cookie、状态与缓存都从 `AppState` 取。
+fn qishui_extra_io<'a>(state: &'a AppState) -> ReqwestQishuiLibraryIo<'a> {
+    ReqwestQishuiLibraryIo {
+        client: state.http.as_deref(),
+    }
+}
+
+/// `/api/qishui/search`：`handleQishuiSearch(kw, limit, qishuiCookie, offset)`。
+///
+/// 路由层 clamp 照 JS：`limit ∈ [4,20]` 缺省 12、`offset ≥ 0` 缺省 0。
+async fn qishui_search(state: &AppState, query: &Map<String, Value>) -> Response {
+    let keywords = query_str(query, "keywords").to_string();
+    let limit = clamped_query_int(query, "limit", 4, 20, 12);
+    let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
+    let cookie = read_qishui_cookie(state);
+    let status = qishui_status_value(state, &cookie);
+    let io = qishui_extra_io(state);
+    match qishui_extra::handle_search(
+        &io,
+        &cookie,
+        &status,
+        &json!(keywords),
+        &json!(limit),
+        &json!(offset),
+        &state.qishui_extra,
+        now_millis(),
+    )
+    .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({
+                "provider": "qishui",
+                "configured": status.get("configured").cloned().unwrap_or(Value::Bool(false)),
+                "error": error.message,
+                "songs": [],
+            }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/qishui/feed`：`handleQishuiFeed(limit, qishuiCookie)`，路由层 clamp `[4,12]` 缺省 8。
+async fn qishui_feed(state: &AppState, query: &Map<String, Value>) -> Response {
+    let limit = clamped_query_int(query, "limit", 4, 12, 8);
+    let cookie = read_qishui_cookie(state);
+    let status = qishui_status_value(state, &cookie);
+    let io = qishui_extra_io(state);
+    match qishui_extra::handle_feed(
+        &io,
+        &cookie,
+        &json!(limit),
+        &state.qishui_library,
+        &state.qishui_extra,
+        now_millis(),
+    )
+    .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({
+                "provider": "qishui",
+                "configured": status.get("configured").cloned().unwrap_or(Value::Bool(false)),
+                "error": error.message,
+                "songs": [],
+            }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/qishui/song/comments`：GET 读评论、POST 发评论（`handleQishuiCreateComment`）。
+async fn qishui_comments(
+    state: &AppState,
+    method: &Method,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    let id = {
+        let given = query_str(query, "id");
+        if given.is_empty() {
+            query_str(query, "trackId").to_string()
+        } else {
+            given.to_string()
+        }
+    };
+    let cookie = read_qishui_cookie(state);
+    let io = qishui_extra_io(state);
+    if *method == Method::POST {
+        let payload = mineradio_core::request_body::parse_request_body(body);
+        let track_id = if id.is_empty() {
+            payload
+                .get("id")
+                .or_else(|| payload.get("trackId"))
+                .map(mineradio_core::js::js_string)
+                .unwrap_or_default()
+        } else {
+            id
+        };
+        let content = payload
+            .get("content")
+            .or_else(|| payload.get("text"))
+            .map(mineradio_core::js::js_string)
+            .unwrap_or_default();
+        return match qishui_extra::handle_create_comment(
+            &io,
+            &cookie,
+            &track_id,
+            &json!(content),
+            now_millis(),
+        )
+        .await
+        {
+            Ok(body) => send_json(body, StatusCode::OK),
+            Err(error) => send_json(
+                json!({ "provider": "qishui", "comments": [], "error": error.message }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+        };
+    }
+    let limit = clamped_query_int(query, "limit", 1, 50, 18);
+    let cursor = query_str(query, "cursor").to_string();
+    match qishui_extra::handle_comments(
+        &io,
+        &cookie,
+        &id,
+        &json!(limit),
+        &json!(cursor),
+        now_millis(),
+    )
+    .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qishui", "comments": [], "error": error.message }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/qishui/lyric`：`handleQishuiLyric(id, qishuiCookie)`。
+async fn qishui_lyric(state: &AppState, query: &Map<String, Value>) -> Response {
+    let id = {
+        let given = query_str(query, "id");
+        if given.is_empty() {
+            query_str(query, "trackId").to_string()
+        } else {
+            given.to_string()
+        }
+    };
+    let io = qishui_extra_io(state);
+    match qishui_extra::handle_lyric(&io, &id, &state.qishui_extra, now_millis()).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qishui", "error": error.message, "lyric": "", "tlyric": "" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/qishui/song/url`：`handleQishuiSongUrl({id, quality, ...}, qishuiCookie)`。
+///
+/// 播放提示字段（`vipRequired` / `privilege` / `fee`）JS 会传进 opts，但 Rust 的
+/// SEO-only 通路不消费它们（会员判断在 `seo_playback_result` 里按流自带 tier 做）。
+async fn qishui_song_url(state: &AppState, query: &Map<String, Value>) -> Response {
+    let id = {
+        let given = query_str(query, "id");
+        if given.is_empty() {
+            query_str(query, "trackId").to_string()
+        } else {
+            given.to_string()
+        }
+    };
+    let quality = query_str(query, "quality").to_string();
+    let cookie = read_qishui_cookie(state);
+    let io = qishui_extra_io(state);
+    match qishui_extra::handle_song_url(
+        &io,
+        &cookie,
+        &json!({ "id": id, "quality": quality }),
+        now_millis(),
+    )
+    .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qishui", "url": "", "playable": false, "error": error.message }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/qishui/song/like/check`：`handleQishuiCheckTracksLiked(ids, qishuiCookie)`。
+///
+/// 路由层把 `ids`/`id` 按逗号切开、trim、去空，与 JS 一致。
+async fn qishui_like_check(state: &AppState, query: &Map<String, Value>) -> Response {
+    let raw = {
+        let given = query_str(query, "ids");
+        if given.is_empty() {
+            query_str(query, "id").to_string()
+        } else {
+            given.to_string()
+        }
+    };
+    let ids: Vec<Value> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| json!(value))
+        .collect();
+    let cookie = read_qishui_cookie(state);
+    let io = qishui_extra_io(state);
+    match qishui_extra::handle_check_tracks_liked(
+        &io,
+        &cookie,
+        &Value::Array(ids),
+        &state.qishui_library,
+        now_millis(),
+    )
+    .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qishui", "liked": {}, "error": error.message }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// JS 的路由 catch 按文案判断 401：`/COOKIE_REQUIRED|login/i`。
+fn qishui_auth_error(error: &qishui_library::QishuiIoError) -> bool {
+    let haystack = format!(
+        "{} {} {}",
+        error.message,
+        error.code.as_deref().unwrap_or_default(),
+        error.status.map(|value| value as i64).unwrap_or_default()
+    );
+    haystack.contains("COOKIE_REQUIRED") || haystack.to_ascii_lowercase().contains("login")
+}
+
+/// `/api/qishui/song/like`：`handleQishuiSetTrackLiked(id, liked, qishuiCookie)`。
+async fn qishui_like(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    let payload = mineradio_core::request_body::parse_request_body(body);
+    let song = payload.get("song").unwrap_or(&payload);
+    let id = song
+        .get("providerSongId")
+        .or_else(|| song.get("trackId"))
+        .or_else(|| song.get("id"))
+        .or_else(|| query.get("id"))
+        .or_else(|| query.get("trackId"))
+        .map(mineradio_core::js::js_string)
+        .unwrap_or_default();
+    let liked = payload
+        .get("like")
+        .map(|value| mineradio_core::js::js_string(value) != "false")
+        .unwrap_or(true);
+    let cookie = read_qishui_cookie(state);
+    let io = qishui_extra_io(state);
+    match qishui_extra::handle_set_track_liked(&io, &cookie, &id, &json!(liked), now_millis()).await
+    {
+        Ok(mut body) => {
+            if let Some(map) = body.as_object_mut() {
+                map.insert("success".into(), Value::Bool(true));
+            }
+            send_json(body, StatusCode::OK)
+        }
+        Err(error) => {
+            let status = if qishui_auth_error(&error) {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            send_json(
+                json!({ "provider": "qishui", "success": false, "error": error.message }),
+                status,
+            )
+        }
+    }
+}
+
+/// `/api/qishui/playlist/collect`：`handleQishuiSetPlaylistCollected(id, collected, cookie)`。
+async fn qishui_playlist_collect(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    let payload = mineradio_core::request_body::parse_request_body(body);
+    let id = payload
+        .get("id")
+        .or_else(|| payload.get("playlistId"))
+        .or_else(|| query.get("id"))
+        .map(mineradio_core::js::js_string)
+        .unwrap_or_default();
+    let collected = payload
+        .get("collected")
+        .map(|value| mineradio_core::js::js_string(value) != "false")
+        .unwrap_or(true);
+    let cookie = read_qishui_cookie(state);
+    let io = qishui_extra_io(state);
+    match qishui_extra::handle_set_playlist_collected(
+        &io,
+        &cookie,
+        &id,
+        &json!(collected),
+        now_millis(),
+    )
+    .await
+    {
+        Ok(mut body) => {
+            if let Some(map) = body.as_object_mut() {
+                map.insert("success".into(), Value::Bool(true));
+            }
+            send_json(body, StatusCode::OK)
+        }
+        Err(error) => send_json(
+            json!({ "provider": "qishui", "success": false, "error": error.message }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/qishui/playlist/add-song`：`handleQishuiPlaylistAddSong(pid, song, cookie)`。
+async fn qishui_playlist_add_song(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    let payload = mineradio_core::request_body::parse_request_body(body);
+    let pid = payload
+        .get("pid")
+        .or_else(|| payload.get("playlistId"))
+        .or_else(|| query.get("pid"))
+        .map(mineradio_core::js::js_string)
+        .unwrap_or_default();
+    let track = payload
+        .get("song")
+        .cloned()
+        .unwrap_or_else(|| payload.clone());
+    let cookie = read_qishui_cookie(state);
+    let io = qishui_extra_io(state);
+    match qishui_extra::handle_playlist_add_song(&io, &cookie, &pid, &track, now_millis()).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qishui", "success": false, "error": error.message }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/qishui/album/collect`：`handleQishuiSetAlbumCollected(id, collected, cookie)`。
+async fn qishui_album_collect(
+    state: &AppState,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    let payload = mineradio_core::request_body::parse_request_body(body);
+    let id = payload
+        .get("id")
+        .or_else(|| payload.get("albumId"))
+        .or_else(|| query.get("id"))
+        .map(mineradio_core::js::js_string)
+        .unwrap_or_default();
+    let collected = payload
+        .get("collected")
+        .map(|value| mineradio_core::js::js_string(value) != "false")
+        .unwrap_or(true);
+    let cookie = read_qishui_cookie(state);
+    let io = qishui_extra_io(state);
+    match qishui_extra::handle_set_album_collected(
+        &io,
+        &cookie,
+        &id,
+        &json!(collected),
+        now_millis(),
+    )
+    .await
+    {
+        Ok(mut body) => {
+            if let Some(map) = body.as_object_mut() {
+                map.insert("success".into(), Value::Bool(true));
+            }
+            send_json(body, StatusCode::OK)
+        }
+        Err(error) => send_json(
+            json!({ "provider": "qishui", "success": false, "error": error.message }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// 签名桥的共享实例。授权/撤销都写在本地文件里，`device_id` 也在文件里，
+/// 所以一次请求一个实例就够（`QishuiClientBridge` 内部是 `RefCell`，不是 `Sync`）。
+fn qishui_signature_bridge(
+) -> mineradio_core::qishui_client_state::QishuiClientBridge<crate::qishui_host::FsBridgeHost> {
+    mineradio_core::qishui_client_state::QishuiClientBridge::new(
+        crate::qishui_host::FsBridgeHost::new(),
+    )
+}
+
+/// `/api/qishui/signature/authorize`：打开客户端并记录设备身份。
+async fn qishui_signature_authorize(_state: &AppState) -> Response {
+    let bridge = qishui_signature_bridge();
+    let result = bridge.authorize(None);
+    let mut body = result;
+    if let Some(map) = body.as_object_mut() {
+        map.insert("provider".into(), json!("qishui"));
+        map.insert("bridge".into(), bridge.status());
+    }
+    send_json(body, StatusCode::OK)
+}
+
+/// `/api/qishui/signature/revoke`：只删本地授权记录。
+async fn qishui_signature_revoke(_state: &AppState) -> Response {
+    let bridge = qishui_signature_bridge();
+    let ok = bridge.revoke();
+    send_json(
+        json!({ "provider": "qishui", "ok": ok, "bridge": bridge.status() }),
+        StatusCode::OK,
+    )
 }
 
 /// `handleSpotifyStatus()` 的本地部分。

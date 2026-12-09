@@ -9,21 +9,16 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十九刀）。**服务端 parity 尚未达成**：125 条 `/api` 里
-**84 条**接了真实 handler，其余 41 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
+**98 条**接了真实 handler，其余 27 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
 减去 `handlers.rs` 里出现过的字符串；不要凭肉眼维护的表报数，见 §0.23）。
 **网易云系已清零**（含上一轮漏掉的 `/api/song/comments`，见 §0.23）——
 剩下的 `/api/cuefield/transition` 与 `/api/custom-source/resolve` **都不属于网易云**，
 是两个独立子系统（见 §0.21 末表）。
-第五十一~五十八刀、窗口外壳/状态、
-登录卡样式、入口脚本改造、登录窗口宿主**全部已提交并推送**（六笔：
-`06ffa1c` `5155dd1` `78cde8f` `3880a7c` `d775092` `489e096`），第十~十五刀（`11f4a71`）、
-第十六刀 Apple Music 真宿主（`34dc71c`）、第十七刀网易云首页推荐（`172aff7`）全部已提交推送；
-**第十八~二十七刀全部已推送**（`25b3144` TLS `a2a2adc` QQ `1c8174e` 酷狗 `1ccf8a6` 文档
-`968ac65` 红心 `294080f` 我的歌单 `b07385f` 建歌单/收藏单曲 `c510df1` 订阅/点赞/播客七条
-`0970f16` DJ 解码运行时 `ad66271` 天气电台 `e0ce029` 网易云评论，共 11 笔，
-`172aff7..e0ce029` **一次推完**）。
+第五十一~五十七刀（听歌上报、QQ 曲库/播放、酷狗 K1~K3、酷狗播放地址）
+**全部已提交并推送**（`78cb8d7` `3d83087` `b390760` `46c7e37` `64aa15a` `e44faf1` `fd2bb9b`）；
+**第五十八/五十九刀（汽水 14 条路由）已实现、闸门全绿、在工作区未提交**。
 
-- 分支：`tauri-rewrite` · HEAD `e0ce029`（**已推送**，工作区干净）
+- 分支：`tauri-rewrite` · HEAD `fd2bb9b`（**已推送**；工作区有汽水两刀未提交）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
   `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
@@ -1227,6 +1222,36 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 | `crates/mineradio-server/src/lib.rs` | 1 条路由测试（GET 缺 id → 400 零出网；POST 无 cookie → 401）；**三条把 `/api/song/comments` 当「501 样本」的旧测试换成 `/api/kugou/lyric`** |
 | `package.json` + `.github/workflows/ci.yml` | `songcomments:check` 进 CI（一致性脚本 65 → **66**） |
 
+## 0.24 第五十八刀：汽水「我的歌单 + 歌单详情」两读（2026-12-09 23:5x，未提交）
+
+两条路由从 501 变成真编排：`/api/qishui/user/playlists`、`/api/qishui/playlist/tracks`。
+走的是**网页会话**（cookie 里有 `sessionid` 等）那条线，打 `api.qishui.com/luna/pc/*`，
+**不需要 a_bogus**（那是登录 / 浏览器桥才要的签名）；`track_v2` 那类原生签名接口不在本刀范围。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/qishui_library.rs`（新，~1,180 行） | `QishuiLibraryIo` trait（`request_json`）+ `handle_user_playlists` / `handle_playlist_tracks` + 90 秒 library / 歌单缓存 + cursor 续页（最多 12 个、10 分钟）+ 4 条单测 |
+| `crates/mineradio-core/tests/qishui_library_recorded.rs`（新） | 6 条回放：请求序列（URL / header 顺序 / cookie 归一）+ 最终应答；`upstreams` 按顺序消费 |
+| `scripts/record-qishui-library.js`（新，~330 行） | patch `https.request` + 固定时钟 / 随机数；6 个用例：web-library、401 会话失效、collection 500 局部失败、detail 一页、liked 虚拟歌单、未知歌单 |
+| `crates/mineradio-core/tests/fixtures/qishui-library-cases.jsonl`（新，6 条） | 每行带 `status`（`getQishuiStatus` 原样）与 `upstreams` |
+| `crates/mineradio-server/src/handlers.rs` | `ReqwestQishuiLibraryIo`（HTTP 状态折成 `HTTP <status>`）+ 两个 handler + 分发两条臂 |
+| `crates/mineradio-server/src/lib.rs` | 1 条路由测试：无 cookie 时两条路由都 200 空壳（不起网络） |
+| `package.json` + `.github/workflows/ci.yml` | `qishuilibrary:record` / `qishuilibrary:check` 进 CI（74 个 `*:check`） |
+
+两处如实记录的偏差：①旧 token-only 推荐流分支没搬（只回 `QISHUI_TOKEN_REQUIRED` / `QISHUI_FEED_UNAVAILABLE`，
+不伪造数据）；②cache 是值不是 Promise，并发可能多打一次上游（对结果无影响）。
+
+本刀踩到的坑：
+- **JS 的 `qishuiSessionFailure` 会覆盖 `capabilities.feedSongTab = status.tokenConfigured`**，
+  漏掉这一行回放立刻红（其余四个能力字段都直接置 false）。
+- **`JSON.stringify(3)` 是 `3` 不是 `3.0`**：`total/offset/limit/nextOffset` 这类整数值要在收口时
+  从 `f64` 落成整数，否则回放全红（已有先例，见 §0 的 `qishui_number_json`）。
+- **`Number(opts.limit) || 50`**：路由只在 `limit || offset` 非零时才传 opts，handler 里 0 要回落 50。
+- **无 cookie 时不能碰网络**：没有 `webSession` 的分支是纯本地拼装，测试里 `http: None`
+  也应回 200（把 `client` 做成 `Option`，缺 TLS 只在真要发请求时报错）。
+- 录制器的 `status` 含 `tokenFile` / `signatureBridge` 机器字段，**原样当输入**，
+  不要试图在 Rust 侧重算；重算就必然和录制机器绑死。
+
 ## 1. 本次核验的闸门（2026-12-09 16:0x 实跑）
 
 | 闸门 | 命令 | 结果 |
@@ -1303,14 +1328,14 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 
 | crate | 行数 |
 |---|---:|
-| `mineradio-core` | 78,058（161 个 `.rs`，含测试） |
-| `mineradio-http` | 2,192 |
-| `mineradio-log` | 1,938 |
-| `mineradio-server` | 11,490（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
-| **合计** | **93,678 行 / 184 个 `.rs`** |
+| `mineradio-core` | 80,951（165 个 `.rs`，含测试） |
+| `mineradio-http` | 2,183 |
+| `mineradio-log` | 1,930 |
+| `mineradio-server` | 12,149（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
+| **合计** | **97,213 行 / 188 个 `.rs`** |
 
-测试资源：`mineradio-core` 下 **79 个集成测试文件 / 81 份 fixture**（另加一条
-`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **73 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放 / 酷狗歌单 / 歌词 / 社交 / 播放六组录制器）。
+测试资源：`mineradio-core` 下 **81 个集成测试文件 / 83 份 fixture**（另加一条
+`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **75 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放、酷狗歌单 / 歌词 / 社交 / 播放、汽水歌单 / 剩余路由八组录制器）。
 第十六刀之后 `mineradio-core` 多了 1,484 行，其中 **610 行是生成物**
 （`apple_music_page.rs`，六个 JS 函数的源码原文）。
 
@@ -1341,7 +1366,12 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 - `/api/kugou/{recommendations,song/like/check,song/like,playlist/add-song}` —— 酷狗社交四路由
   （第五十六刀，已提交 `64aa15a`；`kugou_social.rs` 安卓网关签名 / H5 取喜欢歌单 id / 翻页找 fileid，8 条回放）
 - `/api/kugou/song/url` —— H5 签名 → 网页 → 移动 → 网关五档降级 + 试听判定 + 本进程 URL 缓存
-  （第五十七刀，未提交；`kugou_playback.rs` + 8 条回放 + 3 单测；VIP 探测走 `kugou_membership.rs`）
+  （第五十七刀，已提交 `fd2bb9b`；`kugou_playback.rs` + 8 条回放 + 3 单测；VIP 探测走 `kugou_membership.rs`）
+- `/api/qishui/user/playlists` + `/api/qishui/playlist/tracks` —— 汽水网页会话两读
+  （第五十八刀，未提交；`qishui_library.rs` + 6 条回放 + 4 单测；liked / recent / feed 虚拟歌单 + 90 秒缓存）
+- `/api/qishui/{search,feed,song/comments,lyric,song/url,song/like{,/check},playlist/{collect,add-song},album/collect,signature/{authorize,revoke}}` —— 汽水剩余 12 条
+  （第五十九刀，未提交；`qishui_extra.rs` 1,257 行 + 11 条回放 + 契约测试。SEO 兜底歌词/播放、
+  网页会话搜索与推荐流、评论读写、喜欢/收藏/加歌、签名桥授权撤销；`track_v2` 原生签名接口不搬）
 - `/api/beatmap/cache` —— GET/POST + 405 方法守卫（第三十八刀）
 - `/api/beatmap/cache/status` —— 缓存启用状态与盘符（第三十九刀）
 - `/api/cuefield/feedback` —— 切歌过渡的本地反馈，GET 读统计 / POST 追加 / 其余 405
@@ -1487,12 +1517,12 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
   业务码非 200 时 `request.js` 会 **reject**，路由 catch 成 500 `{comments: []}`
   （第二十七刀，已提交；`netease_song_comments.rs` 402 行 + 15 条回放 + 3 单测）
 
-**剩余 41 条仍是 501 桩**（差集口径，见 §0.23）。它们不是「再搬几千行纯函数」能解决的：每条都要接
-`HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
-的搜索、歌单、点赞、评论等）。
+**剩余 27 条仍是 501 桩**（差集口径，见 §0.23）。：Spotify 25 条（搜索 / 歌单 / 点赞 / 播放 /
+CDP 客户端状态机 / 诊断）+ `/api/cuefield/transition` + `/api/custom-source/resolve`。
+每条都要接 `HttpClient` + 账号凭据 + 真实响应验证，或依赖 Tauri 侧还没有的运行时。
 
-⚠️ **「不出网」的路由已用尽**。第五十七刀之后（现为 84 条），
-**每一条**都要读账号凭据（QQ / 酷狗 / 汽水 / Spotify token；网易云的搜索 / 歌词 / 专辑已接）
+⚠️ **「不出网」的路由已用尽**。第五十九刀之后（现为 98 条），
+**每一条**都要读账号凭据（Spotify token / 汽水浏览器桥）
 或依赖 Tauri 侧还没有的运行时（Spotify CDP 会话状态机、自定义音源 resolver）。
 
 出网编排的路子已经趟熟（两刀验证过）：`*Io` trait 注入 + 按脚本应答的假客户端 +
@@ -1547,7 +1577,7 @@ DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 36 / 37 两刀合在一个提交里：它们的接缝都在 `mineradio-server/src/lib.rs`
 （`api_dispatch` 的判定与 handler 认领是同一段 match），硬拆出来的中间态不是真实形态。
 
-### 未提交的五刀（工作区）
+### 未提交的刀（工作区）
 
 | 刀 | 路由 | 内容 |
 |---|---|---|
@@ -1555,6 +1585,8 @@ DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 | 第五十二刀 | `/api/platform/capabilities` | `platform_capabilities.rs` 190 行（能力表 + `api_has_login_cookie` + 5 条单测）· `handlers.rs` +26（`qishui_cookie_path` / `platform_capabilities` + 分发一条臂）· `lib.rs` +42（路由级测试）· 新测试 45 行 / 2 条 · 录制器 `scripts/record-platform-capabilities.js` 148 行 · fixture 10 条（含 `bodyText` 逐字节基线）· `package.json` +1 · `ci.yml` +2 |
 | 第五十三刀 | `/api/weather/ip-location` | `weather_ip_location.rs` 250 行（URL + `map_ip_location` + `IpLocationIo` + 7 条单测）· `js.rs` 新增 `json_number`（`netease_login` 改调它）· `handlers.rs` +50（`ReqwestIpLocationIo` / `weather_ip_location_route` + 分发一条臂）· `lib.rs` +40（路由级测试）· 新测试 140 行 / 1 条 · 录制器 `scripts/record-weather-ip-location.js` 200 行 · fixture 18 条 · `package.json` +1 · `ci.yml` +2 |
 | 第五十四/五十五刀 | `/api/podcast/{detail,programs}` | `podcast_detail.rs` 330 行（两个 build + 两个 clamp + `PodcastDetailIo` + 6 条单测）· `handlers.rs` +150（`send_weapi` 抽公共 + `ReqwestPodcastDetailIo` + 两个 handler + 两条分发臂；`dj_hot` 改走 `send_weapi`）· `lib.rs` +45（路由级测试）· 新测试 150 行 / 2 条 · 录制器 `scripts/record-podcast-detail.js` 265 行 · fixture 7 + 64 条 · `package.json` +1 · `ci.yml` +2 |
+| 第五十八刀 | `/api/qishui/{user/playlists,playlist/tracks}` | `qishui_library.rs` 1,180 行（两个 handler + web 会话参数 + 90 秒缓存 + cursor + 4 单测）· `handlers.rs` +230（`ReqwestQishuiLibraryIo` + 两个 handler + 两条分发臂）· `lib.rs` +95（AppState 字段 + 路由测试）· 新测试 265 行 / 6 条回放 · 录制器 `scripts/record-qishui-library.js` 330 行 · fixture 6 条 · `package.json` +2 · `ci.yml` +2 |
+| 第五十九刀 | `/api/qishui/{search,feed,song/comments,lyric,song/url,song/like{,/check},playlist/{collect,add-song},album/collect,signature/{authorize,revoke}}` | `qishui_extra.rs` 1,257 行（SEO 歌词/播放 + 网页搜索/推荐流 + 评论读写 + 喜欢/收藏/加歌 + 签名桥）· `handlers.rs` +约 700（12 个 handler + 分发 12 臂 + body 白名单）· `lib.rs` +`qishui_extra` 字段 + 契约测试 · 11 条回放 · 录制器 `scripts/record-qishui-extra.js` · fixture 11 条 · `package.json` +2 · `ci.yml` +2 |
 
 第三十九刀的手法值得记一笔：这条路由的映射是 `if (pn === …) { … }` 里的**内联表达式**，
 没有具名函数可切，录制器改用「按 `if (pn === …)` 定位 + 同一套花括号配平切出整块 + 包一层 IIFE
