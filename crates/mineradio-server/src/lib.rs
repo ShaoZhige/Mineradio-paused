@@ -976,9 +976,9 @@ mod tests {
         let (status, _, body) = request(
             port,
             &format!("127.0.0.1:{port}"),
-            // 仍是一条 501 桩（酷狗歌词还没搬）。这里要的不是「某条具体路由」，
+            // 仍是一条 501 桩（Spotify 搜索还没搬）。这里要的不是「某条具体路由」，
             // 而是「登记过但没认领 → 501 + NOT_IMPLEMENTED」这条契约。
-            "/api/kugou/lyric?key=123",
+            "/api/spotify/search?keywords=x",
             &[],
         )
         .await;
@@ -989,7 +989,7 @@ mod tests {
             "桩应答缺少 reason：{body}"
         );
         assert!(
-            body.contains("/api/kugou/lyric"),
+            body.contains("/api/spotify/search"),
             "桩应答应回报请求路径：{body}"
         );
 
@@ -1163,9 +1163,14 @@ mod tests {
             String::from_utf8_lossy(&body).contains("\"reason\":\"LISTEN_REPORT_NOT_ELIGIBLE\"")
         );
 
-        // 没有守卫的路由 GET / POST 通吃，都往下走
-        let (status, _, _) = request_method(port, &host, "POST", "/api/kugou/lyric", &[]).await;
-        assert_eq!(status, 501, "没有方法守卫的路由 POST 也该往下走");
+        // 没有守卫的路由 GET / POST 通吃，都往下走：酷狗歌词缺 hash → 400（不再是 501 桩）
+        let (status, _, body) = request_method(port, &host, "POST", "/api/kugou/lyric", &[]).await;
+        assert_eq!(status, 400, "没有方法守卫的路由 POST 也该往下走");
+        assert!(
+            String::from_utf8_lossy(&body).contains("Missing Kugou hash"),
+            "{}",
+            String::from_utf8_lossy(&body)
+        );
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
@@ -1241,7 +1246,7 @@ mod tests {
         );
 
         // 3) 不受保护的路由不看门
-        let (status, _, _) = request(port, &host, "/api/kugou/lyric?key=1", &[]).await;
+        let (status, _, _) = request(port, &host, "/api/spotify/search?keywords=x", &[]).await;
         assert_eq!(status, 501, "门只管 8 条登录路由");
 
         handle.shutdown().await;
@@ -1539,6 +1544,31 @@ mod tests {
             .unwrap()
             .trim()
             .is_empty());
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `/api/kugou/lyric`：缺 hash 的 400 判定（成功路径由 8 条回放钉着）。
+    #[tokio::test]
+    async fn kugou_lyric_route_rejects_missing_hash() {
+        let (root, dir) = isolated_public_dir("mineradio-kugou-lyric-route");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        for path in [
+            "/api/kugou/lyric",
+            "/api/kugou/lyric?hash=",
+            "/api/kugou/lyric?id=",
+        ] {
+            let (status, _, body) = request(port, &host, path, &[]).await;
+            assert_eq!(status, 400, "{path} {}", String::from_utf8_lossy(&body));
+            let value = parse_body(&body);
+            assert_eq!(value["provider"], serde_json::json!("kugou"));
+            assert_eq!(value["error"], serde_json::json!("Missing Kugou hash"));
+            assert_eq!(value["lyric"], serde_json::json!(""));
+        }
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&root);

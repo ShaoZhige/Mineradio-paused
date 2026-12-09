@@ -4299,3 +4299,20 @@ status/reason 也录进去，再按 `quality_candidates` 逐步对拍。
 
 K1 只做了两读 + logout。同文件里还有：`song/url`、`lyric`（K2，含探测）；
 `recommendations`、`song/like`、`song/like/check`、`playlist/add-song`（K3）。
+
+## 附录 H：酷狗歌词施工记录（2026-12-09，K2-歌词，未提交）
+
+产物：`crates/mineradio-core/src/kugou_lyric.rs`（~200 行，含 4 条单测）、录制器
+`scripts/record-kugou-lyric.js`、fixture `kugou-lyric-cases.jsonl`（8 条）、
+`tests/kugou_lyric_recorded.rs`、`handlers.rs` 的 `ReqwestKugouLyricIo` + handler + 分发臂 +
+一条契约测试。`/api/kugou/lyric` 从 501 变成真编排。
+
+### 抄错的点
+
+1. **`duration` 的 JS 语义**：`String(Math.max(0, Number(x) || 0))` —— `'abc'` → `NaN||0` → `0`，
+   不是 `NaN`；空串/缺参也是 `0`。
+2. **`accesskey` 是 `candidate.accesskey || ''`**：null 不能变成字符串 `"null"`
+   （`jsString(null)` 会，回放抓出过一次）。
+3. **尽力 base64**：解出来必须含 `[` 或 CJK 才算歌词，否则原文返回（上游会给纯文本 LRC）。
+4. **搜索参数顺序**：`ver,man,client,keyword,duration,hash[,album_audio_id]`，下载是
+   `ver,client,id,accesskey,fmt,charset`；查询串顺序也进 fixture。

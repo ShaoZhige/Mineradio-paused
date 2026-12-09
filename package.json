@@ -143,7 +143,9 @@
     "qqplayback:record": "node scripts/record-qq-playback.js",
     "qqplayback:check": "node scripts/record-qq-playback.js --check",
     "kugoulibrary:record": "node scripts/record-kugou-library.js",
-    "kugoulibrary:check": "node scripts/record-kugou-library.js --check"
+    "kugoulibrary:check": "node scripts/record-kugou-library.js --check",
+    "kugoulyric:record": "node scripts/record-kugou-lyric.js --write",
+    "kugoulyric:check": "node scripts/record-kugou-lyric.js --check"
   },
   "build": {
     "appId": "com.mineradio.desktop",

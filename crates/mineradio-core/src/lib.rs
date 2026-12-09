@@ -22,6 +22,7 @@ pub mod js;
 pub mod kugou_credentials;
 pub mod kugou_library;
 pub mod kugou_login;
+pub mod kugou_lyric;
 pub mod kugou_mapping;
 pub mod kugou_membership;
 pub mod kugou_search;

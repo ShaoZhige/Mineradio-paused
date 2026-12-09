@@ -9,7 +9,7 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十九刀）。**服务端 parity 尚未达成**：125 条 `/api` 里
-**78 条**接了真实 handler，其余 47 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
+**79 条**接了真实 handler，其余 46 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
 减去 `handlers.rs` 里出现过的字符串；不要凭肉眼维护的表报数，见 §0.23）。
 **网易云系已清零**（含上一轮漏掉的 `/api/song/comments`，见 §0.23）——
 剩下的 `/api/cuefield/transition` 与 `/api/custom-source/resolve` **都不属于网易云**，
@@ -1319,7 +1319,7 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 ### 3.1 服务端 handler 接线（下一步主线）
 
 `/api` 共 125 条去重 path（`api_routes.rs` 里 130 条登记项 —— 同一 path 的 GET / POST
-各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **78 条**：
+各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **79 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
@@ -1336,7 +1336,8 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
   （第五十二刀，已提交 `3d83087`；`qq_playlist.rs` + `qq_artist_album.rs`，14 + 8 条回放）
 - `/api/qq/{song/url,lyric,song/comments}` —— QQ 播放三读（第五十三刀，已提交 `3d83087`；
   `qq_playback.rs` 931 行，12 条回放含探测顺序与随机 guid）
-- `/api/kugou/{logout,user/playlists,playlist/tracks}` —— 酷狗歌单两读（第五十四刀，未提交；未出网时参数原样校验）
+- `/api/kugou/{logout,user/playlists,playlist/tracks}` —— 酷狗歌单两读（第五十四刀，已提交 `b390760`）
+- `/api/kugou/lyric` —— krcs 搜索 → 下载 → 尽力 base64（第五十五刀，未提交；`kugou_lyric.rs` + 8 条回放）
 - `/api/beatmap/cache` —— GET/POST + 405 方法守卫（第三十八刀）
 - `/api/beatmap/cache/status` —— 缓存启用状态与盘符（第三十九刀）
 - `/api/cuefield/feedback` —— 切歌过渡的本地反馈，GET 读统计 / POST 追加 / 其余 405

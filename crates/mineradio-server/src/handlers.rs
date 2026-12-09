@@ -321,6 +321,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/kugou/logout" => Some(kugou_logout(state).await),
         "/api/kugou/user/playlists" => Some(kugou_user_playlists(state).await),
         "/api/kugou/playlist/tracks" => Some(kugou_playlist_tracks(state, &query).await),
+        "/api/kugou/lyric" => Some(kugou_lyric(state, &query).await),
         // 这两条要真窗口：没有后端（裸跑服务）就走下面的 501 兜底。
         "/api/qishui/login/qrcode" if state.qishui_qr.get().is_some() => {
             Some(qishui_qr_code(state).await)
@@ -1270,6 +1271,73 @@ async fn kugou_playlist_tracks(state: &AppState, query: &Map<String, Value>) -> 
     )
     .await;
     send_json(body, StatusCode::OK)
+}
+
+/// [`mineradio_core::kugou_lyric::KugouLyricIo`] 的 reqwest 实现。
+struct ReqwestKugouLyricIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl mineradio_core::kugou_lyric::KugouLyricIo for ReqwestKugouLyricIo<'_> {
+    async fn request_json(
+        &self,
+        url: &str,
+        headers: &[(&'static str, String)],
+        timeout_ms: f64,
+    ) -> Result<Value, String> {
+        let timeout = std::time::Duration::from_millis((timeout_ms.max(250.0)) as u64);
+        let mut request = HttpRequest::get().timeout(timeout);
+        for (name, value) in headers {
+            request = request.header(*name, value.as_str());
+        }
+        match self.client.request_json(url, &request).await {
+            Ok(payload) => Ok(payload),
+            Err(error) => match error.status_code() {
+                Some(code) => Err(format!("HTTP {code}")),
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+/// `/api/kugou/lyric`：krcs 搜索 → 下载 → 尽力 base64。
+async fn kugou_lyric(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::kugou_lyric::handle_kugou_lyric;
+
+    // `const hash = url.searchParams.get('hash') || url.searchParams.get('id') || '';`
+    let hash = if !query_str(query, "hash").is_empty() {
+        query_str(query, "hash")
+    } else {
+        query_str(query, "id")
+    };
+    let album_audio_id = if !query_str(query, "albumAudioId").is_empty() {
+        query_str(query, "albumAudioId")
+    } else {
+        query_str(query, "album_audio_id")
+    };
+    // `const duration = url.searchParams.get('duration') || '';`
+    let duration = Value::String(query_str(query, "duration").to_string());
+    if hash.is_empty() {
+        return send_json(
+            json!({ "provider": "kugou", "error": "Missing Kugou hash", "lyric": "" }),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "kugou", "error": "TLS backend unavailable", "lyric": "" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestKugouLyricIo { client };
+    match handle_kugou_lyric(&io, hash, album_audio_id, &duration).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "kugou", "error": error, "lyric": "" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
 }
 
 fn qishui_token_path(state: &AppState) -> std::path::PathBuf {
