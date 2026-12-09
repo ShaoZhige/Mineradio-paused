@@ -3941,6 +3941,55 @@ Node 的 `https.get` 自己也只有 1/4 —— 是上游边缘实例间歇返�
 顺带把三条**把 `/api/song/comments` 当作「501 样本」**的旧测试换成 `/api/kugou/lyric`
 （路由接上真 handler 之后，那些断言必然红）。
 
+### 第二十八刀：收听上报 `/api/listen/report`（`listen_report.rs` 补全）
+
+`listen_report.rs` 原本只有 326 行：两个请求的**校验 + journal 键**，没有任何平台上报。
+这一刀补到 1113 行，四块：
+
+1. `ListenReportIo` trait —— 宿主只需实现 `netease` / `qishui` / `netease_login` 三条
+   上游 + `seeds()` / `config()`，编排与网络彻底分开（回放测试用假 IO，服务端用
+   `ReqwestListenReportIo`）。
+2. `handle_platform_listen_report` —— 校验 → 重复判定 → 三平台分流 → 写回 journal；
+   返回体字段顺序照 `Object.assign` 的顺序。
+3. `ListenJournal`（`open` / `entry` / `remember`）—— 顶层 `"version": 1`，
+   最多 600 条（按 `submittedAt` 倒序），`写入临时文件 + rename`，损坏文件按空 journal。
+4. scrobble 构造器（`build_scrobble_request` / `scrobble_logs`）—— `SCROBBLE_URI =
+   /api/feedback/weblog`、`crypto: weapi`、`logs[].json` 里 `action: play`；
+   `scrobble_logs` 单独抽出来是为了让测试能跨语言比字段顺序（真实请求体是密文）。
+
+几个只有读源码才会发现的分歧：
+
+1. **重复判定在登录判定之前**。命中 journal 就回 `accepted:true / duplicate:true /
+   platformSubmitted:true`，且**不再落盘**；先查登录的话，一首已经上报过的歌在登出后
+   重放会变成 `NETEASE_LOGIN_REQUIRED`。
+2. **只有「真提交成功」才写 journal**。未登录（`NETEASE_LOGIN_REQUIRED` /
+   `QISHUI_LOGIN_REQUIRED`）、不达标、非网易云/汽水平台都不写 —— 路由测试因此断言
+   「全软失败时 journal 文件根本不存在」。
+3. **journal key 用的是归一化后的 cookie**。`server.js` 启动时
+   `userCookie = normalizeCookieHeader(c) || rawCookieFallback(c)`，key 是
+   `provider:sha256(credential)[..16]:sessionId`；Rust 在编排入口重做同一步归一
+   （`cookies::normalize_cookie_header` + `raw_cookie_fallback`），否则同一账号换一份
+   带 `Path=`/`Domain=` 的 cookie 就认不出「重复」。
+4. **网易云 scrobble 的非 200 是 throw**：`err.code = 'NETEASE_SCROBBLE_FAILED'`、
+   `err.statusCode = code`；路由只在 `statusCode === 401` 时回 401，其余（含限流 250）
+   一律 502。`time = max(1, floor(listenMs / 1000))`，`sourceId` 只认纯数字串，否则 `0`。
+5. **汽水只发一条 POST**：`/luna/pc/me/recently-played-media`，体是
+   `{ media: [{ type: 'track', id: <字符串> }] }`，`timeoutMs: 6500`，
+   `errorCode: 'QISHUI_RECENT_PLAY_REPORT_FAILED'`；业务码非 0 时错误码带
+   `QISHUI_PC_API_` 前缀（`QISHUI_PC_API_1000016`）。`qishuiCookieHasLogin` 是正则，
+   **空值也算登录**（`sessionid=` 就算），与 `normalizeCookieHeader` 的「空值保留」配套。
+
+测试：`mineradio-core/tests/listen_report_submit_recorded.rs` 回放
+`scripts/record-listen-report-submit.js` 的录制（11 条 handle + 8 条 qishui）：
+handle 侧比结果对象 / 抛出的错误码 / **journal 落盘内容** / `scrobble` 的 `logs` 原文；
+汽水侧比 URL 参数顺序、header 顺序与取值、body、6500ms 超时与错误码文案。
+服务端 `listen_report_route_reports_rejections_like_js` 钉住路由的软失败（未登录 200、
+不达标 200、空体/`[]`/坏 JSON 都归一成 `{}` 走同一分支）与「没提交就不落盘」。
+
+顺带：`record-listen-report-submit.js --check` 进 `package.json` 与 CI
+（一致性脚本 66 → **67**）。**本机 `dj:check` 是既存漂移**（fixture 与 recorder 同属
+`90e6a7d` 却对不上，`--write` 会改 14 行），与本刀无关，未修。
+
 ### 第二十六刀：天气电台 `/api/weather/radio`（`weather_open_meteo.rs`）
 
 第二条把「外部 HTTP」接进编排的路由（第一条是 Apple Music 的宿主）。零件早就在
@@ -4135,3 +4184,48 @@ server 侧整段进内存再按 64 KiB 切块（JS 是流式）。2 小时 128 k
 | `ztest/extract-contract.js` | `docs/API-CONTRACT.json` | CI 比对 `public/js` 字面量集合 == 契约集合 |
 | `ztest/hash-public.js` | `docs/PUBLIC-HASHES.txt` | `sha256sum -c` |
 | `ztest/ra/kugou-samples.jsonl` 等 | 录制输入样本 | 人工审阅（不含 token） |
+
+## 附录 E：QQ 曲库四读施工记录（2026-12-09，未提交）
+
+这一刀的产物：`crates/mineradio-core/src/qq_playlist.rs`（~740 行）、
+`qq_artist_album.rs`（~360 行）、录制器 `scripts/record-qq-playlist.js`、
+两份 fixture（14 + 8 例）、两份回放测试、`mineradio-server` 四个 handler 与一条契约测试。
+
+### 抄错的点（按踩坑顺序）
+
+1. **数字 id 不是字符串**：`mapQQPlaylist` 的 `id` 与 `mapQQArtist` 的 `id` 在上游是
+   number（`77` / `9`）。用 `jsString()` 会变成 `"77"`，逐字节断言立刻红；要保留原类型。
+2. **播放量是 `playCount`，`listenCount` 不是它**：喜欢歌单卡没有播放量字段，别补。
+3. **喜欢卡 creator 不是 `user`**：JS 写的是 `creator:`，里面放 `mapSinger(user)` 的产物。
+4. **`favorite` 缺省是 `true`**：`pl.favorite !== false`，undefined / null 都算收藏。
+5. **喜欢卡封面缓存键是 `userId`**：`getQQLikedPlaylistCover` 按 uin 缓存、空串删除；
+   算不出时回退 `QQ_DEFAULT_LIKED_COVER`。
+6. **喜欢歌单 id 是两个**：页面上是 `"liked"`，内部 `dirId` 是 `"201"` 且带 `dirid:201`；
+   `mapQQPlaylist` 会把它改写成 `id:"liked"`。
+7. **歌单曲目在服务端又切了一次页**：`total_song_num` 大于当前页时
+   `slice(0, limit)`；否则 `slice(offset, offset+limit)`。`total` 用 hint 而不是 current length。
+8. **`parseInt` 的 `||` 顺序**：`parseInt(limit || '36') || 36` 对 `"0"` 得 0 再落 36，
+   但 `num = Math.max(1, Math.min(500, parseInt(limit || '30', 10) || 30))` 在 0 时才落 1。
+   路由层与 handler 各夹一次，别合并。
+9. **歌手/专辑都是两段上游**：专辑 = `musicu AlbumSongList.getAlbumSongList` +
+   `c.y.qq.com music.trackInfo.getAlbumInfo`（时间/描述）；歌手 =
+   `musicu SingerInfo.getSingerInfo` + `c.y.qq.com music.Search.getSingerSongList`
+   （还补发一次 `SingerInfo.getSingerInfo` 拿歌手图）。
+10. **`Promise.allSettled` 永不 reject**：自建/收藏单路失败当空列表处理；
+    「喜欢」失败仍要 `buildQQLikedPlaylistCard(info, null, 'QQ_LIKED_UNAVAILABLE')` 占位。
+11. **请求顺序不是契约**：三路并发，回放断言把 `requests` 按 route 排序再比。
+
+### 回放怎么钉
+
+`qq-playlist-recorded.json` 的每个用例带 `login`（cookie 对象 + `userId`）、`coverCache`
+（喜欢卡封面缓存）、`upstreams`（按 route 键：`created:<uin>`、`collected:<uin>`、
+`playlist:<disstid>`、`liked:<song_begin>`；`musicu` 的响应包成 `resp` 字段）与
+`requests`；`qq-artist-album-recorded.json` 的 route 是 `album:<mid>`、`artist:<singermid>`。
+上游返回 `callback(...)` 的用例走 `parse_json_text`（JSONP 剥壳），不走 `requestJson`。
+
+### 还剩什么
+
+`/api/qq/song/url`（vkey + 多线路 probe + 降级返回体）、`/api/qq/lyric`
+（musicu GetPlayLyricInfo + legacy 歌词兜底）、`/api/qq/logout`（清 `.qq-cookie`）、
+`/api/qq/song/comments`（分页评论）。song/url 最大：先做 recorder，把 probe 的
+status/reason 也录进去，再按 `quality_candidates` 逐步对拍。

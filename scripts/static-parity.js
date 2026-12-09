@@ -18,16 +18,12 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { serveStatic } = require('../server/static-assets');
+const { debugBinary } = require('./lib/cargo-target');
 
 const PROJECT_ROOT = path.join(__dirname, '..');
 const NODE_PORT = Number(process.env.PARITY_NODE_PORT || 18766);
 const RUST_PORT = Number(process.env.PARITY_RUST_PORT || 18765);
-const RUST_BIN = path.join(
-  PROJECT_ROOT,
-  'target',
-  'debug',
-  process.platform === 'win32' ? 'mineradio-server.exe' : 'mineradio-server'
-);
+const RUST_BIN = debugBinary(process.platform === 'win32' ? 'mineradio-server.exe' : 'mineradio-server');
 
 // 覆盖每类分支：首页（URL 是 `/`，实体是 index.html）、普通静态、二进制、无扩展名、
 // favicon（不在 public/ 下）、以及三种 404 形态。

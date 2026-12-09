@@ -9,7 +9,7 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十九刀）。**服务端 parity 尚未达成**：125 条 `/api` 里
-**66 条**接了真实 handler，其余 59 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
+**71 条**接了真实 handler，其余 54 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
 减去 `handlers.rs` 里出现过的字符串；不要凭肉眼维护的表报数，见 §0.23）。
 **网易云系已清零**（含上一轮漏掉的 `/api/song/comments`，见 §0.23）——
 剩下的 `/api/cuefield/transition` 与 `/api/custom-source/resolve` **都不属于网易云**，
@@ -703,7 +703,7 @@ npm run desktop:probe     # 走 WebView2 CDP，验桥接命令（彩蛋一整圈
 
 **能测**：网易云搜索 / 歌词 / 播放地址 / 专辑详情 / 歌单曲目 / 歌手详情 / 播客热门+详情+节目 /
 登录态查询 / 手填 cookie 登录 / 扫码登录 / 登出 / 平台能力表 / 天气 IP 定位 / beatmap 缓存 / 更新检查。
-**不能测**：其余 59 条 `/api`（501）；`desktopWindow` 的 116 个桥项里只接了 **8 个**
+**不能测**：其余 58 条 `/api`（501）；`desktopWindow` 的 116 个桥项里只接了 **8 个**
 （`minimize` / `toggleFullscreen` / `close` / `getState` / `onStateChange` / 登录彩蛋三条），
 剩下 108 个仍返回 `NOT_IMPLEMENTED` ——
 托盘、桌面歌词、壁纸、全局热键、本地音乐库这些宿主能力都还没有。
@@ -1303,14 +1303,14 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 
 | crate | 行数 |
 |---|---:|
-| `mineradio-core` | 56,522（55 个模块，含测试文件） |
-| `mineradio-http` | 1,397 |
+| `mineradio-core` | 73,324（77 个 src 模块，含测试） |
+| `mineradio-http` | 2,106 |
 | `mineradio-log` | 1,930 |
-| `mineradio-server` | 5,124（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
-| **合计** | **64,973 行 / 130 个 `.rs`** |
+| `mineradio-server` | 10,556（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
+| **合计** | **87,916 行 / 174 个 `.rs`** |
 
-测试资源：`mineradio-core` 下 **59 个集成测试文件 / 62 份 fixture**（另加一条
-`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **59 个 `*:check`** 全部接进 CI。
+测试资源：`mineradio-core` 下 **74 个集成测试文件 / 76 份 fixture**（另加一条
+`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **67 个 `*:check`** 全部接进 CI（另有 `qqplaylist:record` 录制器）。
 第十六刀之后 `mineradio-core` 多了 1,484 行，其中 **610 行是生成物**
 （`apple_music_page.rs`，六个 JS 函数的源码原文）。
 
@@ -1319,12 +1319,19 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 ### 3.1 服务端 handler 接线（下一步主线）
 
 `/api` 共 125 条去重 path（`api_routes.rs` 里 130 条登记项 —— 同一 path 的 GET / POST
-各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **66 条**：
+各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **67 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
 - `/api/update/{download,patch}{,/status}` —— 恒定 410 `UPDATE_EXTERNAL_ONLY`
 - `/api/listen/total` —— 非网易云 `{supported:false}`，网易云仍需登录态 → 501
+- `/api/listen/report` —— 听满一首的平台上报（第五十一刀，未提交）：core 侧
+  `handle_platform_listen_report` 负责校验、重复判定与三平台编排，服务端
+  `ReqwestListenReportIo` 接登录态 / scrobble / 汽水 PC 接口，进程内 `ListenJournal`
+  落 `data/listen-sync-journal.json`（600 条上限、命中重复不再落盘）；路由 200/401/502
+  与 `{accepted, platformSubmitted, error, message}` 体照抄 `server.js`。
+  测试：`listen_report_submit_recorded.rs`（录制的真源应答 + 请求序列断言）与
+  `listen_report_route_reports_rejections_like_js`（未登录 / 门槛 / 坏体的软失败）
 - `/api/beatmap/cache` —— GET/POST + 405 方法守卫（第三十八刀）
 - `/api/beatmap/cache/status` —— 缓存启用状态与盘符（第三十九刀）
 - `/api/cuefield/feedback` —— 切歌过渡的本地反馈，GET 读统计 / POST 追加 / 其余 405
@@ -1386,6 +1393,12 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 - `/api/kugou/login/{cookie,status}` —— 手填 cookie：只有 `kg_mid` 也放行（`partial: false`）→
   落盘 `.kugou-cookie` → 歌单补昵称 + roleinfo + 六条 VIP 探头（含跨请求的会员历史）
   （第十一刀，**未提交**；`kugou_login.rs` + 11 条回放 + 6 条单测 + 1 条服务端路由测试）
+- `/api/qq/{user/playlists,playlist/tracks,artist/detail,album/detail}` —— QQ 曲库四读：
+  自建 + 收藏 + 喜欢卡三路**并发**（`Promise.allSettled`，单个失败当空），喜欢卡置顶、
+  去重、按名字排序；歌单曲目在服务端按 `total_song_num` 再切一次页；歌手/专辑各两段上游，
+  limit 路由层先夹（10~80 / 10~120），缺 mid 回 400 专体（`MISSING_SINGER_MID` /
+  `MISSING_ALBUM_MID`）（QQ 曲库刀，**未提交**；`qq_playlist.rs` 740 行 +
+  `qq_artist_album.rs` 360 行 + 22 条回放 + 1 条服务端路由测试）
 - `/api/qishui/{status,login/status,logout,signature/status}` —— 汽水本地状态层：
   cookie 会话判定 / `userId` 哈希 / OAuth 缺项 / 签名桥本机探测（第十二刀，**未提交**；
   `qishui_status.rs` + `qishui_host.rs` + 12 条回放 + 16 条单测 + 1 条服务端路由测试）
@@ -1457,7 +1470,7 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
   业务码非 200 时 `request.js` 会 **reject**，路由 catch 成 500 `{comments: []}`
   （第二十七刀，已提交；`netease_song_comments.rs` 402 行 + 15 条回放 + 3 单测）
 
-**剩余 59 条仍是 501 桩**（差集口径，见 §0.23）。它们不是「再搬几千行纯函数」能解决的：每条都要接
+**剩余 58 条仍是 501 桩**（差集口径，见 §0.23）。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
 

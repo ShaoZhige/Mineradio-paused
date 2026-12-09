@@ -236,6 +236,11 @@ jobs:
       # 盘符判定（缓存不许落 C:）完全靠这一层。
       - name: Beatmap handler path fixtures match JS behaviour
         run: npm run beatmaphandler:check
+      # `/api/listen/report` 19 条（11 条 handleListenReportSubmit + 8 条
+      # handleQishuiReportRecentlyPlayed）：上报体/头序、平台错误码、cookie 归一
+      # （剔 `Path`/`Domain`，`sessionid=` 不算登录）、路由三档状态码。
+      - name: Listen report fixtures match JS behaviour
+        run: npm run listenreport:check
       - name: Cuefield feedback fixtures match JS behaviour
         run: npm run cuefieldfeedback:check
       - name: Update latest orchestration fixtures match JS behaviour

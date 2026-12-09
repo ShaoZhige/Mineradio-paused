@@ -20,14 +20,12 @@
 const http = require('http');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
+const { debugBinary } = require('./lib/cargo-target');
 
 const PROJECT_ROOT = path.join(__dirname, '..');
 const PORT = Number(process.env.PARITY_HTTP_PORT || 18767);
 const BASE = `http://127.0.0.1:${PORT}`;
-const PROBE = path.join(
-  PROJECT_ROOT,
-  'target',
-  'debug',
+const PROBE = debugBinary(
   'examples',
   process.platform === 'win32' ? 'http_probe.exe' : 'http_probe',
 );

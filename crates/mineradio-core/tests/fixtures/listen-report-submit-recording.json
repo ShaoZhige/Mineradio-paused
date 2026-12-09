@@ -1,0 +1,826 @@
+{
+  "version": 1,
+  "generatedBy": "scripts/record-listen-report-submit.js",
+  "frozenNowMs": 1700000000000,
+  "frozenBase": "https://api.qishui.com",
+  "handleCases": [
+    {
+      "name": "not-eligible",
+      "body": {
+        "provider": "netease",
+        "song": {
+          "id": "12345",
+          "type": "song"
+        },
+        "sessionId": "session-1234567890",
+        "listenMs": 1000,
+        "durationMs": 300000
+      },
+      "userCookie": "MUSIC_U=netease-session",
+      "qishuiCookie": "sessionid=qishui-session; uid_tt=42",
+      "journalBefore": {},
+      "result": {
+        "provider": "netease",
+        "songId": "12345",
+        "sessionId": "session-1234567890",
+        "listenMs": 1000,
+        "durationMs": 300000,
+        "eligible": false,
+        "localRecorded": true,
+        "platformSubmitted": false,
+        "historySynced": false,
+        "accountDurationSync": "unsupported",
+        "accepted": false,
+        "reason": "LISTEN_REPORT_NOT_ELIGIBLE",
+        "requiredMs": 30000
+      },
+      "error": null,
+      "journalAfter": {},
+      "calls": {
+        "scrobble": [],
+        "qishui": [],
+        "login": 0,
+        "loginResult": null
+      }
+    },
+    {
+      "name": "netease-login-required",
+      "body": {
+        "provider": "netease",
+        "song": {
+          "id": "12345",
+          "type": "song"
+        },
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000
+      },
+      "userCookie": "MUSIC_U=netease-session",
+      "qishuiCookie": "sessionid=qishui-session; uid_tt=42",
+      "journalBefore": {},
+      "result": {
+        "provider": "netease",
+        "songId": "12345",
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000,
+        "eligible": true,
+        "localRecorded": true,
+        "platformSubmitted": false,
+        "historySynced": false,
+        "accountDurationSync": "unsupported",
+        "accepted": true,
+        "reason": "NETEASE_LOGIN_REQUIRED"
+      },
+      "error": null,
+      "journalAfter": {},
+      "calls": {
+        "scrobble": [],
+        "qishui": [],
+        "login": 1,
+        "loginResult": {
+          "loggedIn": false,
+          "hasCookie": true
+        }
+      }
+    },
+    {
+      "name": "netease-submitted",
+      "body": {
+        "provider": "netease",
+        "song": {
+          "id": "12345",
+          "type": "song"
+        },
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000,
+        "context": {
+          "playlistId": "67890"
+        }
+      },
+      "userCookie": "MUSIC_U=netease-session",
+      "qishuiCookie": "sessionid=qishui-session; uid_tt=42",
+      "journalBefore": {},
+      "result": {
+        "provider": "netease",
+        "songId": "12345",
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000,
+        "eligible": true,
+        "localRecorded": true,
+        "platformSubmitted": true,
+        "historySynced": false,
+        "accountDurationSync": "submitted_unverified",
+        "accepted": true,
+        "platformCode": 200
+      },
+      "error": null,
+      "journalAfter": {
+        "netease:cb44f3af32f3f778:session-1234567890": {
+          "provider": "netease",
+          "songId": "12345",
+          "submittedAt": 1700000000000,
+          "accountDurationSync": "submitted_unverified",
+          "historySynced": false
+        }
+      },
+      "calls": {
+        "scrobble": [
+          {
+            "id": "12345",
+            "sourceid": "67890",
+            "time": 30,
+            "cookie": "MUSIC_U=netease-session",
+            "timestamp": 1700000000000,
+            "logs": "[{\"action\":\"play\",\"json\":{\"download\":0,\"end\":\"playend\",\"id\":\"12345\",\"sourceId\":\"67890\",\"time\":30,\"type\":\"song\",\"wifi\":0,\"source\":\"list\",\"mainsite\":1,\"content\":\"\"}}]"
+          }
+        ],
+        "qishui": [],
+        "login": 1,
+        "loginResult": {
+          "loggedIn": true,
+          "hasCookie": true
+        }
+      }
+    },
+    {
+      "name": "netease-duplicate",
+      "body": {
+        "provider": "netease",
+        "song": {
+          "id": "12345",
+          "type": "song"
+        },
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000,
+        "context": {
+          "playlistId": "67890"
+        }
+      },
+      "userCookie": "MUSIC_U=netease-session",
+      "qishuiCookie": "sessionid=qishui-session; uid_tt=42",
+      "journalBefore": {
+        "netease:cb44f3af32f3f778:session-1234567890": {
+          "provider": "netease",
+          "songId": "12345",
+          "submittedAt": 1700000000000,
+          "accountDurationSync": "submitted_unverified",
+          "historySynced": false
+        }
+      },
+      "result": {
+        "provider": "netease",
+        "songId": "12345",
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000,
+        "eligible": true,
+        "localRecorded": true,
+        "platformSubmitted": true,
+        "historySynced": false,
+        "accountDurationSync": "submitted_unverified",
+        "submittedAt": 1700000000000,
+        "accepted": true,
+        "duplicate": true
+      },
+      "error": null,
+      "journalAfter": {
+        "netease:cb44f3af32f3f778:session-1234567890": {
+          "provider": "netease",
+          "songId": "12345",
+          "submittedAt": 1700000000000,
+          "accountDurationSync": "submitted_unverified",
+          "historySynced": false
+        }
+      },
+      "calls": {
+        "scrobble": [],
+        "qishui": [],
+        "login": 0,
+        "loginResult": null
+      }
+    },
+    {
+      "name": "netease-scrobble-error",
+      "body": {
+        "provider": "netease",
+        "song": {
+          "id": "12345",
+          "type": "song"
+        },
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000
+      },
+      "userCookie": "MUSIC_U=netease-session",
+      "qishuiCookie": "sessionid=qishui-session; uid_tt=42",
+      "journalBefore": {},
+      "result": null,
+      "error": {
+        "message": "操作频繁",
+        "code": "NETEASE_SCROBBLE_FAILED",
+        "statusCode": 301
+      },
+      "journalAfter": {},
+      "calls": {
+        "scrobble": [
+          {
+            "id": "12345",
+            "sourceid": 0,
+            "time": 30,
+            "cookie": "MUSIC_U=netease-session",
+            "timestamp": 1700000000000,
+            "logs": "[{\"action\":\"play\",\"json\":{\"download\":0,\"end\":\"playend\",\"id\":\"12345\",\"sourceId\":0,\"time\":30,\"type\":\"song\",\"wifi\":0,\"source\":\"list\",\"mainsite\":1,\"content\":\"\"}}]"
+          }
+        ],
+        "qishui": [],
+        "login": 1,
+        "loginResult": {
+          "loggedIn": true,
+          "hasCookie": true
+        }
+      }
+    },
+    {
+      "name": "netease-missing-cookie",
+      "body": {
+        "provider": "netease",
+        "song": {
+          "id": "12345",
+          "type": "song"
+        },
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000
+      },
+      "userCookie": "",
+      "qishuiCookie": "sessionid=qishui-session; uid_tt=42",
+      "journalBefore": {},
+      "result": {
+        "provider": "netease",
+        "songId": "12345",
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000,
+        "eligible": true,
+        "localRecorded": true,
+        "platformSubmitted": false,
+        "historySynced": false,
+        "accountDurationSync": "unsupported",
+        "accepted": true,
+        "reason": "NETEASE_LOGIN_REQUIRED"
+      },
+      "error": null,
+      "journalAfter": {},
+      "calls": {
+        "scrobble": [],
+        "qishui": [],
+        "login": 1,
+        "loginResult": {
+          "loggedIn": true,
+          "hasCookie": true
+        }
+      }
+    },
+    {
+      "name": "qishui-login-required",
+      "body": {
+        "provider": "qishui",
+        "song": {
+          "providerSongId": "7373000000000000001",
+          "type": "song"
+        },
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000
+      },
+      "userCookie": "MUSIC_U=netease-session",
+      "qishuiCookie": "uid_tt=42",
+      "journalBefore": {},
+      "result": {
+        "provider": "qishui",
+        "songId": "7373000000000000001",
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000,
+        "eligible": true,
+        "localRecorded": true,
+        "platformSubmitted": true,
+        "historySynced": true,
+        "accountDurationSync": "unsupported",
+        "accepted": true,
+        "note": "Qishui accepted a recent-play item, but its PC endpoint carries no listening duration."
+      },
+      "error": null,
+      "journalAfter": {
+        "qishui:0e7dcc49951a0056:session-1234567890": {
+          "provider": "qishui",
+          "songId": "7373000000000000001",
+          "submittedAt": 1700000000000,
+          "accountDurationSync": "unsupported",
+          "historySynced": true
+        }
+      },
+      "calls": {
+        "scrobble": [],
+        "qishui": [
+          {
+            "trackId": "7373000000000000001",
+            "cookie": "uid_tt=42"
+          }
+        ],
+        "login": 0,
+        "loginResult": null
+      }
+    },
+    {
+      "name": "qishui-submitted",
+      "body": {
+        "provider": "qishui",
+        "song": {
+          "providerSongId": "7373000000000000001",
+          "type": "song"
+        },
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000
+      },
+      "userCookie": "MUSIC_U=netease-session",
+      "qishuiCookie": "sessionid=qishui-session; uid_tt=42",
+      "journalBefore": {},
+      "result": {
+        "provider": "qishui",
+        "songId": "7373000000000000001",
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000,
+        "eligible": true,
+        "localRecorded": true,
+        "platformSubmitted": true,
+        "historySynced": true,
+        "accountDurationSync": "unsupported",
+        "accepted": true,
+        "note": "Qishui accepted a recent-play item, but its PC endpoint carries no listening duration."
+      },
+      "error": null,
+      "journalAfter": {
+        "qishui:ce7476f45ff045b4:session-1234567890": {
+          "provider": "qishui",
+          "songId": "7373000000000000001",
+          "submittedAt": 1700000000000,
+          "accountDurationSync": "unsupported",
+          "historySynced": true
+        }
+      },
+      "calls": {
+        "scrobble": [],
+        "qishui": [
+          {
+            "trackId": "7373000000000000001",
+            "cookie": "sessionid=qishui-session; uid_tt=42"
+          }
+        ],
+        "login": 0,
+        "loginResult": null
+      }
+    },
+    {
+      "name": "qishui-upstream-error",
+      "body": {
+        "provider": "qishui",
+        "song": {
+          "providerSongId": "7373000000000000001",
+          "type": "song"
+        },
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000
+      },
+      "userCookie": "MUSIC_U=netease-session",
+      "qishuiCookie": "sessionid=qishui-session; uid_tt=42",
+      "journalBefore": {},
+      "result": null,
+      "error": {
+        "message": "汽水接口返回异常",
+        "code": "QISHUI_PC_1000016",
+        "statusCode": 1000016
+      },
+      "journalAfter": {},
+      "calls": {
+        "scrobble": [],
+        "qishui": [
+          {
+            "trackId": "7373000000000000001",
+            "cookie": "sessionid=qishui-session; uid_tt=42"
+          }
+        ],
+        "login": 0,
+        "loginResult": null
+      }
+    },
+    {
+      "name": "platform-duration-unavailable",
+      "body": {
+        "provider": "qq",
+        "song": {
+          "qqId": "003abc",
+          "type": "song"
+        },
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000
+      },
+      "userCookie": "MUSIC_U=netease-session",
+      "qishuiCookie": "sessionid=qishui-session; uid_tt=42",
+      "journalBefore": {},
+      "result": {
+        "provider": "qq",
+        "songId": "003abc",
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000,
+        "eligible": true,
+        "localRecorded": true,
+        "platformSubmitted": false,
+        "historySynced": false,
+        "accountDurationSync": "unsupported",
+        "accepted": true,
+        "reason": "PLATFORM_DURATION_WRITE_UNAVAILABLE"
+      },
+      "error": null,
+      "journalAfter": {},
+      "calls": {
+        "scrobble": [],
+        "qishui": [],
+        "login": 0,
+        "loginResult": null
+      }
+    },
+    {
+      "name": "local-file-not-eligible",
+      "body": {
+        "provider": "netease",
+        "song": {
+          "id": "9",
+          "type": "local"
+        },
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000
+      },
+      "userCookie": "MUSIC_U=netease-session",
+      "qishuiCookie": "sessionid=qishui-session; uid_tt=42",
+      "journalBefore": {},
+      "result": {
+        "provider": "netease",
+        "songId": "9",
+        "sessionId": "session-1234567890",
+        "listenMs": 30000,
+        "durationMs": 30000,
+        "eligible": false,
+        "localRecorded": true,
+        "platformSubmitted": false,
+        "historySynced": false,
+        "accountDurationSync": "unsupported",
+        "accepted": false,
+        "reason": "LISTEN_REPORT_NOT_ELIGIBLE",
+        "requiredMs": 24000
+      },
+      "error": null,
+      "journalAfter": {},
+      "calls": {
+        "scrobble": [],
+        "qishui": [],
+        "login": 0,
+        "loginResult": null
+      }
+    }
+  ],
+  "qishuiCases": [
+    {
+      "name": "reports-track",
+      "trackId": "7373000000000000001",
+      "cookie": "sessionid=abc123; uid_tt=42",
+      "requests": [
+        {
+          "url": "https://api.qishui.com/luna/pc/me/recently-played-media?aid=386088&app_name=luna_pc&region=cn&geo_region=cn&os_region=cn&device_id=1700000000000&iid=1700000000001&version_name=3.3.0&version_code=30030000&channel=official&build_mode=master&ac=wifi&tz_name=Asia%2FShanghai&device_platform=windows&device_type=Windows&os_version=Windows+11&fp=1700000000000",
+          "method": "POST",
+          "headers": {
+            "Accept": "application/json,text/plain,*/*",
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "LunaPC/3.3.0(359450208)",
+            "x-luna-background-type": "foreground",
+            "x-luna-is-background-req": "0",
+            "x-luna-is-local-user": "1",
+            "Cookie": "sessionid=abc123; uid_tt=42",
+            "Content-Length": 55,
+            "Referer": "https://www.qishui.com/"
+          },
+          "headerOrder": [
+            "Accept",
+            "Content-Type",
+            "User-Agent",
+            "x-luna-background-type",
+            "x-luna-is-background-req",
+            "x-luna-is-local-user",
+            "Cookie",
+            "Content-Length",
+            "Referer"
+          ],
+          "body": "{\"media\":[{\"type\":\"track\",\"id\":\"7373000000000000001\"}]}"
+        }
+      ],
+      "response": {
+        "status_code": 0,
+        "data": {}
+      },
+      "result": {
+        "provider": "qishui",
+        "loggedIn": true,
+        "id": "7373000000000000001",
+        "reported": true,
+        "ok": true
+      },
+      "error": null
+    },
+    {
+      "name": "normalizes-messy-cookie",
+      "trackId": "123",
+      "cookie": "  sessionid = abc ; Path=/; Domain=.qishui.com; fresh=1 ",
+      "requests": [
+        {
+          "url": "https://api.qishui.com/luna/pc/me/recently-played-media?aid=386088&app_name=luna_pc&region=cn&geo_region=cn&os_region=cn&device_id=1700000000000&iid=1700000000001&version_name=3.3.0&version_code=30030000&channel=official&build_mode=master&ac=wifi&tz_name=Asia%2FShanghai&device_platform=windows&device_type=Windows&os_version=Windows+11&fp=1700000000000",
+          "method": "POST",
+          "headers": {
+            "Accept": "application/json,text/plain,*/*",
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "LunaPC/3.3.0(359450208)",
+            "x-luna-background-type": "foreground",
+            "x-luna-is-background-req": "0",
+            "x-luna-is-local-user": "1",
+            "Cookie": "sessionid=abc; fresh=1",
+            "Content-Length": 39,
+            "Referer": "https://www.qishui.com/"
+          },
+          "headerOrder": [
+            "Accept",
+            "Content-Type",
+            "User-Agent",
+            "x-luna-background-type",
+            "x-luna-is-background-req",
+            "x-luna-is-local-user",
+            "Cookie",
+            "Content-Length",
+            "Referer"
+          ],
+          "body": "{\"media\":[{\"type\":\"track\",\"id\":\"123\"}]}"
+        }
+      ],
+      "response": {
+        "status_code": 0
+      },
+      "result": {
+        "provider": "qishui",
+        "loggedIn": true,
+        "id": "123",
+        "reported": true,
+        "ok": true
+      },
+      "error": null
+    },
+    {
+      "name": "missing-login-cookie",
+      "trackId": "123",
+      "cookie": "uid_tt=42; fresh=1",
+      "requests": [
+        {
+          "url": "https://api.qishui.com/luna/pc/me/recently-played-media?aid=386088&app_name=luna_pc&region=cn&geo_region=cn&os_region=cn&device_id=1700000000000&iid=1700000000001&version_name=3.3.0&version_code=30030000&channel=official&build_mode=master&ac=wifi&tz_name=Asia%2FShanghai&device_platform=windows&device_type=Windows&os_version=Windows+11&fp=1700000000000",
+          "method": "POST",
+          "headers": {
+            "Accept": "application/json,text/plain,*/*",
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "LunaPC/3.3.0(359450208)",
+            "x-luna-background-type": "foreground",
+            "x-luna-is-background-req": "0",
+            "x-luna-is-local-user": "1",
+            "Cookie": "uid_tt=42; fresh=1",
+            "Content-Length": 39,
+            "Referer": "https://www.qishui.com/"
+          },
+          "headerOrder": [
+            "Accept",
+            "Content-Type",
+            "User-Agent",
+            "x-luna-background-type",
+            "x-luna-is-background-req",
+            "x-luna-is-local-user",
+            "Cookie",
+            "Content-Length",
+            "Referer"
+          ],
+          "body": "{\"media\":[{\"type\":\"track\",\"id\":\"123\"}]}"
+        }
+      ],
+      "response": {
+        "status_code": 0
+      },
+      "result": {
+        "provider": "qishui",
+        "loggedIn": true,
+        "id": "123",
+        "reported": true,
+        "ok": true
+      },
+      "error": null
+    },
+    {
+      "name": "missing-track-id",
+      "trackId": "",
+      "cookie": "sessionid=abc123",
+      "requests": [],
+      "response": {
+        "status_code": 0
+      },
+      "result": null,
+      "error": {
+        "message": "Missing Qishui track id",
+        "code": null,
+        "statusCode": null
+      }
+    },
+    {
+      "name": "platform-status-error",
+      "trackId": "123",
+      "cookie": "sessionid=abc123",
+      "requests": [
+        {
+          "url": "https://api.qishui.com/luna/pc/me/recently-played-media?aid=386088&app_name=luna_pc&region=cn&geo_region=cn&os_region=cn&device_id=1700000000000&iid=1700000000001&version_name=3.3.0&version_code=30030000&channel=official&build_mode=master&ac=wifi&tz_name=Asia%2FShanghai&device_platform=windows&device_type=Windows&os_version=Windows+11&fp=1700000000000",
+          "method": "POST",
+          "headers": {
+            "Accept": "application/json,text/plain,*/*",
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "LunaPC/3.3.0(359450208)",
+            "x-luna-background-type": "foreground",
+            "x-luna-is-background-req": "0",
+            "x-luna-is-local-user": "1",
+            "Cookie": "sessionid=abc123",
+            "Content-Length": 39,
+            "Referer": "https://www.qishui.com/"
+          },
+          "headerOrder": [
+            "Accept",
+            "Content-Type",
+            "User-Agent",
+            "x-luna-background-type",
+            "x-luna-is-background-req",
+            "x-luna-is-local-user",
+            "Cookie",
+            "Content-Length",
+            "Referer"
+          ],
+          "body": "{\"media\":[{\"type\":\"track\",\"id\":\"123\"}]}"
+        }
+      ],
+      "response": {
+        "status_code": 1000016,
+        "status_info": {
+          "status_msg": "登录失效"
+        }
+      },
+      "result": null,
+      "error": {
+        "message": "登录失效",
+        "code": "QISHUI_PC_API_1000016",
+        "statusCode": 1000016
+      }
+    },
+    {
+      "name": "platform-error-fallback",
+      "trackId": "123",
+      "cookie": "sessionid=abc123",
+      "requests": [
+        {
+          "url": "https://api.qishui.com/luna/pc/me/recently-played-media?aid=386088&app_name=luna_pc&region=cn&geo_region=cn&os_region=cn&device_id=1700000000000&iid=1700000000001&version_name=3.3.0&version_code=30030000&channel=official&build_mode=master&ac=wifi&tz_name=Asia%2FShanghai&device_platform=windows&device_type=Windows&os_version=Windows+11&fp=1700000000000",
+          "method": "POST",
+          "headers": {
+            "Accept": "application/json,text/plain,*/*",
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "LunaPC/3.3.0(359450208)",
+            "x-luna-background-type": "foreground",
+            "x-luna-is-background-req": "0",
+            "x-luna-is-local-user": "1",
+            "Cookie": "sessionid=abc123",
+            "Content-Length": 39,
+            "Referer": "https://www.qishui.com/"
+          },
+          "headerOrder": [
+            "Accept",
+            "Content-Type",
+            "User-Agent",
+            "x-luna-background-type",
+            "x-luna-is-background-req",
+            "x-luna-is-local-user",
+            "Cookie",
+            "Content-Length",
+            "Referer"
+          ],
+          "body": "{\"media\":[{\"type\":\"track\",\"id\":\"123\"}]}"
+        }
+      ],
+      "response": {
+        "status_code": 400
+      },
+      "result": null,
+      "error": {
+        "message": "QISHUI_RECENT_PLAY_REPORT_FAILED",
+        "code": "QISHUI_PC_API_400",
+        "statusCode": 400
+      }
+    },
+    {
+      "name": "http-status-error",
+      "trackId": "123",
+      "cookie": "sessionid=abc123",
+      "requests": [
+        {
+          "url": "https://api.qishui.com/luna/pc/me/recently-played-media?aid=386088&app_name=luna_pc&region=cn&geo_region=cn&os_region=cn&device_id=1700000000000&iid=1700000000001&version_name=3.3.0&version_code=30030000&channel=official&build_mode=master&ac=wifi&tz_name=Asia%2FShanghai&device_platform=windows&device_type=Windows&os_version=Windows+11&fp=1700000000000",
+          "method": "POST",
+          "headers": {
+            "Accept": "application/json,text/plain,*/*",
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "LunaPC/3.3.0(359450208)",
+            "x-luna-background-type": "foreground",
+            "x-luna-is-background-req": "0",
+            "x-luna-is-local-user": "1",
+            "Cookie": "sessionid=abc123",
+            "Content-Length": 39,
+            "Referer": "https://www.qishui.com/"
+          },
+          "headerOrder": [
+            "Accept",
+            "Content-Type",
+            "User-Agent",
+            "x-luna-background-type",
+            "x-luna-is-background-req",
+            "x-luna-is-local-user",
+            "Cookie",
+            "Content-Length",
+            "Referer"
+          ],
+          "body": "{\"media\":[{\"type\":\"track\",\"id\":\"123\"}]}"
+        }
+      ],
+      "response": null,
+      "result": null,
+      "error": {
+        "message": "HTTP 500",
+        "code": null,
+        "statusCode": 500
+      }
+    },
+    {
+      "name": "timeout-error",
+      "trackId": "123",
+      "cookie": "sessionid=abc123",
+      "requests": [
+        {
+          "url": "https://api.qishui.com/luna/pc/me/recently-played-media?aid=386088&app_name=luna_pc&region=cn&geo_region=cn&os_region=cn&device_id=1700000000000&iid=1700000000001&version_name=3.3.0&version_code=30030000&channel=official&build_mode=master&ac=wifi&tz_name=Asia%2FShanghai&device_platform=windows&device_type=Windows&os_version=Windows+11&fp=1700000000000",
+          "method": "POST",
+          "headers": {
+            "Accept": "application/json,text/plain,*/*",
+            "Content-Type": "application/json; charset=utf-8",
+            "User-Agent": "LunaPC/3.3.0(359450208)",
+            "x-luna-background-type": "foreground",
+            "x-luna-is-background-req": "0",
+            "x-luna-is-local-user": "1",
+            "Cookie": "sessionid=abc123",
+            "Content-Length": 39,
+            "Referer": "https://www.qishui.com/"
+          },
+          "headerOrder": [
+            "Accept",
+            "Content-Type",
+            "User-Agent",
+            "x-luna-background-type",
+            "x-luna-is-background-req",
+            "x-luna-is-local-user",
+            "Cookie",
+            "Content-Length",
+            "Referer"
+          ],
+          "body": "{\"media\":[{\"type\":\"track\",\"id\":\"123\"}]}"
+        }
+      ],
+      "response": null,
+      "result": null,
+      "error": {
+        "message": "汽水接口请求超时，请稍后重试。",
+        "code": "QISHUI_REQUEST_TIMEOUT",
+        "statusCode": null
+      }
+    }
+  ]
+}

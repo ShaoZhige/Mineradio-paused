@@ -93,6 +93,7 @@
     "beatmaphandler:check": "node scripts/record-beatmap-handler.js --check",
     "beatmapstatus:check": "node scripts/record-beatmap-status.js --check",
     "cuefieldfeedback:check": "node scripts/record-cuefield-feedback.js --check",
+    "listenreport:check": "node scripts/record-listen-report-submit.js --check",
     "updatelatest:check": "node scripts/record-update-latest.js --check",
     "neteasesearch:check": "node scripts/record-netease-search.js --check",
     "neteaselyric:check": "node scripts/record-netease-lyric.js --check",
@@ -118,7 +119,6 @@
     "neteasepodcast:check": "node scripts/record-netease-podcast.js --check",
     "weatherradio:check": "node scripts/record-weather-open-meteo.js --check",
     "songcomments:check": "node scripts/record-netease-song-comments.js --check",
-
     "desktop:build": "cmd /c ztest\\cargo.bat build -p mineradio-desktop",
     "desktop:run": "cmd /c ztest\\run-desktop.bat",
     "desktop:smoke": "node ztest/smoke-desktop.js",
@@ -134,7 +134,11 @@
     "build:win": "electron-builder --win nsis",
     "build:win:dir": "electron-builder --win dir",
     "qa:lyrics": "node qa/lyrics-classic.js",
-    "qa:desktop": "node qa/desktop-mode.js"
+    "qa:desktop": "node qa/desktop-mode.js",
+    "gate": "node scripts/gate.js",
+    "parity:status": "node scripts/parity-status.js",
+    "port:status": "node scripts/port-status.js",
+    "qqplaylist:record": "node scripts/record-qq-playlist.js"
   },
   "build": {
     "appId": "com.mineradio.desktop",
@@ -307,6 +311,7 @@
     "acorn": "^8.19.0",
     "electron": "^45.0.0",
     "electron-builder": "^26.15.3",
+    "jscpd": "^5.4.3",
     "rcedit": "^5.0.2"
   }
 }

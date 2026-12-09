@@ -30,6 +30,9 @@ use mineradio_core::beatmap_cache::{
 };
 use mineradio_core::kugou_login::{self, KugouLoginIo, KugouRequest};
 use mineradio_core::listen_report::normalize_listen_report_provider;
+use mineradio_core::listen_report::{
+    handle_platform_listen_report, QishuiReportRequest, QishuiRequestError, RouteError,
+};
 use mineradio_core::netease_album::{AlbumIo, AlbumResponse};
 use mineradio_core::netease_artist::{ArtistIo, ArtistResponse};
 use mineradio_core::netease_like::LikeResponse;
@@ -57,7 +60,13 @@ use mineradio_core::podcast_detail::{
 };
 use mineradio_core::podcast_hot::{PodcastIo, PodcastResponse};
 use mineradio_core::qishui_status::{self, OAuthInput, StatusDeps};
+use mineradio_core::qq_artist_album::{
+    handle_qq_album_detail, handle_qq_artist_detail, QqArtistAlbumIo,
+};
 use mineradio_core::qq_login::{self, parse_json_text, QqLoginIo};
+use mineradio_core::qq_playlist::{
+    self, handle_qq_playlist_tracks, handle_qq_user_playlists, QqPlaylistIo,
+};
 use mineradio_core::update_fetch::{UpdateIo, UpdateResponse};
 use mineradio_core::weather_ip_location::{
     fetch_ip_weather_location, IpLocationIo, WEATHER_IP_LOCATION_TIMEOUT_MS,
@@ -180,6 +189,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
             && method == Method::POST)
         // 订阅 / 评论点赞：同样只有 POST 才读体（`album/subscribe/check` 是纯 GET，
         // 不进白名单）。
+        || (path == "/api/listen/report" && method == Method::POST)
         || ((path == "/api/album/subscribe"
             || path == "/api/playlist/subscribe"
             || path == "/api/song/comments/like"
@@ -224,6 +234,10 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
                 if path == "/api/song/comments" {
                     return Some(netease_song_comments(state, &query, &Method::POST, None).await);
                 }
+                if path == "/api/listen/report" {
+                    // `readRequestBody` 出错即 resolve 空对象：校验走到 400，而不是 502。
+                    return Some(listen_report(state, None).await);
+                }
                 // 两条路由的失败应答不同：beatmap 回 200 + 错误码，cuefield 回 400。
                 return Some(if path == "/api/cuefield/feedback" {
                     send_json(
@@ -267,6 +281,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/playlist/tracks" => Some(netease_playlist_tracks(state, &query).await),
         "/api/song/url" => Some(netease_song_url(state, &query).await),
         "/api/song/like" => Some(netease_song_like(state, &query, body.as_deref()).await),
+        "/api/listen/report" => Some(listen_report(state, body.as_deref()).await),
         "/api/song/like/check" => Some(netease_song_like_check(state, &query).await),
         "/api/user/playlists" => Some(netease_user_playlists(state, &query).await),
         "/api/album/subscribe" => {
@@ -292,6 +307,10 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/login/cookie" => Some(netease_login_cookie(state, body.as_deref()).await),
         "/api/qq/login/cookie" => Some(qq_login_cookie(state, body.as_deref()).await),
         "/api/qq/login/status" => Some(qq_login_status(state, &query).await),
+        "/api/qq/user/playlists" => Some(qq_user_playlists(state).await),
+        "/api/qq/playlist/tracks" => Some(qq_playlist_tracks(state, &query).await),
+        "/api/qq/artist/detail" => Some(qq_artist_detail(state, &query).await),
+        "/api/qq/album/detail" => Some(qq_album_detail(state, &query).await),
         "/api/kugou/login/cookie" => Some(kugou_login_cookie(state, body.as_deref()).await),
         "/api/kugou/login/status" => Some(kugou_login_status(state).await),
         // 这两条要真窗口：没有后端（裸跑服务）就走下面的 501 兜底。
@@ -508,6 +527,132 @@ impl QqLoginIo for ReqwestQqIo<'_> {
     }
 }
 
+/// QQ 曲库 IO：歌单、收藏、歌手、专辑四条路由共用。
+///
+/// 登录资料也走这一份（`QqLoginIo`）：`handleQQUserPlaylists` 的第一步就是
+/// `getQQLoginInfo()`，与 `/api/qq/login/status` 同一套「没 uin / musicKey 就一次都不出网」。
+struct ReqwestQqCatalogIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+    /// 进程级「我的喜欢」封面缓存（对应 JS 的模块级 `qqLikedPlaylistCoverByUser`）。
+    covers: &'a std::sync::Mutex<std::collections::HashMap<String, String>>,
+}
+
+impl ReqwestQqCatalogIo<'_> {
+    async fn send(&self, url: &str, request: HttpRequest) -> Result<Value, String> {
+        let text = match self.client.request_text(url, &request).await {
+            Ok(text) => text,
+            Err(error) => match error.status_code() {
+                Some(_) => error.body().unwrap_or_default().to_string(),
+                None => return Err(error.message()),
+            },
+        };
+        parse_json_text(&text)
+    }
+
+    /// 带 referer / UA / cookie 的 GET 底子。
+    fn get(&self, referer: &str, timeout_ms: u64) -> HttpRequest {
+        let mut request = HttpRequest::get()
+            .timeout(std::time::Duration::from_millis(timeout_ms))
+            .header("referer", referer)
+            .header("user-agent", DESKTOP_CHROME_UA);
+        if !self.cookie.is_empty() {
+            request = request.header("cookie", self.cookie.as_str());
+        }
+        request
+    }
+
+    async fn get_json_core(
+        &self,
+        url: &str,
+        params: &[(&str, String)],
+        referer: &str,
+    ) -> Result<Value, String> {
+        let full = qq_playlist::with_query(url, params);
+        self.send(&full, self.get(referer, 10_000)).await
+    }
+
+    async fn musicu_core(&self, payload: &Value) -> Result<Value, String> {
+        let body = serde_json::to_string(payload).unwrap_or_else(|_| "null".to_string());
+        let request = self
+            .get("https://y.qq.com/", 10_000)
+            .method("POST")
+            .header("content-type", "application/json;charset=UTF-8")
+            .body(body);
+        self.send("https://u.y.qq.com/cgi-bin/musicu.fcg", request)
+            .await
+    }
+}
+
+impl QqLoginIo for ReqwestQqCatalogIo<'_> {
+    async fn request_profile(&self, url: &str) -> Result<Value, String> {
+        self.send(url, self.get("https://y.qq.com/", 10_000)).await
+    }
+
+    async fn request_musicu(&self, payload: &Value) -> Result<Value, String> {
+        // `getQQLoginInfo` 的 musicu 探头超时 10s（不是 4.2s —— 那是登录页的 probe）。
+        let body = serde_json::to_string(payload).unwrap_or_else(|_| "null".to_string());
+        let request = self
+            .get("https://y.qq.com/", 10_000)
+            .method("POST")
+            .header("content-type", "application/json;charset=UTF-8")
+            .body(body);
+        self.send(qq_login::QQ_MUSICU_URI, request).await
+    }
+}
+
+impl QqPlaylistIo for ReqwestQqCatalogIo<'_> {
+    async fn get_json(
+        &self,
+        url: &str,
+        params: &[(&str, String)],
+        referer: &str,
+    ) -> Result<Value, String> {
+        self.get_json_core(url, params, referer).await
+    }
+
+    async fn musicu(&self, payload: &Value, _cookie: bool) -> Result<Value, String> {
+        self.musicu_core(payload).await
+    }
+
+    async fn login_info(&self) -> Value {
+        qq_login::login_info(self, &self.cookie, now_millis() as i64).await
+    }
+
+    fn cached_liked_cover(&self, user_key: &str) -> String {
+        self.covers
+            .lock()
+            .ok()
+            .and_then(|map| map.get(user_key).cloned())
+            .unwrap_or_default()
+    }
+
+    fn remember_liked_cover(&self, user_key: &str, cover: &str) {
+        if let Ok(mut map) = self.covers.lock() {
+            if cover.is_empty() {
+                map.remove(user_key);
+            } else {
+                map.insert(user_key.to_string(), cover.to_string());
+            }
+        }
+    }
+}
+
+impl QqArtistAlbumIo for ReqwestQqCatalogIo<'_> {
+    async fn get_json(
+        &self,
+        url: &str,
+        params: &[(&str, String)],
+        referer: &str,
+    ) -> Result<Value, String> {
+        self.get_json_core(url, params, referer).await
+    }
+
+    async fn musicu(&self, payload: &Value, _cookie: bool) -> Result<Value, String> {
+        self.musicu_core(payload).await
+    }
+}
+
 /// `/api/qq/login/cookie`：归一化 → 校验 → 落盘 → 取资料。
 async fn qq_login_cookie(state: &AppState, body: Option<&[u8]>) -> Response {
     let body = body.map(parse_json_or_form).unwrap_or_else(|| json!({}));
@@ -567,6 +712,153 @@ async fn qq_login_status(state: &AppState, query: &Map<String, Value>) -> Respon
     };
     let info = qq_login::login_info(&io, &cookie, now_millis() as i64).await;
     send_json(info, StatusCode::OK)
+}
+
+/// `/api/qq/user/playlists`：自建 / 收藏 / 喜欢三路并发（`Promise.allSettled` 语义）。
+///
+/// 前两路失败各自吞成空列表，第三路失败降级成带 warning 的喜欢卡片 —— 都**不**让整个
+/// 路由 500。只有「连登录信息都拿不到」这种 infra 问题才走 500。
+async fn qq_user_playlists(state: &AppState) -> Response {
+    let cookie = read_qq_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "qq", "loggedIn": false, "error": "TLS backend unavailable", "playlists": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestQqCatalogIo {
+        client,
+        cookie,
+        covers: &state.qq_liked_cover_cache,
+    };
+    send_json(handle_qq_user_playlists(&io).await, StatusCode::OK)
+}
+
+/// `/api/qq/playlist/tracks`：普通歌单走 fcg 接口，`liked`/`201` 走 musicu 的 `CgiGetDiss`。
+async fn qq_playlist_tracks(state: &AppState, query: &Map<String, Value>) -> Response {
+    let id = {
+        let id = query_str(query, "id");
+        if id.is_empty() {
+            query_str(query, "disstid")
+        } else {
+            id
+        }
+    };
+    // JS 收到的是原始字符串（甚至 `undefined`），parseInt 在 core 里做。
+    let limit = Value::String(query_str(query, "limit").to_string());
+    let offset = Value::String(query_str(query, "offset").to_string());
+    let cookie = read_qq_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "qq", "error": "TLS backend unavailable", "tracks": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestQqCatalogIo {
+        client,
+        cookie,
+        covers: &state.qq_liked_cover_cache,
+    };
+    match handle_qq_playlist_tracks(&io, id, &limit, &offset).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qq", "error": error, "tracks": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/qq/artist/detail`：歌手详情 + 前 N 首歌。
+async fn qq_artist_detail(state: &AppState, query: &Map<String, Value>) -> Response {
+    let mid = {
+        let mid = query_str(query, "mid");
+        if mid.is_empty() {
+            query_str(query, "singermid")
+        } else {
+            mid
+        }
+    };
+    // 路由层先夹：`Math.max(10, Math.min(80, parseInt(limit || '36', 10) || 36))`。
+    let limit = Value::from(qq_playlist::clamp_int(
+        &Value::String(query_str(query, "limit").to_string()),
+        10,
+        80,
+        36,
+    ));
+    if mid.is_empty() {
+        return send_json(
+            json!({ "provider": "qq", "error": "MISSING_SINGER_MID", "artist": null, "songs": [] }),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let cookie = read_qq_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "qq", "error": "TLS backend unavailable", "artist": null, "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestQqCatalogIo {
+        client,
+        cookie,
+        covers: &state.qq_liked_cover_cache,
+    };
+    match handle_qq_artist_detail(&io, mid, &limit).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qq", "error": error, "artist": null, "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/qq/album/detail`：专辑详情 + 前 N 首歌。
+async fn qq_album_detail(state: &AppState, query: &Map<String, Value>) -> Response {
+    let mid = {
+        let mid = query_str(query, "mid");
+        if !mid.is_empty() {
+            mid
+        } else {
+            let album_mid = query_str(query, "albummid");
+            if album_mid.is_empty() {
+                query_str(query, "albumMid")
+            } else {
+                album_mid
+            }
+        }
+    };
+    // 路由层先夹：`Math.max(10, Math.min(120, parseInt(limit || '80', 10) || 80))`。
+    let limit = Value::from(qq_playlist::clamp_int(
+        &Value::String(query_str(query, "limit").to_string()),
+        10,
+        120,
+        80,
+    ));
+    if mid.is_empty() {
+        return send_json(
+            json!({ "provider": "qq", "error": "MISSING_ALBUM_MID", "album": null, "songs": [] }),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let cookie = read_qq_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "qq", "error": "TLS backend unavailable", "album": null, "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestQqCatalogIo {
+        client,
+        cookie,
+        covers: &state.qq_liked_cover_cache,
+    };
+    match handle_qq_album_detail(&io, mid, &limit).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qq", "error": error, "album": null, "songs": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
 }
 
 fn kugou_cookie_path(state: &AppState) -> std::path::PathBuf {
@@ -3948,6 +4240,158 @@ impl mineradio_core::netease_like::LikeIo for ReqwestLikeIo<'_> {
                 // 没有状态码 = 根本没连上（JS 那边 `fetch` 是 reject）。
                 None => Err(error.message()),
             },
+        }
+    }
+}
+
+/// [`ListenReportIo`] 的 reqwest 实现：登录态复用 `/api/login/status` 那条链路，
+/// scrobble 走 `request.js` 的同一个 `BuiltRequest`，汽水走 PC 写接口。
+struct ReqwestListenReportIo<'a> {
+    state: &'a AppState,
+    client: Option<&'a HttpClient>,
+}
+
+impl mineradio_core::listen_report::ListenReportIo for ReqwestListenReportIo<'_> {
+    fn seeds(&self) -> RequestSeeds {
+        netease_seeds()
+    }
+
+    fn config(&self) -> NeteaseConfig {
+        NeteaseConfig::default()
+    }
+
+    async fn netease_login(&self, cookie: &str) -> Result<Value, String> {
+        login_info_for(self.state, cookie).await
+    }
+
+    async fn netease(
+        &self,
+        built: &BuiltRequest,
+    ) -> Result<mineradio_core::netease_playlist_edit::EditResponse, String> {
+        use mineradio_core::netease_playlist_edit::EditResponse;
+
+        let Some(client) = self.client else {
+            return Err("TLS backend unavailable".to_string());
+        };
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(SEARCH_TIMEOUT_MS));
+        for (name, value) in &built.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if built.crypto != "api" {
+            request = request.method("POST").body(built.body.clone());
+        }
+        match client.request_json(&built.url, &request).await {
+            Ok(body) => Ok(EditResponse { status: 200, body }),
+            Err(error) => match error.status_code() {
+                Some(status) => {
+                    let text = error.body().unwrap_or_default().to_string();
+                    let body = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
+                    Ok(EditResponse {
+                        status: i64::from(status),
+                        body,
+                    })
+                }
+                None => Err(error.message()),
+            },
+        }
+    }
+
+    async fn qishui(&self, request: &QishuiReportRequest) -> Result<Value, QishuiRequestError> {
+        use mineradio_http::HttpError;
+
+        let Some(client) = self.client else {
+            return Err(QishuiRequestError {
+                message: "TLS backend unavailable".to_string(),
+                code: None,
+                status_code: None,
+            });
+        };
+        let mut http = HttpRequest::get()
+            .timeout(std::time::Duration::from_millis(request.timeout_ms))
+            .method("POST")
+            .body(request.body.clone());
+        for (name, value) in &request.headers {
+            http = http.header(name.as_str(), value.as_str());
+        }
+        match client.request_json(&request.url, &http).await {
+            Ok(body) => Ok(body),
+            Err(error) => Err(match error {
+                HttpError::Timeout => QishuiRequestError {
+                    message: "汽水接口请求超时，请稍后重试。".to_string(),
+                    code: Some("QISHUI_REQUEST_TIMEOUT".to_string()),
+                    status_code: None,
+                },
+                HttpError::Status { status, .. } => QishuiRequestError {
+                    message: format!("HTTP {status}"),
+                    code: None,
+                    status_code: Some(f64::from(status)),
+                },
+                other => QishuiRequestError {
+                    message: other.message(),
+                    code: None,
+                    status_code: None,
+                },
+            }),
+        }
+    }
+}
+
+/// `/api/listen/report`：把一次「听满一首」交给提交层。
+///
+/// 编排全在 [`mineradio_core::listen_report::handle_platform_listen_report`]（回放测试
+/// 钉着），这里只读两个 cookie 文件、接真实网络与进程内账本。
+///
+/// 路由语义照抄 `server.js`：成功 200；失败回 502（`statusCode === 401` 才回 401），
+/// 体是 `{accepted, platformSubmitted, error, message}`。
+async fn listen_report(state: &AppState, body: Option<&[u8]>) -> Response {
+    let payload = mineradio_core::request_body::parse_request_body(body);
+    let netease_cookie = read_cookie(state);
+    let qishui_cookie = std::fs::read_to_string(qishui_cookie_path(state))
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default();
+    let io = ReqwestListenReportIo {
+        state,
+        client: state.http.as_deref(),
+    };
+    match handle_platform_listen_report(
+        &io,
+        &state.listen_journal,
+        &netease_cookie,
+        &qishui_cookie,
+        &payload,
+        now_millis(),
+    )
+    .await
+    {
+        Ok(value) => send_json(value, StatusCode::OK),
+        Err(RouteError {
+            message,
+            code,
+            status_code,
+        }) => {
+            state.log(
+                Level::Warn,
+                "listen-report-failed",
+                Fields::new()
+                    .str("code", code.as_deref().unwrap_or(""))
+                    .str("message", &message),
+            );
+            let status = if status_code == Some(401.0) {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            let error_field = code.unwrap_or_else(|| message.clone());
+            send_json(
+                json!({
+                    "accepted": false,
+                    "platformSubmitted": false,
+                    "error": error_field,
+                    "message": message,
+                }),
+                status,
+            )
         }
     }
 }

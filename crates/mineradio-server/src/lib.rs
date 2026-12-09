@@ -98,6 +98,18 @@ struct AppState {
     kugou_search_cache: Arc<mineradio_core::kugou_search::KugouSearchCache>,
     /// 日志出口；`None` = 这条链路没接日志（测试、裸跑服务）。
     logger: Option<Arc<Logger>>,
+    /// `/api/listen/report` 的提交去重账本（`data/listen-sync-journal.json`）。
+    ///
+    /// 与 JS 的模块级 `listenSyncJournal` 一样进程内共享、启动时读一次；每次
+    /// `rememberListenSyncSubmission` 落盘 600 条。放状态层而不是 handler 里：
+    /// handler 现 new 一个等于每次请求都丢历史，重复提交就判不出来了。
+    listen_journal: Arc<std::sync::Mutex<mineradio_core::listen_report::ListenJournal>>,
+    /// QQ「我的喜欢」的封面缓存（userId → 封面 URL）。
+    ///
+    /// 与 JS 的模块级 `qqLikedPlaylistCoverByUser` 一致：翻页/刷新时用第一页记住的
+    /// 封面当稳定封面，避免卡片封面在翻页时闪成默认图。放状态层的原因是 handler
+    /// 里 new 一个等于每次请求都是空缓存。
+    qq_liked_cover_cache: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
     /// 汽水扫码登录的后端。空槽 = 裸跑服务（没有窗口），两条扫码路由回 501。
     ///
     /// 为什么走 trait 而不是直接依赖宿主：`/api/qishui/login/qrcode` 要在一个**真实的
@@ -189,6 +201,7 @@ pub async fn start(public_dir: PathBuf) -> anyhow::Result<ServerHandle> {
         GateConfig::from_env(),
         None,
         None,
+        None,
         qishui_qr_slot(),
     )
     .await
@@ -206,6 +219,7 @@ pub async fn start_with_logger(
         GateConfig::from_env(),
         None,
         None,
+        None,
         qishui_qr_slot(),
     )
     .await
@@ -218,6 +232,7 @@ pub async fn start_with_port(port: u16, public_dir: PathBuf) -> anyhow::Result<S
         public_dir,
         None,
         GateConfig::from_env(),
+        None,
         None,
         None,
         qishui_qr_slot(),
@@ -244,6 +259,7 @@ pub async fn start_with_gate(
         },
         None,
         None,
+        None,
         qishui_qr_slot(),
     )
     .await
@@ -262,6 +278,7 @@ pub async fn start_with_beat_cache(
         None,
         GateConfig::from_env(),
         Some(cache_dir),
+        None,
         None,
         qishui_qr_slot(),
     )
@@ -284,6 +301,29 @@ pub async fn start_with_cuefield_feedback(
         GateConfig::from_env(),
         None,
         Some(feedback_file),
+        None,
+        qishui_qr_slot(),
+    )
+    .await
+}
+
+/// **仅供测试**：把监听上报账本钉死。
+///
+/// 不钉的话会落到 `public_dir` 的**父目录**下的 `data/` —— 测试的临时目录之上，
+/// 写到不该写的地方（与 cuefield 的坑一样）。
+#[doc(hidden)]
+pub async fn start_with_listen_sync(
+    public_dir: PathBuf,
+    journal_file: PathBuf,
+) -> anyhow::Result<ServerHandle> {
+    start_inner(
+        0,
+        public_dir,
+        None,
+        GateConfig::from_env(),
+        None,
+        None,
+        Some(journal_file),
         qishui_qr_slot(),
     )
     .await
@@ -305,6 +345,7 @@ pub async fn start_with_qishui_qr(
         GateConfig::from_env(),
         None,
         None,
+        None,
         slot,
     )
     .await
@@ -315,6 +356,8 @@ pub fn qishui_qr_slot() -> Arc<OnceLock<Arc<dyn QishuiQrBackend>>> {
     Arc::new(OnceLock::new())
 }
 
+/// 测试入口每次只换一个依赖，参数就一路加下来；拆成 builder 反而更要维护。
+#[allow(clippy::too_many_arguments)]
 async fn start_inner(
     port: u16,
     public_dir: PathBuf,
@@ -322,6 +365,7 @@ async fn start_inner(
     gate: GateConfig,
     beat_cache_dir: Option<PathBuf>,
     cuefield_feedback_file: Option<PathBuf>,
+    listen_sync_file: Option<PathBuf>,
     qishui_qr: Arc<OnceLock<Arc<dyn QishuiQrBackend>>>,
 ) -> anyhow::Result<ServerHandle> {
     if !public_dir.is_dir() {
@@ -351,6 +395,12 @@ async fn start_inner(
             .unwrap_or_else(|| root.join("userdata"));
         mineradio_core::apple_music_host::HostPaths::resolve(&root, &user_data)
     };
+    let listen_journal = Arc::new(std::sync::Mutex::new(
+        mineradio_core::listen_report::ListenJournal::open(resolve_listen_sync_file(
+            &public_dir,
+            listen_sync_file,
+        )),
+    ));
     let state = AppState {
         port: addr.port(),
         token: random_token(),
@@ -366,6 +416,8 @@ async fn start_inner(
             mineradio_core::netease_playlist_tracks::TrackIndexCache::new(),
         ),
         kugou_search_cache: Arc::new(mineradio_core::kugou_search::KugouSearchCache::new()),
+        listen_journal,
+        qq_liked_cover_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         logger: logger.clone(),
         qishui_qr,
         apple_music_lyrics: Arc::new(std::sync::Mutex::new(
@@ -427,6 +479,26 @@ fn read_package_json(public_dir: &Path) -> serde_json::Value {
         .and_then(|file| std::fs::read_to_string(file).ok())
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()))
+}
+
+/// 监听上报账本的落点。
+///
+/// 依次是：测试注入的文件 → `MINERADIO_LISTEN_SYNC_FILE` → `<项目根>/data/listen-sync-journal.json`。
+/// 与 `server.js` 的 `LISTEN_SYNC_JOURNAL_FILE` 同一套优先级，否则两版会各写一份账本，
+/// 同一首歌能重复上报两次。
+fn resolve_listen_sync_file(public_dir: &Path, override_file: Option<PathBuf>) -> PathBuf {
+    if let Some(file) = override_file {
+        return file;
+    }
+    if let Ok(custom) = std::env::var("MINERADIO_LISTEN_SYNC_FILE") {
+        if !custom.is_empty() {
+            return PathBuf::from(custom);
+        }
+    }
+    public_dir
+        .parent()
+        .map(|root| root.join("data").join("listen-sync-journal.json"))
+        .unwrap_or_else(|| PathBuf::from("data").join("listen-sync-journal.json"))
 }
 
 fn random_token() -> String {
@@ -1082,11 +1154,14 @@ mod tests {
             r#"{"provider":"qishui","ok":false,"reason":"method_not_allowed"}"#
         );
 
-        // 方法对了就往下走到 handler（现在还是 501 桩）
+        // 方法对了就往下走到 handler：空体是「不满足上报条件」，200 + accepted:false
+        // （与 JS 的 `validateListenReport({})` 一致），不再是 501 桩。
         let (status, _, body) =
             request_method(port, &host, "POST", "/api/listen/report", &[]).await;
-        assert_eq!(status, 501);
-        assert!(String::from_utf8_lossy(&body).contains("\"reason\":\"NOT_IMPLEMENTED\""));
+        assert_eq!(status, 200);
+        assert!(
+            String::from_utf8_lossy(&body).contains("\"reason\":\"LISTEN_REPORT_NOT_ELIGIBLE\"")
+        );
 
         // 没有守卫的路由 GET / POST 通吃，都往下走
         let (status, _, _) = request_method(port, &host, "POST", "/api/kugou/lyric", &[]).await;
@@ -1248,6 +1323,55 @@ mod tests {
         let value = parse_body(&body);
         assert_eq!(value["loggedIn"], serde_json::json!(false));
         assert_eq!(value["hasCookie"], serde_json::json!(false));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// QQ 曲库四条路由：没有 cookie 时的三个早退分支 + 缺 mid 的 400。
+    ///
+    /// 成功路径（三路并发、分页、喜欢卡、歌手/专辑映射）由 `mineradio-core` 的
+    /// 22 条回放钉着；这里只验接线：登录态读取、id 别名、参数夹取、错误体形状。
+    #[tokio::test]
+    async fn qq_catalog_routes_early_return_without_cookie() {
+        let (root, dir) = isolated_public_dir("mineradio-qq-catalog-route");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 没登录：自建/收藏/喜欢三路都不发出，直接空列表
+        let (status, _, body) = request(port, &host, "/api/qq/user/playlists", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["provider"], serde_json::json!("qq"));
+        assert_eq!(value["playlists"], serde_json::json!([]));
+
+        // 2) 没登录：歌单曲目也直接空列表（`id` 别名 `disstid` 同一条）
+        for path in [
+            "/api/qq/playlist/tracks?id=111",
+            "/api/qq/playlist/tracks?disstid=111",
+        ] {
+            let (status, _, body) = request(port, &host, path, &[]).await;
+            assert_eq!(status, 200, "{path} {}", String::from_utf8_lossy(&body));
+            let value = parse_body(&body);
+            assert_eq!(value["loggedIn"], serde_json::json!(false));
+            assert_eq!(value["tracks"], serde_json::json!([]));
+        }
+
+        // 3) 缺 mid：400 + 该路由自己的错误体（album 的两个别名都空才算缺）
+        let (status, _, body) = request(port, &host, "/api/qq/artist/detail", &[]).await;
+        assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["error"], serde_json::json!("MISSING_SINGER_MID"));
+        assert_eq!(value["artist"], serde_json::Value::Null);
+        assert_eq!(value["songs"], serde_json::json!([]));
+
+        let (status, _, body) = request(port, &host, "/api/qq/album/detail", &[]).await;
+        assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["error"], serde_json::json!("MISSING_ALBUM_MID"));
+        assert_eq!(value["album"], serde_json::Value::Null);
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&root);
@@ -3083,6 +3207,101 @@ mod tests {
         assert_eq!(status, 404, "路径穿越必须 404");
         assert!(!String::from_utf8_lossy(&body).contains("TOP-SECRET"));
         let _ = std::fs::remove_file(&secret);
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn listen_report_route_reports_rejections_like_js() {
+        let dir = fixture_dir();
+        let journal = dir.join("listen-sync-journal.json");
+        let handle = start_with_listen_sync(dir.clone(), journal.clone())
+            .await
+            .unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 形状合法但没登录：JS 回 200 + accepted:true + *_LOGIN_REQUIRED（不是 401）
+        let (status, headers, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/listen/report",
+            r#"{"provider":"netease","song":{"id":123,"type":"song","source":"netease"},"sessionId":"session-aaaa","listenMs":150000,"durationMs":180000}"#,
+        )
+        .await;
+        assert_eq!(status, 200, "未登录是软失败");
+        assert_eq!(
+            header_of(&headers, "content-type").as_deref(),
+            Some("application/json; charset=utf-8")
+        );
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains(r#""accepted":true"#), "{text}");
+        assert!(
+            text.contains(r#""reason":"NETEASE_LOGIN_REQUIRED""#),
+            "{text}"
+        );
+        assert!(text.contains(r#""platformSubmitted":false"#), "{text}");
+
+        // 2) 汽水同理：没 cookie 直接判登录
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/listen/report",
+            r#"{"provider":"qishui","song":{"id":"7123","type":"song","source":"qishui"},"sessionId":"session-bbbb","listenMs":150000,"durationMs":180000}"#,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(
+            text.contains(r#""reason":"QISHUI_LOGIN_REQUIRED""#),
+            "{text}"
+        );
+
+        // 3) 别的平台：JS 也回 200，只是没得写
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/listen/report",
+            r#"{"provider":"spotify","song":{"id":"x","type":"song","source":"spotify"},"sessionId":"session-cccc","listenMs":150000,"durationMs":180000}"#,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(
+            text.contains(r#""reason":"PLATFORM_DURATION_WRITE_UNAVAILABLE""#),
+            "{text}"
+        );
+
+        // 4) 不满足门槛：200 + accepted:false + requiredMs
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/listen/report",
+            r#"{"provider":"netease","song":{"id":123,"type":"song"},"sessionId":"session-dddd","listenMs":1000,"durationMs":180000}"#,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let text = String::from_utf8_lossy(&body).to_string();
+        assert!(text.contains(r#""accepted":false"#), "{text}");
+        assert!(text.contains("LISTEN_REPORT_NOT_ELIGIBLE"), "{text}");
+        assert!(text.contains(r#""requiredMs":30000"#), "{text}");
+
+        // 5) 空体 / 非对象体都归一成 {}，走同一分支，不 500
+        for payload in ["", "[]", "not-json"] {
+            let (status, _, body) =
+                request_body(port, &host, "POST", "/api/listen/report", payload).await;
+            assert_eq!(status, 200, "{payload}");
+            let text = String::from_utf8_lossy(&body).to_string();
+            assert!(text.contains("LISTEN_REPORT_NOT_ELIGIBLE"), "{text}");
+        }
+
+        // 6) 全是软失败：账本一条都没写
+        assert!(!journal.exists(), "没有成功提交就不该落盘");
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
