@@ -62,6 +62,7 @@ pub mod qishui_stream;
 pub mod qq_artist_album;
 pub mod qq_common;
 pub mod qq_login;
+pub mod qq_playback;
 pub mod qq_playlist;
 pub mod qq_search;
 pub mod qq_vip;

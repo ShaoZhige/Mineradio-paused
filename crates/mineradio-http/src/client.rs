@@ -47,6 +47,8 @@ use std::fmt;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use futures_util::StreamExt;
+
 #[cfg(test)]
 use crate::tls::TlsBackend;
 use crate::tls::TlsConfig;
@@ -356,6 +358,81 @@ impl HttpClient {
             .await
             .map_err(map_transport_error)?
             .to_vec();
+        Ok(RawResponse {
+            status,
+            headers,
+            body,
+        })
+    }
+
+    /// 只读响应体**前缀**：拿到 `limit` 字节就主动断开。
+    ///
+    /// 对应音频探测里 `res.on('data')` 攒够 8 KB 后 `res.destroy()` 的语义。和
+    /// [`Self::request_bytes`] 的区别只在 body：请求头、状态码、超时完全一致。
+    ///
+    /// 这一层是必须的，不能靠 `Range` 头：音频 CDN 大多数认 `Range`，但也会遇到
+    /// 忽略它的（回 200 + 整首 40 MB）。探测只关心前几个字节的魔数，多拉整首歌
+    /// 既慢又费流量。返回的 `body.len()` 因此**总是 ≤ limit**。
+    pub async fn request_prefix(
+        &self,
+        url: &str,
+        request: &Request,
+        limit: usize,
+    ) -> Result<RawResponse, HttpError> {
+        let timeout = self.timeout_of(request);
+        let client = self.client_for(timeout)?;
+
+        let method = match request.method.as_deref() {
+            Some(raw) => {
+                reqwest::Method::from_bytes(raw.to_uppercase().as_bytes()).map_err(|err| {
+                    HttpError::Client {
+                        detail: format!("非法的方法 {raw}：{err}"),
+                    }
+                })?
+            }
+            None => reqwest::Method::GET,
+        };
+
+        let mut builder = client.request(method, url);
+        for (name, value) in &request.headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        if let Some(body) = &request.body {
+            let bytes: Vec<u8> = body.clone();
+            builder = builder.body(reqwest::Body::wrap_stream(futures_util::stream::once(
+                async move { Ok::<Vec<u8>, std::io::Error>(bytes) },
+            )));
+        }
+
+        let response = match tokio::time::timeout(timeout, builder.send()).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(err)) => return Err(map_transport_error(err)),
+            Err(_) => return Err(HttpError::Timeout),
+        };
+        let status = response.status().as_u16();
+        let headers = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.as_str().to_string(),
+                    value.to_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect();
+
+        let mut stream = response.bytes_stream();
+        let mut body = Vec::with_capacity(limit.min(16 * 1024));
+        while body.len() < limit {
+            match stream.next().await {
+                Some(Ok(chunk)) => {
+                    let take = (limit - body.len()).min(chunk.len());
+                    body.extend_from_slice(&chunk[..take]);
+                }
+                Some(Err(err)) => return Err(map_transport_error(err)),
+                None => break,
+            }
+        }
         Ok(RawResponse {
             status,
             headers,

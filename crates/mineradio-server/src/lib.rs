@@ -1328,6 +1328,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `/api/qq/logout`：清空 `.qq-cookie`（JS 的 `saveQQCookie('')`）。
+    #[tokio::test]
+    async fn qq_logout_clears_the_cookie_file() {
+        let (root, dir) = isolated_public_dir("mineradio-qq-logout");
+        std::fs::write(root.join(".qq-cookie"), "uin=123; qm_keyst=K").unwrap();
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/qq/logout", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["ok"], serde_json::json!(true));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(
+            std::fs::read_to_string(root.join(".qq-cookie")).unwrap(),
+            ""
+        );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// QQ 曲库四条路由：没有 cookie 时的三个早退分支 + 缺 mid 的 400。
     ///
     /// 成功路径（三路并发、分页、喜欢卡、歌手/专辑映射）由 `mineradio-core` 的
@@ -1372,6 +1395,46 @@ mod tests {
         let value = parse_body(&body);
         assert_eq!(value["error"], serde_json::json!("MISSING_ALBUM_MID"));
         assert_eq!(value["album"], serde_json::Value::Null);
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `/api/qq/song/url`、`/api/qq/lyric`、`/api/qq/song/comments`：接线 + 参数缺失分支。
+    ///
+    /// 成功路径（vkey、探测、musicu/老接口歌词、评论分页）由 `mineradio-core` 的
+    /// 12 条回放钉着；这里只验路由认得这三个 URL、缺参时**不发出请求**就回自己的错误体。
+    #[tokio::test]
+    async fn qq_playback_routes_early_return_without_params() {
+        let (root, dir) = isolated_public_dir("mineradio-qq-playback-route");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 缺 mid/id：JS 的 `handleQQSongUrl` 直接回 `MISSING_MID`（200，不是 400）
+        let (status, _, body) = request(port, &host, "/api/qq/song/url", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("qq"));
+        assert_eq!(value["url"], serde_json::json!(""));
+        assert_eq!(value["error"], serde_json::json!("MISSING_MID"));
+
+        // 2) mid 与 id 都空：路由层 400
+        let (status, _, body) = request(port, &host, "/api/qq/lyric", &[]).await;
+        assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(
+            value["error"],
+            serde_json::json!("Missing QQ song mid or id")
+        );
+        assert_eq!(value["lyric"], serde_json::json!(""));
+
+        // 3) 评论缺 id/mid：JS 回 `Missing QQ song id` + 空列表（200）
+        let (status, _, body) = request(port, &host, "/api/qq/song/comments", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["error"], serde_json::json!("Missing QQ song id"));
+        assert_eq!(value["comments"], serde_json::json!([]));
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&root);

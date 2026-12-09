@@ -4229,3 +4229,38 @@ server 侧整段进内存再按 64 KiB 切块（JS 是流式）。2 小时 128 k
 （musicu GetPlayLyricInfo + legacy 歌词兜底）、`/api/qq/logout`（清 `.qq-cookie`）、
 `/api/qq/song/comments`（分页评论）。song/url 最大：先做 recorder，把 probe 的
 status/reason 也录进去，再按 `quality_candidates` 逐步对拍。
+
+## 附录 F：QQ 播放三读施工记录（2026-12-09，未提交）
+
+附录 E「还剩什么」里的三条（`song/url`、`lyric`、`song/comments`）在这一刀补齐；
+`/api/qq/logout` 也已在曲库刀同轮完成（清 `.qq-cookie` + 清喜欢卡封面缓存）。至此 QQ 系清零。
+
+产物：`crates/mineradio-core/src/qq_playback.rs`（~930 行）、`mineradio-http` 新增
+`Client::request_prefix`（只读响应前缀，供音频探测）、`handlers.rs` 的
+`ReqwestQqPlaybackIo` + 三个 handler + 三条分发臂、`tests/qq_playback_recorded.rs`、
+录制器 `scripts/record-qq-playback.js`、fixture `qq-playback-cases.jsonl`（12 条）。
+
+### 抄错的点（按踩坑顺序）
+
+1. **JS 的 probe 有两层**：路由调的是 `probeQQAudioUrl`（server.js:3681 薄包装），
+   真正判定在 `probePlaybackAudioUrl`（3634）。录制器桩要对准后者，否则参数/返回值都对不上。
+2. **`requestPrefix` 不能只靠 `Range`**：CDN 可能忽略 Range 回整首 200，读完 8 KB
+   就断开才是 JS `res.destroy()` 的等价物。
+3. **探测成功不只看状态码**：`ok = (200|206) && sample>=512 && 非文本 Content-Type &&
+   magic 非空`。`audio_probe_magic` 复用 `qq_common`。
+4. **候选是 sip × purl 的笛卡尔积**：外层 sip、内层 purl；每试一次扣
+   `min(2000, deadline-now)` 的总预算（6.2s），`remaining<300` 就停。
+5. **降级体字段顺序即契约**：`url` 空但 `error/reason/message/qqCode/rawMessage/tried/probeFailures`
+   都要在，且 `qqCode`/`rawMessage` 在 info 为假值时整键省略。
+6. **歌词 id 的类型**：响应里 `id` 是数字（`0`/`12345`），空时是 `''`；不能用 `jsString` 一刀切。
+7. **评论缺 id 时补一次 detail**：`try/catch` 吞错，拿不到就回
+   `Missing QQ song id` 空列表（200），不是 400。
+8. **vkey 的 `timeoutMs` 是 6s**，其它上游 10s —— 这个字段不进录制对比形状。
+
+### 回放怎么钉
+
+`qq-playback-cases.jsonl` 每条带 `cookie`、`random`、`now`、`upstreams`（键是
+`vkey` / `lyric-musicu` / `songdetail:<mid>` / `lyric-legacy:<mid>` / `comments:<topid>:<page>`）、
+`requests`、`probes`、`probeCalls`。断言三件事：每次 HTTP 调用的
+`{url,method,headers,body}`（去掉 route）逐字节相等；每次探测的 `{url,timeoutMs}` 相等；
+最终 body 或错误文本相等。`random`/`now` 由 fixture 固定，`guid` 才可复现。

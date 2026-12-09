@@ -8,9 +8,10 @@
 
 ## 1. 一句话状态
 
-分支 `tauri-rewrite`，HEAD = `e0ce029`，**已推送**；本轮 `listen/report` 一刀**未提交**。
-Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 71 / 125 条**，剩 54 条 501 桩。
-网易云系**清零**（最后补上的是 `song/comments`）。四 crate 全量测试 **85 二进制 / 899 passed /
+分支 `tauri-rewrite`，HEAD = `78cb8d7`（已推送）；本轮 QQ 曲库四读 + 播放三读两刀**未提交**。
+Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 75 / 125 条**，剩 50 条 501 桩。
+网易云系**清零**（最后补上的是 `song/comments`），**QQ 系也清零**（登录/搜索/曲库四读/播放三读）。
+四 crate 全量测试 **85 二进制 / 902 passed /
 0 failed / 2 ignored**，一致性脚本 **67/67**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
 
 ## 2. 目录与入口（三分钟上手）
@@ -40,7 +41,7 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 71 
 
 | 项 | 命令 | 期望 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | 85 二进制 / 899 passed / 0 failed / 2 ignored |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | 85 二进制 / 902 passed / 0 failed / 2 ignored |
 | 格式 | `cargo fmt --all --check` | 干净 |
 | 静态检查 | `cargo clippy -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log --all-targets -- -D warnings` | 干净 |
 | 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 67/67（同上：`dj:check` 既存漂移），约 26 s |

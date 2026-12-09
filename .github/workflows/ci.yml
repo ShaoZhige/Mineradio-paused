@@ -241,6 +241,14 @@ jobs:
       # （剔 `Path`/`Domain`，`sessionid=` 不算登录）、路由三档状态码。
       - name: Listen report fixtures match JS behaviour
         run: npm run listenreport:check
+      # `/api/qq/{user/playlists,playlist/tracks,artist/detail,album/detail}` 22 条：
+      # `Promise.allSettled` 的并发顺序、喜欢卡缓存/占位、歌单二次切页、两种 400 专体。
+      - name: QQ catalog fixtures match JS behaviour
+        run: npm run qqplaylist:check
+      # `/api/qq/{song/url,lyric,song/comments}` 12 条：vkey 体键序、五档音质候选、
+      # sip×purl 穷举与探测结果、歌词两级兜底、评论 page/offset 换算。
+      - name: QQ playback fixtures match JS behaviour
+        run: npm run qqplayback:check
       - name: Cuefield feedback fixtures match JS behaviour
         run: npm run cuefieldfeedback:check
       - name: Update latest orchestration fixtures match JS behaviour

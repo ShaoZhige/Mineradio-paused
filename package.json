@@ -138,7 +138,10 @@
     "gate": "node scripts/gate.js",
     "parity:status": "node scripts/parity-status.js",
     "port:status": "node scripts/port-status.js",
-    "qqplaylist:record": "node scripts/record-qq-playlist.js"
+    "qqplaylist:record": "node scripts/record-qq-playlist.js",
+    "qqplaylist:check": "node scripts/record-qq-playlist.js --check",
+    "qqplayback:record": "node scripts/record-qq-playback.js",
+    "qqplayback:check": "node scripts/record-qq-playback.js --check"
   },
   "build": {
     "appId": "com.mineradio.desktop",

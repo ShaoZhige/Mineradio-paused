@@ -9,7 +9,7 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十九刀）。**服务端 parity 尚未达成**：125 条 `/api` 里
-**71 条**接了真实 handler，其余 54 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
+**75 条**接了真实 handler，其余 50 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
 减去 `handlers.rs` 里出现过的字符串；不要凭肉眼维护的表报数，见 §0.23）。
 **网易云系已清零**（含上一轮漏掉的 `/api/song/comments`，见 §0.23）——
 剩下的 `/api/cuefield/transition` 与 `/api/custom-source/resolve` **都不属于网易云**，
@@ -1399,6 +1399,13 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
   limit 路由层先夹（10~80 / 10~120），缺 mid 回 400 专体（`MISSING_SINGER_MID` /
   `MISSING_ALBUM_MID`）（QQ 曲库刀，**未提交**；`qq_playlist.rs` 740 行 +
   `qq_artist_album.rs` 360 行 + 22 条回放 + 1 条服务端路由测试）
+- `/api/qq/{song/url,lyric,song/comments}` —— QQ 播放三读：vkey 拿五个音质的候选文件名 →
+  多线路（sip）逐个探测（`Range: bytes=0-8191`，2s/次、总预算 6.2s），全失败回降级体
+  （`QQ_URL_UNAVAILABLE` + `restriction`/`tried`/`probeFailures`）；歌词 musicu
+  `GetPlayLyricInfo` 优先、空则回落老 fcg（`songmid`/`g_tk=5381`），base64/HTML 实体都解；
+  评论按 `offset/limit` 换算 page，缺 id 时先用 songdetail 补（QQ 播放三读刀，**未提交**；
+  `qq_playback.rs` ~930 行 + 12 条回放 + 1 条服务端路由测试；`mineradio-http`
+  新增 `request_prefix` 只读响应前缀）
 - `/api/qishui/{status,login/status,logout,signature/status}` —— 汽水本地状态层：
   cookie 会话判定 / `userId` 哈希 / OAuth 缺项 / 签名桥本机探测（第十二刀，**未提交**；
   `qishui_status.rs` + `qishui_host.rs` + 12 条回放 + 16 条单测 + 1 条服务端路由测试）

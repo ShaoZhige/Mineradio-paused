@@ -64,6 +64,7 @@ use mineradio_core::qq_artist_album::{
     handle_qq_album_detail, handle_qq_artist_detail, QqArtistAlbumIo,
 };
 use mineradio_core::qq_login::{self, parse_json_text, QqLoginIo};
+use mineradio_core::qq_playback::{self, QqHttpCall, QqPlaybackIo};
 use mineradio_core::qq_playlist::{
     self, handle_qq_playlist_tracks, handle_qq_user_playlists, QqPlaylistIo,
 };
@@ -307,10 +308,14 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/login/cookie" => Some(netease_login_cookie(state, body.as_deref()).await),
         "/api/qq/login/cookie" => Some(qq_login_cookie(state, body.as_deref()).await),
         "/api/qq/login/status" => Some(qq_login_status(state, &query).await),
+        "/api/qq/logout" => Some(qq_logout(state)),
         "/api/qq/user/playlists" => Some(qq_user_playlists(state).await),
         "/api/qq/playlist/tracks" => Some(qq_playlist_tracks(state, &query).await),
         "/api/qq/artist/detail" => Some(qq_artist_detail(state, &query).await),
         "/api/qq/album/detail" => Some(qq_album_detail(state, &query).await),
+        "/api/qq/song/url" => Some(qq_song_url(state, &query).await),
+        "/api/qq/lyric" => Some(qq_lyric(state, &query).await),
+        "/api/qq/song/comments" => Some(qq_song_comments(state, &query).await),
         "/api/kugou/login/cookie" => Some(kugou_login_cookie(state, body.as_deref()).await),
         "/api/kugou/login/status" => Some(kugou_login_status(state).await),
         // 这两条要真窗口：没有后端（裸跑服务）就走下面的 501 兜底。
@@ -714,6 +719,21 @@ async fn qq_login_status(state: &AppState, query: &Map<String, Value>) -> Respon
     send_json(info, StatusCode::OK)
 }
 
+/// `/api/qq/logout`：清 `.qq-cookie` 与喜欢卡封面缓存，恒回成功。
+///
+/// JS 的 `saveQQCookie('')` 会同时清 `qqVipInfoCache` 与喜欢卡封面缓存；
+/// 前者在 Rust 侧没有进程级缓存（每次请求现探），所以这里只清后者。
+fn qq_logout(state: &AppState) -> Response {
+    write_qq_cookie(state, "");
+    if let Ok(mut covers) = state.qq_liked_cover_cache.lock() {
+        covers.clear();
+    }
+    send_json(
+        json!({ "provider": "qq", "ok": true, "loggedIn": false }),
+        StatusCode::OK,
+    )
+}
+
 /// `/api/qq/user/playlists`：自建 / 收藏 / 喜欢三路并发（`Promise.allSettled` 语义）。
 ///
 /// 前两路失败各自吞成空列表，第三路失败降级成带 warning 的喜欢卡片 —— 都**不**让整个
@@ -859,6 +879,185 @@ async fn qq_album_detail(state: &AppState, query: &Map<String, Value>) -> Respon
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
     }
+}
+
+/// QQ 播放三路由（song/url、lyric、song/comments）的 IO：请求、探测、时钟、随机数。
+struct ReqwestQqPlaybackIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+}
+
+impl ReqwestQqPlaybackIo<'_> {
+    async fn send(&self, call: &QqHttpCall) -> Result<String, String> {
+        let mut request =
+            HttpRequest::get().timeout(std::time::Duration::from_millis(call.timeout_ms));
+        for (name, value) in &call.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        if call.body.is_some() || call.method != "GET" {
+            request = request.method(call.method);
+        }
+        if let Some(body) = &call.body {
+            request = request.body(body.clone());
+        }
+        match self.client.request_text(&call.url, &request).await {
+            Ok(text) => Ok(text),
+            // JS `requestText`：非 2xx 抛 `HTTP <status>`，调用方按这个字符串兜底。
+            Err(error) => match error.status_code() {
+                Some(status) => Err(format!("HTTP {}", status as i64)),
+                None => Err(error.message()),
+            },
+        }
+    }
+}
+
+impl QqPlaybackIo for ReqwestQqPlaybackIo<'_> {
+    async fn http(&self, call: &QqHttpCall) -> Result<String, String> {
+        self.send(call).await
+    }
+
+    async fn probe_audio(&self, url: &str, timeout_ms: i64) -> Value {
+        let timeout_ms = timeout_ms.max(800) as u64;
+        let request = HttpRequest::get()
+            .timeout(std::time::Duration::from_millis(timeout_ms))
+            .header(
+                "range",
+                format!("bytes=0-{}", qq_playback::AUDIO_URL_PROBE_BYTES - 1),
+            )
+            .header("accept", "*/*")
+            .header("referer", "https://y.qq.com/")
+            .header("user-agent", DESKTOP_CHROME_UA);
+        match self
+            .client
+            .request_prefix(url, &request, qq_playback::AUDIO_URL_PROBE_BYTES)
+            .await
+        {
+            Ok(raw) => qq_playback::evaluate_audio_probe(
+                raw.status as i64,
+                raw.header("content-type").unwrap_or_default(),
+                &raw.body,
+            ),
+            // `probePlaybackAudioUrl` 把超时和其它网络错误都折成 `{ok:false, reason}`。
+            Err(mineradio_http::HttpError::Timeout) => {
+                json!({ "ok": false, "status": 0, "reason": "timeout" })
+            }
+            Err(_) => json!({ "ok": false, "status": 0, "reason": "network" }),
+        }
+    }
+
+    fn cookie(&self) -> &str {
+        &self.cookie
+    }
+
+    fn now_ms(&self) -> i64 {
+        now_millis() as i64
+    }
+
+    fn random(&self) -> f64 {
+        let mut bytes = [0u8; 8];
+        fill_random(&mut bytes);
+        let raw = u64::from_le_bytes(bytes);
+        // 取高 53 位 → [0,1) 的 double，同 `Math.random`。
+        (raw >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// `/api/qq/song/url`：vkey → 候选直链 → 逐个探测，返回第一个可播的。
+async fn qq_song_url(state: &AppState, query: &Map<String, Value>) -> Response {
+    let mid = first_query(query, &["mid", "id"]);
+    let media_mid = first_query(query, &["mediaMid", "media_mid"]);
+    let quality = query_str(query, "quality");
+    // JS 的 `playbackHints` 只取 query 里的这五个键，`||` 语义 → 取第一个非空。
+    let hints = json!({
+        "vipRequired": first_query(query, &["vipRequired"]),
+        "needVip": first_query(query, &["needVip", "need_vip"]),
+        "onlyVipPlayable": first_query(query, &["onlyVipPlayable", "only_vip_playable"]),
+        "privilege": first_query(query, &["privilege", "mediaPrivilege", "media_privilege"]),
+        "fee": first_query(query, &["fee"]),
+    });
+    let cookie = read_qq_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "qq", "url": "", "playable": false, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestQqPlaybackIo { client, cookie };
+    match qq_playback::handle_qq_song_url(&io, mid, media_mid, quality, &hints).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qq", "url": "", "playable": false, "error": error }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/qq/lyric`：musicu 优先，空则回落老 fcg 接口。
+async fn qq_lyric(state: &AppState, query: &Map<String, Value>) -> Response {
+    let mid = first_query(query, &["mid", "songmid"]);
+    let id = first_query(query, &["id", "qqId"]);
+    if mid.is_empty() && id.is_empty() {
+        return send_json(
+            json!({ "provider": "qq", "error": "Missing QQ song mid or id", "lyric": "" }),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let cookie = read_qq_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "qq", "error": "TLS backend unavailable", "lyric": "" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestQqPlaybackIo { client, cookie };
+    match qq_playback::handle_qq_lyric(&io, mid, &Value::String(id.to_string())).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qq", "error": error, "lyric": "" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `/api/qq/song/comments`：`limit` 夹到 [6,50]（缺省 20），`offset` 下限 0。
+async fn qq_song_comments(state: &AppState, query: &Map<String, Value>) -> Response {
+    let id = first_query(query, &["id", "qqId"]);
+    let mid = first_query(query, &["mid", "songmid"]);
+    let limit = qq_playlist::clamp_int(
+        &Value::String(query_str(query, "limit").to_string()),
+        6,
+        50,
+        20,
+    );
+    let offset = qq_playlist::clamp_int(
+        &Value::String(query_str(query, "offset").to_string()),
+        0,
+        9_007_199_254_740_991,
+        0,
+    );
+    let cookie = read_qq_cookie(state);
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "qq", "error": "TLS backend unavailable", "comments": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let io = ReqwestQqPlaybackIo { client, cookie };
+    match qq_playback::handle_qq_song_comments(&io, id, mid, limit, offset).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "provider": "qq", "error": error, "comments": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// `query.mid || query.id` 这类「取第一个非空」的语义。
+fn first_query<'a>(query: &'a Map<String, Value>, keys: &[&str]) -> &'a str {
+    keys.iter()
+        .map(|key| query_str(query, key))
+        .find(|value| !value.is_empty())
+        .unwrap_or("")
 }
 
 fn kugou_cookie_path(state: &AppState) -> std::path::PathBuf {
