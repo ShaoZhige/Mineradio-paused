@@ -108,10 +108,11 @@ Spotify partner 12 条 → Spotify client 13 条（先做技术验证）→ cuef
 
 ## 6. 工作区怎么用（前任整理过的约定）
 
-- **`ztest/` 被 gitignore，但有 160 MB 历史垃圾**（截图、日志、临时探针）。交接时已把本轮
-  临时文件删掉；剩下的都是历史文件，**不要为了「干净」整目录删** ——
-  `ztest/cargo.bat`、`ztest/run-all-checks.js`、`smoke-desktop.js`、`probe-desktop-ipc.js`
-  是**闸门的一部分**，删了闸门就断。
+- **`ztest/` 被 gitignore**，交接时从 160 MB 清到 **47 MB**（删的是
+  `collation-spike/target` 那 113 MB cargo 编译产物，结论早已进 `REWRITE-PLAN`）。
+  剩下**不要为了「干净」整目录删**：`ztest/cargo.bat`、`run-all-checks.js`、
+  `smoke-desktop.js`、`probe-desktop-ipc.js` 是**闸门件**；`ztest/am-profile`（27 MB）是
+  三个 AM 探针脚本共用的 WebView2 profile。
 - **`userdata/` 与 `.cookie` 系列全是真凭据**，已在 gitignore 里，别提交、别打印。
 - 新增一致性检查要同时改三处：`package.json` 的 `*:check`、`.github/workflows/ci.yml`、
   `scripts/record-*.js --check`。漏了 CI 不会红，只会悄悄不跑。
