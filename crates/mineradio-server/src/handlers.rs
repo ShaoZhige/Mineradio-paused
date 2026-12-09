@@ -248,6 +248,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/qq/search" => Some(qq_search(state, &query).await),
         "/api/kugou/search" => Some(kugou_search(state, &query).await),
         "/api/discover/home" => Some(discover_home_route(state).await),
+        "/api/weather/radio" => Some(weather_radio(state, &query).await),
         "/api/lyric" => Some(netease_lyric(state, &query).await),
         "/api/album/detail" => Some(netease_album_detail(state, &query).await),
         "/api/podcast/hot" => Some(podcast_hot(state, &query).await),
@@ -3006,6 +3007,136 @@ async fn netease_search(state: &AppState, query: &Map<String, Value>) -> Respons
             json!({ "error": error, "songs": [] }),
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
+    }
+}
+
+/// `/api/weather/radio`：open-meteo（geocode + forecast）+ 网易云搜索编排。
+///
+/// 编排全在 [`mineradio_core::weather_open_meteo::build_weather_radio`]，这里只做三件事：
+/// 拼 `params`（路由 query → JS 那个对象）、接两个出网实现、按 `ok` 折状态码。
+///
+/// ## `params` 必须逐字照抄路由那一行
+///
+/// ```js
+/// { city: get('city') || get('q') || '', lat: get('lat'), lon: get('lon'),
+///   timezone: get('timezone') || '' }
+/// ```
+///
+/// 🔴 `lat` / `lon` 缺失时是 **`null`**（不是 `''`）—— `clampNumber(null)` 与
+/// `clampNumber('')` 都是 `NaN`，但 `JSON.stringify` 之后一个是 `null` 一个是 `""`，
+/// 回放能看出差别。另外 `city` / `timezone` 走 `||`，空串要继续往后落。
+async fn weather_radio(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::weather_open_meteo::{build_weather_radio, now_ms, system_local_hour};
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            mineradio_core::weather_open_meteo::weather_radio_failure("TLS backend unavailable"),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+
+    let params = weather_radio_params(query);
+
+    let meteo = ReqwestOpenMeteoIo { client };
+    let search = ReqwestWeatherSearchIo {
+        client,
+        cookie: read_cookie(state),
+    };
+    let body = build_weather_radio(&meteo, &search, &params, system_local_hour(), now_ms()).await;
+    let status = if body.get("ok").and_then(Value::as_bool) == Some(true) {
+        StatusCode::OK
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    send_json(body, status)
+}
+
+/// 路由 query → `buildWeatherRadio` 的 `params`。
+///
+/// ```js
+/// { city: get('city') || get('q') || '', lat: get('lat'), lon: get('lon'),
+///   timezone: get('timezone') || '' }
+/// ```
+///
+/// 🔴 `lat` / `lon` 缺失时是 **`null`**，不是 `''` —— `clampNumber` 对两者都返回 `NaN`，
+/// 但 `JSON.stringify` 之后一个是 `null` 一个是 `""`，回放能看出差别。
+pub(crate) fn weather_radio_params(query: &Map<String, Value>) -> Value {
+    let truthy = |key: &str| -> Option<Value> {
+        query
+            .get(key)
+            .filter(|value| mineradio_core::js::js_truthy(value))
+            .cloned()
+    };
+    json!({
+        "city": truthy("city")
+            .or_else(|| truthy("q"))
+            .unwrap_or_else(|| Value::from("")),
+        "lat": query.get("lat").cloned().unwrap_or(Value::Null),
+        "lon": query.get("lon").cloned().unwrap_or(Value::Null),
+        "timezone": truthy("timezone").unwrap_or_else(|| Value::from("")),
+    })
+}
+
+/// [`OpenMeteoIo`] 的 reqwest 实现：`requestJson(url, { headers: { 'User-Agent': UA } })`。
+struct ReqwestOpenMeteoIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl mineradio_core::weather_open_meteo::OpenMeteoIo for ReqwestOpenMeteoIo<'_> {
+    fn get_json(
+        &self,
+        url: &str,
+    ) -> impl std::future::Future<Output = Result<Value, String>> + Send {
+        let request = mineradio_http::Request::get().header("User-Agent", DESKTOP_CHROME_UA);
+        async move {
+            match self.client.request_json(url, &request).await {
+                Ok(value) => Ok(value),
+                // `HTTP <code>` / `Invalid JSON from <url>` —— 与 JS `err.message` 逐字一致。
+                Err(err) => Err(err.message()),
+            }
+        }
+    }
+}
+
+/// [`WeatherSearchIo`] 的实现：把 `handleSearch(keywords, 6)` 折到网易云搜索编排上。
+///
+/// cookie 与 `/api/search` 同源（`<project_root>/.cookie`，只读），空串按「未登录」处理。
+struct ReqwestWeatherSearchIo<'a> {
+    client: &'a HttpClient,
+    cookie: String,
+}
+
+impl mineradio_core::weather_open_meteo::WeatherSearchIo for ReqwestWeatherSearchIo<'_> {
+    fn search(
+        &self,
+        keywords: &str,
+        limit: i64,
+    ) -> impl std::future::Future<Output = Result<Vec<Value>, String>> + Send {
+        use mineradio_core::netease_search::{search_with_status, SearchParams};
+
+        let params = SearchParams {
+            keywords: keywords.to_string(),
+            limit,
+            offset: 0,
+            cookie: if self.cookie.is_empty() {
+                Value::Null
+            } else {
+                Value::String(self.cookie.clone())
+            },
+            user_agent: DESKTOP_CHROME_UA.to_string(),
+        };
+        let io = ReqwestNeteaseIo {
+            client: self.client,
+        };
+        async move {
+            let (status, songs) = search_with_status(&io, &params).await?;
+            if status == 200 {
+                Ok(songs)
+            } else {
+                // JS 的 `cloudsearch` 这时候会 reject，`allSettled` 把它吞掉。
+                Err(format!("NETEASE_SEARCH_{status}"))
+            }
+        }
     }
 }
 

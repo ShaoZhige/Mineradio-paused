@@ -1791,6 +1791,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `/api/weather/radio` 的 params 拼装：`null` 与 `''` 必须分开。
+    ///
+    /// 这条不起服务 —— 起了就会真出网到 open-meteo（CI 里不通，只会等满 10s 超时）。
+    /// 拼装本身是纯函数，直接调；真实编排由 `weather_open_meteo_recorded` 的 15 条回放钉着。
+    #[test]
+    fn weather_radio_params_keep_null_and_empty_string_apart() {
+        let build = |value: serde_json::Value| {
+            handlers::weather_radio_params(value.as_object().expect("query 是对象"))
+        };
+
+        // 什么都不给：city / timezone 是空串，lat / lon 是 null（不是 ''）。
+        assert_eq!(
+            build(serde_json::json!({})),
+            serde_json::json!({ "city": "", "lat": null, "lon": null, "timezone": "" })
+        );
+
+        // `city=''` 是假值 → 落到 `q`。
+        assert_eq!(
+            build(serde_json::json!({ "city": "", "q": "杭州" }))["city"],
+            serde_json::json!("杭州")
+        );
+        // 给了 city 就优先用它，`q` 不参与。
+        assert_eq!(
+            build(serde_json::json!({ "city": "上海", "q": "杭州" }))["city"],
+            serde_json::json!("上海")
+        );
+
+        // 🔴 显式空串的 lat / lon 要**原样保留**（'' 不是 null）：两者都让 clampNumber
+        // 返回 NaN，但 JSON 形状不同。
+        assert_eq!(
+            build(serde_json::json!({ "lat": "", "lon": "" })),
+            serde_json::json!({ "city": "", "lat": "", "lon": "", "timezone": "" })
+        );
+
+        // 有坐标就照抄字符串，不做数值化（`String(...)` 是后面拼 URL 时才发生的）。
+        let params = build(
+            serde_json::json!({ "lat": "31.2", "lon": "121.4", "timezone": "Asia/Shanghai" }),
+        );
+        assert_eq!(params["lat"], serde_json::json!("31.2"));
+        assert_eq!(params["timezone"], serde_json::json!("Asia/Shanghai"));
+    }
+
     /// `/api/podcast/dj-beatmap`：url 先校验，再出网。
     ///
     /// 两级证据：非法 url 是 400 且**一次 HTTP 都不发**（JS 在 `try` 里先判

@@ -74,4 +74,5 @@ pub mod static_assets;
 pub mod update_check;
 pub mod update_fetch;
 pub mod weather_ip_location;
+pub mod weather_open_meteo;
 pub mod weather_radio;

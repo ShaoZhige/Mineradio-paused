@@ -339,6 +339,8 @@ jobs:
         run: npm run neteasesubscribe:check
       - name: Netease podcast fixtures match JS behaviour
         run: npm run neteasepodcast:check
+      - name: Open-Meteo / weather radio fixtures match JS behaviour
+        run: npm run weatherradio:check
 
   required-gate:
     if: always()
