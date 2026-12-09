@@ -188,9 +188,9 @@ pub struct PipelineAnalyzer<'a, I: ?Sized, P: ?Sized, W: Fn(&str)> {
 
 impl<I, P, W> Analyzer for PipelineAnalyzer<'_, I, P, W>
 where
-    I: AudioIo + ?Sized,
-    P: DecoderProvider + ?Sized,
-    W: Fn(&str),
+    I: AudioIo + Sync + ?Sized,
+    P: DecoderProvider + Sync + ?Sized,
+    W: Fn(&str) + Sync,
 {
     async fn call(
         &self,

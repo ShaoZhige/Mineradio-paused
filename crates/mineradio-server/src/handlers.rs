@@ -75,6 +75,76 @@ const AUDIO_UPSTREAM_TIMEOUT_MS: u64 = 9_000;
 /// `/api/beatmap/cache` POST 的请求体上限。JS 侧的 `readRequestBody` 也是按流累积，
 /// 没有显式上限；这里给一个宽松值，只防"把整个内存吃光"。
 const BEATMAP_CACHE_BODY_LIMIT: usize = 8 * 1024 * 1024;
+/// `/api/podcast/dj-beatmap` 的单次分析预算。
+///
+/// JS 侧这里没有显式超时（`fetch` 默认无限等），但一条 2 小时的播客要取 100 MB 再整段
+/// 解码，几分钟是常态。给 5 分钟：短到能拦住挂死的上游，长到不会误杀真实分析。
+const DJ_BEATMAP_TIMEOUT_MS: u64 = 300_000;
+
+/// `dj_pipeline::AudioIo` 的 reqwest 实现。
+///
+/// 与 JS 的差别只有一处：JS 用 `resp.body.getReader()` 流式喂解码器，这里
+/// [`HttpClient::request_bytes`] 会把整份音频一次性读进内存，再按 64 KiB 切成「块」交给
+/// 编排层（`decode.chunks` 这个调试字段因此与 Node 的流块数同量级）。
+/// 一首 2 小时 128 kbps 的播客约 115 MB —— 与 `/api/audio` 那条整段缓冲同一笔账，
+/// 流式改造留到 P4 的音频链路专项。
+struct ReqwestAudioIo<'a> {
+    client: &'a HttpClient,
+}
+
+impl ReqwestAudioIo<'_> {
+    fn request(&self, user_agent: Option<&str>, range: Option<&str>) -> HttpRequest {
+        let mut request = HttpRequest::get()
+            .timeout(std::time::Duration::from_millis(DJ_BEATMAP_TIMEOUT_MS))
+            .header(
+                "User-Agent",
+                user_agent.unwrap_or(mineradio_core::dj_pipeline::DEFAULT_UA),
+            )
+            // JS 两条取流分支都恒带这个 Referer，缺了网易云的 CDN 会回 403。
+            .header("Referer", "https://music.163.com/");
+        if let Some(value) = range {
+            request = request.header("Range", value);
+        }
+        request
+    }
+}
+
+impl mineradio_core::dj_pipeline::AudioIo for ReqwestAudioIo<'_> {
+    async fn head_content_length(&self, url: &str, user_agent: Option<&str>) -> Option<f64> {
+        // HEAD 失败 / 没这个头 / 不是数字，全都退成 `None` —— 编排层静默回落到整段分析。
+        let request = self.request(user_agent, None).method("HEAD");
+        let raw = self.client.request_bytes(url, &request).await.ok()?;
+        raw.header("content-length")
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0)
+    }
+
+    async fn fetch(
+        &self,
+        url: &str,
+        user_agent: Option<&str>,
+        range: Option<&str>,
+    ) -> Result<mineradio_core::dj_pipeline::FetchedAudio, String> {
+        let request = self.request(user_agent, range);
+        let raw = self
+            .client
+            .request_bytes(url, &request)
+            .await
+            .map_err(|error| error.message())?;
+        let body = raw.body;
+        let chunks = body
+            .chunks(64 * 1024)
+            .map(|chunk| chunk.to_vec())
+            .collect::<Vec<_>>();
+        Ok(mineradio_core::dj_pipeline::FetchedAudio {
+            status: raw.status,
+            // JS 判的是 `resp.body` 存不存在：只有 204 / 205 这类「规范上不许带体」的
+            // 响应才没有流。200 + 0 字节仍然算有体（走完 while 循环就结束）。
+            has_body: !matches!(raw.status, 204 | 205),
+            chunks,
+        })
+    }
+}
 
 /// 认领一条路由。`None` = 没搬，调用方回 501。
 pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> Option<Response> {
@@ -186,6 +256,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/podcast/search" => Some(netease_podcast_search(state, &query).await),
         "/api/podcast/my" => Some(netease_podcast_my(state).await),
         "/api/podcast/my/items" => Some(netease_podcast_my_items(state, &query).await),
+        "/api/podcast/dj-beatmap" => Some(podcast_dj_beatmap(state, &query).await),
         "/api/artist/detail" => Some(netease_artist_detail(state, &query).await),
         "/api/playlist/tracks" => Some(netease_playlist_tracks(state, &query).await),
         "/api/song/url" => Some(netease_song_url(state, &query).await),
@@ -4369,6 +4440,76 @@ async fn netease_song_comment_like(
     send_json(payload, status_of(status))
 }
 
+fn query_number(query: &Map<String, Value>, key: &str) -> f64 {
+    let value = query.get(key).unwrap_or(&Value::Null);
+    mineradio_core::js::js_number(value).max(0.0)
+}
+
+/// `/api/podcast/dj-beatmap`：给一段播客音频算服务器端 beatmap。
+///
+/// 参数全从 query 来（`url` / `duration` / `intro`），**不需要登录**。`intro > 0` 走
+/// 「只解前 90~240 秒」的 partial 路径，否则走三档分流的整段路径。
+async fn podcast_dj_beatmap(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::dj_decoder::SymphoniaDecoders;
+    use mineradio_core::dj_pipeline::{analyze_intro, analyze_stream, DjOptions, DEFAULT_UA};
+
+    let audio_url = query.get("url").and_then(Value::as_str).unwrap_or("");
+    let lower = audio_url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return send_json(
+            json!({ "error": "Invalid audio url" }),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "ok": false, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+
+    let duration = query_number(query, "duration");
+    let intro = query_number(query, "intro");
+    let opts = DjOptions {
+        duration_sec: Some(duration),
+        intro_sec: Some(intro),
+        // JS 传的是 `server.js` 的 `UA`（与 `DEFAULT_UA` 逐字相同）。
+        user_agent: Some(DEFAULT_UA.to_string()),
+        prefer_quality_full_stream: false,
+    };
+
+    let analyzed_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0);
+
+    let io = ReqwestAudioIo { client };
+    let decoders = SymphoniaDecoders;
+    let result = if intro > 0.0 {
+        analyze_intro(&io, &decoders, audio_url, &opts, analyzed_at).await
+    } else {
+        // JS 是 `console.warn`：「整段高质量」失败回落抽样的那一条。
+        let mut warn = |message: &str| eprintln!("{message}");
+        analyze_stream(&io, &decoders, audio_url, &opts, analyzed_at, &mut warn).await
+    };
+
+    match result {
+        Ok(map) => send_json(json!({ "ok": true, "map": map.to_json() }), StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "ok": false, "error": error }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+/// 建一个带默认超时的 HTTP 客户端。服务启动时建一次，所有 handler 共用
+/// （`HttpClient` 内部按 (超时, TLS 配置) 缓存 `reqwest::Client`，复用才有意义）。
+///
+/// TLS 栈由 `MINERADIO_TLS_BACKEND` 等环境变量决定（见 `mineradio_http::tls`）。
+/// 配置非法时**打一行红字再回退系统栈**：这里返回 `Option`，没有把错误抛给启动流程的
+/// 通道，而让整个服务起不来比"用默认栈继续"更糟。要拿到硬错误请用探针
+/// （`examples/tls_probe`，它走 `TlsConfig::from_env` 并直接退出）。
 pub(crate) fn new_http_client() -> Option<HttpClient> {
     match HttpClient::from_env() {
         Ok(client) => Some(client),

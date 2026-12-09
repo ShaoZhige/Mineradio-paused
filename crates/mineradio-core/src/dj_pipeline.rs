@@ -40,7 +40,10 @@ pub struct DecodedAudio {
 }
 
 /// MP3 解码器。`decode(&[])` 是 JS 里挤尾部残留样本的那次调用。
-pub trait MpegDecoder {
+///
+/// `Send` 是给 axum 用的：解码器实例要跨 `await` 活在整个分析过程中，handler 的
+/// future 必须 `Send`（symphonia 的 `Decoder` 本身就是 `Send + Sync`）。
+pub trait MpegDecoder: Send {
     fn decode(&mut self, chunk: &[u8]) -> Option<DecodedAudio>;
 }
 
@@ -61,17 +64,23 @@ pub struct FetchedAudio {
 
 /// HTTP 侧。HEAD 只为拿 content-length，拿不到就是 `None`。
 ///
-/// 与 `qishui_auth::AuthHost` 同样不加 `Send` 约束：这几条编排函数本身就在单线程
-/// 的 axum handler 里 await，硬加会在适配层炸掉。
-#[allow(async_fn_in_trait)]
+/// 两个方法都显式返回 `impl Future + Send` 而不是写成 `async fn`：axum 0.8 要求
+/// handler 的 future `Send`，而泛型函数里 `I::fetch(..).await` 的 `Send` 性无法从
+/// `async fn` 的 RPITIT 推出来。写成带 `+ Send` 的返回类型后，实现方少写了那个约束
+/// 会直接编译不过（这正是我们要的）。
 pub trait AudioIo {
-    async fn head_content_length(&self, url: &str, user_agent: Option<&str>) -> Option<f64>;
-    async fn fetch(
+    fn head_content_length(
+        &self,
+        url: &str,
+        user_agent: Option<&str>,
+    ) -> impl std::future::Future<Output = Option<f64>> + Send;
+
+    fn fetch(
         &self,
         url: &str,
         user_agent: Option<&str>,
         range: Option<&str>,
-    ) -> Result<FetchedAudio, String>;
+    ) -> impl std::future::Future<Output = Result<FetchedAudio, String>> + Send;
 }
 
 /// `decodePodcastDjEnergyRange` 的入参。
@@ -155,8 +164,8 @@ pub async fn decode_energy_range<I, P>(
     opts: &RangeDecodeOptions,
 ) -> Result<RangeEnergy, String>
 where
-    I: AudioIo + ?Sized,
-    P: DecoderProvider + ?Sized,
+    I: AudioIo + Sync + ?Sized,
+    P: DecoderProvider + Sync + ?Sized,
 {
     let mut decoder = decoders.open();
     let hop_sec = PcmEnergy::hop_for_range(opts.duration_sec);
@@ -224,8 +233,8 @@ pub async fn analyze_intro<I, P>(
     analyzed_at: i64,
 ) -> Result<BeatMap, String>
 where
-    I: AudioIo + ?Sized,
-    P: DecoderProvider + ?Sized,
+    I: AudioIo + Sync + ?Sized,
+    P: DecoderProvider + Sync + ?Sized,
 {
     if !is_http_url(url) {
         return Err("Invalid audio url".to_string());
@@ -298,8 +307,8 @@ pub async fn analyze_stream_full<I, P>(
     analyzed_at: i64,
 ) -> Result<BeatMap, String>
 where
-    I: AudioIo + ?Sized,
-    P: DecoderProvider + ?Sized,
+    I: AudioIo + Sync + ?Sized,
+    P: DecoderProvider + Sync + ?Sized,
 {
     let mut decoder = decoders.open();
     let duration_hint = opts.duration_hint();
@@ -375,8 +384,8 @@ pub async fn analyze_range_samples<I, P>(
     analyzed_at: i64,
 ) -> Result<BeatMap, String>
 where
-    I: AudioIo + ?Sized,
-    P: DecoderProvider + ?Sized,
+    I: AudioIo + Sync + ?Sized,
+    P: DecoderProvider + Sync + ?Sized,
 {
     let duration = opts.duration_hint();
     if duration == 0.0 {
@@ -460,11 +469,11 @@ pub async fn analyze_stream<I, P>(
     url: &str,
     opts: &DjOptions,
     analyzed_at: i64,
-    warn: &mut dyn FnMut(&str),
+    warn: &mut (dyn FnMut(&str) + Send),
 ) -> Result<BeatMap, String>
 where
-    I: AudioIo + ?Sized,
-    P: DecoderProvider + ?Sized,
+    I: AudioIo + Sync + ?Sized,
+    P: DecoderProvider + Sync + ?Sized,
 {
     if !is_http_url(url) {
         return Err("Invalid audio url".to_string());

@@ -7,8 +7,6 @@
 //! 纯整数算法（xorshift32 → 取高 16 位），两侧逐样本完全相同，所以从 lowEnergy 往后
 //! 的一切（beats / debug / decode 统计）都能拿 1e-9 的相对容差比，不需要放宽。
 
-use std::cell::{Cell, RefCell};
-
 use mineradio_core::dj_analyzer::BeatMap;
 use mineradio_core::dj_pipeline::{
     analyze_intro, analyze_range_samples, analyze_stream, AudioIo, DecodedAudio, DecoderProvider,
@@ -216,8 +214,10 @@ struct StubIo {
     fail_first_get: bool,
     fail_status: u16,
     no_body: bool,
-    gets: Cell<usize>,
-    calls: RefCell<Vec<Value>>,
+    gets: std::sync::atomic::AtomicUsize,
+    // `AudioIo` 现在要求 `Sync`（axum 的 handler future 必须 Send），
+    // 于是记录调用只能走 Mutex，不能用 Cell / RefCell。
+    calls: std::sync::Mutex<Vec<Value>>,
 }
 
 impl StubIo {
@@ -235,13 +235,13 @@ impl StubIo {
             fail_first_get: spec["failFirstGet"].as_bool().unwrap_or(false),
             fail_status: spec["failStatus"].as_u64().unwrap_or(500) as u16,
             no_body: spec["noBody"].as_bool().unwrap_or(false),
-            gets: Cell::new(0),
-            calls: RefCell::new(Vec::new()),
+            gets: std::sync::atomic::AtomicUsize::new(0),
+            calls: std::sync::Mutex::new(Vec::new()),
         }
     }
 
     fn push_call(&self, method: &str, range: Option<&str>) {
-        self.calls.borrow_mut().push(serde_json::json!({
+        self.calls.lock().unwrap().push(serde_json::json!({
             "method": method,
             "range": range,
         }));
@@ -280,8 +280,7 @@ impl AudioIo for StubIo {
         range: Option<&str>,
     ) -> Result<FetchedAudio, String> {
         self.push_call("GET", range);
-        let gets = self.gets.get() + 1;
-        self.gets.set(gets);
+        let gets = self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let status = if self.fail_first_get && gets == 1 {
             self.fail_status
         } else {
@@ -350,7 +349,7 @@ async fn pipeline_cases_match_js() {
         compare(
             &format!("{tag} :: calls"),
             &expected_calls,
-            &Value::Array(io.calls.borrow().clone()),
+            &Value::Array(io.calls.lock().unwrap().clone()),
             TOL,
         );
 
@@ -420,8 +419,8 @@ async fn limit_sec_breaks_after_enough_audio() {
         fail_first_get: false,
         fail_status: 500,
         no_body: false,
-        gets: Cell::new(0),
-        calls: RefCell::new(Vec::new()),
+        gets: std::sync::atomic::AtomicUsize::new(0),
+        calls: std::sync::Mutex::new(Vec::new()),
     };
 
     let out = mineradio_core::dj_pipeline::decode_energy_range(

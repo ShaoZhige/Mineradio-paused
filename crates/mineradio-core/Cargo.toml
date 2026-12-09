@@ -52,6 +52,12 @@ mineradio-http = { path = "../mineradio-http" }
 # 这边用 SVG 渲染器（关掉 image，不拖 image/png），前端 img.src 两种都认。
 # 像素差异不做比对 —— 二维码是「扫得出来就行」，见 netease_login_qr.rs 头注释。
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
+# `/api/podcast/dj-beatmap` 的 MP3 解码。JS 侧是 `mpg123-decoder`（WASM），Rust 侧
+# 换任何解码器都不可能逐字节一致 —— `dj_pipeline` 因此只验「同一串 PCM 喂进来编排
+# 结果对不对」。选 symphonia 的理由：纯 Rust（无 C 库/cmake/NASM），只开 mp3 一个
+# feature，坏帧自带容错（播客流的尾巴经常被 Range 切在半帧上）。
+# `default-features = false` 是关键：默认会拖 aac/flac/isomp4 一大票。
+symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
 
 [dev-dependencies]
 # resolve_qq_vip_from_probes 是 async，回放要在运行时里跑。

@@ -1791,6 +1791,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `/api/podcast/dj-beatmap`：url 先校验，再出网。
+    ///
+    /// 两级证据：非法 url 是 400 且**一次 HTTP 都不发**（JS 在 `try` 里先判
+    /// `/^https?:\/\//i`）；合法但连不上的上游回 500 `{ok:false, error}`。
+    /// 用 `127.0.0.1:1` 而不是外网地址 —— 端口无监听，连接立刻被拒，不会拖慢闸门。
+    #[tokio::test]
+    async fn dj_beatmap_validates_url_before_touching_the_network() {
+        let (root, dir) = isolated_public_dir("mineradio-dj-beatmap");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let invalid_url = serde_json::json!("Invalid audio url");
+        for path in [
+            "/api/podcast/dj-beatmap",
+            "/api/podcast/dj-beatmap?url=",
+            "/api/podcast/dj-beatmap?url=ftp%3A%2F%2Fexample.com%2Fa.mp3",
+            "/api/podcast/dj-beatmap?url=%2Frelative%2Fa.mp3",
+            // 大小写也算：`HTTP://` 在 JS 那边是合法的，但这条测的是「不以 http 开头」
+            "/api/podcast/dj-beatmap?url=httpx%3A%2F%2Fexample.com%2Fa.mp3",
+        ] {
+            let (status, _, body) = request(port, &host, path, &[]).await;
+            assert_eq!(status, 400, "{path}：{}", String::from_utf8_lossy(&body));
+            let value = parse_body(&body);
+            assert_eq!(value["error"], invalid_url, "{path}");
+            assert!(value.get("ok").is_none(), "{path}：400 不带 ok 键");
+        }
+
+        // 合法 url、但上游连不上：整段路径与 intro 路径都要回 500 `{ok:false}`。
+        for path in [
+            "/api/podcast/dj-beatmap?url=http%3A%2F%2F127.0.0.1%3A1%2Fa.mp3",
+            "/api/podcast/dj-beatmap?url=http%3A%2F%2F127.0.0.1%3A1%2Fa.mp3&intro=120",
+        ] {
+            let (status, _, body) = request(port, &host, path, &[]).await;
+            assert_eq!(status, 500, "{path}：{}", String::from_utf8_lossy(&body));
+            let value = parse_body(&body);
+            assert_eq!(value["ok"], serde_json::json!(false), "{path}");
+            assert!(
+                value["error"]
+                    .as_str()
+                    .map(|text| !text.is_empty())
+                    .unwrap_or(false),
+                "{path}：{}",
+                String::from_utf8_lossy(&body)
+            );
+        }
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// 订阅 / 评论点赞四条：没有 `.cookie` 时**先 401、零出网**。
     ///
     /// 与红心、建歌单同一套守卫（`requireLogin`）。特别测两个容易改坏的先后顺序：
