@@ -110,6 +110,11 @@ struct AppState {
     /// 封面当稳定封面，避免卡片封面在翻页时闪成默认图。放状态层的原因是 handler
     /// 里 new 一个等于每次请求都是空缓存。
     qq_liked_cover_cache: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    /// `/api/kugou/song/url` 的进程级缓存（URL 15 分钟 + 会员探测 TTL）。
+    ///
+    /// 与 JS 的模块级 `kugouPlaybackUrlCache` / `kugouPlaybackVipCache` 一致：
+    /// 跨请求命中才有意义（前端同一首歌反复点、翻页）。放 handler 里等于没有缓存。
+    kugou_playback: Arc<mineradio_core::kugou_playback::KugouPlaybackState>,
     /// 汽水扫码登录的后端。空槽 = 裸跑服务（没有窗口），两条扫码路由回 501。
     ///
     /// 为什么走 trait 而不是直接依赖宿主：`/api/qishui/login/qrcode` 要在一个**真实的
@@ -418,6 +423,7 @@ async fn start_inner(
         kugou_search_cache: Arc::new(mineradio_core::kugou_search::KugouSearchCache::new()),
         listen_journal,
         qq_liked_cover_cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        kugou_playback: Arc::new(mineradio_core::kugou_playback::KugouPlaybackState::new()),
         logger: logger.clone(),
         qishui_qr,
         apple_music_lyrics: Arc::new(std::sync::Mutex::new(
@@ -1616,6 +1622,35 @@ mod tests {
     }
 
     /// `/api/kugou/lyric`：缺 hash 的 400 判定（成功路径由 8 条回放钉着）。
+    #[tokio::test]
+    async fn kugou_song_url_route_returns_payload_for_guest() {
+        let (root, dir) = isolated_public_dir("mineradio-kugou-song-url-route");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 没 hash：JS 的路由把它当普通 payload 回 200（不是 4xx/5xx）。
+        let (status, _, body) = request(port, &host, "/api/kugou/song/url", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("kugou"));
+        assert_eq!(value["url"], serde_json::json!(""));
+        assert_eq!(value["playable"], serde_json::json!(false));
+        assert_eq!(value["error"], serde_json::json!("MISSING_HASH"));
+
+        // 酷狗一族在 JS 里没有方式守卫（守卫表 `guard: None`），POST 也直接进 handler。
+        let (status, _, body) =
+            request_method(port, &host, "POST", "/api/kugou/song/url", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            parse_body(&body)["error"],
+            serde_json::json!("MISSING_HASH")
+        );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn kugou_lyric_route_rejects_missing_hash() {
         let (root, dir) = isolated_public_dir("mineradio-kugou-lyric-route");

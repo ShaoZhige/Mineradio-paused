@@ -25,6 +25,7 @@ pub mod kugou_login;
 pub mod kugou_lyric;
 pub mod kugou_mapping;
 pub mod kugou_membership;
+pub mod kugou_playback;
 pub mod kugou_search;
 pub mod kugou_social;
 pub mod listen_report;

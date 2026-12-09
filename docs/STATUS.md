@@ -9,7 +9,7 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十九刀）。**服务端 parity 尚未达成**：125 条 `/api` 里
-**83 条**接了真实 handler，其余 42 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
+**84 条**接了真实 handler，其余 41 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
 减去 `handlers.rs` 里出现过的字符串；不要凭肉眼维护的表报数，见 §0.23）。
 **网易云系已清零**（含上一轮漏掉的 `/api/song/comments`，见 §0.23）——
 剩下的 `/api/cuefield/transition` 与 `/api/custom-source/resolve` **都不属于网易云**，
@@ -1303,14 +1303,14 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 
 | crate | 行数 |
 |---|---:|
-| `mineradio-core` | 76,643（159 个 `.rs`，含测试） |
-| `mineradio-http` | 2,183 |
-| `mineradio-log` | 1,930 |
-| `mineradio-server` | 11,354（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
-| **合计** | **92,110 行 / 182 个 `.rs`** |
+| `mineradio-core` | 78,058（161 个 `.rs`，含测试） |
+| `mineradio-http` | 2,192 |
+| `mineradio-log` | 1,938 |
+| `mineradio-server` | 11,490（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
+| **合计** | **93,678 行 / 184 个 `.rs`** |
 
-测试资源：`mineradio-core` 下 **78 个集成测试文件 / 80 份 fixture**（另加一条
-`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **71 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放 / 酷狗歌单 / 歌词 / 社交五组录制器）。
+测试资源：`mineradio-core` 下 **79 个集成测试文件 / 81 份 fixture**（另加一条
+`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **73 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放 / 酷狗歌单 / 歌词 / 社交 / 播放六组录制器）。
 第十六刀之后 `mineradio-core` 多了 1,484 行，其中 **610 行是生成物**
 （`apple_music_page.rs`，六个 JS 函数的源码原文）。
 
@@ -1339,7 +1339,9 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 - `/api/kugou/{logout,user/playlists,playlist/tracks}` —— 酷狗歌单两读（第五十四刀，已提交 `b390760`）
 - `/api/kugou/lyric` —— krcs 搜索 → 下载 → 尽力 base64（第五十五刀，已提交 `46c7e37`；`kugou_lyric.rs` + 8 条回放）
 - `/api/kugou/{recommendations,song/like/check,song/like,playlist/add-song}` —— 酷狗社交四路由
-  （第五十六刀，未提交；`kugou_social.rs` 安卓网关签名 / H5 取喜欢歌单 id / 翻页找 fileid，8 条回放）
+  （第五十六刀，已提交 `64aa15a`；`kugou_social.rs` 安卓网关签名 / H5 取喜欢歌单 id / 翻页找 fileid，8 条回放）
+- `/api/kugou/song/url` —— H5 签名 → 网页 → 移动 → 网关五档降级 + 试听判定 + 本进程 URL 缓存
+  （第五十七刀，未提交；`kugou_playback.rs` + 8 条回放 + 3 单测；VIP 探测走 `kugou_membership.rs`）
 - `/api/beatmap/cache` —— GET/POST + 405 方法守卫（第三十八刀）
 - `/api/beatmap/cache/status` —— 缓存启用状态与盘符（第三十九刀）
 - `/api/cuefield/feedback` —— 切歌过渡的本地反馈，GET 读统计 / POST 追加 / 其余 405
@@ -1485,11 +1487,11 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
   业务码非 200 时 `request.js` 会 **reject**，路由 catch 成 500 `{comments: []}`
   （第二十七刀，已提交；`netease_song_comments.rs` 402 行 + 15 条回放 + 3 单测）
 
-**剩余 58 条仍是 501 桩**（差集口径，见 §0.23）。它们不是「再搬几千行纯函数」能解决的：每条都要接
+**剩余 41 条仍是 501 桩**（差集口径，见 §0.23）。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
 
-⚠️ **「不出网」的路由已用尽**。第五十五刀之后（现为 84 条），
+⚠️ **「不出网」的路由已用尽**。第五十七刀之后（现为 84 条），
 **每一条**都要读账号凭据（QQ / 酷狗 / 汽水 / Spotify token；网易云的搜索 / 歌词 / 专辑已接）
 或依赖 Tauri 侧还没有的运行时（Spotify CDP 会话状态机、自定义音源 resolver）。
 

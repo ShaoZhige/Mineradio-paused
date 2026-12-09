@@ -331,6 +331,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/kugou/user/playlists" => Some(kugou_user_playlists(state).await),
         "/api/kugou/playlist/tracks" => Some(kugou_playlist_tracks(state, &query).await),
         "/api/kugou/lyric" => Some(kugou_lyric(state, &query).await),
+        "/api/kugou/song/url" => Some(kugou_song_url(state, &query).await),
         "/api/kugou/recommendations" => Some(kugou_recommendations(state, &query).await),
         "/api/kugou/song/like/check" => Some(kugou_song_like_check(state, &query).await),
         "/api/kugou/song/like" => Some(kugou_song_like(state, &query, body.as_deref()).await),
@@ -1561,6 +1562,99 @@ async fn kugou_lyric(state: &AppState, query: &Map<String, Value>) -> Response {
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
     }
+}
+
+/// `/api/kugou/song/url`：播放地址编排。
+///
+/// 参数映射照 JS 路由块：每个 query 键先取 camelCase 再取 snake_case 兜底；核心只认
+/// JS 的对象键名（`vipRequired` / `needVip` / `onlyVipPlayable` / `privilege`），
+/// 所以兜底在 server 层做完。错误也写在 payload 里（200）——与 JS 一致。
+async fn kugou_song_url(state: &AppState, query: &Map<String, Value>) -> Response {
+    use mineradio_core::kugou_playback::handle_kugou_song_url;
+
+    let pick = |first: &str, second: &str| -> Value {
+        let value = query_str(query, first);
+        Value::String(if value.is_empty() {
+            query_str(query, second).to_string()
+        } else {
+            value.to_string()
+        })
+    };
+    let pick3 = |first: &str, second: &str, third: &str| -> Value {
+        for key in [first, second, third] {
+            let value = query_str(query, key);
+            if !value.is_empty() {
+                return Value::String(value.to_string());
+            }
+        }
+        Value::String(String::new())
+    };
+
+    let mut params = Map::new();
+    params.insert("hash".into(), pick("hash", "id"));
+    params.insert("albumId".into(), pick("albumId", "album_id"));
+    params.insert("hqHash".into(), pick("hqHash", "hq_hash"));
+    params.insert("sqHash".into(), pick("sqHash", "sq_hash"));
+    params.insert("resHash".into(), pick("resHash", "res_hash"));
+    params.insert(
+        "quality".into(),
+        Value::String(query_str(query, "quality").to_string()),
+    );
+    params.insert(
+        "vipRequired".into(),
+        Value::String(query_str(query, "vipRequired").to_string()),
+    );
+    params.insert("needVip".into(), pick("needVip", "need_vip"));
+    params.insert(
+        "onlyVipPlayable".into(),
+        pick("onlyVipPlayable", "only_vip_playable"),
+    );
+    params.insert(
+        "privilege".into(),
+        pick3("privilege", "mediaPrivilege", "media_privilege"),
+    );
+    params.insert(
+        "fee".into(),
+        Value::String(query_str(query, "fee").to_string()),
+    );
+    // 两个 id 各有自己的兜底链（JS 里是两次独立的三元），不能互相借用。
+    let mut album_audio_id = query_str(query, "albumAudioId");
+    if album_audio_id.is_empty() {
+        album_audio_id = query_str(query, "album_audio_id");
+    }
+    if album_audio_id.is_empty() {
+        album_audio_id = query_str(query, "mixSongId");
+    }
+    let mut mix_song_id = query_str(query, "mixSongId");
+    if mix_song_id.is_empty() {
+        mix_song_id = query_str(query, "albumAudioId");
+    }
+    if mix_song_id.is_empty() {
+        mix_song_id = query_str(query, "album_audio_id");
+    }
+    params.insert(
+        "albumAudioId".into(),
+        Value::String(album_audio_id.to_string()),
+    );
+    params.insert("mixSongId".into(), Value::String(mix_song_id.to_string()));
+
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "provider": "kugou", "url": "", "playable": false, "error": "TLS backend unavailable" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    let cookie = read_kugou_cookie(state);
+    let io = ReqwestKugouIo { client };
+    let body = handle_kugou_song_url(
+        &io,
+        &Value::Object(params),
+        &cookie,
+        now_ms(),
+        &state.kugou_playback,
+    )
+    .await;
+    send_json(body, StatusCode::OK)
 }
 
 fn qishui_token_path(state: &AppState) -> std::path::PathBuf {

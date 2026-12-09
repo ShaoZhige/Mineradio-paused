@@ -8,11 +8,11 @@
 
 ## 1. 一句话状态
 
-分支 `tauri-rewrite`，HEAD = `46c7e37`（已推送）；本轮酷狗 K1/K2/K3 三批
-（歌单两读+登出 / 歌词 / 社交四路由）**未提交**。
-Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 83 / 125 条**，剩 42 条 501 桩。
-网易云系**清零**，**QQ 系清零**，**酷狗只剩 `song/url` 一条**。
-四 crate 全量测试 **86 二进制 / 918 passed /
+分支 `tauri-rewrite`，HEAD = `e44faf1`（已推送）；酷狗 K1/K2/K3 三批
+（歌单两读+登出 / 歌词 / 社交四路由）已提交（`b390760` `46c7e37` `64aa15a`），本轮 `song/url` 一刀**未提交**。
+Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 84 / 125 条**，剩 41 条 501 桩。
+网易云系**清零**，**QQ 系清零**，**酷狗系清零**。
+四 crate 全量测试 **86 二进制 / 923 passed /
 0 failed / 2 ignored**，一致性脚本 **71/71**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
 
 ## 2. 目录与入口（三分钟上手）
@@ -42,7 +42,7 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 83 
 
 | 项 | 命令 | 期望 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | 86 二进制 / 918 passed / 0 failed / 2 ignored |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | 86 二进制 / 923 passed / 0 failed / 2 ignored |
 | 格式 | `cargo fmt --all --check` | 干净 |
 | 静态检查 | `cargo clippy -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log --all-targets -- -D warnings` | 干净 |
 | 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 67/67（同上：`dj:check` 既存漂移），约 26 s |
@@ -86,14 +86,14 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 83 
 | 平台 | 未接 | JS 侧成本 | 判断 |
 |---|---|---|---|
 | **QQ** | 0 条 | ✅ 曲库四读 + 播放三读 + 登出全部接完（第五十二/五十三刀） | — |
-| **酷狗** | 1 条（`song/url`） | 歌单两读 + 登出 + 歌词 + 社交四路由已接；`song/url` 要 VIP 成员态 + 五档策略 + 试听探测，`kugou_membership.rs`(1,421) 已搬 | ⭐ **下一刀**；注意 `total: 0` 是上游间歇性空，不是 bug |
+| **酷狗** | 0 条 | ✅ 歌单两读 + 登出 + 歌词 + 社交四路由 + `song/url` 全部接完（第五十四~五十七刀，`song/url` 未提交） | — |
 | **汽水** | 14 条 | `qishui_media.rs`(2,140) + `qishui_stream.rs`(1,100) + `qishui_auth.rs`(1,481) 已搬，`qishui-api.js` 3,845 行 | 中，映射现成但要吃 `a_bogus` 签名 |
 | **Spotify** | 25 条（含 `client/*` 13 条） | `spotify-partner.js`(587) + `spotify-cdp.js`(775) + `spotify-cdp-bridge.js`(243)；`spotify_cdp_session.rs`(1,039) 已有状态机与 `CdpTransport` trait，**但没有 ws 实现**（`Cargo.toml` 里没有 tungstenite） | ⚠️ 后置：`client/*` 13 条是**控制本机 Spotify 客户端**，需要 CDP over WebSocket，等于要先选 ws 依赖 + 验能否 attach |
 | `cuefield/transition` | 1 条 | 入口 34 行，但吃 `transition-window-planner.js`(1,352) + `recipe-planner.js`(1,287) + 十几个模块，**只搬了 feedback 半边** | ⚠️ 独立子系统，3~4 刀 |
 | `custom-source/resolve` | 1 条 | `desktop/custom-source/` 1,580 行，靠 Electron `BrowserWindow` + `runtime-preload.js` 跑用户脚本 | 🔴 **先定架构**，不是搬函数（见下） |
 | `listen/report` | 1 条 | ✅ **已接**（2026-12-09 晚，未提交）：`listen_report.rs` 编排 + `ReqwestListenReportIo` + `AppState.listen_journal`（`data/listen-sync-journal.json`）+ 录制回放测试 + 路由契约测试（已提交 `78cb8d7`） | — |
 
-**建议的刀序**：酷狗 `song/url` → 汽水 14 条 →
+**建议的刀序**：汽水 14 条 →
 Spotify partner 12 条 → Spotify client 13 条（先做技术验证）→ cuefield → custom-source。
 
 ### 5.1 `custom-source` 的架构题（要你先拍板）

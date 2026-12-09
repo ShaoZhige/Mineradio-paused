@@ -4342,3 +4342,34 @@ fixture `kugou-social-cases.jsonl`（8 条）、`tests/kugou_social_recorded.rs`
    `"200"` 也当 200。
 6. **未登录门槛不一致**：`recommendations`/`like/check` 回 **200** + `KUGOU_AUTH_REQUIRED`，
    `song/like`/`playlist/add-song` 回 **401**；`add-song` 的 `Missing playlist id` 在 401 之后。
+
+## 附录 J：酷狗播放地址施工记录（2026-12-09，K4，未提交）
+
+产物：`crates/mineradio-core/src/kugou_playback.rs`（~950 行，含 3 条单测：
+会员探测解析 / 试听判定 / 五档降级顺序）、录制器 `scripts/record-kugou-playback.js`、
+fixture `kugou-playback-cases.jsonl`（8 条）、`tests/kugou_playback_recorded.rs`、
+`handlers.rs` 的 `kugou_song_url` + 分发臂 + 一条契约测试、`AppState.kugou_playback`
+（URL 缓存 15 分钟 / 上限 240 条，会员探测 TTL 10 分钟与 JS 模块级缓存对齐）。
+`/api/kugou/song/url` 从 501 变成真编排。
+
+### 关键语义（照抄 JS 的坑）
+
+1. **会员探测先于取地址**：`fetchVipInfo` → `attachPlaybackStatus` → `effectiveQuality`；
+   会员档没权益时直接 `vip_required`（不发取地址请求），非会员档没权益先回落到
+   `quality_standard`。
+2. **游客提前返回不发请求**：`hash` 缺失 / `memberTrackHint && !hasSession && !playbackKeyReady`
+   都在任何 HTTP 之前短路，回 `MISSING_HASH` / `login_required`（零请求）。
+3. **候选文件名的顺序即策略顺序**：`qualityCandidatesFrom(requestedQuality, templates)`
+   生成 5 档 × 各自 mediaId；`pickPlayUrl` 严格按下标取第一个非空 `url`，不重排。
+4. **试听请求体带 `album_audio_id`**，且 `x-router: trackercdn.kugou.com`；`free_part:1`，
+   `area_code:1`，`module` 用**下划线**的 `cdn_trial` / `cdn_tracker`。
+5. **五档策略顺序**：H5 签名 → 网页（`userid:0&token:`）→ 移动（Android 签名，
+   `x-router:trackercdn.kugou.com`）→ 网页重试 → 安卓网关 `v5/url`（`x-router:gateway.kugou.com`，
+   UA 必须带 `Android`）。成功判据：`status===1 && url`（网关 `status===0 && url`）。
+6. **限制原因判定**：有 `priviledata.vip` + 没会话 → `client_only`；有会话 → `vip_required`；
+   否则看 `privilege` / `fail_process`；`trial` 判定要求 `free_part` 为真且 `privilege<=10`
+   （无 privilege 时 `fail_process===501`）。
+7. **`fileKey` 取 `album_audio_id` / `mixSongId`**，缺了试听探测必然失败（JS 用 `undefined`，
+   请求体里干脆没有该字段）。
+8. **探测预算冻结**：JS 的 `budgetDeadline = Date.now()+9000` 在整个循环里会随真实时间推进；
+   回放需要确定性，Rust 侧 `now_ms()` 只在入口取一次（写死预算），语义等价但回放可复现。

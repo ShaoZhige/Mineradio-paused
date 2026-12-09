@@ -258,6 +258,9 @@ jobs:
 
       - name: 酷狗社交录制检查
         run: npm run kugousocial:check
+
+      - name: 酷狗播放地址录制检查
+        run: npm run kugouplayback:check
       - name: Cuefield feedback fixtures match JS behaviour
         run: npm run cuefieldfeedback:check
       - name: Update latest orchestration fixtures match JS behaviour

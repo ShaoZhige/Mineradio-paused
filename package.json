@@ -147,7 +147,9 @@
     "kugoulyric:record": "node scripts/record-kugou-lyric.js --write",
     "kugoulyric:check": "node scripts/record-kugou-lyric.js --check",
     "kugousocial:record": "node scripts/record-kugou-social.js",
-    "kugousocial:check": "node scripts/record-kugou-social.js --check"
+    "kugousocial:check": "node scripts/record-kugou-social.js --check",
+    "kugouplayback:record": "node scripts/record-kugou-playback.js --write",
+    "kugouplayback:check": "node scripts/record-kugou-playback.js --check"
   },
   "build": {
     "appId": "com.mineradio.desktop",
