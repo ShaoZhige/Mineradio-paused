@@ -42,6 +42,7 @@ pub mod netease_playlist_tracks;
 pub mod netease_podcast_my;
 pub mod netease_request;
 pub mod netease_search;
+pub mod netease_song_comments;
 pub mod netease_song_url;
 pub mod netease_subscribe;
 pub mod netease_user_playlists;

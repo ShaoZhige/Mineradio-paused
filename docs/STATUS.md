@@ -1,4 +1,4 @@
-# Mineradio 当前状态（2026-12-09 02:05 实测核验）
+# Mineradio 当前状态（2026-12-09 13:56 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
@@ -7,13 +7,20 @@
 ## 0. 一句话
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
-（19 个单元 + `server.js` 十八刀）。**服务端 parity 尚未达成**：126 条 `/api` 里
-**61 条**接了真实 handler，其余 65 条仍是 501 桩。第五十一~五十八刀、窗口外壳/状态、
+（19 个单元 + `server.js` 十九刀）。**服务端 parity 尚未达成**：125 条 `/api` 里
+**66 条**接了真实 handler，其余 59 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
+减去 `handlers.rs` 里出现过的字符串；不要凭肉眼维护的表报数，见 §0.23）。
+**网易云系已清零**（含上一轮漏掉的 `/api/song/comments`，见 §0.23）——
+剩下的 `/api/cuefield/transition` 与 `/api/custom-source/resolve` **都不属于网易云**，
+是两个独立子系统（见 §0.21 末表）。
+第五十一~五十八刀、窗口外壳/状态、
 登录卡样式、入口脚本改造、登录窗口宿主**全部已提交并推送**（六笔：
 `06ffa1c` `5155dd1` `78cde8f` `3880a7c` `d775092` `489e096`），第十~十五刀（`11f4a71`）、
 第十六刀 Apple Music 真宿主（`34dc71c`）、第十七刀网易云首页推荐（`172aff7`）全部已提交推送；
-**第十八~二十三刀已提交但未推送**（`25b3144` TLS `a2a2adc` QQ `1c8174e` 酷狗 `1ccf8a6` 文档
-`968ac65` 红心 `294080f` 我的歌单）；**第二十三刀 建歌单/收藏单曲在工作区、未提交**。
+**第十八~二十七刀已提交但未推送**（`25b3144` TLS `a2a2adc` QQ `1c8174e` 酷狗 `1ccf8a6` 文档
+`968ac65` 红心 `294080f` 我的歌单 `b07385f` 建歌单/收藏单曲 `c510df1` 订阅/点赞/播客七条
+`0970f16` DJ 解码运行时 `ad66271` 天气电台，外加网易云评论那一笔（最新，SHA 见 `git log`），
+共 11 笔）。
 
 - 分支：`tauri-rewrite` · HEAD `172aff7`（已推送）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
@@ -29,9 +36,15 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
   TLS 配置 + `examples/tls_probe.rs`；`MINERADIO_TLS_BACKEND=system|rustls`）
 - 已提交 · `294080f`：**第二十二刀 = 网易云「我的歌单」**（`netease_user_playlists.rs` + 23 条回放 +
   9 条单测 + 1 条路由测试 + `scripts/record-netease-user-playlists.js`；`/api/user/playlists` 从 501 变成真编排）
-- 未提交：**第二十三刀 = 建歌单 / 收藏单曲**（`netease_playlist_edit.rs` + `request_body.rs` +
+- 已提交 · `b07385f`：**第二十三刀 = 建歌单 / 收藏单曲**（`netease_playlist_edit.rs` + `request_body.rs` +
   30 条回放 + 4 条单测 + 5 条 `request_body` 单测 + 1 条路由测试 +
   `scripts/record-netease-playlist-edit.js`；`/api/playlist/create` 与 `/api/playlist/add-song` 从 501 变成真编排）
+- 未提交：**第二十四刀 = 订阅 / 点赞 / 播客七条**（`netease_subscribe.rs` + `netease_podcast_my.rs` +
+  72 条回放 + 6 条单测 + 2 条路由测试 + 两个录制脚本；`album/subscribe{,/check}`、
+  `playlist/subscribe`、`song/comments/like`、`podcast/{search,my,my/items}` 从 501 变成真编排）
+- 未提交：**第二十五刀 = 播客 DJ 解码运行时**（`dj_decoder.rs` 自己切帧 + symphonia `MpaDecoder`；
+  `AudioIo` 改成 `impl Future + Send`；`ReqwestAudioIo` + `/api/podcast/dj-beatmap` 接线；
+  12 条解码器单测 + 2 条端到端 + 1 条路由测试）
 - 上一轮事故（磁盘写满 + 文件 delete-pending）**已恢复**
 
 ## 0.12 第十六刀：Apple Music 的 `Requester` 真实现（2026-12-07，已推送 `34dc71c`）
@@ -684,7 +697,7 @@ npm run desktop:probe     # 走 WebView2 CDP，验桥接命令（彩蛋一整圈
 
 **能测**：网易云搜索 / 歌词 / 播放地址 / 专辑详情 / 歌单曲目 / 歌手详情 / 播客热门+详情+节目 /
 登录态查询 / 手填 cookie 登录 / 扫码登录 / 登出 / 平台能力表 / 天气 IP 定位 / beatmap 缓存 / 更新检查。
-**不能测**：其余 70 条 `/api`（501）；`desktopWindow` 的 116 个桥项里只接了 **8 个**
+**不能测**：其余 59 条 `/api`（501）；`desktopWindow` 的 116 个桥项里只接了 **8 个**
 （`minimize` / `toggleFullscreen` / `close` / `getState` / `onStateChange` / 登录彩蛋三条），
 剩下 108 个仍返回 `NOT_IMPLEMENTED` ——
 托盘、桌面歌词、壁纸、全局热键、本地音乐库这些宿主能力都还没有。
@@ -910,20 +923,318 @@ cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 
 | `crates/mineradio-server/src/lib.rs` | 1 条路由测试：无 cookie 时 GET / POST / 带 pid&id 四种形态都是 **401 `LOGIN_REQUIRED`**（登录判定先于参数校验） |
 | `crates/mineradio-core/src/lib.rs` | 注册两个新模块 |
 
-## 1. 本次核验的闸门（2026-12-09 02:05 实跑）
+## 0.20 第二十四刀：订阅 / 点赞 / 播客七条（2026-12-09 13:09，已提交 `c510df1`）
+
+七条路由，两个模块。四条的形态是「`requireLogin` → 一条上游 → `{success, code, body}`」，
+三条是播客的「`getLoginInfo` → 多路合并」。
+
+| 上游 | URI | 加密 | 谁在用 |
+|---|---|---|---|
+| `album_sub` | `/api/album/sub` 或 `/api/album/unsub` | weapi | `album/subscribe` |
+| `album_sublist` | `/api/album/sublist` | weapi | `album/subscribe/check` |
+| `playlist_subscribe` | `/api/playlist/subscribe` 或 `…/unsubscribe` | **eapi** | `playlist/subscribe` |
+| `comment_like` | `/api/v1/comment/like` 或 `…/unlike` | weapi | `song/comments/like` |
+| `cloudsearch` (type 1009) | `/api/cloudsearch/pc` | **eapi** | `podcast/search` |
+| `dj_sublist` / `user_audio` / `dj_paygift` | `/api/djradio/{get/subed,get/byuser,home/paygift/list}` | weapi | `podcast/my{,/items}` |
+| `sati_resource_sub_list` / `record_recent_voice` | `/api/voice/sati/resource/sub/list`、`/api/play-record/voice/list` | **eapi** / weapi | `liked` 的首选与兜底 |
+
+### 🔴 这一刀最值钱的一条：**失败回包没有 `error` 键**
+
+`request.js` reject 出来的是 `{status, body, cookie}` —— **没有 `message`**。而七条路由的
+`catch` 全都写 `sendJSON(res, { …, error: err.message }, 500)`，于是
+`JSON.stringify({ error: undefined })` 把整个键丢掉，回包只剩 `{provider, success: false}`
+或 `{items: []}`。第一版给 `error` 塞了个字符串，回放立刻打红。**别"顺手补"文案。**
+
+### 其余七处照抄 JS
+
+1. **`String(x) !== 'false'` 的假否定**：`subscribed` / `liked` 只在**真的是字符串 `'false'`**
+   或布尔 `false` 时才算取消。`0` / `''` / `'no'` 全部**算订阅**（`String(0)` 是 `'0'`）。
+2. **`body != null` 的宽松判空**：`undefined`（键不存在）与 `null` 都退到 query，再退到
+   `'true'`。`body.subscribed = null` 与不传是同一件事。
+3. **`playlist_subscribe` 取消那条也带 `X-antiCheatToken`**：`data.checkToken` 只在
+   `t === 1` 时塞（值恒为 `APP_CONF.checkToken`），但 `query.checkToken = true` 是
+   **无条件**执行的，于是两条的 eapi `header` 里都有那个头。回放钉住了这个不对称。
+4. **`?cid=` 不是 `commentId`**：`comment_like` 的 query 只认 `commentId`，body 认
+   `commentId` 与 `cid` 两个。写成 `?cid=` 直接 400。
+5. **`threadId` 是字符串拼接**：`'R_SO_4_' + id`，不是数字运算；`commentId` 保留原值
+   （数字 `33` 与字符串 `'33'` 是两个不同的 eapi 载荷）。
+6. **`album/subscribe/check` 的翻页**：最多 8 页、`offset += rows.length`（不是 50）、
+   退出条件是 `!body.hasMore || rows.length < 50`；`rows` 取
+   `Array.isArray(body.data) ? body.data : (body.albums || [])` —— `albums` 不是数组时
+   `forEach` 抛 TypeError，JS 侧就是 500。
+7. **播客两套登录语义**：`my` 与 `my/items` **未登录是 200**（`my` 回三条空集合的 meta，
+   `my/items` 回 `{loggedIn:false, items:[]}`），与订阅那四条相反。
+
+### 播客三条的三处不对称
+
+- **`my` 三路各自 `try/catch`**：`collect` / `created` / `liked` 一条挂掉只让它自己
+  变空集合，整体仍 200、`loggedIn: true`。
+- **`my/items` 没有那层兜底**：上游 reject 直接 500 `{items: []}`（**连 `loggedIn` 都没有**）。
+- **`liked` 两级兜底都吞异常**：`sati` 失败换 `record_recent_voice`，再失败就给空 ——
+  这一路永远不会让请求失败。而 `sati` 完全不吃 `limit` / `offset`（data 是空对象）。
+
+### 两层 clamp 都在回放里
+
+路由层 `max(6, min(30, parseInt(get('limit') || '18') || 18))` 在
+`clamp_search_limit`；`fetchMyPodcastItems` 里 `max(8, min(60, Number(limit) || 30))` 在
+`clamp_podcast_limit`。两层各有一组边界用例（`100 / 1 / abc / 12abc / 0`）——
+`parseInt('12abc')` 是 **12**（前缀解析），这一条专门钉了。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/netease_subscribe.rs`（新，约 560 行） | 四个请求构造器 + 四个 `handle_*`；借 `netease_playlist_edit` 的 `api_status` / `normalize_api_code` |
+| `crates/mineradio-core/src/netease_podcast_my.rs`（新，约 460 行） | 六个上游构造器 + 两层 clamp + `fetch_my_podcast_items` + 三个 `handle_*` |
+| `crates/mineradio-core/tests/netease_subscribe_recorded.rs`（新） | 44 条回放 + 2 条构造器单测 |
+| `crates/mineradio-core/tests/netease_podcast_recorded.rs`（新） | 28 条回放 + 2 条单测（clamp 链、六条上游的 crypto/URI） |
+| `scripts/record-netease-subscribe.js` / `record-netease-podcast.js`（新） | 四条 / 六条上游 `require` **真模块**，只换 `request`；播客那五个映射函数从 `server.js` 切原文 |
+| `crates/mineradio-server/src/handlers.rs` | 一个 `SubscribeIo` / `PodcastIo` 的转调 impl（复用 `ReqwestPlaylistEditIo`）+ 七个 handler + 七条路由 + 三条进 POST 读体白名单 |
+| `crates/mineradio-server/src/lib.rs` | 2 条路由测试：订阅四条「未登录先 401、零出网」；播客三条「未登录 200、空关键词零出网」 |
+
+### 网易云系剩下 4 条，各有硬障碍
+
+| 路由 | 障碍 |
+|---|---|
+| `/api/podcast/dj-beatmap` | `dj_pipeline` 的 `analyze_intro` / `analyze_stream` **已移植且有回放**，但 Rust 侧**没有任何 mp3 解码依赖**（`grep mpg123\|symphonia\|minimp3` 全空），也缺 `AudioIo` / `DecoderProvider` 的生产实现。要新引解码 crate + 两个 Io —— 是独立一刀，不是接路由 |
+| `/api/weather/radio` | `weather_radio.rs` 已有 `build_weather_mood` / `seed_queries` / `order_weather_songs` 等全部零件，缺的是 `fetchOpenMeteoWeather`（open-meteo 预报 + geocode 两条外部 HTTP + `WEATHER_DEFAULT_LOCATION` 兜底）与 `buildWeatherRadio` 的 33 行编排。外部 API 与「本地时区算 hour」两件事要一起解决 |
+| `/api/cuefield/transition` | `planCuefieldTransitionFromCache` 未移植（只有 `cuefield_feedback.rs` 那 1616 行的记录/统计半边） |
+| `/api/custom-source/resolve` | 自定义音源解析器整套未移植 |
+
+## 0.21 第二十五刀：播客 DJ 解码运行时 `/api/podcast/dj-beatmap`（2026-12-09 13:56，已提交 `0970f16`）
+
+上一刀把网易云系清到只剩 4 条时，`podcast/dj-beatmap` 的障碍写的是「Rust 侧没有任何 mp3
+解码依赖」。这一刀补的就是那个运行时：**引 symphonia（纯 Rust，只开 `mp3` 一个 feature）**，
+把它接进 `dj_pipeline` 已经验过回放的编排层。
+
+| 上游 | 谁在用 | 加密 |
+|---|---|---|
+| 无（直接取音频 URL） | `/api/podcast/dj-beatmap` | — |
+
+### 🔴 这一刀最值钱的发现：`MediaSourceStream` 读到 EOF 之后**不会恢复**
+
+第一直觉是「用自己的可增长 `MediaSource` 包一层，反复 `next_packet()`」。实测**不行**：
+
+```
+一次性喂完：packets=300 samples=345600   ← 300 帧 × 1152，正确
+按 1KB 分块：packets=180 samples=207360   ← 少了 40%
+```
+
+`symphonia-core` 的 `MediaSourceStream` 一旦读到 EOF 就把 `end of stream` 记在内部状态里，
+之后 source 再长出新数据它也不读了。而 `FormatReader` 接口不暴露「回退到上一个包末尾」，
+所以「增量喂流」这条路在 symphonia 上走不通。
+
+现在改成**自己做帧边界**：解析 4 字节帧头算帧长 → 把完整帧交给 `MpaDecoder::decode`。
+
+```
+一次性喂完：packets=300 samples=345600
+自切帧分块：packets=299 samples=344448   ← 差额是最后不足一帧的尾巴，符合预期
+```
+
+四个必须照抄的细节：
+
+1. **复用同一个 `MpaDecoder`**。MP3 有 bit reservoir（`main_data_begin` 引用前几帧的主数据），
+   每帧新建解码器会让每帧的第一 granule 解成噪声。切帧可以自己做，解码器状态不能自己管。
+2. **跨块时不能再做「首帧校验下一帧」**。第一版每块都校验，于是「块末尾正好是完整帧 + 半帧」
+   时永远校验不过，`pending` 再也不前进（回放里 `chunked_decoding_matches_single_shot`
+   少一帧、`half_frames_are_released_once_completed` 直接卡死）。现在用一个 `synced`
+   标志：只有**第一次**同步要校验下一帧，之后按帧长顺序推进。
+3. **ID3v2 要跳过**（播客流常见），长度是 syncsafe 的，`flag bit 4` 时再加 10 字节 footer。
+4. **同步不上时截断 buffer**。上游回一页 HTML 时不能让 `pending` 无限涨 —— 超过 64 KiB
+   就只留尾巴 2 KiB。
+
+### `AudioIo` 从「无 Send 约束」改成 `impl Future + Send`
+
+`dj_pipeline` 原来的注释写着「不加 `Send` 约束，这几条编排函数本身就在单线程的 axum handler
+里 await」—— 那句话是错的：axum 0.8 要求 handler 的 future `Send`，而泛型函数里
+`I::fetch(..).await` 的 `Send` 性无法从 `async fn` 的 RPITIT 推出来（`trait X { async fn f() }`
+的 future 对编译期来说不一定 Send）。
+
+改动四处：
+
+- `AudioIo` 的两个方法显式写 `-> impl Future<Output = …> + Send`（实现方用 `async fn` 仍然可以，
+  编译器会替你验 `Send`）；
+- `MpegDecoder: Send`（symphonia 的 `Decoder` 本来就是 `Send + Sync`）；
+- 五个泛型函数加 `I: AudioIo + Sync`、`P: DecoderProvider + Sync`；
+- `analyze_stream` 的 `warn: &mut (dyn FnMut(&str) + Send)`，`PipelineAnalyzer` 的 `W: Fn(&str) + Sync`。
+
+连带把回放桩里的 `Cell` / `RefCell` 换成 `AtomicUsize` / `Mutex`（`Cell` 不是 `Sync`，
+换之前回放测试根本编译不过 —— 这正好说明约束是真的在起作用）。
+
+### server 侧：整段进内存，与 `/api/audio` 同一笔账
+
+JS 是 `resp.body.getReader()` 流式喂解码器；`HttpClient` 现在只有 `request_bytes`，
+所以整份音频会一次性进内存再按 64 KiB 切块。一首 2 小时 128 kbps 的播客约 **115 MB** ——
+和 `/api/audio` 那条整段缓冲是同一类问题，流式改造留到 P4 的音频链路专项。
+
+三个照抄 JS 的点：HEAD 只取 `content-length`（失败 / 没这个头 / 不是数字都静默回落）；
+两条取流分支恒带 `Referer: https://music.163.com/`；`has_body` 只在 204/205 时为假
+（200 + 0 字节仍然算「有流」，JS 走完 while 循环就结束）。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/dj_decoder.rs`（新，约 470 行 + 12 条单测） | `parse_frame_header`（MPEG1/2/2.5 × Layer I/II/III 的比特率表与帧长公式）、`id3v2_length`、`split_frames`、`MpaStreamDecoder`、`SymphoniaDecoders` |
+| `crates/mineradio-core/src/dj_pipeline.rs` | `MpegDecoder: Send`、`AudioIo` 改 `impl Future + Send`、五个泛型函数加 `Sync`、`warn` 加 `Send`；测试桩同步 |
+| `crates/mineradio-core/src/dj_worker.rs` | `PipelineAnalyzer` 的 `I`/`P`/`W` 加 `Sync` |
+| `crates/mineradio-core/tests/dj_decoder_pipeline.rs`（新） | 2 条端到端：真解码器 + 假 HTTP，验 `decodedSamples = 帧数×1152`、`sampleRate` 44100 / `effectiveSampleRate` 11025、intro 路径不带 Range、`limitSec` 掐断生效 |
+| `crates/mineradio-core/tests/dj_pipeline_recorded.rs` | 回放桩的 `Cell`/`RefCell` → `AtomicUsize`/`Mutex`（`Sync` 要求） |
+| `crates/mineradio-server/src/handlers.rs` | `ReqwestAudioIo`（HEAD / GET + Range + Referer，5 分钟预算）、`query_number`、`podcast_dj_beatmap`、路由表一行 |
+| `crates/mineradio-server/src/lib.rs` | 1 条路由测试：5 种非法 url 全 400 `{error}` 且零出网；合法但连不上 `127.0.0.1:1` 回 500 `{ok:false}` |
+| `crates/mineradio-core/Cargo.toml` + `Cargo.lock` | `symphonia = { version = "0.5", default-features = false, features = ["mp3"] }`（默认特性会拖 aac/flac/isomp4 一大票） |
+
+### 剩下 2 条（都不属于网易云）
+
+| 路由 | 归属 | 障碍 |
+|---|---|---|
+| `/api/cuefield/transition` | DJ 跨歌过渡规划 | `planCuefieldTransitionFromCache` 未移植。依赖整个 `cuefield/` 库（**6683 行 JS**，20 个模块）：`section-candidates`(346) / `cue-profile`(218) / `structure-map`(307) / `lrc-anchors`(131) / `lyric-link`(106) / `bridge-planner`(202) / `transition-artifact`(196) / `planner-contracts`(81) / `adapter-mineradio`(186) / `transition-window-planner`(**1352**) + `recipe-planner`(**1287**) + `mineradio-bridge`(717)。只有 `feedback-log`(466) 那半边已搬（`cuefield_feedback.rs`，1616 行） |
+| `/api/custom-source/resolve` | 自定义音源自定义脚本宿主 | `desktop/custom-source/` 整套未移植（1572 行：`runtime`(590) / `manager`(334) / `store`(265) / `protocol`(135) / `runtime-preload`(147) / `music-info`(75) / `redact`(26)）。**它不是一条网易云上游**，而是一个「用户脚本 + 沙箱宿主」子系统：路由只做转发，宿主在 Electron 主进程里用 `node:vm` + 独立进程跑用户脚本。Tauri 侧要先决定脚本宿主怎么承载（`rusty_v8` / 子进程 Node / 禁用），才谈得上接线 |
+
+## 0.22 第二十六刀：天气电台 `/api/weather/radio`（2026-12-09 14:5x，已提交 `ad66271`）
+
+网易云系的最后一条**能闭环的**路由。零件（情绪合成 / 种子查询 / 打分排序）早就在
+`weather_radio.rs` 里并由 247 条回放钉着；这一刀补的是两条外部 HTTP 与装配。
+
+| 上游 | 谁在用 | 加密 |
+|---|---|---|
+| `api.open-meteo.com/v1/forecast` | `/api/weather/radio` | — |
+| `geocoding-api.open-meteo.com/v1/search` | 同上（无坐标时） | — |
+| 网易云 `cloudsearch` | 同上（4 + 2 条关键词各搜 6 首） | 明文 `api` 通道 |
+
+### 🔴 这一刀最值钱的发现：`Number(null)` 是 `0`，会把「没数据」判成「冰点」
+
+第一版直接拿「输出用的 weather 对象」去调 `build_weather_mood`，结果**缺
+`apparent_temperature` 的天气被判成 `snow`**（单测当场打红：期望 `cloudy` 实得 `snow`）。
+
+原因链：JS 内存里 `weather.apparentTemperature = Number(undefined)` 是 **`NaN`**，
+`is_finite` 为假 → `feels` 回落到 `temperature`；而 `JSON.stringify` 之后 `NaN` 变
+**`null`**，`Number(null)` 是 **`0`** → `feels = 0` → 命中 `feels <= 3.0` 的 `snow` 分支。
+
+所以 mood 的输入必须是**内存态视图**：`weatherCode` / `temperature` /
+`apparentTemperature` / `cloudCover` / `windGusts` / `isDay` 为 `null` 时要**删键**
+（缺键的 `Number` 才是 NaN）。见 `mood_input()`。`humidity` / `windSpeed` 不用删 ——
+它们走 `Number(x) || 0`，NaN 与 null 都落 0。
+
+另有一条同源分歧：`open_meteo_weather_label` 对 `Number(undefined)` 应得「天气」兜底，
+对 `Number(null)` 应得「晴」。第一版用 `Value::Null` 顶替缺键，label 也跟着错了。
+
+### 五个照抄 JS 的细节
+
+1. **`clampNumber` 的 fallback 是 `NaN`**：`Number('')` 是 `0`，但它先判 `value === ''`
+   就返回 fallback —— 于是「空串坐标」= 没坐标（走 geocode）。而 `' '` 不等于 `''`，
+   它**真的**会落成 `latitude=0`（单测钉着）。
+2. **`lat` / `lon` 缺失在 `params` 里是 `null`，不是 `''`**。`clampNumber` 对两者都给 NaN，
+   但路由回放能看出形状差别，所以 `weather_radio_params` 显式分开（单测钉着）。
+3. **`String(location.latitude)` 拼 URL**：缺键时 JS 得 `"undefined"`，不是 `"null"`。
+   `string_or_undefined` 专门区分这两种。
+4. **JSON 里 `undefined` 整键消失**：geocode 成功分支的 `latitude` / `longitude` /
+   `admin1` 是「有才插」，不是「插 null」。
+5. **`body.timezone || location.timezone || ''`** 按 truthy 短路，空串要继续往后落。
+
+### 本地时区：`GetLocalTime` 的一次 FFI
+
+`buildWeatherMood(weather)` 用的是 **`new Date().getHours()`（本机时区）**，不是目标城市的。
+为一个整数引 `chrono`（连带 `iana-time-zone`）不划算，所以 `system_local_hour()` 在
+Windows 上直接 `#[link(name = "kernel32")] extern "system" { fn GetLocalTime(...) }`
+（`SYSTEMTIME` 16 字节全 `u16`，`repr(C)` 布局一致）。非 Windows 给 UTC 小时并在注释里
+写明「能编译、语义不精确」—— 本项目当前只发 Windows。
+
+`local_hour` 是**注入参数**而不是函数内取，所以回放的 15 条用例能把「夜里 22 点 → night
+前缀」这类分支也钉住。
+
+### `WeatherSearchIo`：把 `handleSearch` 折成端口
+
+`build_weather_radio` 缺一不可地要搜网易云，但 `SearchIo::send` 是 `async fn in trait`，
+泛型化后推不出 `Send`（axum handler 的 future 必须 Send，与 §0.21 的 `AudioIo` 同一个坑）。
+所以另开一个**只声明搜索意图**的端口：
+
+```rust
+trait WeatherSearchIo {
+    fn search(&self, keywords: &str, limit: i64) -> impl Future<Output = …> + Send;
+}
+```
+
+server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带白拿封面回填），
+失败折成 `Err` —— `join_all` 之后 `into_iter().flatten()` 就是 `Promise.allSettled` 的
+「失败的整条丢掉」。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/weather_open_meteo.rs`（新，约 800 行 + 6 条单测） | `default_location` / `clamp_number` / `OpenMeteoIo` / `WeatherSearchIo` / `resolve_open_meteo_location` / `fetch_open_meteo_weather`（含 `mood_input`）/ `build_weather_radio` / `weather_radio_searches` / `weather_radio_more_searches` / `finish_weather_radio` / `weather_radio_failure` / `system_local_hour` |
+| `crates/mineradio-core/tests/weather_open_meteo_recorded.rs`（新） | 15 条回放（11 条 `weather` + 4 条 `radio`），逐条比对上游 URL、错误文案、完整输出、**搜索调用序列** |
+| `crates/mineradio-core/tests/fixtures/weather-open-meteo-cases.jsonl`（新，15 条） | 录制产物 |
+| `scripts/record-weather-open-meteo.js`（新） | 从 `server.js` 切 16 个函数原文，`requestJson` / `handleSearch` 换成本地桩；`Date.now` 与 `getHours` 都钉死 |
+| `crates/mineradio-server/src/handlers.rs` | `weather_radio` / `weather_radio_params`（`pub(crate)`）/ `ReqwestOpenMeteoIo` / `ReqwestWeatherSearchIo` + 路由表一行 |
+| `crates/mineradio-server/src/lib.rs` | 1 条单测：`weather_radio_params` 的 `null` vs `''`、`city`→`q` 回落（**不起服务** —— 起了就会真出网等满 10s 超时） |
+| `package.json` + `.github/workflows/ci.yml` | `weatherradio:check` 进 CI（一致性脚本 64 → **65**） |
+
+## 0.23 第二十七刀：网易云评论 `/api/song/comments`（2026-12-09 15:5x，已提交（本笔，SHA 见 `git log`））
+
+> ⚠️ **上一刀末尾那句「网易云系已清零」是错的**。核对 `api_routes.rs` 与 `handlers.rs` 的
+> 差集时才发现漏了 `/api/song/comments` —— 它一直躺在「剩下 56 条」里，但没人把它算回
+> 网易云（因为它不在 §0.21 那张「剩下 3 条」表的视野里）。这一刀补上，才是真的清零。
+> 教训：**「剩几条」要用差集算，不要靠肉眼维护的那张表**（一次性脚本见
+> `ztest/.route-audit.js` 的形态：`api_routes.rs` 的 path 集合 − `handlers.rs` 里出现的字符串）。
+
+一条路由两种方法，语义完全不同：
+
+| 方法 | 登录 | 上游 | URI | 加密 |
+|---|---|---|---|---|
+| GET | **否** | `comment_music` | `/api/v1/resource/comments/R_SO_4_<id>` | weapi |
+| POST | **是** | `comment` | `/api/resource/comments/add` 或 `/reply` | weapi |
+
+### 六个照抄 JS 的点
+
+1. **`id` 优先取 body**：`requestBody.id || url.searchParams.get('id')`。GET 时
+   `requestBody` 是 `{}`，所以只看 query。
+2. **读取的 `limit` 下限是 6**（不是 1）：`Math.max(6, Math.min(50, parseInt(...) || 20))`。
+   写成 1..50 会让 `?limit=1` 得到 6 首 —— 前端「加载更多」的步长错位。
+3. **`hot` 只在 `offset === 0` 且 `hotComments` 为真时成立**，此时**整份列表换成
+   `hotComments`**（不是拼接）。
+4. **`.filter(c => c.content)`**：空内容整条丢掉，但它已经过了 `map`。
+5. **POST 的 `t` 是 `replyTo ? 2 : 1`** → `reply` / `add`；`comment.js` 里 `0 → delete`
+   的分支本路由永远走不到。
+6. **`timestamp: Date.now()` 传了但没用** —— 两个模块与 `createOption` 都不读它。
+   所以这一层不接时间参数（抄的是结果，不是调用形状）。
+
+### 🔴 业务码非 200 时 `request.js` 会 reject，不是 resolve
+
+这条把「`send` 返回 `Ok` 就继续」的直觉打掉了：`comment` 上游回 `{code: 250}`（限流）时，
+`request.js` 的 `status = Number(body.code || httpStatus)` 算出 250，落在 `(100,600)` 内
+且不在 `SPECIAL_STATUS_CODES` 白名单 → **throw**，于是路由 `catch` → 500 `{comments: []}`。
+
+第一版只看 `send` 的 `Ok/Err`，把 code 250 当成 200 + `created:false`，回放当场打红
+（期望 500 实得 200）。现在两条分支都先过 `api_status(&response) != 200` 的闸。
+
+### 登录策略是「GET 开、POST 关」，不是在 handler 里判
+
+`requireLogin(res)` 在 JS 里只包了 POST 分支。Rust 侧照抄这个分工，并且**GET 不能走**
+`require_netease_login` —— 那条为了判登录会再出一次网（`user/account`），而 JS 的 GET
+根本没过这一步。GET 直接 `read_cookie(state)`。
+
+路由表测试因此钉住两条相反的顺序：GET 缺 id 是 **400**、POST 缺 id 是 **401**（登录在前）。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/netease_song_comments.rs`（新，约 470 行 + 3 条单测） | `CommentIo` / 两个上游构造器 / `clamp_comments_limit`（下限 6）/ `clamp_comments_offset` / `map_comment` / `handle_song_comments`（GET/POST 分流） |
+| `crates/mineradio-core/tests/netease_song_comments_recorded.rs`（新） | 15 条回放：比对上游 URI / 加密 / 明文 data、回包状态码与 body；未登录的 POST 断言「零出网」 |
+| `crates/mineradio-core/tests/fixtures/netease-song-comments-cases.jsonl`（新，15 条） | 录制产物 |
+| `scripts/record-netease-song-comments.js`（新） | 切 `/api/song/comments` 路由块原文 + `requireLogin` / `normalizeApiCode`；`comment` / `comment_music` 直接 require 官方模块 |
+| `crates/mineradio-server/src/handlers.rs` | `netease_song_comments` / `CommentIo` impl（转调 `ReqwestPlaylistEditIo`）+ 路由表一行 + POST 读体白名单 |
+| `crates/mineradio-server/src/lib.rs` | 1 条路由测试（GET 缺 id → 400 零出网；POST 无 cookie → 401）；**三条把 `/api/song/comments` 当「501 样本」的旧测试换成 `/api/kugou/lyric`** |
+| `package.json` + `.github/workflows/ci.yml` | `songcomments:check` 进 CI（一致性脚本 65 → **66**） |
+
+## 1. 本次核验的闸门（2026-12-09 16:0x 实跑）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **78 个测试二进制全绿 / 825 passed / 0 failed / 2 ignored**，exit 0 |
-| 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed** |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | ✅ **83 个测试二进制全绿 / 861 passed / 0 failed / 2 ignored**，exit 0 |
+| 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed**（本轮未重跑，未改壳） |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
-| 静态检查（壳） | `cargo clippy -p mineradio-desktop --all-targets -- -D warnings` | ✅ 干净（**单 crate 可以跑**，`--workspace` 不行） |
-| 一致性脚本 | 62 个 `*:check` 逐个跑 | ✅ **62/62 一致**（0 失败，`ztest/run-all-checks.js` 23.5s） |
+| 静态检查（壳） | `cargo clippy -p mineradio-desktop --all-targets -- -D warnings` | ✅ 干净（**单 crate 可以跑**，`--workspace` 不行）（本轮未重跑） |
+| 一致性脚本 | 66 个 `*:check` 逐个跑 | ✅ **66/66 一致**（0 失败，`ztest/run-all-checks.js` 25.3s） |
 | 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（60s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
 | **真宿主** | `cargo test -p mineradio-core --test apple_music_host_live -- --ignored` | ✅ 1 passed：WebView2 真页面回 `auth-required`（4.2s，与 JS 基线逐字相同；**本轮未重跑**） |
-| **真实启动** | `npm run desktop:smoke` | ✅ **0 失败**（**本轮未重跑** —— 这一刀只加两条路由；上次 2026-12-08 12:50 实测，12 条路由；真登录态下搜索/歌词/播放地址/播客/首页推荐/QQ 搜索/**酷狗搜索**都通 —— 酷狗那一条上游回 0 首，原因见 §0.15：上游边缘实例间歇返回空，与 TLS 无关） |
+| **真实启动** | `npm run desktop:smoke` | ✅ **0 失败**（**本轮未重跑** —— 这一刀只加一条服务端路由；上次 2026-12-08 12:50 实测，12 条路由；真登录态下搜索/歌词/播放地址/播客/首页推荐/QQ 搜索/**酷狗搜索**都通 —— 酷狗那一条上游回 0 首，原因见 §0.15：上游边缘实例间歇返回空，与 TLS 无关） |
 | **桥接命令** | `npm run desktop:probe`（CDP 注入页面实测） | ✅ **17/17**（彩蛋一整圈 + 拖拽区 + 透明底 + 圆角 + **全屏三类状态** + `window_close` 退进程；本轮未重跑） |
 
 `contract:check` 仍与 v3.3.0 一致：**125 路由 / 130 桥项 / 10 事件**（这一刀只加实现，
@@ -1001,7 +1312,8 @@ cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 
 
 ### 3.1 服务端 handler 接线（下一步主线）
 
-`/api` 共 126 条（另加 `/` 与 `/favicon.ico`）。已接真实 handler 的 **56 条**：
+`/api` 共 125 条去重 path（`api_routes.rs` 里 130 条登记项 —— 同一 path 的 GET / POST
+各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **66 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
@@ -1113,7 +1425,33 @@ cmake + NASM/Go，本机三个都没有。留的出口是 `TlsConfig::apply_to` 
   `parseInt` 是前缀解析（第二十二刀，**未提交**；
   `netease_user_playlists.rs` + 23 条回放 + 9 条单测 + 1 条路由测试）
 
-**剩余 67 条仍是 501 桩**。它们不是「再搬几千行纯函数」能解决的：每条都要接
+- `/api/album/subscribe{,/check}` / `/api/playlist/subscribe` / `/api/song/comments/like` ——
+  订阅与点赞四条：album / playlist 走 weapi，`comment_like` 走 **eapi**（`createOption` 的
+  第二个实参不同就换加密）；`String(x) !== 'false'` 只有字面量 `'false'` 与布尔 `false`
+  算取消，`0` / `''` / `'no'` 全算订阅；取消那条也带 `X-antiCheatToken`；`comment_like`
+  的 query 只认 `commentId`。四条都是先 401 再校参（第二十四刀，已提交 `c510df1`；
+  `netease_subscribe.rs` 543 行 + 44 条回放 + 2 单测 + 1 条路由测试）
+- `/api/podcast/{search,my,my/items}` —— 播客三条：两层 clamp（路由 6..30、
+  `fetchMyPodcastItems` 8..60，`parseInt` 前缀解析）；未登录**不是 401**（200 + 空集合）；
+  `search` 空关键词连 http client 都不用（第二十四刀，已提交 `c510df1`；
+  `netease_podcast_my.rs` 526 行 + 28 条回放 + 2 单测 + 1 条路由测试）
+- `/api/podcast/dj-beatmap` —— 播客 DJ 节拍图：symphonia 只开 mp3 feature，**自己切帧**
+  （`MediaSourceStream` 读到 EOF 不恢复，增量喂流只解出 40% 的帧），帧内不完整的部分跳过
+  但复用同一个 `MpaDecoder`（bit reservoir 要跨帧取尾字节）；`AudioIo` 改
+  `-> impl Future + Send`（axum 0.8 要求 handler future 是 Send）。**整段进内存**
+  （2h / 128 kbps ≈ 115 MB），流式化在 P4（第二十五刀，已提交 `0970f16`；
+  `dj_decoder.rs` 559 行 + 12 单测 + 2 条端到端回放 + 1 条路由测试）
+- `/api/weather/radio` —— 天气电台：open-meteo 的 geocode + forecast 两条外部 HTTP，
+  加 `buildWeatherRadio` 的 4 + 2 搜索编排。`Number(null) === 0` 但内存里缺字段是 `NaN`，
+  所以序列化视图与 `mood_input()` 分开；`clampNumber` 的 fallback 是 NaN（空串走 geocode）；
+  本地时区用 `GetLocalTime` FFI（第二十六刀，已提交 `ad66271`；
+  `weather_open_meteo.rs` 791 行 + 6 单测 + 15 条回放 + 1 条 params 单测）
+- `/api/song/comments` —— 网易云评论：GET 读（不需登录，直接 `read_cookie`，**不走**
+  `require_netease_login` —— 那条为了判登录会再出一次网）/ POST 发或回复（要登录）；
+  业务码非 200 时 `request.js` 会 **reject**，路由 catch 成 500 `{comments: []}`
+  （第二十七刀，已提交；`netease_song_comments.rs` 402 行 + 15 条回放 + 3 单测）
+
+**剩余 59 条仍是 501 桩**（差集口径，见 §0.23）。它们不是「再搬几千行纯函数」能解决的：每条都要接
 `HttpClient` + 账号凭据 + 真实响应验证（网易云 / QQ / 酷狗 / 汽水 / Spotify / Apple Music
 的搜索、歌单、点赞、评论等）。
 

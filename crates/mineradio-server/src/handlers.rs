@@ -182,7 +182,8 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         // 不进白名单）。
         || ((path == "/api/album/subscribe"
             || path == "/api/playlist/subscribe"
-            || path == "/api/song/comments/like")
+            || path == "/api/song/comments/like"
+            || path == "/api/song/comments")
             && method == Method::POST)
     {
         match axum::body::to_bytes(req.into_body(), BEATMAP_CACHE_BODY_LIMIT).await {
@@ -218,6 +219,10 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
                 }
                 if path == "/api/song/comments/like" {
                     return Some(netease_song_comment_like(state, &query, None).await);
+                }
+                // 体读不出来 = 没给体 → 缺 id/content 自然走到 400。
+                if path == "/api/song/comments" {
+                    return Some(netease_song_comments(state, &query, &Method::POST, None).await);
                 }
                 // 两条路由的失败应答不同：beatmap 回 200 + 错误码，cuefield 回 400。
                 return Some(if path == "/api/cuefield/feedback" {
@@ -273,6 +278,9 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         }
         "/api/song/comments/like" => {
             Some(netease_song_comment_like(state, &query, body.as_deref()).await)
+        }
+        "/api/song/comments" => {
+            Some(netease_song_comments(state, &query, &method, body.as_deref()).await)
         }
         "/api/playlist/create" => {
             Some(netease_playlist_create(state, &query, body.as_deref()).await)
@@ -4304,6 +4312,25 @@ impl mineradio_core::netease_subscribe::SubscribeIo for ReqwestPlaylistEditIo<'_
     }
 }
 
+/// [`mineradio_core::netease_song_comments::CommentIo`] 的实现 —— 同样转调
+/// [`ReqwestPlaylistEditIo`]（评论与订阅走的是同一套 weapi 出网）。
+impl mineradio_core::netease_song_comments::CommentIo for ReqwestPlaylistEditIo<'_> {
+    fn seeds(&self) -> RequestSeeds {
+        netease_seeds()
+    }
+
+    fn config(&self) -> NeteaseConfig {
+        NeteaseConfig::default()
+    }
+
+    async fn send(
+        &self,
+        built: &BuiltRequest,
+    ) -> Result<mineradio_core::netease_playlist_edit::EditResponse, String> {
+        <Self as mineradio_core::netease_playlist_edit::PlaylistEditIo>::send(self, built).await
+    }
+}
+
 /// [`mineradio_core::netease_podcast_my::PodcastIo`] 的实现 —— 与订阅那四条共用
 /// 同一套出网（转调 [`ReqwestPlaylistEditIo`]）。
 impl mineradio_core::netease_podcast_my::PodcastIo for ReqwestPlaylistEditIo<'_> {
@@ -4571,6 +4598,58 @@ async fn netease_song_comment_like(
     send_json(payload, status_of(status))
 }
 
+/// `/api/song/comments`：网易云歌曲评论的读（GET，不需要登录）与写（POST，要登录）。
+///
+/// GET 的 cookie 直接读 `.cookie` 文件 —— **不走** [`require_netease_login`]，因为那条会
+/// 为了判登录再出一次网（`/api/login/status` 的 `user/account`），而 JS 的 GET 分支
+/// 根本没过 `requireLogin`。
+async fn netease_song_comments(
+    state: &AppState,
+    query: &Map<String, Value>,
+    method: &Method,
+    body: Option<&[u8]>,
+) -> Response {
+    use mineradio_core::netease_song_comments::{handle_song_comments, SongCommentRequest};
+
+    let post = *method == Method::POST;
+    let cookie = if post {
+        match require_netease_login(state).await {
+            Ok((cookie, _info)) => cookie,
+            Err(response) => return *response,
+        }
+    } else {
+        read_cookie(state)
+    };
+    let Some(client) = state.http.as_deref() else {
+        return send_json(
+            json!({ "error": "TLS backend unavailable", "comments": [] }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    };
+    // `req.method === 'POST' ? await readRequestBody(req) : {}`
+    let payload = if post {
+        mineradio_core::request_body::parse_request_body(body)
+    } else {
+        Value::Object(Map::new())
+    };
+    let io = ReqwestPlaylistEditIo { client };
+    let (payload, status) = handle_song_comments(
+        &io,
+        &SongCommentRequest {
+            post,
+            body: &payload,
+            query,
+            cookie: &cookie,
+        },
+    )
+    .await;
+    send_json(payload, status_of(status))
+}
+
+/// query 里的数字：`Math.max(0, Number(get(key) || 0) || 0)`。
+///
+/// `Number(null)` 是 0、`Number('')` 也是 0、`Number('abc')` 是 NaN —— JS 用内层 `|| 0`
+/// 把 NaN 吃掉，这里用 `f64::max`（它会把 NaN 换成另一个操作数）表达同一件事。
 fn query_number(query: &Map<String, Value>, key: &str) -> f64 {
     let value = query.get(key).unwrap_or(&Value::Null);
     mineradio_core::js::js_number(value).max(0.0)

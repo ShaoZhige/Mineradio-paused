@@ -904,7 +904,9 @@ mod tests {
         let (status, _, body) = request(
             port,
             &format!("127.0.0.1:{port}"),
-            "/api/song/comments?id=123",
+            // 仍是一条 501 桩（酷狗歌词还没搬）。这里要的不是「某条具体路由」，
+            // 而是「登记过但没认领 → 501 + NOT_IMPLEMENTED」这条契约。
+            "/api/kugou/lyric?key=123",
             &[],
         )
         .await;
@@ -915,7 +917,7 @@ mod tests {
             "桩应答缺少 reason：{body}"
         );
         assert!(
-            body.contains("/api/song/comments"),
+            body.contains("/api/kugou/lyric"),
             "桩应答应回报请求路径：{body}"
         );
 
@@ -1087,7 +1089,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&body).contains("\"reason\":\"NOT_IMPLEMENTED\""));
 
         // 没有守卫的路由 GET / POST 通吃，都往下走
-        let (status, _, _) = request_method(port, &host, "POST", "/api/song/comments", &[]).await;
+        let (status, _, _) = request_method(port, &host, "POST", "/api/kugou/lyric", &[]).await;
         assert_eq!(status, 501, "没有方法守卫的路由 POST 也该往下走");
 
         handle.shutdown().await;
@@ -1164,7 +1166,7 @@ mod tests {
         );
 
         // 3) 不受保护的路由不看门
-        let (status, _, _) = request(port, &host, "/api/song/comments?id=1", &[]).await;
+        let (status, _, _) = request(port, &host, "/api/kugou/lyric?key=1", &[]).await;
         assert_eq!(status, 501, "门只管 8 条登录路由");
 
         handle.shutdown().await;
@@ -1731,6 +1733,47 @@ mod tests {
             "POST",
             "/api/playlist/create",
             r#"{"name":"x"}"#,
+        )
+        .await;
+        assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            parse_body(&body)["error"],
+            serde_json::json!("LOGIN_REQUIRED")
+        );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `/api/song/comments`：GET 不需登录、POST 先 401。
+    ///
+    /// 这条路由两种方法的登录策略是**分开的**：JS 里 GET 分支根本不调 `requireLogin`，
+    /// 只有 POST 才调。所以 GET 缺 id 必须是 400（不是 401），而 POST 连 id 都不给也
+    /// 仍是 401 —— 两种顺序反了都是 bug。
+    #[tokio::test]
+    async fn song_comments_get_is_open_but_post_requires_login() {
+        let (root, dir) = isolated_public_dir("mineradio-song-comments");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // GET 缺 id：400 + 空列表，**零出网**。
+        let (status, _, body) = request(port, &host, "/api/song/comments", &[]).await;
+        assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["error"], serde_json::json!("Missing song id"));
+        assert_eq!(value["comments"], serde_json::json!([]));
+
+        // GET 给了 id 就要真出网（沙箱/CI 不可靠），这一段只由 core 的回放覆盖，
+        // 这里不测 —— 否则要么等满 10s 超时，要么在能出网的环境里断言失败。
+
+        // POST 没登录：401，且**在参数校验之前**。
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/song/comments",
+            r#"{"id":"1","content":"hi"}"#,
         )
         .await;
         assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));

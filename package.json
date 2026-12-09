@@ -117,6 +117,7 @@
     "neteasesubscribe:check": "node scripts/record-netease-subscribe.js --check",
     "neteasepodcast:check": "node scripts/record-netease-podcast.js --check",
     "weatherradio:check": "node scripts/record-weather-open-meteo.js --check",
+    "songcomments:check": "node scripts/record-netease-song-comments.js --check",
 
     "desktop:build": "cmd /c ztest\\cargo.bat build -p mineradio-desktop",
     "desktop:run": "cmd /c ztest\\run-desktop.bat",
