@@ -2,7 +2,7 @@ name: QA
 
 on:
   push:
-    branches: [main]
+    branches: [Tauri]
   pull_request:
   workflow_dispatch:
 

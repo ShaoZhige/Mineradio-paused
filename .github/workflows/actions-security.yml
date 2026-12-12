@@ -2,13 +2,13 @@ name: Actions Security
 
 on:
   push:
-    branches: [main]
+    branches: [Tauri]
     paths:
       - '.github/workflows/**'
       - 'scripts/*.sh'
       - 'scripts/*.ps1'
   pull_request:
-    branches: [main]
+    branches: [Tauri]
     paths:
       - '.github/workflows/**'
       - 'scripts/*.sh'

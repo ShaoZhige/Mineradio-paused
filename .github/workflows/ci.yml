@@ -5,9 +5,9 @@ env:
 
 on:
   push:
-    branches: [main]
+    branches: [Tauri]
   pull_request:
-    branches: [main]
+    branches: [Tauri]
   workflow_dispatch:
 
 permissions:

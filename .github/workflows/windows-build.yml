@@ -5,9 +5,9 @@ env:
 
 on:
   pull_request:
-    branches: [main]
+    branches: [Electron]
   push:
-    branches: [main]
+    branches: [Electron]
   workflow_dispatch:
 
 permissions:

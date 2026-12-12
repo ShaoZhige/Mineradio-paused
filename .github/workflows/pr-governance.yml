@@ -3,7 +3,7 @@ name: PR Governance
 on:
   pull_request_target:
     types: [opened, edited, synchronize, reopened]
-    branches: [main]
+    branches: [Tauri]
 
 permissions:
   contents: read

@@ -2399,3 +2399,15 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
   只用录制 fixture 验证解析，未做 live 拉取；干净 Windows 虚拟机安装仍未验证（P5-1/P5-2 同限制）。
 - 验证：全量闸门 10/10（1224 tests）；`mineradio-native` clippy 5 个告警已顺手清掉（文档列表符、`POINT`→`Point`、
   `%` 判零改 `is_multiple_of`）。
+
+## 0.53 分支更名：Electron / Tauri（2026-12-12，本刀提交）
+
+- 用户指令（2026-12-12）：`main` 更名 `Electron`，`tauri-rewrite` 更名 `Tauri`，并把 `Tauri` 设为默认主分支。
+- 远端（GitHub API，与本地 ref 同步）：`main` → `Electron`（HEAD `7c493f0`，Electron 架构终版结档 `v3.3.0`）；
+  `tauri-rewrite` → `Tauri`（HEAD `6d31e3c`）；仓库 `default_branch = "Tauri"`。本地 `origin/HEAD` 指向 `origin/Tauri`，
+  两个本地分支的 upstream 已改到新名字。
+- CI 触发器同步：`tauri.yml` / `ci.yml` / `qa.yml` / `coverage.yml` / `codeql.yml` / `actions-security.yml` /
+  `npm-audit.yml` / `dependency-review.yml` / `pr-governance.yml` 的 `branches: [main]` → `[Tauri]`；
+  Electron 专属的 `electron-integration.yml` / `windows-build.yml` → `[Electron]`（保留归档后再跑的能力）。
+- 后续：P6 不再有「tauri-rewrite 并入 main」这一步——`Tauri` 就是主分支；`Electron` 分支仅作归档/对照，
+  迁移文档与 README 里的分支名按此口径更新。

@@ -323,3 +323,11 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 - P5-4 离线 e2e 也做了：`MINERADIO_UPDATE_MANIFEST` 指向 9.9.9 → `updateAvailable=true` → 提示出现 → 点按钮打开 GitHub
   Releases（stub `openUpdatePage`）。live `latest.yml` 拉取受 GitHub 网络限制，未做。
 - 限制：Actions 未真跑（无 GitHub 网络）；干净 VM 未验证；`zh_hk` MUI 文案复用 TradChinese。
+
+## 24. 2026-12-12 晚：分支更名 Electron / Tauri
+
+- 用户指令：`main` → `Electron`，`tauri-rewrite` → `Tauri`，`Tauri` 设为 GitHub 默认分支。
+- 执行：GitHub API 两次 rename（`origin` 上 `Electron@7c493f0`、`Tauri@6d31e3c`），`PATCH repo` 设 `default_branch=Tauri`；
+  本地 `git branch -m`、`git update-ref` 远程跟踪、`origin/HEAD` 指 `origin/Tauri`。
+- CI：所有 `branches: [main]` 按用途改为 `[Tauri]`（常规）或 `[Electron]`（electron-integration/windows-build）。
+- 注意：仓库主页、克隆命令、PR base 默认都已是 `Tauri`；`Electron` 分支只保留归档 `v3.3.0` 结档，不再合入。
