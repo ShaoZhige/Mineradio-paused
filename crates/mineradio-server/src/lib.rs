@@ -568,7 +568,7 @@ fn random_token() -> String {
 async fn api_dispatch(State(state): State<AppState>, req: Request) -> Response {
     let path = req.uri().path().to_string();
     let method = req.method().as_str().to_string();
-    match api::resolve_api(&path, &method, state.gate.unlocked()) {
+    let response = match api::resolve_api(&path, &method, state.gate.unlocked()) {
         // 表里没有：与 JS 一样掉到静态分支，最终是 404 `Not Found`
         api::ApiOutcome::Unknown => not_found(),
         api::ApiOutcome::EasterEggLocked => {
@@ -599,7 +599,8 @@ async fn api_dispatch(State(state): State<AppState>, req: Request) -> Response {
             );
             api::not_implemented(&path, &method)
         }
-    }
+    };
+    response
 }
 
 async fn internal_ping(State(state): State<AppState>) -> Response {

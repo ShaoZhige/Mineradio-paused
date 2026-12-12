@@ -128,13 +128,35 @@ pub async fn open_provider_login_window(app: AppHandle, provider: String) -> Res
     let env = app.state::<crate::WebviewEnv>();
     let browser_args = env.args.clone();
     let data_directory = env.data_dir.clone();
+    // 每个 provider 一份独立的 WebView2 user data 目录（= Electron 的 session partition）。
+    // 共用一个 jar 会导致：QQ 登录窗口一打开就读到旧的 `qqmusic_key` 立刻关窗（用户看到的
+    // “闪退”）、网易云扫码后还是上一个账号。目录按 provider 命名，登录态跨启动保留。
+    let login_data_dir = {
+        let base = data_directory.clone().or_else(|| {
+            app.path()
+                .app_local_data_dir()
+                .ok()
+                .map(|dir| dir.join("EBWebView"))
+        });
+        base.map(|dir| dir.join(provider.data_dir_name()))
+    };
+    // 调试端口是给主窗口的；第二个 WebView2 environment 复用同一个
+    // `--remote-debugging-port` 会直接创建失败（端口被占），所以登录窗口要把它摘掉。
+    let browser_args = browser_args.map(|args| {
+        args.split_whitespace()
+            .filter(|part| !part.starts_with("--remote-debugging-port="))
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
     app.run_on_main_thread(move || {
         println!("[login-window] 主线程开始建窗");
         let mut builder = WebviewWindowBuilder::new(&app_for_build, &label_for_build, url)
             .title(title)
             .inner_size(940.0, 760.0)
-            .min_inner_size(760.0, 560.0);
-        if let Some(data_dir) = &data_directory {
+            .min_inner_size(760.0, 560.0)
+            .visible(false);
+        if let Some(data_dir) = &login_data_dir {
+            println!("[login-window] data dir = {}", data_dir.display());
             builder = builder.data_directory(data_dir.clone());
         }
         if let Some(args) = &browser_args {
@@ -202,6 +224,12 @@ pub async fn open_provider_login_window(app: AppHandle, provider: String) -> Res
                 let _ = current.destroy();
                 return Ok(json!({ "ok": true, "cookie": header }));
             }
+        }
+        // 第一次轮询没读到登录态 = 需要用户操作：把窗口显示出来（建窗时是隐藏的，
+        // 已登录的情况只会在内存里闪一下，用户无感）。
+        if tick == 1 {
+            let _ = current.show();
+            let _ = current.set_focus();
         }
 
         if close_requested.load(Ordering::SeqCst) {

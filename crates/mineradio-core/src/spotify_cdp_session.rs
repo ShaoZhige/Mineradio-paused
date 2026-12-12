@@ -41,6 +41,14 @@ pub const DEFAULT_PORT: u16 = 9222;
 const REQUEST_TIMEOUT_MS: i64 = 3500;
 /// 状态缓存窗口。轮询每 600ms 一次，700ms 内直接复用上一次结果。
 const STATE_CACHE_MS: i64 = 700;
+
+/// 探测失败后的冷却期。
+///
+/// CDP 端口没人监听时（本机 9222 还可能被防火墙丢弃 SYN，连接要等满超时），
+/// 每次轮询都要烧掉两次 `REQUEST_TIMEOUT_MS`。前端 1s 一轮，请求很快就把浏览器
+/// 的 6 条连接池占满，别的请求（包括用户点退出时的 `/api/logout`）全排队。
+/// 失败后 2.5s 内直接回「不可用」，把轮询成本压到微秒级；真客户端随时可再探。
+const MISS_BACKOFF_MS: i64 = 2_500;
 /// 点播的搜索预算（敲字 + 等结果）。
 const PLAY_SEARCH_TIMEOUT_MS: i64 = 9000;
 /// 点播后的确认预算。
@@ -117,6 +125,8 @@ pub struct SpotifyCdp<H: CdpHost, T: CdpTransport> {
     bridge_nonce: RefCell<String>,
     bridge_mode: RefCell<&'static str>,
     last_bridge_inject_at: Cell<i64>,
+    /// 探测失败后的冷却截止时刻；`read_state` 在冷却期内不再出网。
+    backoff_until: Cell<i64>,
 }
 
 impl<H: CdpHost, T: CdpTransport> SpotifyCdp<H, T> {
@@ -142,6 +152,7 @@ impl<H: CdpHost, T: CdpTransport> SpotifyCdp<H, T> {
             bridge_nonce: RefCell::new(String::new()),
             bridge_mode: RefCell::new("unknown"),
             last_bridge_inject_at: Cell::new(0),
+            backoff_until: Cell::new(0),
         }
     }
 
@@ -168,6 +179,7 @@ impl<H: CdpHost, T: CdpTransport> SpotifyCdp<H, T> {
         *self.last_error.borrow_mut() = String::new();
         *self.bridge_mode.borrow_mut() = "unknown";
         *self.bridge_nonce.borrow_mut() = String::new();
+        self.backoff_until.set(0);
         true
     }
 
@@ -215,6 +227,7 @@ impl<H: CdpHost, T: CdpTransport> SpotifyCdp<H, T> {
         let merged = Value::Object(map);
         self.cached_at.set(self.host.now_ms());
         self.last_success_at.set(self.cached_at.get());
+        self.backoff_until.set(0);
         *self.last_error.borrow_mut() = String::new();
         *self.cached_state.borrow_mut() = Some(merged.clone());
         merged
@@ -300,6 +313,31 @@ impl<H: CdpHost, T: CdpTransport> SpotifyCdp<H, T> {
             ]);
         }
 
+        // 冷却期内直连答案：不出网，避免把浏览器的连接池占满（见 `MISS_BACKOFF_MS`）。
+        if !force && self.backoff_until.get() > now {
+            let last_error = self.last_error.borrow().clone();
+            if self.cached_state.borrow().is_some() && now - self.cached_at.get() < STALE_WINDOW_MS
+            {
+                return object(vec![
+                    ("ok", json!(true)),
+                    ("available", json!(true)),
+                    ("cached", json!(true)),
+                    ("stale", json!(true)),
+                    ("error", json!(last_error)),
+                    (
+                        "state",
+                        self.cached_state.borrow().clone().unwrap_or(Value::Null),
+                    ),
+                ]);
+            }
+            return object(vec![
+                ("ok", json!(false)),
+                ("available", json!(false)),
+                ("error", json!(last_error)),
+                ("state", Value::Null),
+            ]);
+        }
+
         // ① API 级：真值，毫秒级进度。
         //
         // 失败时丢掉这个错误：JS 里 `failure` 会被 DOM 那次覆盖，最终报的总是最后一个。
@@ -370,6 +408,7 @@ impl<H: CdpHost, T: CdpTransport> SpotifyCdp<H, T> {
                 ),
             ]);
         }
+        self.backoff_until.set(self.host.now_ms() + MISS_BACKOFF_MS);
         object(vec![
             ("ok", json!(false)),
             ("available", json!(false)),

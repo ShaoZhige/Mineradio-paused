@@ -1609,6 +1609,29 @@ core/server 未改（979 tests 基线不动）；`node .workbuddy/bridge-count.j
 无边框窗口全屏切换与任务栏、桌面歌词窗 hover 与点击穿透、桌面模式图标层、WPE 预览加载（协议缺失风险）、
 拖入真实文件路径、自定义音源真实 JS 导入/激活、相机授权。
 
+## 0.39 第七十四刀：登录隔离 + 掉线轮询退避（2026-12-11，本刀提交）
+
+用户报告四件事：退出登录不清账号；QQ 登录闪退；网易云扫码后仍是上一个账号；点设置卡一两分钟、退出也要卡很久。
+
+**根因 1（登录串号）**：Electron 每个平台一个 session partition，cookie 互不相干
+（`desktop/login-windows.js` 的 `partition: neteasePartition / qqPartition / kugouPartition`）。Tauri 版所有窗口共用同一个
+WebView2 user data 目录，于是 QQ 窗口一打开就摸到旧的 `qqmusic_key` 立刻关窗，网易云扫码直接复用旧 `MUSIC_U`。
+修法：`login_window.rs` 给每个 provider 一份 `data_directory`（`%LOCALAPPDATA%\<id>\EBWebView\login-window-<provider>`，
+目录名复用 `LoginProvider::data_dir_name()`）；建窗先隐藏，首轮轮询读到登录态就直接销毁返回（无闪烁），读不到才 show。
+`p3/files.rs` 的 `clear*MusicLogin` 额外把该 provider 的整个 WebView2 目录删掉（下次开窗即干净 jar；目录被占用时忽略失败）。
+调试端口不进登录窗口的 env（同一个 `--remote-debugging-port` 在两个 environment 里会直接建窗失败）。
+
+**根因 2（卡顿）**：本机 9222 没人监听且 SYN 被丢（不回 RST），`spotify_cdp_session` 每次探测要等满 3.5s，
+`read_state` 两次尝试合计 ~7s；前端 1s 一轮轮询，浏览器 6 条连接池很快占满，`/api/logout` 与设置面板的同步 XHR
+全排到队尾——这就是"点设置没反应、退出卡很久"。修法：探测失败后进入 2.5s 冷却（`MISS_BACKOFF_MS`），
+冷却期内 `read_state` 直接回缓存/不可用、一次网都不出。
+**这是 Rust 侧有意偏差**：JS 没有冷却期，每轮都探（JS 里探测超时更短，不会积压到这个程度）。
+
+**验证**：`cargo nextest -p mineradio-core` → 780 passed；`-p mineradio-desktop` → 210 passed；
+`cargo check --workspace --all-targets` 干净。真机实测：`/api/spotify/client/state` 首探 0.51s、其后 0.0009s；
+`/api/logout` 0.19s（8 路并发轮询下 0.14s）；`/api/update/latest` 1.09s。
+（副作用：Spotify 客户端在冷却期内刚启动时，最迟 2.5s 后才被识别；`force=1` 的校准请求不受冷却影响。）
+
 
 ## 2. 已完成
 

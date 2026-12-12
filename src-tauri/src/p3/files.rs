@@ -36,7 +36,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{
@@ -621,6 +621,15 @@ fn clear_provider_cookies(window: &tauri::WebviewWindow, provider: &str) -> Valu
     for cookie in cookies {
         if domain_matches(cookie.domain().unwrap_or(""), domains) {
             let _ = window.delete_cookie(cookie);
+        }
+    }
+    // 官方登录窗口现在每个 provider 一份独立 WebView2 目录（见 `login_window.rs`），
+    // 主窗口的 jar 清不到那里：把目录整个删掉，下次开窗就是干净状态。窗口当前没开时
+    // 才删得掉；删不掉（目录被占用）不算失败，JS 那边的语义本来也是 best-effort。
+    if let Some(login_provider) = mineradio_core::login_window::LoginProvider::from_key(provider) {
+        if let Ok(local) = window.app_handle().path().app_local_data_dir() {
+            let dir = local.join("EBWebView").join(login_provider.data_dir_name());
+            let _ = fs::remove_dir_all(&dir);
         }
     }
     json!({ "ok": true })
