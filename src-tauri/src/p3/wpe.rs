@@ -2210,6 +2210,12 @@ struct WpeState {
     last_bounds: Option<(i32, i32, i32, i32)>,
     minimized: Option<bool>,
     wallpaper_mode_enabled: bool,
+    /// 整桌模式：窗口已挂到桌面壁纸宿主（WorkerW）下。
+    desktop_mode_pinned: bool,
+    /// 整桌模式：系统桌面图标被隐藏（退出时恢复）。
+    desktop_icons_hidden: bool,
+    /// 整桌模式：进入前的窗口矩形，退出时还原。
+    desktop_prev_rect: Option<(i32, i32, i32, i32)>,
 }
 
 static WPE_STATE: OnceLock<Mutex<WpeState>> = OnceLock::new();
@@ -2223,6 +2229,9 @@ fn lock_state() -> MutexGuard<'static, WpeState> {
                 last_bounds: None,
                 minimized: None,
                 wallpaper_mode_enabled: false,
+                desktop_mode_pinned: false,
+                desktop_icons_hidden: false,
+                desktop_prev_rect: None,
             })
         })
         .lock()
@@ -2282,14 +2291,19 @@ fn runtime_status_json() -> Value {
     }
 }
 
+fn p3_window_main_hwnd() -> Option<isize> {
+    crate::p3::window::main_hwnd()
+}
+
 fn wallpaper_mode_status_json(phase: &str) -> Value {
     let state = lock_state();
     let enabled = state.wallpaper_mode_enabled;
+    let pinned = state.desktop_mode_pinned;
     // 注：整对象用 json! 一次展开会触发宏递归上限（128），这里分两段拼。
     let mut status = json!({
-        "supported": false,
+        "supported": pinned,
         "enabled": enabled,
-        "active": false,
+        "active": pinned,
         "embedded": false,
         "coexisting": false,
         "interactive": false,
@@ -2310,11 +2324,15 @@ fn wallpaper_mode_status_json(phase: &str) -> Value {
     status["safeInsets"] = Value::Null;
     status["desktopViewWindowId"] = json!(0);
     status["desktopListWindowId"] = json!(0);
-    status["iconLayerMode"] = json!("disabled");
-    status["overlayMode"] = json!("disabled");
+    status["iconLayerMode"] = json!(if pinned { "native" } else { "disabled" });
+    status["overlayMode"] = json!(if pinned { "native" } else { "disabled" });
     status["iconShieldWindowId"] = json!(0);
     status["iconShapeActive"] = json!(false);
-    status["iconCount"] = json!(0);
+    status["iconCount"] = json!(if pinned {
+        mineradio_native::desktop::icon_count()
+    } else {
+        0
+    });
     status["iconShapeRectCount"] = json!(0);
     status["iconShapeError"] = json!("");
     status["iconLayerRestoreUnconfirmed"] = json!(false);
@@ -2322,7 +2340,11 @@ fn wallpaper_mode_status_json(phase: &str) -> Value {
     status["iconInteractionLocked"] = json!(false);
     status["iconInteractionLockError"] = json!("");
     status["softwareInteractionLockError"] = json!("");
-    status["desktopIconsVisible"] = json!(true);
+    status["desktopIconsVisible"] = json!(if pinned {
+        mineradio_native::desktop::icons_visible()
+    } else {
+        true
+    });
     status["ignoreMouseEvents"] = json!(false);
     status["pointerRoute"] = json!("none");
     status["iconRevealRects"] = json!([]);
@@ -3121,23 +3143,100 @@ pub fn wpe_host_bounds(window: tauri::WebviewWindow) -> Value {
 /// channel: mineradio-wallpaper-set-enabled（preload: setWallpaperMode）
 #[tauri::command]
 pub async fn wallpaper_mode_set(enabled: bool, payload: Option<Value>) -> Value {
-    let _ = payload;
-    if enabled {
+    let payload = payload.unwrap_or(Value::Null);
+    let backdrop = payload
+        .get("backdrop")
+        .and_then(Value::as_str)
+        .unwrap_or("desktop");
+    if !enabled {
+        let mut restored = false;
+        let mut state = lock_state();
+        if state.desktop_icons_hidden {
+            restored |= mineradio_native::desktop::set_icons_visible(true);
+        }
+        if let Some(hwnd) = p3_window_main_hwnd() {
+            if state.desktop_mode_pinned {
+                restored |= mineradio_native::desktop::unpin_from_desktop(hwnd);
+            }
+            if let Some(rect) = state.desktop_prev_rect.take() {
+                restored |= mineradio_native::desktop::restore_window_rect(
+                    hwnd,
+                    mineradio_native::desktop::WindowRect {
+                        x: rect.0,
+                        y: rect.1,
+                        width: rect.2,
+                        height: rect.3,
+                    },
+                );
+            }
+            let _ = mineradio_native::dwm::set_corner_preference(hwnd, true);
+        }
+        state.desktop_mode_pinned = false;
+        state.desktop_icons_hidden = false;
+        state.wallpaper_mode_enabled = false;
+        return json!({
+            "ok": true,
+            "enabled": false,
+            "restored": restored,
+            "status": wallpaper_mode_status_json("renderer-disabled"),
+        });
+    }
+    // `backdrop: "mineradio"` 在 Electron 里会新建一块全屏壁纸窗口并保留普通窗口交互；
+    // Tauri 壳没有独立壁纸窗口，如实拒绝，不伪造。只有 `backdrop: "desktop"`（完整桌面模式）
+    // 才走原生路径：窗口铺满虚拟屏 → 挂到桌面壁纸宿主 → 隐藏系统图标。
+    if backdrop != "desktop" {
         return json!({
             "ok": false,
             "enabled": false,
-            "error": "WALLPAPER_PLATFORM_UNSUPPORTED",
-            "status": wallpaper_mode_status_json("ipc-failed"),
+            "error": "WALLPAPER_INAPP_BACKDROP_UNSUPPORTED",
+            "status": wallpaper_mode_status_json("in-app-backdrop-unsupported"),
         });
     }
+    let Some(hwnd) = p3_window_main_hwnd() else {
+        return json!({
+            "ok": false,
+            "enabled": false,
+            "error": "WALLPAPER_HOST_UNAVAILABLE",
+            "status": wallpaper_mode_status_json("host-unavailable"),
+        });
+    };
+    // 与 Electron 一致：整桌模式期间壁纸由真实桌面提供，应用内 WE 会话必须停掉，
+    // 否则 engine 窗口会叠在挂到桌面下的主窗前面。退出时由渲染层按当前尺寸重开。
+    let suspended_session = {
+        let mut state = lock_state();
+        state.session.take()
+    };
+    if let Some(session) = suspended_session.as_ref() {
+        close_scene_session(session);
+    }
+    let previous_rect = mineradio_native::desktop::fill_virtual_screen(hwnd);
+    let pinned = mineradio_native::desktop::pin_to_desktop(hwnd);
+    let icons_hidden = mineradio_native::desktop::set_icons_visible(false);
+    let _ = mineradio_native::dwm::set_corner_preference(hwnd, false);
     {
         let mut state = lock_state();
-        state.wallpaper_mode_enabled = false;
+        state.wallpaper_mode_enabled = true;
+        state.desktop_mode_pinned = pinned;
+        state.desktop_icons_hidden = icons_hidden;
+        state.desktop_prev_rect =
+            previous_rect.map(|rect| (rect.x, rect.y, rect.width, rect.height));
+    }
+    if !pinned && !icons_hidden {
+        return json!({
+            "ok": false,
+            "enabled": false,
+            "error": "WALLPAPER_DESKTOP_UNAVAILABLE",
+            "status": wallpaper_mode_status_json("desktop-unavailable"),
+        });
     }
     json!({
         "ok": true,
-        "enabled": false,
-        "status": wallpaper_mode_status_json("renderer-disabled"),
+        "enabled": true,
+        "active": true,
+        "interactive": true,
+        "pinned": pinned,
+        "iconsHidden": icons_hidden,
+        "status": wallpaper_mode_status_json("renderer-enabled"),
     })
 }
 

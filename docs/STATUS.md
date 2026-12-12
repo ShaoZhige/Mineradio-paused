@@ -1668,6 +1668,47 @@ addPlaylistTracks/station/storefront）；`cargo test -p mineradio-server --lib`
 
 **下一步**：真机登录 + 播放冒烟；`/request` 的 25 条操作逐条对照 `companionClient` 的测试用例补回放。
 
+## 0.41 第七十六刀：P4 原生层第一批（DWM / HID / 整桌模式，2026-12-12，本刀提交）
+
+用户拍板「把 P4 全做完」（m09328）。本刀先把原生层从零建起来，并让 P3 已经接线的命令真正走 Win32：
+
+**落点**：
+- 新 crate `crates/mineradio-native`（workspace member，`src-tauri` 依赖）：只做 Win32 薄封装 + 可单测纯逻辑，
+  不依赖 tauri，测试不需要起 WebView2。
+  - `dwm.rs`：`DwmSetWindowAttribute` 圆角（属性 33，2=ROUND/1=DONOTROUND）、边框色（属性 34，
+    `BORDER_COLOR_NONE=0xFFFFFFFE`）、`apply_borderless_look`；`Thumbnail` 包装 `DwmRegisterThumbnail` /
+    `DwmUpdateThumbnailProperties` / `DwmUnregisterThumbnail`（TNP 标志 0x1/0x2/0x4/0x8/0x10），
+    句柄无效或注册失败返回 `None/false`，不 panic。
+  - `hid.rs`：Halo PixelBar 的 SetupAPI 枚举（`HidD_GetHidGuid` + `SetupDiGetClassDevsW` +
+    `SetupDiGetDeviceInterfaceDetailW` + `HidD_GetAttributes` / `HidD_GetPreparsedData` + `HidP_GetCaps`）
+    与 `CreateFileW` 打开/`WriteFile` 写入；匹配顺序与 JS 一致（usage page 0xFF14/usage 1 优先，再 VID 0x2D99/PID 0xA106）。
+  - `desktop.rs`：整桌模式原语 —— `SHELLDLL_DefView` 查找（Progman 或 WorkerW 子窗）、`SysListView32` 图标列表、
+    图标显隐、WorkerW 壁纸宿主（向 Progman 发 0x052C 后沿 z 序找）、`SetParent` 挂载/解除、
+    跨进程 `LVM_GETITEMPOSITION`（远端缓冲区 + `ReadProcessMemory`）与 `LVM_SETITEMPOSITION`、
+    虚拟屏铺满/还原（`SM_XVIRTUALSCREEN` 等）。跨进程消息统一 `SMTO_ABORTIFHUNG` + 1s 超时。
+- `src-tauri/src/p3/halo.rs`：`connect()` 走真实 `HidDevice::open`，`list_devices()` 走真实枚举并按 `is_halo()` 过滤，
+  `send_raw()` 真写、失败重开一次（对应 JS `_reopenLocal`），仍失败置 `connected=false`。
+- `src-tauri/src/p3/window.rs`：新增 `set_main_hwnd` / `main_hwnd`，`toggle_maximize` / `exit_fullscreen_windowed` /
+  `set_window_corner_radius` 调 `DwmSetWindowAttribute`（全屏直角、恢复圆角）。
+- `src-tauri/src/main.rs`：窗口 build 后存 HWND 并 `apply_borderless_look(hwnd, true)`。
+- `src-tauri/src/p3/wpe.rs`：`wallpaper_mode_set` 真实现 —— `backdrop:"desktop"` 时铺满虚拟屏 → 挂到 WorkerW →
+  隐藏系统图标 → 关圆角；停掉应用内 WE 会话（与 Electron 一致）；退出时解挂、恢复图标、还原窗口矩形与圆角。
+  `backdrop:"mineradio"` 如实拒绝（没有独立壁纸窗口）。状态里 `supported/active/iconLayerMode/dwmDesktopIconLayering/
+  iconCount/desktopIconsVisible` 改为真实值。
+- `src-tauri/src/p3/misc.rs`：`setDesktopIconsVisible` 真正 `ShowWindow(SHELLDLL_DefView)`，返回 `nativeApplied` 与真实 `iconsVisible`。
+
+**验证**：`mineradio-native` 10/10（含 `#[ignore]` 的真实桌面探针：本机 `shellView != 0` 通过）；
+`p3::halo` 45/45、`p3::window` 10/10、`p3::misc` 26/26；`cargo check -p mineradio-desktop` 通过；
+全量闸门见提交前记录。**Halo 真机无设备**（本机 PnP 无 VID_2D99），HID 写入只能靠单测与模拟模式验证。
+
+**已知偏差**：
+- 整桌模式未做真机冒烟（进入/退出会移动真实桌面窗口，留待用户手动点一次）；IPC 能力排序与图标层绘制仍由渲染端负责，
+  本批只提供隐藏/位置原语，没有自绘图标层。
+- WPE 原生嵌入仍被 `capture_host_ready()` 挡住：Electron 用 `desktopCapturer`/DWM 缩略图把 engine 画面合成进页面，
+  Tauri 壳没有这一层；`MINERADIO_WPE_NATIVE_EMBED=1` 仍可强制走真实 `SetParent` 路径。
+- Spotify SMTC/媒体键探针（`desktop/spotify-client-probe.js` 584 行）未接：它没有进 `main.js`，属实验代码，
+  本批不搬。
+
 
 ## 2. 已完成
 

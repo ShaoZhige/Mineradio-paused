@@ -1,0 +1,203 @@
+//! DWM 薄封装：圆角偏好、边框色、live thumbnail。
+//!
+//! 对应 Electron 版里散在 `desktop/main.js`、`wallpaper-engine-runtime.js`、
+//! `full-desktop-mode-runtime.js` 的几处 `DwmSetWindowAttribute` / DWM 缩略图调用。
+//! 全部按「失败降级」处理：拿不到 DWM 时返回 `false`，调用方回到 CSS 圆角 / 封面图。
+//!
+//! ## 属性编号
+//!
+//! `DWMWA_WINDOW_CORNER_PREFERENCE = 33`（Windows 11 起）与
+//! `DWMWA_BORDER_COLOR = 34` 在 SDK 的 `dwmapi.h` 里是枚举；windows crate 0.62 的
+//! `DWMWINDOWATTRIBUTE` 是新类型，这里直接用数值，避免依赖枚举变体的名字。
+//!
+//! - 圆角偏好：`DWMWCP_DEFAULT=0`、`DWMWCP_DONOTROUND=1`、`DWMWCP_ROUND=2`、
+//!   `DWMWCP_ROUNDSMALL=3`；Electron 版的窗口圆角是前端 CSS 自绘，这里只在
+//!   「无边框窗口 + 用户开了圆角」时把系统合成层也切成圆角，避免直角外框露出来。
+//! - 边框色：`0xFFFFFFFE` 是「不画边框」（Windows 11 的 `DWMWA_COLOR_NONE`）。
+
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::{
+    DwmRegisterThumbnail, DwmSetWindowAttribute, DwmUnregisterThumbnail,
+    DwmUpdateThumbnailProperties, DWMWINDOWATTRIBUTE, DWM_THUMBNAIL_PROPERTIES,
+};
+
+/// `DWMWA_WINDOW_CORNER_PREFERENCE`
+const ATTR_CORNER_PREFERENCE: u32 = 33;
+/// `DWMWA_BORDER_COLOR`
+const ATTR_BORDER_COLOR: u32 = 34;
+/// `DWMWA_COLOR_NONE`：让 DWM 不画 1px 边框。
+pub const BORDER_COLOR_NONE: u32 = 0xFFFF_FFFE;
+/// `DWMWCP_ROUND`
+const CORNER_ROUND: u32 = 2;
+/// `DWMWCP_DONOTROUND`
+const CORNER_DONOTROUND: u32 = 1;
+
+/// `DWM_TNP_*` 标志（`dwmapi.h`）。
+const TNP_RECTDESTINATION: u32 = 0x0000_0001;
+const TNP_RECTSOURCE: u32 = 0x0000_0002;
+const TNP_OPACITY: u32 = 0x0000_0004;
+const TNP_VISIBLE: u32 = 0x0000_0008;
+const TNP_SOURCECLIENTAREAONLY: u32 = 0x0000_0010;
+
+fn hwnd(raw: isize) -> HWND {
+    HWND(raw as *mut core::ffi::c_void)
+}
+
+/// 设置窗口圆角偏好。`rounded=false` 时切成直角（全屏 / 最大化 / 用户关圆角）。
+///
+/// 返回 `false` 表示系统不支持（Windows 10 上 `DwmSetWindowAttribute` 对 33 号属性
+/// 返回 `E_INVALIDARG`），调用方应继续用 CSS 圆角，不要当成错误。
+pub fn set_corner_preference(raw: isize, rounded: bool) -> bool {
+    if raw == 0 {
+        return false;
+    }
+    let preference: u32 = if rounded {
+        CORNER_ROUND
+    } else {
+        CORNER_DONOTROUND
+    };
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd(raw),
+            DWMWINDOWATTRIBUTE(ATTR_CORNER_PREFERENCE as i32),
+            &preference as *const u32 as *const core::ffi::c_void,
+            core::mem::size_of::<u32>() as u32,
+        )
+        .is_ok()
+    }
+}
+
+/// 设置 DWM 边框颜色。`0xFFFFFFFE` = 不画边框。
+///
+/// Windows 11 的无边框窗口在失去焦点时会由 DWM 画一条 1px 边框；Electron 版靠
+/// `frame:false` + CSS 边框解决，这里把系统边框一并关掉，避免两套边框叠在一起。
+pub fn set_border_color(raw: isize, color: u32) -> bool {
+    if raw == 0 {
+        return false;
+    }
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd(raw),
+            DWMWINDOWATTRIBUTE(ATTR_BORDER_COLOR as i32),
+            &color as *const u32 as *const core::ffi::c_void,
+            core::mem::size_of::<u32>() as u32,
+        )
+        .is_ok()
+    }
+}
+
+/// 一次把「圆角 + 无边框色」设好，返回两项里是否有任意一项成功。
+pub fn apply_borderless_look(raw: isize, rounded: bool) -> bool {
+    let corner = set_corner_preference(raw, rounded);
+    let border = set_border_color(raw, BORDER_COLOR_NONE);
+    corner || border
+}
+
+// ===========================================================================
+// DWM live thumbnail
+// ===========================================================================
+
+/// 一个已注册的 DWM 缩略图。`unregister` 前不能重复注册同一对窗口（DWM 返回
+/// `DWM_E_COMPOSITIONDISABLED` / 已存在），句柄用 `isize` 保存，和 windows crate 的
+/// `DwmRegisterThumbnail` 返回值一致。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Thumbnail(isize);
+
+impl Thumbnail {
+    /// 把 `source` 的实时画面缩略到 `destination` 里。
+    ///
+    /// 注意：调用方必须在同一桌面会话里，且目标窗口不能最小化；桌面模式把
+    /// explorer 的桌面窗口当 destination 时，源窗口（壁纸引擎）即使被挡住也能继续
+    /// 输出，这是 DWM 缩略图相对「抓帧」的优势。
+    pub fn register(destination: isize, source: isize) -> Option<Self> {
+        if destination == 0 || source == 0 {
+            return None;
+        }
+        unsafe {
+            DwmRegisterThumbnail(hwnd(destination), hwnd(source))
+                .ok()
+                .filter(|id| *id != 0)
+                .map(Self)
+        }
+    }
+
+    /// 更新缩略图属性：目标矩形、源矩形、不透明度与可见性。
+    ///
+    /// `destination`/`source` 用 `None` 表示不改（不设对应 `DWM_TNP_*` 标志），
+    /// 与 Electron 版里「只挪位置不动内容」的调用形态一致。
+    pub fn update(
+        &self,
+        destination: Option<(i32, i32, i32, i32)>,
+        source: Option<(i32, i32, i32, i32)>,
+        opacity: Option<u8>,
+        visible: Option<bool>,
+    ) -> bool {
+        if self.0 == 0 {
+            return false;
+        }
+        let mut flags = TNP_SOURCECLIENTAREAONLY;
+        let mut properties = DWM_THUMBNAIL_PROPERTIES::default();
+        if let Some((left, top, right, bottom)) = destination {
+            flags |= TNP_RECTDESTINATION;
+            properties.rcDestination = RECT {
+                left,
+                top,
+                right,
+                bottom,
+            };
+        }
+        if let Some((left, top, right, bottom)) = source {
+            flags |= TNP_RECTSOURCE;
+            properties.rcSource = RECT {
+                left,
+                top,
+                right,
+                bottom,
+            };
+        }
+        if let Some(value) = opacity {
+            flags |= TNP_OPACITY;
+            properties.opacity = value;
+        }
+        if let Some(value) = visible {
+            flags |= TNP_VISIBLE;
+            properties.fVisible = windows::core::BOOL::from(value);
+        }
+        properties.dwFlags = flags;
+        unsafe { DwmUpdateThumbnailProperties(self.0, &properties).is_ok() }
+    }
+
+    /// 注册后在目标窗口里立刻显示（默认属性是隐藏的）。
+    pub fn show(&self, destination: (i32, i32, i32, i32)) -> bool {
+        self.update(Some(destination), None, Some(255), Some(true))
+    }
+
+    pub fn hide(&self) -> bool {
+        self.update(None, None, None, Some(false))
+    }
+
+    pub fn unregister(self) -> bool {
+        if self.0 == 0 {
+            return false;
+        }
+        unsafe { DwmUnregisterThumbnail(self.0).is_ok() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_handles_are_rejected_without_panicking() {
+        assert!(!set_corner_preference(0, true));
+        assert!(!set_border_color(0, BORDER_COLOR_NONE));
+        assert!(Thumbnail::register(0, 0).is_none());
+    }
+
+    #[test]
+    fn borderless_look_never_panics_on_bogus_window() {
+        // 传一个不存在的句柄：DWM 返回错误，函数应返回 false 而不是崩。
+        assert!(!apply_borderless_look(0x1234, true));
+    }
+}

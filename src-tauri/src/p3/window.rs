@@ -22,6 +22,27 @@
 
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+/// 主窗口的 HWND。`setup()` 里窗口建好后写入；命令线程与测试里可能还没值，
+/// 没值就跳过 DWM 调用（测试进程里没有真窗口）。
+static MAIN_HWND: OnceLock<isize> = OnceLock::new();
+
+/// 由 `main.rs` 的 `setup()` 在窗口建好后调用，把 HWND 存进 P3 状态。
+pub fn set_main_hwnd(raw: isize) {
+    let _ = MAIN_HWND.set(raw);
+}
+
+pub(crate) fn main_hwnd() -> Option<isize> {
+    MAIN_HWND.get().copied().filter(|raw| *raw != 0)
+}
+
+/// 把 DWM 圆角/边框色同步到当前窗口。`rounded=false`（全屏/圆角 0）时切成直角。
+/// Windows 10 上 DWM 不支持 33 号属性，函数内部返回 false，前端 CSS 圆角照常工作。
+fn apply_native_corner(rounded: bool) {
+    if let Some(raw) = main_hwnd() {
+        mineradio_native::dwm::apply_borderless_look(raw, rounded);
+    }
+}
+
 use serde_json::{json, Map, Value};
 use tauri::webview::PageLoadEvent;
 use tauri::{
@@ -303,6 +324,8 @@ pub fn toggle_maximize(window: WebviewWindow) -> Value {
         let _ = window.set_resizable(false);
         let _ = window.set_fullscreen(true);
     }
+    let fullscreen = window.is_fullscreen().unwrap_or(false);
+    apply_native_corner(!fullscreen);
     crate::commands::window_get_state(window)
 }
 
@@ -314,6 +337,7 @@ pub fn exit_fullscreen_windowed(window: WebviewWindow) -> Value {
         let _ = window.set_resizable(true);
         let _ = window.set_fullscreen(false);
     }
+    apply_native_corner(true);
     crate::commands::window_get_state(window)
 }
 
@@ -338,6 +362,7 @@ pub fn set_window_corner_radius(radius: Option<f64>) -> Value {
         }
         state.corner_radius
     });
+    apply_native_corner(effective > 0);
     json!({ "ok": true, "radius": effective })
 }
 

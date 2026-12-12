@@ -1325,8 +1325,15 @@ pub fn p3_misc_apple_music_detect(app: tauri::AppHandle) -> Value {
 
 /// channel: `mineradio-full-desktop-set-icons-visible`（Electron `preload.js:236`，桌面模式归 P3-7）。
 #[tauri::command]
-pub fn p3_misc_set_desktop_icons_visible(_visible: Option<Value>) -> Value {
-    set_desktop_icons_visible_result("renderer-icons-visible")
+pub fn p3_misc_set_desktop_icons_visible(visible: Option<Value>) -> Value {
+    let want = visible.as_ref().and_then(Value::as_bool).unwrap_or(true);
+    let applied = mineradio_native::desktop::set_icons_visible(want);
+    let actual = mineradio_native::desktop::icons_visible();
+    let mut result = set_desktop_icons_visible_result("renderer-icons-visible");
+    result["desktopIconsVisible"] = json!(actual);
+    result["nativeApplied"] = json!(applied);
+    result["icons"] = mineradio_native::desktop::desktop_status();
+    result
 }
 
 /// channel: `mineradio-gesture-camera-request-permission`（Electron `preload.js:233`）。

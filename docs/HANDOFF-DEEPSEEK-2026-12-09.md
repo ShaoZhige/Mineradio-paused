@@ -203,3 +203,13 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 - **仍需真机验证**：苹果音乐登录窗口 → 播放 → 账号状态；以及用户报的四项登录问题（网易云/QQ/酷狗/苹果）。
 - **真机冒烟（当晚）**：`/api/apple-music/request` 的 `accountStatus` 返回 `auth-required` 并拉起 C# companion；
   `showWindow` 打开登录页。待 Apple ID 登录后验 `search`/`playSong`/`prepareNext`。
+
+## 13. 2026-12-12 凌晨补记：P4 原生层第一批
+
+- 用户拍板「把 P4 全做完」。新增 `crates/mineradio-native`（DWM 圆角/边框 + live thumbnail、Halo PixelBar HID
+  枚举/打开/写入、整桌模式原语：SHELLDLL_DefView + 图标显隐 + WorkerW 挂载 + 跨进程图标位置读写 + 虚拟屏铺满/还原）。
+- `p3/halo.rs`、`p3/window.rs`、`main.rs`、`p3/wpe.rs`（`wallpaper_mode_set` 真挂桌面）、`p3/misc.rs`
+  （图标显隐真调用）全部接到 Win32；`mineradio-native` 单测 10/10。
+- 已知缺口：整桌模式未真机冒烟（会动真实桌面，需用户手动点一次）；WPE 原生嵌入仍受 `capture_host_ready()`
+  限制（Electron 的 desktopCapturer/DWM 缩略图合成层没搬）；Spotify SMTC 探针（实验代码、未进 main.js）未搬。
+- 下一刀：WPE 合成层（WGC `windows-capture`）或整桌模式真机回放对比（逐帧）。

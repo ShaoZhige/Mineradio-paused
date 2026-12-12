@@ -18,7 +18,7 @@
 | 阶段 | 目标 | 现状（2026-12-11 实测） | 预估刀数 | 最大风险 |
 |---|---|---|---|---|
 | P3 桥 parity | 130 项 `desktopWindow` 可用 + 同步 XHR + 文件拖入 | **130/130 已接（2026-12-11）**，剩真机冒烟（托盘/热键/桌面歌词窗/拖入路径/自定义音源） | 已完成 | 真机行为与 Electron 观感 |
-| P4 原生 parity | Windows 行为与 Electron 一致 | 未开始；workspace 无 `windows` crate 直接依赖 | 7–9 | 整桌模式 + 图标层（约 3.6k JS + C#，**v1 必带**） |
+| P4 原生 parity | Windows 行为与 Electron 一致 | **第一批已落（2026-12-12，STATUS §0.41）**：`crates/mineradio-native`（DWM 圆角/边框/thumbnail、Halo HID、整桌模式原语）+ p3 接线；WPE 合成层与自绘图标层待做 | 7–9 | 整桌模式 + 图标层（约 3.6k JS + C#，**v1 必带**） |
 | P5 发布链 | 能装能升 | 未开始；`bundle.active=false` | 3–4 | NSIS 自定义页（7 语言 + 固定盘逻辑） |
 | P6 切换 | main 切 Tauri | 未开始 | 2–3 | 双壳并行回归 |
 
@@ -134,6 +134,11 @@ P3-3 自定义音源按方案 A 接入（宿主未就绪时如实拒绝），剩
 ---
 
 ## 2. P4 原生层
+
+> **2026-12-12 更新**：第一批已落（STATUS §0.41）—— `crates/mineradio-native` 提供 DWM 圆角/边框/live thumbnail、
+> Halo PixelBar HID、整桌模式原语（SHELLDLL_DefView / 图标显隐 / WorkerW 挂载 / 跨进程图标位置 / 虚拟屏铺满），
+> `wallpaper_mode_set` 的 `backdrop:"desktop"` 已能真进整桌模式。**未做**：WPE 合成层（desktopCapturer 替代）、
+> 自绘图标层（图标位置驱动的透明层与盾形遮罩）、整桌模式逐帧回放对比。
 
 现状：`src-tauri/src/commands.rs` 259 行、7 个 `#[tauri::command]`（3 彩蛋 + 4 窗口）；
 workspace `Cargo.toml` **没有 windows crate 直接依赖**（`Cargo.lock` 里只有 tauri/reqwest 传递进来的

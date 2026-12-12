@@ -55,6 +55,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
+use mineradio_native::hid::{self as native_hid, HidDevice};
+
 /// `desktop/main.js:4894` 的 `HALO_CONFIG_FILE`，落在 `<userData>/halo-sync.json`。
 const CONFIG_FILE: &str = "halo-sync.json";
 /// 设备包长固定 64 字节（`desktop/halo-lyric-sync.js` 的 `PACKET_LENGTH`）。
@@ -523,6 +525,10 @@ struct HaloState {
     config_path: Option<PathBuf>,
     config: Map<String, Value>,
     connected: bool,
+    /// 真实打开的 HID 设备（P4）：没有设备时 `None`，模拟模式也不建。
+    device: Option<HidDevice>,
+    /// 设备路径：写失败时按 JS 的语义重开一次。
+    device_path: Option<String>,
     /// 模拟模式：没有 HID 后端时让门控可联调（见模块文档）。
     simulated: bool,
     playing: bool,
@@ -549,6 +555,8 @@ impl HaloState {
             config_path,
             config,
             connected: false,
+            device: None,
+            device_path: None,
             simulated: std::env::var_os(SIMULATE_ENV).is_some(),
             playing: false,
             last_line: None,
@@ -631,13 +639,18 @@ impl HaloState {
         self.config_bool("enabled")
     }
 
-    /// `listDevices()`：P3 没有 HID 后端（P4 换 SetupAPI 枚举），如实返回空表。
+    /// `listDevices()`：SetupAPI 枚举 HID 接口，只报本音箱（VID 0x2D99 / PID 0xA106）。
+    /// 与 JS 一样，枚举不到就返回空表 —— 不伪造设备。
     fn list_devices(&mut self) -> Vec<Value> {
-        Vec::new()
+        native_hid::list_devices()
+            .into_iter()
+            .filter(|device| device.is_halo())
+            .map(|device| device.to_json())
+            .collect()
     }
 
-    /// `connect()`：无 HID 后端时与 JS「找不到设备」同形（`false`）；
-    /// 模拟模式下按 JS 的无设备分支返回 `true` 并记 `lastDeviceSeen`。
+    /// `connect()`：模拟模式按 JS 的无设备分支返回 `true` 并记 `lastDeviceSeen`；
+    /// 否则用 SetupAPI 找设备、`CreateFileW` 打开，成功后再刷一次屏色。
     fn connect(&mut self) -> bool {
         if !self.config_bool("enabled") {
             return false;
@@ -650,7 +663,21 @@ impl HaloState {
             self.mark_device_seen();
             return true;
         }
-        false
+        let info = match native_hid::find_halo_device() {
+            Some(info) => info,
+            None => return false,
+        };
+        match HidDevice::open(&info.path) {
+            Ok(device) => {
+                self.device = Some(device);
+                self.device_path = Some(info.path);
+                self.connected = true;
+                self.mark_device_seen();
+                self.apply_screen_color();
+                true
+            }
+            Err(_) => false,
+        }
     }
 
     /// `_markDeviceSeen()`：只有真的连上过设备才在下次启动自动连（P4 启动钩子用）。
@@ -663,8 +690,10 @@ impl HaloState {
         self.save_config();
     }
 
-    /// `disconnect()`：清连接态（真实设备关闭在 P4 的 HID 后端里做）。
+    /// `disconnect()`：关掉真实设备并清连接态（`HidDevice` 的 Drop 会 CloseHandle）。
     fn disconnect(&mut self) {
+        self.device = None;
+        self.device_path = None;
         self.connected = false;
     }
 
@@ -681,7 +710,41 @@ impl HaloState {
             self.packets.push(packet.to_vec());
             return true;
         }
+        if self.write_device(packet) {
+            return true;
+        }
+        // JS 的 `_send` 在写异常时会重开设备再写一次；成功就保持连接，失败才断开。
+        if self.reopen_device() && self.write_device(packet) {
+            return true;
+        }
+        self.connected = false;
         false
+    }
+
+    /// 往当前设备写一帧；没有设备时等价于失败。
+    fn write_device(&mut self, packet: &[u8]) -> bool {
+        match self.device.as_ref() {
+            Some(device) => device.write(packet).is_ok(),
+            None => false,
+        }
+    }
+
+    /// 按上次记录的路径重开设备（对应 JS 的 `_reopenLocal()`）。
+    fn reopen_device(&mut self) -> bool {
+        let path = match self.device_path.clone() {
+            Some(path) => path,
+            None => return false,
+        };
+        match HidDevice::open(&path) {
+            Ok(device) => {
+                self.device = Some(device);
+                true
+            }
+            Err(_) => {
+                self.device = None;
+                false
+            }
+        }
     }
 
     /// `_recordSend(feature, packet)`：非文字特性被临时禁用时直接跳过（也不算失败）。

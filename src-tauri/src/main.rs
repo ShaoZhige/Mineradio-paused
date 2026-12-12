@@ -299,6 +299,16 @@ fn main() {
             println!("[mineradio] setup：开始创建窗口");
             let window = builder.build()?;
             println!("[mineradio] setup：窗口就绪（label={}）", window.label());
+            // P4-1：把主窗口的 HWND 交给 P3 状态，并立刻按「圆角 + 无 DWM 边框」设一次。
+            // 失败只记一行日志：Windows 10 没有 DWM 圆角属性，前端 CSS 圆角照常工作。
+            if let Ok(hwnd) = window.hwnd() {
+                let raw = hwnd.0 as isize;
+                p3::window::set_main_hwnd(raw);
+                let applied = mineradio_native::dwm::apply_borderless_look(raw, true);
+                println!("[mineradio] setup：DWM 圆角/边框已应用={applied}");
+            } else {
+                println!("[mineradio] setup：拿不到主窗口 HWND，跳过 DWM 圆角");
+            }
             // 托盘/全局热键/单实例宿主线程：必须在主窗口建好之后起。
             p3::misc::init(app.handle());
             // 自定义音源：接上服务端解析器，并异步激活上次选中的音源（幂等）。

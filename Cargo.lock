@@ -2264,6 +2264,7 @@ dependencies = [
  "mineradio-core",
  "mineradio-http",
  "mineradio-log",
+ "mineradio-native",
  "mineradio-server",
  "serde_json",
  "sha2 0.10.9",
@@ -2292,6 +2293,14 @@ name = "mineradio-log"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "mineradio-native"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "windows",
 ]
 
 [[package]]

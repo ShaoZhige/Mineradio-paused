@@ -14,6 +14,9 @@ tauri = { version = "2", features = [] }
 mineradio-core = { path = "../crates/mineradio-core" }
 mineradio-server = { path = "../crates/mineradio-server" }
 mineradio-log = { path = "../crates/mineradio-log" }
+# P4 原生层：DWM 圆角/缩略图、HID 枚举与写入。独立 crate 是为了能用 `cargo test`
+# 直接跑（不依赖 tauri），壳层只做接线。
+mineradio-native = { path = "../crates/mineradio-native" }
 # Spotify 的 OAuth 换码与 `web api` 调用都走这一层（含「POST 必须自己补 Content-Type」
 # 那条修正，见 mineradio_http::client 的注释）。
 mineradio-http = { path = "../crates/mineradio-http" }
