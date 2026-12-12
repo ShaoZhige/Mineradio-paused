@@ -400,6 +400,35 @@ fn main() {
                 // 这里在启动时直接剥掉标题栏相关样式位（窗口按钮是前端自绘的）。
                 let stripped = mineradio_native::dwm::strip_caption(raw);
                 println!("[mineradio] setup：标题栏样式已移除={stripped}");
+                // 焦点变化会让 DWM 重画非客户区（用户稳定复现：锁定软件操作后
+                // 点桌面图标/别的窗口转移焦点，顶部就冒出「Mineradio」窗框）。
+                // 每次激活/失活都重新剥一次，代价只有一次 SetWindowPos。
+                window.on_window_event(|event| {
+                    if !matches!(
+                        event,
+                        tauri::WindowEvent::Focused(true) | tauri::WindowEvent::Focused(false)
+                    ) {
+                        return;
+                    }
+                    let Some(raw) = p3::window::main_hwnd() else {
+                        return;
+                    };
+                    let applied = mineradio_native::dwm::strip_caption(raw);
+                    log_app(
+                        "desktop-mode-strip",
+                        Fields::new()
+                            .num("hwnd", raw as i64)
+                            .bool("applied", applied)
+                            .str(
+                                "when",
+                                if matches!(event, tauri::WindowEvent::Focused(true)) {
+                                    "focus"
+                                } else {
+                                    "blur"
+                                },
+                            ),
+                    );
+                });
             } else {
                 println!("[mineradio] setup：拿不到主窗口 HWND，跳过 DWM 圆角");
             }
