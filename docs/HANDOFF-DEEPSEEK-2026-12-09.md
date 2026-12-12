@@ -8,7 +8,7 @@
 
 ## 1. 一句话状态
 
-分支 `tauri-rewrite`，HEAD = 已提交 `b3be306`（第七十刀：§3.2 偏差修正）；上一刀 `11578de`（客户机 10 条 CDP 路由）已推送；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；**Spotify 第七刀 / 第六十一刀（客户机 10 条 CDP 路由）`11578de`；第六十二刀（设置诊断）`64ca162`；第六十三刀（自定义音源转发）`7b6478d`；第六十九刀（Cuefield 入口桥）`1ddeb18`；第七十刀（§3.2 偏差修正）本刀**；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`）；Cuefield 六刀已提交（`fd10c40` `eb41800` `e17be73` `3bd2b40` `841c560`，入口桥本刀），
+分支 `tauri-rewrite`，HEAD = 已提交 `5002ce7`（第七十刀：§3.2 偏差修正）；上一刀 `a109006`（客户机 10 条 CDP 路由）已推送；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`45ad8bd`）；**Spotify 第七刀 / 第六十一刀（客户机 10 条 CDP 路由）`a109006`；第六十二刀（设置诊断）`c6cca68`；第六十三刀（自定义音源转发）`618689c`；第六十九刀（Cuefield 入口桥）`8dc11be`；第七十刀（§3.2 偏差修正）本刀**；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`）；Cuefield 六刀已提交（`7617952` `95e6e31` `03db44b` `d6c6244` `a25dada`，入口桥本刀），
 **汽水 14 条路由（第五十八/五十九刀）已提交并推送**（`qishui_library.rs` + `qishui_extra.rs`）。
 Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 125 / 125 条，0 条 501 桩**
 （Cuefield 入口桥与 `custom-source/resolve` 均已接真编排）。
@@ -174,7 +174,7 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 - **剩余计划正文 = `docs/REMAINING-PLAN.md`**（P3–P6 逐阶段：现状证据 / 先例链接 / 刀序 / 验收 / 止损）。
   它把「重写前先在网络上检索前辈项目/官方文档」写成工作规则，§5 收了 25+ 条参考（壁纸 .pkg 解析、
   WGC、DWM thumbnail、NSIS hooks、桌面图标读写、Halo HID、hidapi、lofty、sync XHR 等）。
-- **现状校正**（2026-12-11 实测）：HEAD `ac441cb`（本刀提交前；`tauri-rewrite`）；`npm run parity:status` → 125/125、
+- **现状校正**（2026-12-11 实测）：HEAD `3d66eb3`（本刀提交前；`tauri-rewrite`）；`npm run parity:status` → 125/125、
   STATUS.md 一致；workspace nextest 1000 passed（979 + 桌面壳 21 条新增），前端 194、契约 125 路由/130
   桥项/10 事件、82 个 `*:check`；`desktopWindow` 契约 130 项、已接 33 项。
 - 本文档 §9 的两条「未完成」已被现实推进但仍成立：壁纸引擎 Tauri 侧仍无对等实现；`desktopWindow` 桥仍剩
@@ -196,7 +196,7 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 
 - **登录串号/闪退**（§0.39）：每个 provider 专用 WebView2 `data_directory`；登录窗口先隐藏、首轮轮询命中即销毁；
   `clear*MusicLogin` 删除整个 provider 目录。**登出卡顿**：9222 探测失败 2.5s 冷却，避免 6 条连接被 3.5s 探测占满。
-  提交 `78803df`，已推送；实测 `/api/spotify/client/state` 24–49ms、`/api/logout` 0.19s。
+  提交 `8ddc5d1`，已推送；实测 `/api/spotify/client/state` 24–49ms、`/api/logout` 0.19s。
 - **苹果音乐**（§0.40）：`apple_music_host::Companion::request_op` 完整实现 companion 协议（校验/预算/重试/
   可见性/播放串行链/keepVisible 钉窗/登录三步）；`/api/apple-music/request` 由 503 改为真转发；
   `commands_p3_misc.js` 的 `appleMusicRequest` 改同源 fetch。已知偏差：`pause` 不抢串行链。
@@ -327,7 +327,7 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 ## 24. 2026-12-12 晚：分支更名 Electron / Tauri
 
 - 用户指令：`main` → `Electron`，`tauri-rewrite` → `Tauri`，`Tauri` 设为 GitHub 默认分支。
-- 执行：GitHub API 两次 rename（`origin` 上 `Electron@7c493f0`、`Tauri@6d31e3c`），`PATCH repo` 设 `default_branch=Tauri`；
+- 执行：GitHub API 两次 rename（`origin` 上 `Electron@7c493f0`、`Tauri@076171d`），`PATCH repo` 设 `default_branch=Tauri`；
   本地 `git branch -m`、`git update-ref` 远程跟踪、`origin/HEAD` 指 `origin/Tauri`。
 - CI：所有 `branches: [main]` 按用途改为 `[Tauri]`（常规）或 `[Electron]`（electron-integration/windows-build）。
 - 注意：仓库主页、克隆命令、PR base 默认都已是 `Tauri`；`Electron` 分支只保留归档 `v3.3.0` 结档，不再合入。

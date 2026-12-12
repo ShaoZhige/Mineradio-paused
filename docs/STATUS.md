@@ -16,13 +16,13 @@ Cuefield 全链（6,683 行 JS）由第六十四～六十九刀搬完，入口�
 第五十一~五十七刀（听歌上报、QQ 曲库/播放、酷狗 K1~K3、酷狗播放地址）
 **全部已提交并推送**（`78cb8d7` `3d83087` `b390760` `46c7e37` `64aa15a` `e44faf1` `fd2bb9b`）；
 **第五十八/五十九刀（汽水 14 条路由）已提交并推送（`3e5d66c`）**；
-**第六十刀（Spotify Web API 14 条路由）已提交并推送（`13d6e4f`）**；
-**第七刀 / 第六十一刀（Spotify 客户机 10 条 CDP 路由）已提交并推送（`11578de`）**；
-**第六十二刀（Spotify 设置诊断）已提交 `64ca162`**；
-**第六十三刀（自定义音源解析转发）已提交 `7b6478d`**；
-**第六十四刀（Cuefield 数据层）已提交 `fd10c40`**；**第六十五刀（候选层）已提交 `eb41800`**；**第六十六刀（窗口层部件）已提交 `e17be73`**；**第六十七刀（配方层）已提交 `3bd2b40`**；**第六十八刀（窗口规划+桥接规划）已提交 `841c560`**（§0.33）；**第六十九刀（入口桥 + `/api/cuefield/transition` 接线）已提交 `1ddeb18`** —— **125/125，0 条 501**（§0.34）；**第七十刀（§3.2 偏差修正）已提交 `b3be306`**（§0.35）。
+**第六十刀（Spotify Web API 14 条路由）已提交并推送（`45ad8bd`）**；
+**第七刀 / 第六十一刀（Spotify 客户机 10 条 CDP 路由）已提交并推送（`a109006`）**；
+**第六十二刀（Spotify 设置诊断）已提交 `c6cca68`**；
+**第六十三刀（自定义音源解析转发）已提交 `618689c`**；
+**第六十四刀（Cuefield 数据层）已提交 `7617952`**；**第六十五刀（候选层）已提交 `95e6e31`**；**第六十六刀（窗口层部件）已提交 `03db44b`**；**第六十七刀（配方层）已提交 `d6c6244`**；**第六十八刀（窗口规划+桥接规划）已提交 `a25dada`**（§0.33）；**第六十九刀（入口桥 + `/api/cuefield/transition` 接线）已提交 `8dc11be`** —— **125/125，0 条 501**（§0.34）；**第七十刀（§3.2 偏差修正）已提交 `5002ce7`**（§0.35）。
 
-- 分支：`tauri-rewrite` · HEAD `480abe5`（本地已提交，推送待网络恢复）
+- 分支：`tauri-rewrite` · HEAD `abbfdd4`（本地已提交，推送待网络恢复）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
   `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
@@ -1256,7 +1256,7 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 - 录制器的 `status` 含 `tokenFile` / `signatureBridge` 机器字段，**原样当输入**，
   不要试图在 Rust 侧重算；重算就必然和录制机器绑死。
 
-## 0.25 第六十刀：Spotify Web API 14 条（2026-12-10 12:5x，已提交 `13d6e4f`）
+## 0.25 第六十刀：Spotify Web API 14 条（2026-12-10 12:5x，已提交 `45ad8bd`）
 
 把 Spotify 除客户机通道外的 14 条路由从 501 变成真编排：
 `/api/spotify/{search,recommendations,user/playlists,playlist/tracks,album/detail,lyric,song/url,
@@ -1287,7 +1287,7 @@ song/like,song/like/check,album/like,album/like/check,playlist/{add-song,collect
 - **缺 id 的写操作是 500 不是 400**：`SPOTIFY_ITEM_ID_REQUIRED` 由 handler 抛，
   与 JS 的 `throw new Error` 保持一致。
 
-## 0.26 第七刀（第六十一刀）：Spotify 客户机 10 条 CDP 路由（2026-12-10，已提交 `11578de`）
+## 0.26 第七刀（第六十一刀）：Spotify 客户机 10 条 CDP 路由（2026-12-10，已提交 `a109006`）
 
 把最后一块 501 里的 Spotify 客户机通道接成真 handler：
 `/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}`。
@@ -1463,7 +1463,7 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 `partial_cmp`，`!(x > 0)` 保留 NaN 语义）。
 
 
-## 0.34 第六十九刀：Cuefield 入口桥 + 最后一条路由（2026-12-10，已提交 `1ddeb18`）
+## 0.34 第六十九刀：Cuefield 入口桥 + 最后一条路由（2026-12-10，已提交 `8dc11be`）
 
 `cuefield/mineradio-bridge.js`（717 行）→ `cuefield/mineradio_bridge.rs` 1,752 行，26 例真实 JS 录制回放；
 `/api/cuefield/transition` 从 501 桩变成真编排 —— **125/125 条 `/api` 全部接真 handler，0 条 501**。
@@ -1511,7 +1511,7 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 一律落到文件再解析：`> ztest/.gate-test.log 2>&1; echo EXIT=$?`（`/tmp` 在这台机器的沙箱里
 写不进去，2026-12-09 实测；用完 `rm -f` 掉，根目录不许留垃圾）。
 
-## 0.35 第七十刀：§3.2 偏差修正（2026-12-11，已提交 `b3be306`）
+## 0.35 第七十刀：§3.2 偏差修正（2026-12-11，已提交 `5002ce7`）
 
 把 §3.2 里六条挂了很久的偏差逐条处理：四条修正、一条接真、一条判定不可移植。
 
@@ -1887,7 +1887,7 @@ addPlaylistTracks/station/storefront）；`cargo test -p mineradio-server --lib`
   1 条服务端路由测试；配置文件的 `MR1` 信封**读作空、写前备份**）
 - `/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}` ——
   Spotify 官方客户机的 CDP 通道：`spotify_ws.rs` 真实 WebSocket 传输 + `SystemCdpHost` +
-  `AppState` 单例会话（第七刀 / 第六十一刀，已提交 `11578de`；`spotify_ws.rs` 631 行 + 6 条本机假 CDP 单测 +
+  `AppState` 单例会话（第七刀 / 第六十一刀，已提交 `a109006`；`spotify_ws.rs` 631 行 + 6 条本机假 CDP 单测 +
   10 条降级契约测试）。`state`/`command`/`play-track` 过状态机，没客户端时
   `{ok:false,error:"SPOTIFY_CDP_…"}`；六条窗口 / UIA 路由如实回 `CDP_UNAVAILABLE`）
 - `/api/apple-music/{request,search,playlists,playlist/counts,playlist/tracks,lyric}` ——
@@ -2029,7 +2029,7 @@ Spotify 的 partner(pathfinder) 通道已接（第七十刀）：有用户令牌
 | 第六十二刀 | `/api/spotify/setup/diagnostics` | `spotify_diagnostics.rs` 514 行（七项检查 + 429 冷却早退 + 2 单测）· `spotify_web.rs` +36（进程内 429 记录）· `handlers.rs` +18（handler + 分发一臂）· `lib.rs` +新增契约测试（7 项 id 顺序）· 无录制器（同一批 `/v1/me*` 探针已由 `spotify-extra` fixture 覆盖形状） |
 | 第六十六刀 | Cuefield 窗口层部件（3 模块，1,113 行 Rust） | `transition_router.rs` 396 · `musical_profile.rs` 534 · `boundary_evidence.rs` 183 · 回放 78 条 · 录制器 `record-cuefield-transition-parts.js` |
 | 第六十七刀 | Cuefield 配方层（3 模块，3,399 行 Rust） | `recipe_planner.rs` 2,593 · `lyric_link.rs` 318 · `transition_artifact.rs` 488 · 回放 49 条（636 KB）· 录制器 `record-cuefield-recipes.js` |
-| 第六十八刀（已提交 `841c560`） | Cuefield 窗口规划 + 桥接规划（2 模块，3,511 行 Rust） | `transition_window_planner.rs` 2,944 · `bridge_planner.rs` 567 · 回放 32 条（729 KB）· 录制器 `record-cuefield-windows.js`；顺带修 `pick_anchors` 的 null/undefined 混淆 |
+| 第六十八刀（已提交 `a25dada`） | Cuefield 窗口规划 + 桥接规划（2 模块，3,511 行 Rust） | `transition_window_planner.rs` 2,944 · `bridge_planner.rs` 567 · 回放 32 条（729 KB）· 录制器 `record-cuefield-windows.js`；顺带修 `pick_anchors` 的 null/undefined 混淆 |
 | 第六十五刀 | Cuefield 候选层（3 模块，2,132 行 Rust） | `adapter_mineradio.rs` 624 · `transition_evaluator.rs` 642 · `section_candidates.rs` 866 · 回放 17 条（635 KB）· 录制器 `record-cuefield-candidates.js` |
 | 第六十四刀 | Cuefield 数据层（5 模块，2,330 行 Rust） | `planner_contracts.rs` 157 · `lrc_anchors.rs` 343 · `cue_profile.rs` 642 · `shadow_diagnostics.rs` 422 · `structure_map.rs` 666 · 回放 21 条（`cuefield-data-cases.jsonl`）· 录制器 `record-cuefield-data.js` |
 | 第六十九刀（本刀） | Cuefield 入口桥 + `/api/cuefield/transition` | `mineradio_bridge.rs` 1,752 行 · 回放 26 例（645 KB）· 录制器 `record-cuefield-bridge.js` 219 行 · `handlers.rs` +164（FileBeatMapCache + handler + 分发 + body 白名单）· `lib.rs` 契约测试 1 条 · **125/125，0 条 501** |
@@ -2404,7 +2404,7 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
 
 - 用户指令（2026-12-12）：`main` 更名 `Electron`，`tauri-rewrite` 更名 `Tauri`，并把 `Tauri` 设为默认主分支。
 - 远端（GitHub API，与本地 ref 同步）：`main` → `Electron`（HEAD `7c493f0`，Electron 架构终版结档 `v3.3.0`）；
-  `tauri-rewrite` → `Tauri`（HEAD `6d31e3c`）；仓库 `default_branch = "Tauri"`。本地 `origin/HEAD` 指向 `origin/Tauri`，
+  `tauri-rewrite` → `Tauri`（HEAD `076171d`）；仓库 `default_branch = "Tauri"`。本地 `origin/HEAD` 指向 `origin/Tauri`，
   两个本地分支的 upstream 已改到新名字。
 - CI 触发器同步：`tauri.yml` / `ci.yml` / `qa.yml` / `coverage.yml` / `codeql.yml` / `actions-security.yml` /
   `npm-audit.yml` / `dependency-review.yml` / `pr-governance.yml` 的 `branches: [main]` → `[Tauri]`；
@@ -2415,7 +2415,7 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
 ## 0.54 P6 切换（第一段：归档与口径）（2026-12-12，本刀提交）
 
 - 分支：`main` → `Electron`（HEAD `7c493f0`，与 `v3.3.0` 同提交，tag `v3.3.0-electron-final` 已推送）；
-  `tauri-rewrite` → `Tauri`（HEAD `3a0f3cf` 起），GitHub 默认分支 = `Tauri`；CI 触发器已按新分支名改。
+  `tauri-rewrite` → `Tauri`（HEAD `a62971f` 起），GitHub 默认分支 = `Tauri`；CI 触发器已按新分支名改。
 - DoD（`docs/REWRITE-PLAN.md` §11）逐条标注：已完成 7 条（安装器 7 语言、125 路由、壁纸引擎、更新提示、NOTICE、Electron 归档 tag 等）；
   未完成集中在「观感逐帧对比、Win11、双壳 QA、public/ 签字」。
 - `public/` 与 v3.3.0 有 4 个文件差异（均为修 bug / Tauri 适配，未签字）：
@@ -2439,7 +2439,7 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
   两次整桌 QA 后确认 explorer 响应、无残留进程（截图 `qa/.tmp/desktop-restored-final.png`）。
 - 真产品 bug：无。所有失败均为 QA 脚本假设（Tauri 服务端口非固定 3xxxx、Tauri 启动时序、隐藏窗 transition 冻结），
   已就地修正；`public/`/`server/`/`bridge/` 未改。
-- 提交：`846bd77`（主）+ `0b21b48`（隐藏窗 seam 稳定化），已推送；闸门 10/10（1224 tests）。
+- 提交：`af3b3e0`（主）+ `5b5d13a`（隐藏窗 seam 稳定化），已推送；闸门 10/10（1224 tests）。
 
 ## 0.56 整桌模式顶部「Mineradio」灰条修复（2026-12-12，本刀提交）
 
