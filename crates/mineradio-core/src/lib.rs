@@ -12,6 +12,7 @@ pub mod apple_music_page;
 pub mod audio_proxy;
 pub mod beatmap_cache;
 pub mod credential_store;
+pub mod cuefield;
 pub mod cuefield_feedback;
 pub mod discover_home;
 pub mod dj_analyzer;

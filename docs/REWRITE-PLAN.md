@@ -4607,3 +4607,8 @@ body(fromKey,toKey,fromLrc,toLrc,exitBias,maxEntryTime,recentRecipes,
 
 - 不接 `cuefield/index.js` 的浏览器运行时（那是前端播放器侧的），只搬服务端规划链。
 - 不做「假成功」：每刀合并前，未搬的链路仍返回 501，直到第六十八刀才切真。
+
+**进展（2026-12-10）**：第六十四刀（数据层）已落地并回放 21 例——
+`crates/mineradio-core/src/cuefield/`（`planner_contracts` / `lrc_anchors` / `cue_profile` /
+`shadow_diagnostics` / `structure_map`，2,330 行）、`scripts/record-cuefield-data.js`（`--write`/`--check`）、
+`tests/cuefield_data_recorded.rs` 全等回放。已知差异见 STATUS §0.29。下一刀：候选层。

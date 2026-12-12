@@ -272,6 +272,9 @@ jobs:
         run: npm run spotifyextra:check
       - name: Cuefield feedback fixtures match JS behaviour
         run: npm run cuefieldfeedback:check
+
+      - name: cuefield 数据层录制检查
+        run: npm run cuefielddata:check
       - name: Update latest orchestration fixtures match JS behaviour
         run: npm run updatelatest:check
       - name: Netease search fixtures match JS behaviour

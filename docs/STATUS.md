@@ -19,7 +19,8 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 **第六十刀（Spotify Web API 14 条路由）已提交并推送（`13d6e4f`）**；
 **第七刀 / 第六十一刀（Spotify 客户机 10 条 CDP 路由）已提交并推送（`11578de`）**；
 **第六十二刀（Spotify 设置诊断）已提交 `64ca162`**；
-**第六十三刀（自定义音源解析转发）本刀**。
+**第六十三刀（自定义音源解析转发）已提交 `7b6478d`**；
+**第六十四刀（Cuefield 数据层）进行中**（路由仍 501，见 §0.29）。
 
 - 分支：`tauri-rewrite` · HEAD `56e9c5c`（**已推送**，工作区干净）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
@@ -1352,11 +1353,33 @@ JS 里这条路由只做转发：真正的脚本宿主在 Electron 主进程（`
 要等桌面侧实现后调 `set_custom_source_resolver` 才有真解析（与 Electron 的分层一致，
 不算缺实现）。
 
+## 0.29 第六十四刀：Cuefield 数据层（2026-12-10，进行中）
+
+`/api/cuefield/transition` 的规划链第一层（纯函数、无网络）已搬完并录制回放：
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/cuefield/planner_contracts.rs` 157 行 | `LANDING_TOLERANCE_SEC`、13 个 overlap 契约、`fallbackListenFloor`、`resolveListeningFloor`（结构图可信判定：source ∈ {lyric+beat, beat-only}、confidence ≥ 0.6、protectedUntil ∈ [0, duration]）、`scoreOverlapContract` |
+| `…/lrc_anchors.rs` 343 行 | `parseLrc`（`[mm:ss.xxx]`/`[mm:ss:xx]`、空文本行丢弃、按 time 稳定排序）、`findSectionEntries`（重复段 + pre-section + timed-entry 兜底）、`findSectionEntry`/`findHookEntry`/`findOutgoingPhrase` |
+| `…/cue_profile.rs` 642 行 | `buildCueProfile`：beats 归一化（impact←strength）、gridStep 推导、downbeats/bars/phrases/windows、cuePoints、gridQuality、audioMetrics（−80..6 越界为 null），末尾调 shadow |
+| `…/shadow_diagnostics.rs` 422 行 | `buildShadowDiagnostics`：phrase 候选（4/8/16/32 小节）、boundary lift、稳定度与响度诊断 |
+| `…/structure_map.rs` 666 行 | `buildStructureMap`：signature phrase（lyric+beat 重复块 → hook、beat-only sustained drop）、protectedUntil、sections、vocalWindows、exit/entry candidates |
+| `crates/mineradio-core/tests/cuefield_data_recorded.rs` 297 行 | 21 条录制回放，比对上述全部输出（含 `resolveListeningFloor` 三次调用与 `scoreOverlapContract` 非法输入探针） |
+| `scripts/record-cuefield-data.js` 571 行 + `fixtures/cuefield-data-cases.jsonl`（21 条） | 纯函数录制器，`--write`/`--check`；21 例覆盖空输入、乱序 beat、cameraBeats/gridBeats 覆盖、LRC 重复段/colon 小数/空行、candidates 全 role、audioMetrics 越界、自然尾、shadow 稳定分支 |
+
+**已知差异**（详见各文件头注释）：① `overlapContractFor` 不模拟 JS 原型链键
+（`constructor` 等），只精确匹配 13 个 recipe；② `find*` 的 `opts` 用 `Option<&Value>`，
+`None`/`Null` 都按空对象，不抛 JS 的 `TypeError`；③ 畸形 LRC 行对象（缺 time）在比较时
+按 0 处理，真实链路只喂 `parseLrc` 产物；④ 打开 `serde_json` 的 `float_roundtrip`
+feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JSON.parse` 不一致）。
+
+下一步（第六十五刀）：section-candidates + adapter-mineradio。
+
 ## 1. 本次核验的闸门（2026-12-10 20:1x 实测）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **946 passed / 0 failed / 2 skipped**，exit 0 |
+| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **948 passed / 0 failed / 2 skipped**，exit 0 |
 | 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed**（本轮未重跑，未改壳） |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
@@ -1428,14 +1451,14 @@ JS 里这条路由只做转发：真正的脚本宿主在 Electron 主进程（`
 
 | crate | 行数 |
 |---|---:|
-| `mineradio-core` | 83,122（168 个 `.rs`，含测试） |
+| `mineradio-core` | 85,750（174 个 `.rs`，含测试） |
 | `mineradio-http` | 2,183 |
 | `mineradio-log` | 1,930 |
 | `mineradio-server` | 13,425（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
-| **合计** | **100,660 行 / 193 个 `.rs`** |
+| **合计** | **103,288 行 / 199 个 `.rs`** |
 
-测试资源：`mineradio-core` 下 **82 个集成测试文件 / 84 份 fixture**（另加一条
-`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **76 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放、酷狗歌单 / 歌词 / 社交 / 播放、汽水歌单 / 剩余路由、Spotify 剩余路由九组录制器）。
+测试资源：`mineradio-core` 下 **83 个集成测试文件 / 85 份 fixture**（另加一条
+`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **77 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放、酷狗歌单 / 歌词 / 社交 / 播放、汽水歌单 / 剩余路由、Spotify 剩余路由、Cuefield 数据层十组录制器）。
 第十六刀之后 `mineradio-core` 多了 1,484 行，其中 **610 行是生成物**
 （`apple_music_page.rs`，六个 JS 函数的源码原文）。
 
@@ -1694,6 +1717,7 @@ DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 | 第六十刀 | `/api/spotify/{search,recommendations,user/playlists,playlist/tracks,album/detail,lyric,song/url,song/like{,/check},album/like{,/check},playlist/{add-song,collect,create}}` | `spotify_extra.rs` 1,268 行（Web API 14 handler + 降级形状）· `spotify_web.rs` 263 行（token/刷新/限流）· `handlers.rs` +约 700（14 handler + 分发 + body 白名单）· 契约测试 · 14 条回放 · 录制器 `scripts/record-spotify-extra.js` · `package.json` +2 · `ci.yml` +2 |
 | 第七刀 / 第六十一刀 | `/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}` | `spotify_ws.rs` 631 行（`WsCdpTransport` + `WsCdpSession` + `SystemCdpHost` + 6 条本机假 CDP 单测）· `handlers.rs` +197（10 handler + `spotify_cdp_call` + 分发 10 臂）· `lib.rs` +`spotify_cdp` 字段 + 10 条降级契约测试 · `Cargo.toml` +`tokio-tungstenite 0.24`；无录制器、无 fixture（JS 侧桩不出确定性输入） |
 | 第六十二刀 | `/api/spotify/setup/diagnostics` | `spotify_diagnostics.rs` 514 行（七项检查 + 429 冷却早退 + 2 单测）· `spotify_web.rs` +36（进程内 429 记录）· `handlers.rs` +18（handler + 分发一臂）· `lib.rs` +新增契约测试（7 项 id 顺序）· 无录制器（同一批 `/v1/me*` 探针已由 `spotify-extra` fixture 覆盖形状） |
+| 第六十四刀（进行中） | Cuefield 数据层（5 模块，2,330 行 Rust） | `planner_contracts.rs` 157 · `lrc_anchors.rs` 343 · `cue_profile.rs` 642 · `shadow_diagnostics.rs` 422 · `structure_map.rs` 666 · 回放 21 条（`cuefield-data-cases.jsonl`）· 录制器 `record-cuefield-data.js` |
 | 第六十三刀 | `/api/custom-source/resolve` | `custom_source.rs` 150 行（trait + 进程级注入点 + quality 直译 + 2 单测）· `handlers.rs` +45（handler + 分发一臂 + body 白名单）· `lib.rs` +契约测试（无解析器 / 注入透传 / 错误 502）· 无录制器（解析器在桌面侧，服务端只转发） |
 
 第三十九刀的手法值得记一笔：这条路由的映射是 `if (pn === …) { … }` 里的**内联表达式**，
