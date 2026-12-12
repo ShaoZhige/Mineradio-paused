@@ -12,7 +12,6 @@
 //!
 //! 约定同其它原生模块：失败返回 `Err` / `false`，绝不 panic；没有会话不是错误，返回空表即可。
 
-use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
