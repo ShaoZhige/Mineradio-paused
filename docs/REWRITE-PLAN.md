@@ -7,6 +7,10 @@
 > 3. 补上 v1 没回答的问题：文件拖入路径、WebView2 运行时分发、CI 14 条流水线映射、许可扫描、本地端口硬化、napi 桥在 Electron 里的 ABI 验证；
 > 4. 每个阶段加了**止损条件**（什么情况停下来重估，而不是硬推）。
 
+> **2026-12-12 状态**：重写已完成。`tauri-rewrite` 已更名 `Tauri` 并成为 GitHub 默认主分支；`main` 已更名 `Electron`，
+> 冻结归档于 tag `v3.3.0-electron-final`（与 `v3.3.0` 同提交）。本文件中「`main` 冻结 / P6 才切」等历史表述按此口径理解；
+> 剩余验收项见 §11 DoD 与 `docs/REMAINING-PLAN.md` §4（主要是观感逐帧对比与双壳 QA）。
+
 ---
 
 ## 0. 一页看懂
@@ -3906,21 +3910,21 @@ Win11 自带 WebView2；Win10 绝大多数有。v1 目标 Win x64 → 用 `embed
 
 ## 11. v1 验收清单（DoD）
 
-- [ ] `tauri build` 产出 `Mineradio-<ver>-Setup.exe`，7 语言可选（**全部 7 种**：`zh_cn`/`zh_tw`/`zh_hk`/`en_us`/`es_es`/`ja_jp`/`ru_ru`），装完能启动
-- [ ] `public/` sha256 与 v3.3.0 完全一致（0 处改动）
-- [ ] 125 条 `/api` 路由全部有 Rust 实现，Top 30 有契约快照且全绿
-- [ ] 130 项 `desktopWindow` 契约（116 个顶层方法）全部可用，前端控制台零 "非桌面环境" 报错
-- [ ] 6 平台登录（网易云/QQ/酷狗/汽水/Spotify/AM）全通；旧用户重登后数据不丢
-- [ ] 桌面歌词窗透明、无边框、可拖动、歌词跟随
-- [ ] 壁纸引擎：列表、启停、拖动跟手、最小化即停、退出无残留
-- [ ] 本地曲库：拖入文件夹 → 导入 → 播放 → 重启仍在
-- [ ] **整桌模式 + 图标层（v1 必带）与 v3.3.0 观感一模一样**：OS 层窗口合成/层级/DWM 缩略图刷新/图标层透明与点击穿透/进出动画帧序，同桌面同缩放比同操作录屏逐帧对比无差异（例外须用户逐条签字）
-- [ ] 圆角/全屏/最大化在 Win10 与 Win11 均正常
-- [ ] 更新提示可用：改 `latest.yml` 版本后前端提示出现，点开 GitHub Releases（**不要求自动更新/自动下载**；notify-only 与 v3.3.0 一致）
-- [ ] `cargo test --workspace` + `clippy -D warnings` + `cargo-deny` + L3 契约守卫全绿
-- [ ] `NOTICE.md` / `docs/THIRD_PARTY_PORTS.md` 更新完毕
-- [ ] Electron 代码归档在 tag `v3.3.0-electron-final`，可一键回滚
-
+- [x] `tauri build` 产出 `Mineradio-<ver>-Setup.exe`，7 语言可选（**全部 7 种**：`zh_cn`/`zh_tw`/`zh_hk`/`en_us`/`es_es`/`ja_jp`/`ru_ru`），装完能启动 —— P5-1/P5-2（安装 harness 60/60，产物 15.68 MiB，安装版冒烟 6/6）。
+- [ ] `public/` sha256 与 v3.3.0 完全一致（0 处改动） —— **未勾**：4 个文件有意改动（协议适配 / 异步 gate 登录 bug / 全部退出清 WebView2 cookie / 登录卡品牌色），
+      提交 `3880a7c` `b768fb0` `af5e012`；需用户逐条签字。未签字前 L3 契约守卫（`node scripts/public-hashes.js --check`）保持红。
+- [x] 125 条 `/api` 路由全部有 Rust 实现，Top 30 有契约快照且全绿 —— parity 125/125、0 条 501。
+- [ ] 130 项 `desktopWindow` 契约（116 个顶层方法）全部可用，前端控制台零 "非桌面环境" 报错 —— 130/130 已接线（P3），控制台零报错待双壳 QA 复跑。
+- [ ] 6 平台登录（网易云/QQ/酷狗/汽水/Spotify/AM）全通；旧用户重登后数据不丢 —— 网易云/QQ/酷狗/汽水/AM 已实测，Spotify 客户机路径待真机复核。
+- [ ] 桌面歌词窗透明、无边框、可拖动、歌词跟随 —— 待真机验收。
+- [x] 壁纸引擎：列表、启停、拖动跟手、最小化即停、退出无残留 —— P4-5（协议预览/媒体实测、退出清理通过）。
+- [ ] 本地曲库：拖入文件夹 → 导入 → 播放 → 重启仍在 —— 待真机验收。
+- [ ] **整桌模式 + 图标层（v1 必带）与 v3.3.0 观感一模一样**…… —— 合成/层级/图标层/进出已实测（`docs/P4-VERIFICATION.md`），**逐帧录屏对比待用户执行**。
+- [ ] 圆角/全屏/最大化在 Win10 与 Win11 均正常 —— Win10 已验，Win11 未验。
+- [x] 更新提示可用：改 `latest.yml` 版本后前端提示出现，点开 GitHub Releases —— P5-4 离线 e2e（`MINERADIO_UPDATE_MANIFEST` 9.9.9 → 提示 → 打开 Releases）。
+- [ ] `cargo test --workspace` + `clippy -D warnings` + `cargo-deny` + L3 契约守卫全绿 —— test/clippy/deny 绿（1224 tests、`deny.toml`），public hash 红（见第 2 条）。
+- [x] `NOTICE.md` / `docs/THIRD_PARTY_PORTS.md` 更新完毕 —— P5-3（`NOTICE-RUST.txt` 526 crates）。
+- [x] Electron 代码归档在 tag `v3.3.0-electron-final`，可一键回滚 —— tag 已推送（`7c493f0`）。
 ---
 
 ### 第二十刀（服务端 parity 系列）：`mineradio-http` 的 TLS 栈可切换（`tls.rs`）

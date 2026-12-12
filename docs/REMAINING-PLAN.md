@@ -256,9 +256,12 @@ windows-sys）；DWM / HID / 图标层 / 整桌 / WPE 全部未搬。Electron �
 
 ## 4. P6 切换
 
+> 2026-12-12 分支调整后：`main` 已更名 `Electron`（归档，tag `v3.3.0-electron-final`）、
+> `tauri-rewrite` 已更名 `Tauri` 并设为 GitHub 默认分支。因此本节第 2 条不再需要合并动作。
+
 1. 双壳并行 QA：`qa:desktop` / `qa:lyrics` 各对 Tauri 与 Electron 跑一遍；`desktop:smoke`（Electron）
    保留到切换完成。
-2. `main` 切 Tauri：打 tag `v3.3.0-electron-final` 归档 Electron；`tauri-rewrite` 合并进 `main`；
+2. 归档与口径：`Electron` 分支 + tag `v3.3.0-electron-final` 已就位（`7c493f0`，与 `v3.3.0` 同提交）；
    README/STATUS 口径更新；`docs/REWRITE-PLAN.md` 标「已完成」。
 3. 回滚预案：tag + release artifact；`docs/RELEASE-CHECKLIST.md` 已有「发布前删脚手架」流程，沿用。
 4. 验收：`docs/REWRITE-PLAN.md` §11 DoD 全勾（其中第 10 条按本文件 §3 改为「更新提示可用」）。

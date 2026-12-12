@@ -1,0 +1,38 @@
+# cargo-deny 配置（DoD §11 要求 `cargo-deny` 全绿）。
+# 原则：优先用 SPDX 白名单；只有确实无法满足时才加 `[licenses.exceptions]`（带理由）。
+
+[advisories]
+version = 2
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+allow = [
+  "MIT",
+  "MIT-0",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Unlicense",
+  "CC0-1.0",
+  "0BSD",
+  "MPL-2.0",
+  "BSL-1.0",
+  "CDLA-Permissive-2.0",
+  "OpenSSL",
+  "NCSA",
+  "WTFPL",
+  "BlueOak-1.0.0",
+  "bzip2-1.0.6",
+  "OFL-1.1",
+  "CC-BY-4.0",
+  "GPL-3.0-only",
+]
+
+[bans]
+multiple-versions = "allow"

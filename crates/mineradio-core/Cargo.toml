@@ -2,6 +2,7 @@
 name = "mineradio-core"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
 publish = false
 
 # 业务 crate 刻意**不依赖 tauri**：同一份逻辑要能被 axum、cargo test、以及

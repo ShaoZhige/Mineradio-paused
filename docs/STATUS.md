@@ -2411,3 +2411,18 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
   Electron 专属的 `electron-integration.yml` / `windows-build.yml` → `[Electron]`（保留归档后再跑的能力）。
 - 后续：P6 不再有「tauri-rewrite 并入 main」这一步——`Tauri` 就是主分支；`Electron` 分支仅作归档/对照，
   迁移文档与 README 里的分支名按此口径更新。
+
+## 0.54 P6 切换（第一段：归档与口径）（2026-12-12，本刀提交）
+
+- 分支：`main` → `Electron`（HEAD `7c493f0`，与 `v3.3.0` 同提交，tag `v3.3.0-electron-final` 已推送）；
+  `tauri-rewrite` → `Tauri`（HEAD `3a0f3cf` 起），GitHub 默认分支 = `Tauri`；CI 触发器已按新分支名改。
+- DoD（`docs/REWRITE-PLAN.md` §11）逐条标注：已完成 7 条（安装器 7 语言、125 路由、壁纸引擎、更新提示、NOTICE、Electron 归档 tag 等）；
+  未完成集中在「观感逐帧对比、Win11、双壳 QA、public/ 签字」。
+- `public/` 与 v3.3.0 有 4 个文件差异（均为修 bug / Tauri 适配，未签字）：
+  `07-fx/03-wallpaper-engine-library.js`（自定义协议在 WebView2 的 http 形态）、
+  `08-account/03-login-modal-flows.js`（异步 gate 把已打开的登录抽屉关掉）、
+  `08-account/04-user-modal-logout.js`（全部退出补清 WebView2 cookie）、
+  `css/modal.css`（登录卡品牌色/中缝线/AM 提示重叠，提交 `3880a7c`）。
+- `cargo-deny`：补 `deny.toml`（GPL-3.0-only 白名单等）并把 `serde_json`/`serde`/`pin-project-lite` 升级到无 RUSTSEC 的版本；
+  `cargo deny check` 四类全绿。
+- 待用户执行：装 `Mineradio-3.3.0-Setup.exe` 验收整桌模式与登录观感；对 `public/` 4 处差异签字（或要求回退）。
