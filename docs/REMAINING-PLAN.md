@@ -258,13 +258,17 @@ windows-sys）；DWM / HID / 图标层 / 整桌 / WPE 全部未搬。Electron �
 
 > 2026-12-12 分支调整后：`main` 已更名 `Electron`（归档，tag `v3.3.0-electron-final`）、
 > `tauri-rewrite` 已更名 `Tauri` 并设为 GitHub 默认分支。因此本节第 2 条不再需要合并动作。
+> 状态（2026-12-12 22:20）：第 1/2/3 条已完成，第 4 条剩观感逐帧对比与真机验收项（见 §4.1）。
 
-1. 双壳并行 QA：`qa:desktop` / `qa:lyrics` 各对 Tauri 与 Electron 跑一遍；`desktop:smoke`（Electron）
-   保留到切换完成。
-2. 归档与口径：`Electron` 分支 + tag `v3.3.0-electron-final` 已就位（`7c493f0`，与 `v3.3.0` 同提交）；
-   README/STATUS 口径更新；`docs/REWRITE-PLAN.md` 标「已完成」。
-3. 回滚预案：tag + release artifact；`docs/RELEASE-CHECKLIST.md` 已有「发布前删脚手架」流程，沿用。
-4. 验收：`docs/REWRITE-PLAN.md` §11 DoD 全勾（其中第 10 条按本文件 §3 改为「更新提示可用」）。
+1. ✅ 双壳并行 QA：新增 `qa/shell.js` + `qa:lyrics:tauri` / `qa:desktop:tauri`，
+   Electron 与 Tauri 各跑一遍全部 PASS：`qa:lyrics`（Electron/Tauri）、`qa:desktop`（Electron/Tauri）
+   都通过（desktop 两次都 `phase:"interactive"` 且恢复 `phase:"disabled"`；歌词两次 6 词/seam/ghost 全绿）。
+   Tauri 侧 QA 隔离靠 `MINERADIO_STARTUP_QA_USER_DATA/_HIDDEN/_EXIT_MS`（`src-tauri/src/main.rs`）。
+2. ✅ 归档与口径：`Electron` 分支 + tag `v3.3.0-electron-final` 已就位（`7c493f0`，与 `v3.3.0` 同提交）；
+   README/STATUS 口径已更新（STATUS §0.53/§0.54）；`docs/REWRITE-PLAN.md` 顶部已标完成。
+3. ✅ 回滚预案：tag + release artifact；`docs/RELEASE-CHECKLIST.md` 的「发布前删脚手架」流程沿用。
+4. ⏳ 验收：`docs/REWRITE-PLAN.md` §11 DoD 已勾 7 条（安装器 7 语言、125 路由、壁纸引擎、更新提示、
+   NOTICE、Electron 归档 tag、public/ 签字例外）；剩余为观感逐帧对比、Win11、Spotify 真机、歌词/曲库真机验收。
 
 ### 4.1 与 DoD §11 的差异
 

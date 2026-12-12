@@ -331,3 +331,12 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
   本地 `git branch -m`、`git update-ref` 远程跟踪、`origin/HEAD` 指 `origin/Tauri`。
 - CI：所有 `branches: [main]` 按用途改为 `[Tauri]`（常规）或 `[Electron]`（electron-integration/windows-build）。
 - 注意：仓库主页、克隆命令、PR base 默认都已是 `Tauri`；`Electron` 分支只保留归档 `v3.3.0` 结档，不再合入。
+
+## 25. 2026-12-12 夜：P6 双壳 QA
+
+- 现在两个壳都能跑同一组 QA：`npm run qa:lyrics` / `qa:lyrics:tauri`、`npm run qa:desktop` / `qa:desktop:tauri`。
+  Tauri 侧用 `MINERADIO_QA_SHELL=tauri` 由 `qa/shell.js` 启动 `D:/mr-target/debug/mineradio-desktop.exe`，
+  以 `MINERADIO_WEBVIEW2_DEBUG_PORT` 暴露 CDP；隔离用 `MINERADIO_STARTUP_QA_USER_DATA`/`_HIDDEN`/`_EXIT_MS`。
+- 已知 QA 环境坑（不是产品 bug）：Tauri 服务端口不固定（别用 `:3\d{3}` 谓词）；隐藏窗里 CSS transition 的
+  `getComputedStyle` 会冻结，seam 断言要读内联 `style.translate` 并轮询收尸。
+- 整桌 QA 会接管桌面 10–20 秒，跑完务必确认 `phase:"disabled"` 且 `iconCount` 恢复。

@@ -2427,3 +2427,16 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
   `cargo deny check` 四类全绿。
 - 用户 2026-12-12 **已签字保留** `public/` 4 处差异（不算回归；L3 哈希守卫显示这 4 处为签字例外）。
 - 待用户执行：装 `Mineradio-3.3.0-Setup.exe` 验收整桌模式与登录观感；P6 双壳 QA 进行中。
+
+## 0.55 P6 双壳 QA（2026-12-12，本刀提交）
+
+- `qa/` 壳无关化：新增 `qa/shell.js`（`MINERADIO_QA_SHELL=tauri|electron` 选择、启动、CDP target 等待、整树收尸），
+  `qa:lyrics:tauri` / `qa:desktop:tauri` 脚本；Tauri 侧 QA 隔离新增
+  `MINERADIO_STARTUP_QA_USER_DATA`（主窗 `data_directory` + 登录窗沿用）、`_HIDDEN=1`（`.visible(false)`）、
+  `_EXIT_MS`（兜底自退，上限 120s），未设环境变量时正常启动路径不变。
+- 结果（全部 PASS，无跳过）：`qa:lyrics` Electron / Tauri（6 词、seam `outCam 17.2/outDur 0.22/in1/out1`、ghost 0）、
+  `qa:desktop` Electron / Tauri（`phase:"interactive"`、Tauri `iconCount:74`、`iconShapeActive:true`、恢复 `phase:"disabled"`）。
+  两次整桌 QA 后确认 explorer 响应、无残留进程（截图 `qa/.tmp/desktop-restored-final.png`）。
+- 真产品 bug：无。所有失败均为 QA 脚本假设（Tauri 服务端口非固定 3xxxx、Tauri 启动时序、隐藏窗 transition 冻结），
+  已就地修正；`public/`/`server/`/`bridge/` 未改。
+- 提交：`846bd77`（主）+ `0b21b48`（隐藏窗 seam 稳定化），已推送；闸门 10/10（1224 tests）。
