@@ -8,7 +8,7 @@
 
 ## 1. 一句话状态
 
-分支 `tauri-rewrite`，HEAD = 本刀提交 `feat(server): 接 Spotify 设置诊断路由`（`git log -1 --format=%h` 即得）；上一刀 `11578de`（客户机 10 条 CDP 路由）已推送；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；**Spotify 第七刀 / 第六十一刀（客户机 10 条 CDP 路由）本刀已提交**；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`），
+分支 `tauri-rewrite`，HEAD = 本刀提交 `feat(server): 接 Spotify 设置诊断路由`（`git log -1 --format=%h` 即得）；上一刀 `11578de`（客户机 10 条 CDP 路由）已推送；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；**Spotify 第七刀 / 第六十一刀（客户机 10 条 CDP 路由）已提交 `11578de`；第六十二刀（设置诊断）已提交 `64ca162`**；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`），
 **汽水 14 条路由（第五十八/五十九刀）已提交并推送**（`qishui_library.rs` + `qishui_extra.rs`）。
 Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 123 / 125 条**，剩 2 条 501 桩
 （`spotify/setup/diagnostics` + `cuefield/transition` + `custom-source/resolve`）。
