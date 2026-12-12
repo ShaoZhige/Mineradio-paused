@@ -15,10 +15,15 @@
 //! 一致，所以这里直接调 `mineradio_core::static_assets`，与 `server/static-assets.js` 对齐。
 
 mod api;
+mod custom_source;
 mod handlers;
 mod qishui_host;
 pub mod spotify_store;
 mod spotify_web;
+
+pub use custom_source::{
+    set_custom_source_resolver, CustomSourceRequest, CustomSourceResolver, ResolveFuture,
+};
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -1941,6 +1946,92 @@ mod tests {
     }
 
     /// `/api/spotify/setup/diagnostics`：没有令牌时只做本地三项 + 四个等待项，一次上游都不打。
+    #[tokio::test]
+    async fn custom_source_route_forwards_to_the_injected_resolver() {
+        struct Echo;
+
+        impl crate::CustomSourceResolver for Echo {
+            fn resolve<'a>(
+                &'a self,
+                request: crate::CustomSourceRequest<'a>,
+            ) -> crate::ResolveFuture<'a> {
+                Box::pin(async move {
+                    Ok(json!({
+                        "active": true,
+                        "handled": true,
+                        "url": format!("x://{}", request.quality),
+                        "title": request.song.get("title").cloned().unwrap_or_default(),
+                    }))
+                })
+            }
+        }
+
+        struct Broken;
+
+        impl crate::CustomSourceResolver for Broken {
+            fn resolve<'a>(
+                &'a self,
+                _request: crate::CustomSourceRequest<'a>,
+            ) -> crate::ResolveFuture<'a> {
+                Box::pin(async move { Err("SOURCE_EXPLODED".to_string()) })
+            }
+        }
+
+        let (root, dir) = isolated_public_dir("mineradio-custom-source-route");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // GET 由 api_routes 的 POST 守卫拦成 405。
+        let (status, _, body) = request(port, &host, "/api/custom-source/resolve", &[]).await;
+        assert_eq!(status, 405, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(parse_body(&body)["error"], json!("METHOD_NOT_ALLOWED"));
+
+        // 没有解析器：与浏览器里的 JS 一致，回 {active:false,handled:false}。
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/custom-source/resolve",
+            r#"{"song":{"title":"t"},"quality":"lossless"}"#,
+        )
+        .await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            parse_body(&body),
+            json!({ "active": false, "handled": false })
+        );
+
+        // 注入解析器后透传 song/quality 与返回值。
+        set_custom_source_resolver(Some(std::sync::Arc::new(Echo)));
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/custom-source/resolve",
+            r#"{"song":{"title":"夜曲"},"quality":"hires"}"#,
+        )
+        .await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["url"], json!("x://hires"));
+        assert_eq!(value["title"], json!("夜曲"));
+
+        // 解析器抛错 → 502，体是 {active:true,handled:true,url:"",error}。
+        set_custom_source_resolver(Some(std::sync::Arc::new(Broken)));
+        let (status, _, body) =
+            request_body(port, &host, "POST", "/api/custom-source/resolve", "{}").await;
+        assert_eq!(status, 502, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(
+            parse_body(&body),
+            json!({ "active": true, "handled": true, "url": "", "error": "SOURCE_EXPLODED" })
+        );
+
+        set_custom_source_resolver(None);
+        let _ = root;
+        handle.shutdown().await;
+    }
+
     #[tokio::test]
     async fn spotify_setup_diagnostics_reports_local_checks_without_token() {
         let (root, dir) = isolated_public_dir("mineradio-spotify-diagnostics");

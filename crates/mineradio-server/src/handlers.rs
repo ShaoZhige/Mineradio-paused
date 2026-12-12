@@ -201,6 +201,8 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
             || path == "/api/song/comments/like"
             || path == "/api/song/comments")
             && method == Method::POST)
+        // 自定义音源解析是 POST JSON（缺体按空对象，与 JS 的 readRequestBody 一致）。
+        || (path == "/api/custom-source/resolve" && method == Method::POST)
         // 汽水剩余路由里只有这 5 条 POST 要读体（signature 两条无体）。
         || ((path == "/api/qishui/song/comments"
             || path == "/api/qishui/song/like"
@@ -443,6 +445,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/login/qr/check" => Some(netease_qr_check(state, &query).await),
         "/api/logout" => Some(netease_logout(state).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
+        "/api/custom-source/resolve" => Some(custom_source_resolve(body.as_deref()).await),
         "/api/update/download"
         | "/api/update/download/status"
         | "/api/update/patch"
@@ -5064,6 +5067,49 @@ fn cuefield_feedback_file(state: &AppState) -> std::path::PathBuf {
         .map(std::path::Path::to_path_buf)
         .unwrap_or_default();
     project_root.join("data").join("cuefield-feedback.jsonl")
+}
+
+/// `/api/custom-source/resolve`：只做转发。
+///
+/// 解析器由桌面壳注入（[`crate::set_custom_source_resolver`]）；没注入时回
+/// `{active:false,handled:false}`，与浏览器直接访问时的 JS 行为一致。
+/// 体是 `{song, quality}`：`song` 不是对象按 `{}` 处理，`quality` 走
+/// `String(quality || 'hires')`，错误消息转成 502 的 `{active:true,handled:true,url:"",error}`。
+async fn custom_source_resolve(body: Option<&[u8]>) -> Response {
+    let payload = mineradio_core::request_body::parse_request_body(body);
+    let song = payload
+        .get("song")
+        .filter(|value| value.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let quality = crate::custom_source::quality_value(payload.get("quality"));
+    let Some(resolver) = crate::custom_source::custom_source_resolver() else {
+        return send_json(crate::custom_source::inactive(), StatusCode::OK);
+    };
+    let request = crate::custom_source::CustomSourceRequest {
+        song: &song,
+        quality: &quality,
+    };
+    match resolver.resolve(request).await {
+        // JS 是 `result || {active:false,handled:false}`：假值走兜底。
+        Ok(result) if !js_falsy_result(&result) => send_json(result, StatusCode::OK),
+        Ok(_) => send_json(crate::custom_source::inactive(), StatusCode::OK),
+        Err(message) => send_json(
+            crate::custom_source::failure(&message),
+            StatusCode::BAD_GATEWAY,
+        ),
+    }
+}
+
+/// JS 的 `result || fallback`：`null` / `false` / `0` / `""` / `undefined` 都算假。
+fn js_falsy_result(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Null => true,
+        serde_json::Value::Bool(flag) => !flag,
+        serde_json::Value::Number(number) => number.as_f64() == Some(0.0),
+        serde_json::Value::String(text) => text.is_empty(),
+        _ => false,
+    }
 }
 
 /// `/api/cuefield/feedback`：切歌过渡的本地反馈。GET 读统计、POST 追加，其余 405。
