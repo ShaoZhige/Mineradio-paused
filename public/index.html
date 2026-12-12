@@ -914,7 +914,7 @@
             <div class="fx-toggle" id="t-desktopLyricsHighlight" onclick="toggleFx('desktopLyricsHighlight')"
               title="桌面歌词按播放进度高亮" data-i18n-title="fx_desktop_lyrics_progress_highlight"><span data-i18n="toggle_desktop_lyrics_highlight">桌面歌词高亮跟随</span><span class="dot"></span></div>
             <div class="fx-toggle" id="t-wallpaperMode" onclick="toggleFx('wallpaperMode')"
-              title="把当前完整 Mineradio 放到 Windows 桌面；右上控制器可显示、隐藏桌面图标，Esc 退出" data-i18n-title="fx_fullscreen_title">
+              title="把当前完整 Mineradio 放到 Windows 桌面；右上控制器可显示、隐藏桌面图标，也可退出桌面模式" data-i18n-title="fx_fullscreen_title">
               <span><span data-i18n="toggle_wallpaper">完整桌面模式</span><em class="fx-dev-badge" data-i18n="dev_in_progress">试验</em></span><span class="dot"></span></div>
             <div class="fx-toggle" id="t-desktopWallpaperBackdrop" onclick="toggleFx('desktopWallpaperBackdrop')"
               title="完整桌面模式下透出系统桌面壁纸；想让 WE 壁纸出现，请在 Wallpaper Engine 里把它设为桌面壁纸" data-i18n-title="fx_desktop_backdrop_title">
@@ -950,7 +950,7 @@
             <button data-desktop-lyrics-fps="120">120</button>
             <button data-desktop-lyrics-fps="0" data-i18n="fps_unlimited">无上限</button>
           </div>
-          <div class="desktop-mode-note" data-i18n="fx_desktop_icons_hint">开启后可在右上控制器显示或隐藏 Windows 桌面图标；按 Esc 直接退出。重启默认关闭。</div>
+          <div class="desktop-mode-note" data-i18n="fx_desktop_icons_hint">开启后可在右上控制器显示或隐藏 Windows 桌面图标；退出也在右上控制器里。重启默认关闭。</div>
           <div class="fx-section-label" hidden data-i18n="fx_wallpaper_frames">壁纸帧数</div>
           <div class="fx-seg" id="wallpaper-fps-seg" hidden>
             <button data-wallpaper-fps="24">24</button>
@@ -2232,7 +2232,8 @@
     <div id="desktop-mode-control-panel" role="group" aria-label="桌面模式开关" aria-hidden="true" inert data-i18n="dc_switch_aria" data-i18n-attr="aria-label">
       <div class="desktop-mode-control-heading">
         <span data-i18n="dc_control">桌面控制</span>
-        <small data-i18n="dc_esc_exit">Esc 退出</small>
+        <button id="desktop-mode-exit-btn" class="desktop-mode-exit" type="button" title="退出桌面模式"
+          data-i18n="dc_exit" data-i18n-title="dc_exit" data-i18n-attr="title">退出桌面</button>
       </div>
       <div id="desktop-tools-zone" role="toolbar"></div>
       <button id="desktop-software-lock-toggle" class="desktop-mode-switch" type="button" role="switch"

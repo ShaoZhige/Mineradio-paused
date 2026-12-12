@@ -993,6 +993,23 @@ function initDesktopModeControls(api) {
   });
   if (softwareLockButton) softwareLockButton.addEventListener('click', toggleDesktopSoftwareInteractionLocked);
   if (iconsButton) iconsButton.addEventListener('click', toggleDesktopIconsVisibility);
+  // 退出按钮：Electron 靠 main 进程的全局 Esc 快捷键退出，Tauri 侧没有注册这个
+  // 快捷键（status.escapeShortcutRegistered 一直是 false），所以改成面板里显式退出。
+  var exitDesktopButton = document.getElementById('desktop-mode-exit-btn');
+  if (exitDesktopButton) {
+    exitDesktopButton.addEventListener('click', function (event) {
+      if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      setDesktopModeControlsOpen(false);
+      if (typeof toggleFx === 'function' && fx && fx.wallpaperMode === true) {
+        toggleFx('wallpaperMode');
+        return;
+      }
+      if (typeof applyWallpaperModeState === 'function') applyWallpaperModeState(true);
+    });
+  }
   document.addEventListener('pointerdown', function (event) {
     if (event && event.isTrusted) requestDesktopKeyboardFocus('pointerdown');
     if (!desktopModeControlDockState.open || dock.contains(event.target)) return;

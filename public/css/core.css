@@ -162,6 +162,35 @@ body.desktop-software-locked #desktop-mode-control-dock.is-open #desktop-mode-co
   letter-spacing: 0;
 }
 
+/* 桌面控制头部右侧的「退出」按钮（替代原来只在 Electron 里注册的 Esc 退出）。 */
+.desktop-mode-exit {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: rgba(255, 255, 255, .06);
+  color: rgba(255, 255, 255, .72);
+  font: 600 10px/1 var(--font-sans);
+  letter-spacing: .02em;
+  cursor: pointer;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+
+.desktop-mode-exit:hover,
+.desktop-mode-exit:focus-visible {
+  background: rgba(255, 255, 255, .14);
+  border-color: rgba(255, 255, 255, .26);
+  color: #fff;
+  outline: none;
+}
+
+/* 整桌模式下窗口就是桌面层，「全屏」只会把桌面层再全屏一次，没有意义，
+   底部控制条里直接不显示这个按钮。 */
+body.desktop-wallpaper-mode .fullscreen-toggle-btn,
+body.desktop-wallpaper-mode #immersive-btn {
+  display: none !important;
+}
+
 .desktop-mode-switch {
   width: 100%;
   min-height: 49px;
