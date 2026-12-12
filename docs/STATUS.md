@@ -22,7 +22,7 @@ Cuefield 全链（6,683 行 JS）由第六十四～六十九刀搬完，入口�
 **第六十三刀（自定义音源解析转发）已提交 `7b6478d`**；
 **第六十四刀（Cuefield 数据层）已提交 `fd10c40`**；**第六十五刀（候选层）已提交 `eb41800`**；**第六十六刀（窗口层部件）已提交 `e17be73`**；**第六十七刀（配方层）已提交 `3bd2b40`**；**第六十八刀（窗口规划+桥接规划）已提交 `841c560`**（§0.33）；**第六十九刀（入口桥 + `/api/cuefield/transition` 接线）已提交 `1ddeb18`** —— **125/125，0 条 501**（§0.34）；**第七十刀（§3.2 偏差修正）已提交 `b3be306`**（§0.35）。
 
-- 分支：`tauri-rewrite` · HEAD `b3be306`（**已推送**，工作区干净）
+- 分支：`tauri-rewrite` · HEAD `7752687`（**已推送**）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
   `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
@@ -2214,3 +2214,18 @@ helper（约 900 行）移植成 Rust，让壁纸引擎（Wallpaper Engine）场
 - 端到端「从 UI 壁纸库点应用」路径未点击验证（ACK 字段/类名已对齐渲染端代码）。
 
 **下一步**：真实 UI 点击路径回放、指针/输入转发、surface 圆角、Win11 复核；整桌模式逐帧对比。
+
+## 0.45 第七十九刀：P4-6 整桌模式真机收口（2026-12-12，本刀提交）
+
+- **修复**：`crates/mineradio-native/src/desktop_mode.rs` 误把 `SendMessageTimeoutW` 的返回值当消息
+  结果；`LVM_GETBKCOLOR` 恒读成 1 → 色键背景校验永远失败 + `WS_EX_LAYERED` 泄漏到 Explorer 图标
+  ListView。改为读 `lpdwresult`，并在 `apply_layer()` 失败时按快照回滚背景色。
+- **coexist 模式真机可用**：`coexisting:true`、`parentWindowId:65878`（`SHELLDLL_DefView`）、
+  `iconLayerMode:"explorer-layered-colorkey"`；`SysListView32` 在 `Tauri Window` 之上，截图
+  `D:/Temp/p4-coexist2.png` 桌面图标完整浮在应用之上。
+- **overlay 模式**（Electron 生产默认，`FullDesktopModeRuntime({overlayMode:true})` + 透明主窗）：
+  经渲染端真实路径（`fx.wallpaperMode=true` → `applyWallpaperModeState`）验证——窗口全屏、
+  页面 `body.desktop-wallpaper-mode.desktop-backdrop-desktop` 生效、背景透明，桌面壁纸与图标透出
+  （`D:/Temp/p4-ui-overlay.png`）；退出恢复 1280×800、body 类名清空、图标可见（`p4-ui-exit.png`）。
+- 闸门：10/10，**1216 tests**；两 crate `cargo check` 干净。
+- 未做：图标点击穿透 / 指针转发真机回放、双屏与 DPI、与 Electron 逐帧对比。

@@ -26,7 +26,7 @@
 use serde_json::{json, Value};
 use std::ffi::c_void;
 use windows::core::{w, BOOL};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GetAncestor, GetClassNameW, GetLayeredWindowAttributes, GetParent,
     GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
@@ -684,7 +684,11 @@ fn query_list_view_background(list: HWND) -> Option<u32> {
     if !is_valid(list) {
         return None;
     }
-    let result: LRESULT = unsafe {
+    // LVM_GETBKCOLOR 的返回值走 lpdwresult：SendMessageTimeoutW 自己的返回值只是
+    // 「是否成功」的布尔（0 表示失败/超时）。早先版本把它当颜色用，于是黑色背景色键
+    // 被读成 1，`apply_list_view_background` 永远回读失败。
+    let mut result: usize = 0;
+    let ok = unsafe {
         SendMessageTimeoutW(
             list,
             LVM_GETBKCOLOR,
@@ -692,14 +696,18 @@ fn query_list_view_background(list: HWND) -> Option<u32> {
             LPARAM(0),
             SMTO_ABORTIFHUNG,
             ICON_LAYER_TIMEOUT_MS,
-            None,
+            Some(&mut result),
         )
     };
-    Some(result.0 as u32)
+    if ok.0 == 0 {
+        return None;
+    }
+    Some(result as u32)
 }
 
 fn set_list_view_background(list: HWND, color: u32) -> bool {
-    let result: LRESULT = unsafe {
+    let mut result: usize = 0;
+    let ok = unsafe {
         SendMessageTimeoutW(
             list,
             LVM_SETBKCOLOR,
@@ -707,10 +715,10 @@ fn set_list_view_background(list: HWND, color: u32) -> bool {
             LPARAM(color as i32 as isize),
             SMTO_ABORTIFHUNG,
             ICON_LAYER_TIMEOUT_MS,
-            None,
+            Some(&mut result),
         )
     };
-    result.0 != 0 || query_list_view_background(list) == Some(color)
+    ok.0 != 0 || query_list_view_background(list) == Some(color)
 }
 
 fn repaint(list: HWND) {
@@ -1085,7 +1093,12 @@ impl IconLayerGuard {
             background_keyed: false,
             main_window_id: 0,
         };
-        guard.apply_layer()?;
+        if let Err(error) = guard.apply_layer() {
+            // 透明样式可能已经挂上；失败时立刻按快照回滚，否则图标 ListView 会带着
+            // WS_EX_LAYERED 留在桌面上（会连带影响后续桌面绘制）。
+            let _ = restore_list_view(&guard.host, &guard.snapshot);
+            return Err(error);
+        }
         Ok(guard)
     }
 

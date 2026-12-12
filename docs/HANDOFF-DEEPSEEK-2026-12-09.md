@@ -237,3 +237,18 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 - 真机验证：`startWallpaperEngineScene` 返回 `captureMode:"dwm-thumbnail"`、DWM `S_OK`；截图
   `D:\Temp/wpe-final.png` 证明场景在页面壁纸区可见；stop/退出无残留。
 - 未做：输入转发、图标共存层级、圆角、多 DPI/Win11、真实 UI 点击回放。
+
+## 17. 2026-12-12 凌晨补记：整桌模式真机收口（overlay 透明 + coexist 图标层）
+
+- 根因：`crates/mineradio-native/src/desktop_mode.rs` 把 `SendMessageTimeoutW` 的返回值（成功/超时）
+  当成消息结果；`LVM_GETBKCOLOR` 恒被读成 1，色键（0）永远校验失败，且 `WS_EX_LAYERED` 泄漏到
+  Explorer 的 `SysListView32`。改成读 `lpdwresult`（`Some(&mut result)`），失败时按快照回滚背景色。
+- coexist 模式真机可用：`parentWindowId=65878`（`SHELLDLL_DefView`）、`iconLayerMode="explorer-layered-colorkey"`，
+  Win32 窗口树里 `SysListView32` 在 `Tauri Window` 之上，截图 `D:/Temp/p4-coexist2.png` 图标完整浮在应用上。
+- overlay 模式（Electron 生产默认）由渲染端真实路径验证：`fx.wallpaperMode=true` → `applyWallpaperModeState`
+  → 窗口全屏、`body.desktop-wallpaper-mode.desktop-backdrop-desktop` 生效、`body` 背景透明，桌面壁纸与
+  图标透出（`D:/Temp/p4-ui-overlay.png`）；退出后窗口恢复 1280×800、类名清空、图标可见（`p4-ui-exit.png`）。
+- 注意：主窗本来就是 `transparent(true)`；直接 CDP 调 `setWallpaperMode` 若不先置 `fx.wallpaperMode`，
+  页面会自己画底色，看上去是纯黑覆盖——不是缺陷。
+- 验证：`cargo check` 两 crate 干净；全量闸门 10/10（**1216 tests**）。
+- 未做：桌面图标点击穿透/指针转发真机回放、双屏与 DPI、与 Electron 逐帧对比。
