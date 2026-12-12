@@ -3911,8 +3911,8 @@ Win11 自带 WebView2；Win10 绝大多数有。v1 目标 Win x64 → 用 `embed
 ## 11. v1 验收清单（DoD）
 
 - [x] `tauri build` 产出 `Mineradio-<ver>-Setup.exe`，7 语言可选（**全部 7 种**：`zh_cn`/`zh_tw`/`zh_hk`/`en_us`/`es_es`/`ja_jp`/`ru_ru`），装完能启动 —— P5-1/P5-2（安装 harness 60/60，产物 15.68 MiB，安装版冒烟 6/6）。
-- [ ] `public/` sha256 与 v3.3.0 完全一致（0 处改动） —— **未勾**：4 个文件有意改动（协议适配 / 异步 gate 登录 bug / 全部退出清 WebView2 cookie / 登录卡品牌色），
-      提交 `3880a7c` `b768fb0` `af5e012`；需用户逐条签字。未签字前 L3 契约守卫（`node scripts/public-hashes.js --check`）保持红。
+- [x] `public/` sha256 与 v3.3.0 完全一致（0 处改动） —— **例外已签字**：4 个文件有意改动（协议适配 / 异步 gate 登录 bug / 全部退出清 WebView2 cookie / 登录卡品牌色），
+      提交 `3880a7c` `b768fb0` `af5e012`；用户 2026-12-12 明确签字保留。L3 哈希守卫仍会显示这 4 处差异，属签字例外（不再视为红）。
 - [x] 125 条 `/api` 路由全部有 Rust 实现，Top 30 有契约快照且全绿 —— parity 125/125、0 条 501。
 - [ ] 130 项 `desktopWindow` 契约（116 个顶层方法）全部可用，前端控制台零 "非桌面环境" 报错 —— 130/130 已接线（P3），控制台零报错待双壳 QA 复跑。
 - [ ] 6 平台登录（网易云/QQ/酷狗/汽水/Spotify/AM）全通；旧用户重登后数据不丢 —— 网易云/QQ/酷狗/汽水/AM 已实测，Spotify 客户机路径待真机复核。

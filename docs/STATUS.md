@@ -2425,4 +2425,5 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
   `css/modal.css`（登录卡品牌色/中缝线/AM 提示重叠，提交 `3880a7c`）。
 - `cargo-deny`：补 `deny.toml`（GPL-3.0-only 白名单等）并把 `serde_json`/`serde`/`pin-project-lite` 升级到无 RUSTSEC 的版本；
   `cargo deny check` 四类全绿。
-- 待用户执行：装 `Mineradio-3.3.0-Setup.exe` 验收整桌模式与登录观感；对 `public/` 4 处差异签字（或要求回退）。
+- 用户 2026-12-12 **已签字保留** `public/` 4 处差异（不算回归；L3 哈希守卫显示这 4 处为签字例外）。
+- 待用户执行：装 `Mineradio-3.3.0-Setup.exe` 验收整桌模式与登录观感；P6 双壳 QA 进行中。
