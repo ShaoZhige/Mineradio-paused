@@ -8,6 +8,8 @@ description = "Mineradio 的 Tauri 外壳：起本地服务 + 开窗口 + 注入
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# build.rs 要读 tauri.conf.json 的 version（单一来源），不手抄版本号。
+serde_json = { workspace = true }
 
 [dependencies]
 tauri = { version = "2", features = [] }

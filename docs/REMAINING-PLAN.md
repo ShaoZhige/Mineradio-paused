@@ -234,8 +234,8 @@ windows-sys）；DWM / HID / 图标层 / 整桌 / WPE 全部未搬。Electron �
 
 - P5-1 **完成（2026-12-12）** `tauri bundle` 配置 + 本地出 Setup.exe（默认 NSIS 页，15.69 MiB，含 public/qishui-auth-v6/apple-music/icons resources）→ 安装到 `%LOCALAPPDATA%\Mineradio` → `desktop:probe` 17/17（含「复制安装目录 + 藏起仓库 public」的自包含验证）。遗留：产物命名对齐（`Mineradio-<ver>-Setup.exe`）留 P5-2。
 - P5-2 **完成（2026-12-12）** NSIS 自定义模板（`src-tauri/windows/installer.nsi`，2194 行，`bundle.windows.nsis.template`）：7 语言自绘欢迎页（zh_cn/zh_tw/zh_hk/en_us/es_es/ja_jp/ru_ru ↔ LCID 2052/1028/3076/1033/3082/1041/1049，zh_hk 复用 TradChinese 文案）、目录页固定盘优先 + 非法路径校验（C 盘/非空/末级规则，静默 exit 2）、旧卸载器隔离、`.installer-language` 两处落盘；安装验收 harness 60/60、安装版冒烟 probe `{"ok":true,...}`、产物 `Mineradio-3.3.0-Setup.exe`（15.68 MiB）。遗留：zh_hk MUI 文案复用、母语校对、干净 Windows 虚拟机未验。
-- P5-3 CI windows job + `NOTICE.md` + `docs/THIRD_PARTY_PORTS.md` 更新。
-- P5-4 更新提示端到端：改 `latest.yml` 版本 → 前端提示出现 → 点开 GitHub Releases。
+- P5-3 **完成（2026-12-12）** `.github/workflows/tauri.yml`（windows-latest：release 构建 → 冒烟 → NOTICE 校验 → NSIS 包 + rename + artifact）；`scripts/ci/tauri-smoke.mjs` 从 WebView2 调试端口反查服务端口并断言 `/api/app/version`（顺带修掉安装版 version 回退 2.2.0 的 bug）；`scripts/gen-notice-rust.mjs` 生成 `NOTICE-RUST.txt`（526 crates），`NOTICE.md`/`docs/THIRD_PARTY_PORTS.md` 补 Rust/Tauri 小节。限制：Actions 未真跑（本机无 GitHub 网络）、干净 VM 未验。
+- P5-4 **离线完成（2026-12-12）** 用 `MINERADIO_UPDATE_MANIFEST` 注入 9.9.9 清单 → `/api/update/latest` `updateAvailable=true` → 前端提示出现 → 点按钮打开 GitHub Releases（stub `openUpdatePage`）；`latest.yml`（GitHub raw 回退路径）仅 fixture 解析验证，不做 live 拉取（维持 notify-only）。
 
 ### 3.4 止损
 

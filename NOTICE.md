@@ -25,6 +25,18 @@ Mineradio 使用了以下第三方项目或服务。各项目版权归其原作�
 - mpg123-decoder
 - jieba dictionary (jieba, MIT): the Chinese word-segmentation dictionary under `public/vendor/jieba-dict.txt` is derived from the jieba project and trimmed to word/frequency pairs (POS tags removed).
 
+## Rust Crates
+
+The Tauri-based build links the Rust crates listed in [`NOTICE-RUST.txt`](NOTICE-RUST.txt),
+generated from `cargo metadata --locked` by `scripts/gen-notice-rust.mjs`. That file is the
+mechanical inventory (name, version, declared license) of every crate reachable from the
+workspace members; it is checked in CI so a dependency change cannot silently skip the notice.
+License texts ship with each crate in the Cargo registry and are not duplicated here.
+
+Tauri 版构建使用的 Rust crate 清单见 [`NOTICE-RUST.txt`](NOTICE-RUST.txt)（由
+`scripts/gen-notice-rust.mjs` 从 `cargo metadata --locked` 生成，CI 校验）。该文件只登记
+名称/版本/声明的许可，不复制许可全文。
+
 ## Community Contributions
 
 - Cuefield AutoMix planner/runtime: adapted for experimental local testing from [SLYysl/cuefield-mineradio](https://github.com/SLYysl/cuefield-mineradio) at revision `c16f05a0bc731a49da7d42c135337fcac58f6dba` (GPL-3.0). The optional remote-feedback component from that repository is not included; Mineradio stores Cuefield ratings locally in the current user's data directory.

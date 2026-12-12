@@ -38,6 +38,7 @@
     },
     "resources": {
       "../public": "public",
+      "../package.json": "package.json",
       "../server/qishui-auth-v6": "server/qishui-auth-v6",
       "../build/apple-music-native/windows": "apple-music/windows",
       "icons": "icons"

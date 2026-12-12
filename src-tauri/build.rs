@@ -7,6 +7,19 @@
 //!
 //! 新增一条 `#[tauri::command]` 就要在这里补一行，否则那条命令永远调不通。
 fn main() {
+    // `/api/app/version` 与更新比较用 `MINERADIO_VERSION || package.json.version || '2.2.0'`。
+    // 安装后的目录里没有 package.json 时（Tauri 资源布局与 Electron 不同），服务会掉到
+    // 2.2.0 兜底 —— 发布版会永远「有新版本」或者永远「已是最新」。这里把 tauri.conf.json
+    // 的版本在编译期固定成环境变量，main 启动服务前注入，单一来源仍是发布配置。
+    let conf = std::fs::read_to_string("tauri.conf.json").expect("读 tauri.conf.json 失败");
+    let conf: serde_json::Value =
+        serde_json::from_str(&conf).expect("tauri.conf.json 不是合法 JSON");
+    let version = conf
+        .get("version")
+        .and_then(|v| v.as_str())
+        .expect("tauri.conf.json 里没有 version");
+    println!("cargo:rustc-env=MINERADIO_APP_VERSION={version}");
+    println!("cargo:rerun-if-changed=tauri.conf.json");
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "window_minimize",

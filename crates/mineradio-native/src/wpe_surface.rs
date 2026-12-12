@@ -764,7 +764,7 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
                         flags(surface_move_flags()),
                     );
                 }
-            } else if ticks % ZORDER_REASSERT_TICKS == 0 {
+            } else if ticks.is_multiple_of(ZORDER_REASSERT_TICKS) {
                 // 宿主没动，但 WE 可能把自己抬起来；定期重新压回宿主后面。
                 unsafe {
                     let _ = SetWindowPos(
@@ -780,7 +780,7 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
             }
             let updated_now = thumbnail.update(Some(destination), None, Some(opacity), Some(true));
             updated = updated_now;
-            if size_changed || ticks % ZORDER_REASSERT_TICKS == 0 {
+            if size_changed || ticks.is_multiple_of(ZORDER_REASSERT_TICKS) {
                 unsafe {
                     let _ = SetWindowPos(
                         source_hwnd,

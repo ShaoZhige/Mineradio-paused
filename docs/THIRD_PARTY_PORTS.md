@@ -209,3 +209,29 @@ remains GPL-3.0; GPL-3.0 section 13 permits linking or combining a GPL-3.0 work 
 AGPL-3.0 work, with the AGPL section 13 network-source obligation applying to the
 combination. The full AGPL-3.0 text ships as `docs/licenses/AGPL-3.0.txt` and is included
 in the packaged app.
+
+## Tauri native layer (reimplemented, no upstream source)
+
+- Upstream reference: the Electron build of this same project (`desktop/main.js` + its
+  preload/native helpers), plus the public Windows APIs it drives
+- License: same as Mineradio (GPL-3.0); the Electron sources are this project's own
+- Port period: 2026-12-12 (P4 波次)
+
+The Tauri rewrite replaces the Electron native helpers with an independent Rust
+implementation in `src-tauri/src/**` and `crates/mineradio-native`. Nothing is copied
+from third-party repositories: the Windows surfaces are written against documented
+Win32/DWM/SetupAPI/WinRT APIs and against the behaviour of this project's own
+Electron build, observed locally:
+
+- DWM live thumbnail and wallpaper host: `DwmRegisterThumbnail`/`DwmUpdateThumbnailProperties`
+  (`crates/mineradio-native/src/dwm.rs`, `src-tauri/src/p3/wpe.rs`);
+- DWM rounded corners / borderless full-screen look (`crates/mineradio-native/src/dwm.rs`);
+- Halo PixelBar HID transport via SetupAPI + `WriteFile` (`crates/mineradio-native/src/hid.rs`);
+- Game-mode registry registration (`src-tauri/src/p3/system.rs`);
+- Full-desktop mode: Explorer `SHELLDLL_DefView`/`SysListView32` reparenting, colour-key
+  layering and icon-shape shielding (`src-tauri/src/native/desktop_mode.rs`);
+- Spotify SMTC probe via PowerShell + WinRT projection (`src-tauri/src/p3/spotify_probe.rs`);
+- NSIS installer pages/flow reimplemented from this project's `build/installer.nsh`
+  (`src-tauri/windows/installer.nsi`).
+
+No third-party source file, shader or binary asset from those projects is embedded.

@@ -1,0 +1,70 @@
+name: Tauri Windows
+
+# Tauri 重写的 Windows 产物链：编译 → 冒烟 → NSIS 安装包 → NOTICE 校验。
+# 与 electron-integration.yml / windows-build.yml 并列；Electron 两个 workflow 在重写完成后归档。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+
+      - uses: dtolnay/rust-toolchain@3c5a7d93b3fb8cb8e8ac1e6b4c8f0a5a7f6b0d33 # stable
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c92bb4a613b4f6b7b9 # v2.7.5
+        with:
+          workspaces: '. -> target'
+
+      # 只要 @tauri-apps/cli 的平台二进制，不要 Electron 那 340MB；--ignore-scripts 后 CLI 仍可用
+      # （CLI 的平台二进制是 optionalDependencies，不是 install script）。
+      - name: Install node dependencies (CLI only)
+        run: npm ci --ignore-scripts
+
+      - name: Build desktop shell
+        run: cargo build --release -p mineradio-desktop --locked
+
+      # 冒烟：起 exe → 通过 WebView2 调试端口反查本地服务端口 → GET /api/app/version。
+      # 这一步同时验证 WebView2 运行时、资源注入、本地服务三件事。
+      - name: Smoke test the built exe
+        run: node scripts/ci/tauri-smoke.mjs target/release/mineradio-desktop.exe --timeout=180
+
+      # 依赖变了没重新生成 NOTICE-RUST.txt 就直接红；元数据来自 cargo metadata，不靠手抄。
+      - name: Rust dependency notice is up to date
+        run: node scripts/gen-notice-rust.mjs --check
+
+      - name: Build NSIS installer
+        run: npx tauri build --bundles nsis --config src-tauri/tauri.conf.json
+
+      # 产物命名对齐 Electron：Mineradio-<version>-Setup.exe（P5-2 的 rename 脚本）。
+      - name: Align installer name
+        run: node scripts/rename-nsis-artifact.js --dir target/release/bundle/nsis
+
+      - name: Upload installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mineradio-setup
+          path: target/release/bundle/nsis/*.exe
+          if-no-files-found: error

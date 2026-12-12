@@ -183,6 +183,10 @@ fn main() {
         commands::initialize_easter_egg_state();
     }
 
+    // 安装后目录没有 package.json 时 `/api/app/version` 会掉到 "2.2.0" 兜底（见 build.rs）；
+    // 版本号的单一来源是 tauri.conf.json，启动服务前注入，和 Electron 的 package.version 同义。
+    std::env::set_var("MINERADIO_VERSION", env!("MINERADIO_APP_VERSION"));
+
     let public_dir = locate_public_dir();
     // 汽水扫码的后端要 `AppHandle`，而那是 `setup` 里才有的 —— 所以先带着空槽起服务，
     // 等 `setup` 再把实现填进去。见 `mineradio_server::qishui_qr_slot` 的注释。

@@ -2369,3 +2369,33 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
   仍建议母语校对；未在干净 Windows 虚拟机验证（与 P5-1 同限制）；自定义页为 Win32/NSD 自绘控件，
   键盘可达性只覆盖 Tab/空格/Enter 基本路径；`template` 能力依赖 tauri CLI 2.13（本机构建已验证生效）。
 - 验证：全量闸门 10/10（1224 tests）。
+
+## 0.52 第八十五刀：P5-3 Windows CI + 第三方声明（2026-12-12，本刀提交）
+
+- 目标（`docs/REMAINING-PLAN.md` §3.3 P5-3）：GitHub Actions 跑通 Tauri 产物链（编译 → 冒烟 → NSIS 安装包），
+  并让 `NOTICE.md` / `docs/THIRD_PARTY_PORTS.md` 覆盖 Rust/Tauri 依赖。
+- CI：新增 `.github/workflows/tauri.yml`（push/PR `main` + 手动触发；`windows-latest`、45 分钟超时、actions 全部 pin SHA）：
+  checkout → setup-node 22（npm cache）→ rust-toolchain stable → rust-cache → `npm ci --ignore-scripts`
+  （只要 `@tauri-apps/cli`，不拉 Electron 340MB）→ `cargo build --release -p mineradio-desktop --locked`
+  → `node scripts/ci/tauri-smoke.mjs target/release/mineradio-desktop.exe` → `node scripts/gen-notice-rust.mjs --check`
+  → `npx tauri build --bundles nsis` → `node scripts/rename-nsis-artifact.js --dir target/release/bundle/nsis`
+  → 上传 artifact。
+- 冒烟脚本 `scripts/ci/tauri-smoke.mjs`：以 `MINERADIO_WEBVIEW2_DEBUG_PORT`（随机 9300-9399）起 exe，轮询 `/json/list`，
+  从页面 URL 反查本地服务端口，`GET /api/app/version` 并与 `package.json` 的 version 比对（不一致即红），最后杀进程。
+- NOTICE：`scripts/gen-notice-rust.mjs` 用 `cargo metadata --locked` 从 workspace members 遍历依赖闭包，生成
+  `NOTICE-RUST.txt`（526 crates，0 UNKNOWN；`--check` 供 CI 用）；`NOTICE.md` 增「Rust Crates」小节；
+  `docs/THIRD_PARTY_PORTS.md` 增「Tauri native layer（reimplemented, no upstream source）」小节。
+- 版本修复（冒烟抓出的真 bug）：安装版没有 `package.json`，`/api/app/version` 回退成 `2.2.0`。两处修：
+  1) `src-tauri/tauri.conf.json` resources 增加 `"../package.json": "package.json"`；
+  2) `src-tauri/build.rs` 解析 `tauri.conf.json` 的 `version` 注入 `MINERADIO_APP_VERSION`，`main.rs` 启动服务前设置
+     `MINERADIO_VERSION`（edition 2021 内 `std::env::set_var` 可安全调用），不再依赖 cwd。
+  修复后冒烟 PASS `version=3.3.0`。
+- P5-4 离线端到端（本刀一并验证，`latest.yml` live 拉取被 GitHub 网络限制卡住）：`MINERADIO_UPDATE_MANIFEST=D:/Temp/update-test.json`
+  （version 9.9.9，`release.htmlUrl` 指向 GitHub Releases tag）启动 → `GET /api/update/latest` 返回 `updateAvailable=true`、
+  `latestVersion=9.9.9`；前端更新提示出现（`#update-entry` class `update-entry available`，hero「P5-4 端到端测试版本」），
+  stub `window.desktopWindow.openUpdatePage` 后点 `#update-primary-btn` 打开对应 GitHub Releases URL，状态 `opened`。
+- 清理：测试用的 `u4.json` / `u5.json` / `update-test.json` 已删，安装版进程已杀；随后重建，避免用旧 exe 误测。
+- 限制（记录在案）：本机无 GitHub 网络，`tauri.yml` 尚未在 Actions 上真跑；`docs/update/latest.yml`（GitHub raw 回退路径）
+  只用录制 fixture 验证解析，未做 live 拉取；干净 Windows 虚拟机安装仍未验证（P5-1/P5-2 同限制）。
+- 验证：全量闸门 10/10（1224 tests）；`mineradio-native` clippy 5 个告警已顺手清掉（文档列表符、`POINT`→`Point`、
+  `%` 判零改 `is_multiple_of`）。

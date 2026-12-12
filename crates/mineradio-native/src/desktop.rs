@@ -1,8 +1,8 @@
 //! 桌面原生层：把主窗口嫁接到资源管理器桌面、桌面图标显隐、图标位置读写。
 //!
 //! 对照 Electron（`desktop/full-desktop-mode-runtime.js` + `desktop-native-icon-layer-runtime.js`
-//! + 内嵌 C#）：Electron 版通过 `SetParent` 把窗口挂到 WorkerW / Progman、用
-//! `SendMessageTimeout + LVM_GETITEMPOSITION + ReadProcessMemory` 读写桌面图标位置，再用
+//! 与内嵌 C#）：Electron 版通过 `SetParent` 把窗口挂到 WorkerW / Progman，用
+//! `SendMessageTimeout + LVM_GETITEMPOSITION + ReadProcessMemory` 读写桌面图标位置，再
 //! 自绘图标层覆盖桌面。本模块只提供 Win32 原语；图标层绘制仍由前端负责。
 //!
 //! 约定：
@@ -188,7 +188,7 @@ pub fn read_icon_positions() -> Vec<(i32, i32)> {
         VirtualAllocEx(
             process,
             None,
-            std::mem::size_of::<POINT>(),
+            std::mem::size_of::<Point>(),
             MEM_COMMIT | MEM_RESERVE,
             PAGE_READWRITE,
         )
@@ -215,18 +215,18 @@ pub fn read_icon_positions() -> Vec<(i32, i32)> {
         if result.0 == 0 {
             continue;
         }
-        let mut point = POINT { x: 0, y: 0 };
+        let mut point = Point { x: 0, y: 0 };
         let mut read = 0usize;
         let read_ok = unsafe {
             ReadProcessMemory(
                 process,
                 remote.cast(),
-                (&mut point as *mut POINT).cast(),
-                std::mem::size_of::<POINT>(),
+                (&mut point as *mut Point).cast(),
+                std::mem::size_of::<Point>(),
                 Some(&mut read),
             )
         };
-        if read_ok.is_ok() && read == std::mem::size_of::<POINT>() {
+        if read_ok.is_ok() && read == std::mem::size_of::<Point>() {
             positions.push((point.x, point.y));
         }
     }
@@ -320,7 +320,7 @@ pub fn desktop_status() -> Value {
 
 #[repr(C)]
 #[derive(Default)]
-struct POINT {
+struct Point {
     x: i32,
     y: i32,
 }

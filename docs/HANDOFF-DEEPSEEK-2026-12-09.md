@@ -310,3 +310,16 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
   冒烟 CDP `getLoginEasterEggStatus` 返回 `{"ok":true,...}`；全量闸门 10/10（1224 tests）。
 - 遗留：zh_hk 文案复用、母语校对、未上干净 Windows 虚拟机；P5-3 的 CI job 需把
   `npx tauri build --bundles nsis` + `node scripts/rename-nsis-artifact.js` 串进 workflow（P5-3 处理）。
+
+## 23. 2026-12-12 深夜补记：P5-3 Windows CI + NOTICE
+
+- 新增 `.github/workflows/tauri.yml`：windows-latest 上 `npm ci --ignore-scripts` → release 构建 → 冒烟
+  → `gen-notice-rust.mjs --check` → `npx tauri build --bundles nsis` → `rename-nsis-artifact.js` → 上传 artifact。
+- 冒烟 `scripts/ci/tauri-smoke.mjs` 从 WebView2 `/json/list` 反查本地服务端口，断言 `/api/app/version` 等于 `package.json`；
+  因此抓出安装版缺 `package.json` 回退成 `2.2.0` 的真 bug：resources 加 `../package.json`，并让 build.rs 把
+  `tauri.conf.json` 的 version 注入 `MINERADIO_VERSION`（cwd 无关）。
+- `scripts/gen-notice-rust.mjs` 由 `cargo metadata --locked` 生成 `NOTICE-RUST.txt`（526 crates，0 UNKNOWN），
+  `NOTICE.md` 增 Rust 小节、`docs/THIRD_PARTY_PORTS.md` 增 Tauri native layer 小节。
+- P5-4 离线 e2e 也做了：`MINERADIO_UPDATE_MANIFEST` 指向 9.9.9 → `updateAvailable=true` → 提示出现 → 点按钮打开 GitHub
+  Releases（stub `openUpdatePage`）。live `latest.yml` 拉取受 GitHub 网络限制，未做。
+- 限制：Actions 未真跑（无 GitHub 网络）；干净 VM 未验证；`zh_hk` MUI 文案复用 TradChinese。
