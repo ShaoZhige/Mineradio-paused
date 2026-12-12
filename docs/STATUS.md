@@ -1661,6 +1661,11 @@ addPlaylistTracks/station/storefront）；`cargo test -p mineradio-server --lib`
 **已知偏差**：`pause` 不抢串行链（JS 允许 urgent pause 打断长链）；keepVisible 的 `supported:false` 分支
 未单独建模（用 storefront 回包推断）；真机播放/登录窗口流程待冒烟（§0.39 的登录隔离对 Apple Music 同样生效）。
 
+**真机冒烟（2026-12-11 深夜）**：应用起在 `127.0.0.1:62465`；`POST /api/apple-music/request
+{"operation":"accountStatus"}` → `{"ok":false,"error":"auth-required"}`，并拉起 `MineradioAppleMusicCompanion`
+（PID 11860，宿主行协议正常）；`showWindow` → `{"ok":true}`（登录页窗口打开）。等用户 Apple ID 登录后
+再验 `accountStatus`/`search`/`playSong`。
+
 **下一步**：真机登录 + 播放冒烟；`/request` 的 25 条操作逐条对照 `companionClient` 的测试用例补回放。
 
 

@@ -201,3 +201,5 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
   可见性/播放串行链/keepVisible 钉窗/登录三步）；`/api/apple-music/request` 由 503 改为真转发；
   `commands_p3_misc.js` 的 `appleMusicRequest` 改同源 fetch。已知偏差：`pause` 不抢串行链。
 - **仍需真机验证**：苹果音乐登录窗口 → 播放 → 账号状态；以及用户报的四项登录问题（网易云/QQ/酷狗/苹果）。
+- **真机冒烟（当晚）**：`/api/apple-music/request` 的 `accountStatus` 返回 `auth-required` 并拉起 C# companion；
+  `showWindow` 打开登录页。待 Apple ID 登录后验 `search`/`playSong`/`prepareNext`。
