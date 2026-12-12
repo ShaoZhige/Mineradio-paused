@@ -183,7 +183,8 @@ windows-sys）；DWM / HID / 图标层 / 整桌 / WPE 全部未搬。Electron �
 - Spotify 客户端窗口/UIA/PowerShell 探测（`spotify-client-probe.js` 584 行）：服务端 6 条路由现已
   如实回 `CDP_UNAVAILABLE`，宿主侧补齐后接真。
 - Apple Music companion（C# 外部进程）与 Cuefield/AM 的 Node 子进程：**保留外部进程**，不在 P4 重写。
-- AM `/request` 仍 503：播放/账号/电台不在那一层（STATUS §3.1 已注明）。
+- AM `/request` 已接（STATUS §0.40，2026-12-12）：播放/账号/登录窗口走 companion 行协议，不再是 503；
+  真机已验到登录成功 + 搜索 + playbackStatus。
 
 ### 2.8 止损（2026-12-11 用户拍板后修订）
 
