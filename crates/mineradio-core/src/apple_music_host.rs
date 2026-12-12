@@ -20,13 +20,18 @@
 //! 在页面还没起来时先发一条 `navigate`，宿主会在 `NavigationCompleted` 里判失败并
 //! **整个退掉**（实测 745ms 就走 `navigation-failed` → `Stop()`）。
 //!
-//! # 这一层只做「读」
+//! # 这一层做「读」，也做「播放/账号/登录窗口」
 //!
-//! `/api/apple-music/*` 六条路由只走五个读操作（`search` / `playlists` /
-//! `playlistTracks` / `playlistTrackCount` / `lyrics`）。播放、账号、电台、登录窗口都是
-//! 渲染层的桥（`appleMusicRequest`），不走服务端。所以这里**刻意没搬**
-//! `nativeSpawn.cjs` 的三件事：起播可见性（`keepVisible`）、播放串行链（只对
-//! `PLAYBACK_COMMANDS` 排队）、`prepareNext` 的代次淘汰。接播放时得补回来。
+//! `/api/apple-music/*` 六条路由走五个读操作（`search` / `playlists` /
+//! `playlistTracks` / `playlistTrackCount` / `lyrics`）。播放、账号、电台、收藏、
+//! 登录窗口是渲染层 `appleMusicRequest` 桥的活，在 Rust 里由
+//! [`Companion::request_op`] 承担（与 JS 的 `nativeSpawn.cjs` + `companionClient.cjs`
+//! 同构）：起播可见性（`keepVisible`）、播放串行链、`prepareNext` 的代次淘汰、
+//! 登录窗口显隐、登出清页、账号区域对齐都在这一层。
+//!
+//! 页内表达式仍然只有一份：`request_expression()` 把 `apple_music_page` 里生成的
+//! 六个函数源码塞进 `evaluate`，所以页面里跑的就是 `desktop/apple-music/*.cjs` 的
+//! 同一份逻辑。
 //!
 //! # 与 JS 的两处有意偏差（写进 `docs/STATUS.md`）
 //!
@@ -34,14 +39,15 @@
 //!    页面救回来（`recover()`），救不回才断开。这里直接断开通道、下次请求重新 spawn ——
 //!    profile 在磁盘上，重 spawn 不丢会话，只是页面重载；也少一条「导航失败会让宿主
 //!    整个退出」的路径。
-//! 2. **没有 `READ_TIMEOUT_STRIKES` 的计数**。JS 那个 3 次计数是给「窗口可见时别换掉
-//!    用户正在填的登录表单」用的；服务端这一侧不驱动登录窗口，超时就从简。
+//! 2. **不做 `READ_TIMEOUT_STRIKES` 计数**。JS 连读超时到第 3 次才换文档；这里只要
+//!    登录窗口可见就**从不**断开（用户正在页里填 Apple ID，重载会把表单冲掉），
+//!    窗口不可见时超时一次就断开换新进程。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -55,6 +61,8 @@ use crate::apple_music_page::{
 
 /// 一次请求的默认预算（`companionClient` 的 `timeoutMs`）。
 pub const DEFAULT_TIMEOUT_MS: u64 = 25_000;
+/// 冷启动预算（`companionClient` 的 `coldStartTimeoutMs`）：第一次起播要等页面加载完。
+pub const COLD_START_TIMEOUT_MS: u64 = 70_000;
 /// 页内求值的上限（`createRequestDispatcher(contents, 20000)`）。
 pub const EVALUATE_TIMEOUT_MS: u64 = 20_000;
 /// 同时在飞的请求上限（`companionClient.request` 的 `pending.size >= 16`）。
@@ -67,6 +75,24 @@ const KILL_AFTER_MS: u64 = 1_500;
 const MAX_EXPRESSION_BYTES: usize = 100 * 1024;
 /// `RESOURCE_ID`：`^[a-zA-Z0-9._-]{1,200}$`。
 const RESOURCE_ID_MAX: usize = 200;
+/// `keepVisible` 单条命令的预算（`PIN_BUDGET_MS`）。
+const PIN_BUDGET_MS: u64 = 3_000;
+/// 一次起播最多把页面钉住多久（`PIN_LIMIT_MS`）。
+const PIN_LIMIT_MS: u64 = 65_000;
+/// 会起播的操作：页面隐藏时 Chromium 会延后媒体加载，起播期间宿主得把页面显出来。
+pub const STARTS: [&str; 3] = ["playSong", "playStation", "resume"];
+/// 冷启动预算更宽的操作（`COLD_START_OPERATIONS`）。
+const COLD_START_OPERATIONS: [&str; 4] = ["playSong", "playStation", "resume", "warm"];
+/// 会改变播放状态的命令：串行执行，`prepareNext` 会被新的起播淘汰。
+const PLAYBACK_COMMANDS: [&str; 7] = [
+    "playStation",
+    "playSong",
+    "pause",
+    "resume",
+    "seek",
+    "setVolume",
+    "prepareNext",
+];
 
 // ── 路径 ──────────────────────────────────────────────────────────────────
 
@@ -200,6 +226,50 @@ pub(crate) struct Inner {
     pending: Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Reply>>>,
     status: Mutex<Status>,
     sequence: AtomicU64,
+    /// 登录窗口当前可见（`nativeSpawn.cjs` 的 `windowsVisible`）。
+    windows_visible: AtomicBool,
+    /// 正在登出：这段时间内页面操作一律回 `busy`。
+    session_busy: AtomicBool,
+    /// 本进程里 Apple 把页面留在别的区域、因此不再尝试跳转的区域码。
+    kept_away: Mutex<HashSet<String>>,
+    /// 起播代次：`prepareNext` 只允许在它入队时的代次里执行。
+    play_revision: AtomicU64,
+    /// 页内正在执行的操作数（`createRequestDispatcher` 的 `running`）。
+    running: AtomicU32,
+    /// 播放命令的串行链。
+    chain: tokio::sync::Mutex<()>,
+    /// 起播可见性 pin（`createVisibilityPin`）。
+    pin: Mutex<PinState>,
+}
+
+#[derive(Debug, Default)]
+struct PinState {
+    /// 最近一次起播的票据。
+    latest: u64,
+    /// 已经到达页面并结算过的最新起播票据。
+    settled: u64,
+    /// 宿主可能还按"保持可见"在显示页面。
+    pinned: bool,
+    /// 宿主是否认识 `keepVisible`（不认识时一次 `invalid-request` 之后不再问）。
+    supported: bool,
+    /// 最近一次起播以来最近一条播放状态的位置（毫秒），用于判断"真的在走"。
+    previous: Option<f64>,
+}
+
+impl PinState {
+    fn new() -> Self {
+        Self {
+            supported: true,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PinArrival {
+    ticket: u64,
+    latest: u64,
+    settled: u64,
 }
 
 /// 宿主客户端。克隆是**共享同一进程**（`Arc<Inner>`）。
@@ -238,6 +308,13 @@ impl Companion {
                 pending: Mutex::new(HashMap::new()),
                 status: Mutex::new(Status::default()),
                 sequence: AtomicU64::new(0),
+                windows_visible: AtomicBool::new(false),
+                session_busy: AtomicBool::new(false),
+                kept_away: Mutex::new(HashSet::new()),
+                play_revision: AtomicU64::new(0),
+                running: AtomicU32::new(0),
+                chain: tokio::sync::Mutex::new(()),
+                pin: Mutex::new(PinState::new()),
             }),
         }
     }
@@ -393,6 +470,401 @@ impl Requester for Companion {
     }
 }
 
+// ── 渲染层请求（`nativeSpawn.cjs` + `companionClient.cjs` 的同构实现）────────
+
+impl Companion {
+    /// 渲染层 `appleMusicRequest(operation, params)` 的一条请求。
+    ///
+    /// 返回页面/宿主给的那个对象（`{ ok, data | error, playbackStage? }`），形状与
+    /// Electron 主进程 `requestAppleMusic()` 的返回值逐字段一致。
+    pub async fn request_op(&self, operation: &str, args: &Value) -> Value {
+        let Some(params) = params_for(operation, args) else {
+            return json!({ "ok": false, "error": "invalid-request" });
+        };
+        // 宿主没起来时的 `hideWindow` 是空操作（`companionClient.request` 的特例）。
+        if operation == "hideWindow" && !self.inner.is_connected() {
+            return json!({ "ok": true, "data": {} });
+        }
+        // 宽预算只给「起播」：它要等页面加载完 + 队列解析。数据类请求必须快速失败。
+        let cold = COLD_START_OPERATIONS.contains(&operation) && !self.inner.is_connected();
+        let budget = Duration::from_millis(if cold {
+            COLD_START_TIMEOUT_MS
+        } else {
+            DEFAULT_TIMEOUT_MS
+        });
+        let deadline = Instant::now() + budget;
+        let mut last = json!({ "ok": false, "error": "runtime-unavailable" });
+        loop {
+            if Instant::now() >= deadline {
+                return last;
+            }
+            if !self.inner.ensure_started() {
+                return json!({ "ok": false, "error": "runtime-unavailable" });
+            }
+            if !self.inner.is_connected() {
+                // 冷启动：宿主刚 spawn，父通道还没握手完，等它连上。
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                continue;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            last = self
+                .session_request(
+                    operation,
+                    &params,
+                    remaining.min(Duration::from_millis(EVALUATE_TIMEOUT_MS)),
+                )
+                .await;
+            let retryable = last.get("ok").and_then(Value::as_bool) == Some(false)
+                && matches!(
+                    last.get("error").and_then(Value::as_str),
+                    Some("not-ready") | Some("busy")
+                );
+            if !retryable || Instant::now() >= deadline {
+                // 页内超时说明宿主可能被堵死：断掉通道，下次请求换一个干净宿主。
+                // 但登录窗口可见时用户正在页里填 Apple ID，重开宿主会把表单冲掉 —— 只报超时。
+                if matches!(
+                    last.get("error").and_then(Value::as_str),
+                    Some("timeout") | Some("playback-timeout")
+                ) && !self.inner.windows_visible()
+                {
+                    self.inner.disconnect();
+                }
+                return last;
+            }
+            let wait = deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(RETRY_INTERVAL_MS));
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    async fn session_request(&self, operation: &str, params: &Value, budget: Duration) -> Value {
+        if self.inner.session_busy() && operation != "logout" {
+            return json!({ "ok": false, "error": "busy" });
+        }
+        match operation {
+            "showWindow" => {
+                let reply = self.command("show", json!({}), budget).await;
+                if reply.is_ok() {
+                    self.inner.set_windows_visible(true);
+                }
+                reply_to_value(reply)
+            }
+            "hideWindow" => {
+                let reply = self.command("hide", json!({}), budget).await;
+                if reply.is_ok() {
+                    self.inner.set_windows_visible(false);
+                }
+                reply_to_value(reply)
+            }
+            "logout" => self.logout(budget).await,
+            _ => {
+                let arrival = self.pin_before(operation);
+                let result = self.dispatch_operation(operation, params, budget).await;
+                self.pin_after(operation, &result, arrival);
+                if operation == "accountStatus"
+                    && result.get("ok").and_then(Value::as_bool) == Some(true)
+                {
+                    self.align_storefront(&result, budget).await
+                } else {
+                    result
+                }
+            }
+        }
+    }
+
+    async fn dispatch_operation(&self, operation: &str, params: &Value, budget: Duration) -> Value {
+        let playback = PLAYBACK_COMMANDS.contains(&operation);
+        let foreground = operation == "playbackStatus" || (playback && operation != "prepareNext");
+        if !self.inner.try_enter_running(foreground) {
+            return json!({ "ok": false, "error": "busy" });
+        }
+        let revision = if operation == "playSong" || operation == "playStation" {
+            self.inner.bump_play_revision()
+        } else {
+            self.inner.play_revision()
+        };
+        let result = if playback {
+            // 播放命令串行执行：后来的起播不能被上一条 `play` 的半截覆盖。
+            let _guard = self.inner.chain.lock().await;
+            if operation == "prepareNext" && self.inner.play_revision() != revision {
+                json!({ "ok": false, "error": "stale-request" })
+            } else {
+                self.evaluate_operation(operation, params, budget).await
+            }
+        } else {
+            self.evaluate_operation(operation, params, budget).await
+        };
+        self.inner.leave_running();
+        result
+    }
+
+    async fn evaluate_operation(&self, operation: &str, params: &Value, budget: Duration) -> Value {
+        match self
+            .command_with(
+                "evaluate",
+                |id| json!({ "expression": request_expression(id, operation, params) }),
+                budget,
+            )
+            .await
+        {
+            // `evaluate` 的 `data` 就是页面返回的那个 `{ok,data|error}` 对象。
+            Ok(data) => data,
+            Err(error) => json!({ "ok": false, "error": error }),
+        }
+    }
+
+    /// `companionClient` 里的登出序列：停页 → 清会话 → 回首页。
+    async fn logout(&self, budget: Duration) -> Value {
+        self.inner.set_session_busy(true);
+        self.pin_release();
+        let stopped = self.navigate("about:blank", budget).await.is_ok();
+        let cleared = stopped && self.command("clear", json!({}), budget).await.is_ok();
+        let loaded = cleared
+            && self
+                .navigate("https://music.apple.com/", budget)
+                .await
+                .is_ok();
+        self.inner.set_session_busy(false);
+        if loaded {
+            json!({ "ok": true, "data": {} })
+        } else {
+            self.inner.disconnect();
+            json!({ "ok": false, "error": "request-failed" })
+        }
+    }
+
+    /// `accountStatus` 成功后把页面挪到账号所在的区域。
+    ///
+    /// 登录窗口可见时不动：那一刻换页会把 Apple 的收尾页面和刚建立的会话一起扔掉。
+    async fn align_storefront(&self, result: &Value, budget: Duration) -> Value {
+        let Some(store) = result
+            .get("data")
+            .and_then(|data| data.get("storefront"))
+            .and_then(Value::as_str)
+        else {
+            return result.clone();
+        };
+        if !is_store_id(store) || self.inner.windows_visible() || self.inner.is_kept_away(store) {
+            return result.clone();
+        }
+        let current = self.inner.document_url();
+        let Some(target) = storefront_target(&current, store) else {
+            return result.clone();
+        };
+        if self.navigate(&target, budget).await.is_err() {
+            return json!({ "ok": false, "error": "not-ready" });
+        }
+        let landed = self.inner.document_url();
+        if let Some(page) = page_storefront(&landed) {
+            // Apple 从大陆地址把页面判回 /cn：再跳一次只会重载并打断播放，记下来不再试。
+            if page != store {
+                self.inner.keep_away(store);
+            }
+        }
+        result.clone()
+    }
+
+    async fn navigate(&self, url: &str, budget: Duration) -> Reply {
+        self.command("navigate", json!({ "url": url }), budget)
+            .await
+    }
+
+    // ── 起播可见性 pin（`createVisibilityPin`）────────────────────────────
+
+    fn pin_before(&self, operation: &str) -> PinArrival {
+        let mut pin = self.inner.pin();
+        let arrival = PinArrival {
+            ticket: 0,
+            latest: pin.latest,
+            settled: pin.settled,
+        };
+        if !STARTS.contains(&operation) {
+            return arrival;
+        }
+        pin.latest += 1;
+        pin.previous = None;
+        let ticket = pin.latest;
+        if !pin.supported {
+            return PinArrival {
+                ticket,
+                latest: pin.latest,
+                settled: pin.settled,
+            };
+        }
+        pin.pinned = true;
+        let latest = pin.latest;
+        let settled = pin.settled;
+        drop(pin);
+        // 先发 keepVisible 再发页内求值：宿主按顺序处理，页面在起播前就已经可见。
+        self.pin_command(true);
+        let inner = Arc::clone(&self.inner);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(PIN_LIMIT_MS)).await;
+            release_pin_ticket(&inner, ticket);
+        });
+        PinArrival {
+            ticket,
+            latest,
+            settled,
+        }
+    }
+
+    fn pin_after(&self, operation: &str, result: &Value, arrival: PinArrival) {
+        if STARTS.contains(&operation) {
+            let mut pin = self.inner.pin();
+            if arrival.ticket > pin.settled {
+                pin.settled = arrival.ticket;
+            }
+            let ok = result.get("ok").and_then(Value::as_bool) == Some(true);
+            let retried = matches!(
+                result.get("error").and_then(Value::as_str),
+                Some("not-ready") | Some("busy")
+            );
+            let release = !ok && !retried && arrival.ticket == pin.latest;
+            drop(pin);
+            if release {
+                self.pin_release();
+            }
+            return;
+        }
+        match operation {
+            "pause" => {
+                let latest = self.inner.pin().latest;
+                if arrival.latest == latest {
+                    self.pin_release();
+                }
+            }
+            "playbackStatus" => {
+                let ok = result.get("ok").and_then(Value::as_bool) == Some(true);
+                let latest = self.inner.pin().latest;
+                if !ok {
+                    // 页面把最新一次起播报成播放失败：不必再钉着页面。
+                    if result.get("error").and_then(Value::as_str) == Some("playback-failed")
+                        && arrival.latest == latest
+                        && arrival.settled == latest
+                    {
+                        self.pin_release();
+                    }
+                    return;
+                }
+                let data = result.get("data").cloned().unwrap_or(Value::Null);
+                let playing = data.get("isPlaying").and_then(Value::as_bool) == Some(true);
+                let live = data.get("live").and_then(Value::as_bool) == Some(true);
+                let position = data
+                    .get("positionMs")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0);
+                let mut pin = self.inner.pin();
+                if !playing {
+                    pin.previous = None;
+                    return;
+                }
+                // 连续两次 playing 且位置在走才算"真的出声"：一次可能是 MusicKit 的假启动。
+                let moving = pin
+                    .previous
+                    .is_some_and(|previous| live || position > previous);
+                pin.previous = Some(if live { 0.0 } else { position });
+                drop(pin);
+                if moving {
+                    self.pin_release();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn pin_release(&self) {
+        let release = {
+            let mut pin = self.inner.pin();
+            if pin.pinned {
+                pin.pinned = false;
+                true
+            } else {
+                false
+            }
+        };
+        if release {
+            self.pin_command(false);
+        }
+    }
+
+    fn pin_command(&self, active: bool) {
+        let Some((_id, receiver)) = self
+            .inner
+            .dispatch_with("keepVisible", |_| json!({ "active": active }))
+        else {
+            return;
+        };
+        let inner = Arc::clone(&self.inner);
+        tokio::spawn(async move {
+            let Ok(Ok(Err(error))) =
+                tokio::time::timeout(Duration::from_millis(PIN_BUDGET_MS), receiver).await
+            else {
+                return;
+            };
+            // 宿主不认识这个控制：不再问，也不假装页面被钉住。
+            if error == "invalid-request" {
+                let mut pin = inner.pin();
+                pin.supported = false;
+                pin.pinned = false;
+            }
+        });
+    }
+}
+
+fn release_pin_ticket(inner: &Arc<Inner>, ticket: u64) {
+    let release = {
+        let mut pin = inner.pin();
+        if pin.latest == ticket && pin.pinned {
+            pin.pinned = false;
+            true
+        } else {
+            false
+        }
+    };
+    if release {
+        let _ = inner.dispatch_with("keepVisible", |_| json!({ "active": false }));
+    }
+}
+
+fn reply_to_value(reply: Reply) -> Value {
+    match reply {
+        Ok(data) => json!({
+            "ok": true,
+            "data": if data.is_null() { json!({}) } else { data },
+        }),
+        Err(error) => json!({ "ok": false, "error": error }),
+    }
+}
+
+/// 页面地址所在的区域码（`companionStorefront.pageStorefront`）。
+pub fn page_storefront(address: &str) -> Option<&str> {
+    let rest = address.strip_prefix("https://music.apple.com/")?;
+    let region = rest.split('/').next().unwrap_or("");
+    if is_store_id(region) {
+        Some(region)
+    } else {
+        None
+    }
+}
+
+/// `companionStorefront.storefrontTarget`：页面要不要挪、挪到哪。
+pub fn storefront_target(current_url: &str, storefront: &str) -> Option<String> {
+    if !is_store_id(storefront) {
+        return None;
+    }
+    let current = page_storefront(current_url)?;
+    if current == storefront {
+        return None;
+    }
+    Some(format!("https://music.apple.com/{storefront}/"))
+}
+
+fn is_store_id(value: &str) -> bool {
+    value.len() == 2 && value.bytes().all(|byte| byte.is_ascii_lowercase())
+}
+
 // ── 进程与管道 ────────────────────────────────────────────────────────────
 
 impl Inner {
@@ -400,6 +872,66 @@ impl Inner {
         self.status
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn pin(&self) -> MutexGuard<'_, PinState> {
+        self.pin.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn document_url(&self) -> String {
+        self.status().document.url.clone()
+    }
+
+    fn windows_visible(&self) -> bool {
+        self.windows_visible.load(Ordering::SeqCst)
+    }
+
+    fn set_windows_visible(&self, visible: bool) {
+        self.windows_visible.store(visible, Ordering::SeqCst);
+    }
+
+    fn session_busy(&self) -> bool {
+        self.session_busy.load(Ordering::SeqCst)
+    }
+
+    fn set_session_busy(&self, busy: bool) {
+        self.session_busy.store(busy, Ordering::SeqCst);
+    }
+
+    fn is_kept_away(&self, storefront: &str) -> bool {
+        self.kept_away
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .contains(storefront)
+    }
+
+    fn keep_away(&self, storefront: &str) {
+        self.kept_away
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(storefront.to_string());
+    }
+
+    fn play_revision(&self) -> u64 {
+        self.play_revision.load(Ordering::SeqCst)
+    }
+
+    fn bump_play_revision(&self) -> u64 {
+        self.play_revision.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// `createRequestDispatcher` 的 `running` 上限：前台 4、后台 2。
+    fn try_enter_running(&self, foreground: bool) -> bool {
+        let limit = if foreground { 4 } else { 2 };
+        if self.running.load(Ordering::SeqCst) >= limit {
+            return false;
+        }
+        self.running.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+
+    fn leave_running(&self) {
+        self.running.fetch_sub(1, Ordering::SeqCst);
     }
 
     fn pending(&self) -> MutexGuard<'_, HashMap<u64, tokio::sync::oneshot::Sender<Reply>>> {
@@ -649,34 +1181,127 @@ pub fn request_expression(id: &str, operation: &str, params: &Value) -> String {
     )
 }
 
-// ── 参数校验（`validateRequest` 的五个分支）───────────────────────────────
+// ── 参数校验（`validateRequest` 的全部分支）───────────────────────────────
 
-/// 把 `Requester` 收到的 `args` 规整成页面要的 `params`；不合法回 `None`
+/// 把渲染层传的 `args` 规整成页面要的 `params`；不合法回 `None`
 /// （JS 里是 `validateRequest` 返回 `null` → `{ok:false,error:"invalid-request"}`）。
-///
-/// 只搬这五个读操作的分支 —— 播放/收藏/歌单写入不在服务端这一层。
 pub fn params_for(operation: &str, args: &Value) -> Option<Value> {
+    let empty = json!({});
+    let args = if args.is_object() { args } else { &empty };
     let field = |name: &str| args.get(name);
-    let offset = js_safe_integer(field("offset")).unwrap_or(0);
-    let limit = js_safe_integer(field("limit")).unwrap_or(25);
-    if !(0..=100_000).contains(&offset) || !(1..=100).contains(&limit) {
-        return None;
-    }
-    match operation {
-        "search" => {
-            let query = field("query")?.as_str()?.trim().to_string();
-            if query.is_empty() || query.chars().count() > 200 {
-                return None;
-            }
-            Some(json!({ "query": query, "offset": offset, "limit": limit }))
+    // 分页参数：缺省 0/25，上限 100000/100（`Number.isSafeInteger` + 区间）。
+    let grid = || -> Option<Value> {
+        let offset = js_safe_integer(field("offset")).unwrap_or(0);
+        let limit = js_safe_integer(field("limit")).unwrap_or(25);
+        if !(0..=100_000).contains(&offset) || !(1..=100).contains(&limit) {
+            return None;
         }
-        "playlists" => Some(json!({ "offset": offset, "limit": limit })),
-        "playlistTracks" | "playlistTrackCount" => {
-            let playlist_id = field("playlistId")?.as_str()?;
-            if !is_resource_id(playlist_id) {
+        Some(json!({ "offset": offset, "limit": limit }))
+    };
+    match operation {
+        "showWindow" | "hideWindow" | "warm" | "logout" | "accountStatus" | "pause" | "resume"
+        | "playbackStatus" => Some(json!({})),
+        "stations" => Some(json!({ "limit": 20, "offset": 0 })),
+        "station" | "playStation" => {
+            let station_id = field("stationId")?.as_str()?;
+            if !prefixed_id(station_id, "ra.", 196) {
                 return None;
             }
-            Some(json!({ "playlistId": playlist_id, "offset": offset, "limit": limit }))
+            Some(json!({ "stationId": station_id, "limit": 1, "offset": 0 }))
+        }
+        "personalFm" => Some(json!({ "limit": 2, "offset": 0 })),
+        "seek" => {
+            let seconds = seconds_value(field("seconds"))?;
+            Some(json!({ "seconds": seconds }))
+        }
+        "setVolume" => {
+            let volume = field("volume")?.as_f64()?;
+            if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
+                return None;
+            }
+            Some(json!({ "volume": json_number(volume) }))
+        }
+        "addPlaylistTracks" => {
+            let playlist_id = field("playlistId")?.as_str()?;
+            if !prefixed_id(playlist_id, "p.", 198) {
+                return None;
+            }
+            let ids = field("catalogIds")?.as_array()?;
+            if ids.is_empty() || ids.len() > 100 {
+                return None;
+            }
+            let mut catalog_ids: Vec<&str> = Vec::new();
+            for id in ids {
+                let id = id.as_str()?;
+                if !is_digits(id, 40) {
+                    return None;
+                }
+                if !catalog_ids.contains(&id) {
+                    catalog_ids.push(id);
+                }
+            }
+            Some(json!({ "playlistId": playlist_id, "catalogIds": catalog_ids }))
+        }
+        "resolveSong" => {
+            let song_id = field("songId")?.as_str()?;
+            if !prefixed_id(song_id, "i.", 198) {
+                return None;
+            }
+            Some(json!({ "songId": song_id }))
+        }
+        "likeSong" => {
+            let catalog_id = field("catalogId")?.as_str()?;
+            if !is_digits(catalog_id, 40) {
+                return None;
+            }
+            let liked = field("liked")?.as_bool()?;
+            Some(json!({ "catalogId": catalog_id, "liked": liked }))
+        }
+        "prepareNext" => {
+            let catalog_id = field("catalogId")?.as_str()?;
+            if !is_digits(catalog_id, 40) {
+                return None;
+            }
+            let next = field("nextIds")?.as_array()?;
+            if next.len() > 2 {
+                return None;
+            }
+            let mut next_ids: Vec<&str> = Vec::new();
+            for id in next {
+                let id = id.as_str()?;
+                if !is_digits(id, 40) || id == catalog_id || next_ids.contains(&id) {
+                    return None;
+                }
+                next_ids.push(id);
+            }
+            Some(json!({ "catalogId": catalog_id, "nextIds": next_ids }))
+        }
+        "playSong" => {
+            let catalog_id = field("catalogId")?.as_str()?;
+            if !is_digits(catalog_id, 40) {
+                return None;
+            }
+            let start_sec = match field("startSec") {
+                None => json!(0),
+                Some(value) => seconds_value(Some(value))?,
+            };
+            let mut params = Map::new();
+            params.insert("catalogId".to_string(), json!(catalog_id));
+            params.insert("startSec".to_string(), start_sec);
+            if let Some(key) = field("requestKey") {
+                let key = key.as_str()?;
+                if !is_request_key(key) {
+                    return None;
+                }
+                params.insert("requestKey".to_string(), json!(key));
+            }
+            if let Some(adopt) = field("adoptCurrent") {
+                let adopt = adopt.as_bool()?;
+                if adopt {
+                    params.insert("adoptCurrent".to_string(), json!(true));
+                }
+            }
+            Some(Value::Object(params))
         }
         "lyrics" => {
             let song_id = field("songId")?.as_str()?;
@@ -685,8 +1310,96 @@ pub fn params_for(operation: &str, args: &Value) -> Option<Value> {
             }
             Some(json!({ "songId": song_id }))
         }
+        "search" => {
+            let query = field("query")?.as_str()?.trim().to_string();
+            // JS 用 `query.length`（UTF-16 码元）算上限，emoji 与 200 的边界差一位。
+            if query.is_empty() || query.encode_utf16().count() > 200 {
+                return None;
+            }
+            let mut value = grid()?;
+            value["query"] = json!(query);
+            Some(value)
+        }
+        "playlists" | "libraryAlbums" | "librarySongs" => grid(),
+        "playlistTracks" | "playlistTrackCount" | "libraryAlbumTracks" => {
+            let key = if operation == "libraryAlbumTracks" {
+                "albumId"
+            } else {
+                "playlistId"
+            };
+            let prefix = if operation == "libraryAlbumTracks" {
+                "l."
+            } else {
+                "p."
+            };
+            let id = field(key)?.as_str()?;
+            if !prefixed_id(id, prefix, 198) {
+                return None;
+            }
+            let mut value = grid()?;
+            value[key] = json!(id);
+            Some(value)
+        }
+        "songOriginal" | "catalogSong" | "catalogAlbum" | "catalogArtist" => {
+            let catalog_id = field("catalogId")?.as_str()?;
+            if !is_digits(catalog_id, 40) {
+                return None;
+            }
+            Some(json!({ "catalogId": catalog_id }))
+        }
+        "catalogAlbumTracks" | "catalogArtistSongs" | "catalogArtistAlbums" => {
+            let catalog_id = field("catalogId")?.as_str()?;
+            if !is_digits(catalog_id, 40) {
+                return None;
+            }
+            let mut value = grid()?;
+            value["catalogId"] = json!(catalog_id);
+            Some(value)
+        }
         _ => None,
     }
+}
+
+fn json_number(value: f64) -> Value {
+    if value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0 {
+        json!(value as i64)
+    } else {
+        json!(value)
+    }
+}
+
+fn seconds_value(value: Option<&Value>) -> Option<Value> {
+    let number = value?.as_f64()?;
+    if !number.is_finite() || !(0.0..=604_800.0).contains(&number) {
+        return None;
+    }
+    Some(json_number(number))
+}
+
+fn is_digits(value: &str, max: usize) -> bool {
+    !value.is_empty() && value.len() <= max && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn prefixed_id(value: &str, prefix: &str, max: usize) -> bool {
+    value
+        .strip_prefix(prefix)
+        .is_some_and(|rest| is_resource_id_rest(rest, max))
+}
+
+fn is_resource_id_rest(value: &str, max: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn is_request_key(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
 fn js_safe_integer(value: Option<&Value>) -> Option<i64> {
@@ -729,6 +1442,13 @@ mod tests {
             pending: Mutex::new(HashMap::new()),
             status: Mutex::new(Status::default()),
             sequence: AtomicU64::new(0),
+            windows_visible: AtomicBool::new(false),
+            session_busy: AtomicBool::new(false),
+            kept_away: Mutex::new(HashSet::new()),
+            play_revision: AtomicU64::new(0),
+            running: AtomicU32::new(0),
+            chain: tokio::sync::Mutex::new(()),
+            pin: Mutex::new(PinState::new()),
         }
     }
 
@@ -792,8 +1512,126 @@ mod tests {
         // `Resources` 只收 `[A-Za-z0-9._-]`，`i.eoD8V5gfMbAPzJG` 是它的典型形状。
         assert!(params_for("lyrics", &json!({ "songId": "i.eo D8" })).is_none());
         assert!(params_for("lyrics", &json!({ "songId": "" })).is_none());
-        // 不是这几个读操作的一律不受理（播放命令不在服务端）。
-        assert!(params_for("playSong", &json!({ "catalogId": "123" })).is_none());
+        // 播放类命令现在也受理，但参数形状不对照样拒绝。
+        assert!(params_for("playSong", &json!({ "catalogId": "12a" })).is_none());
+        assert!(params_for(
+            "playSong",
+            &json!({ "catalogId": "1", "startSec": 604_801 })
+        )
+        .is_none());
+        assert!(params_for(
+            "playSong",
+            &json!({ "catalogId": "1", "requestKey": "bad key" })
+        )
+        .is_none());
+        assert!(params_for(
+            "prepareNext",
+            &json!({ "catalogId": "1", "nextIds": ["1"] })
+        )
+        .is_none());
+        assert!(params_for(
+            "prepareNext",
+            &json!({ "catalogId": "1", "nextIds": ["2", "2"] })
+        )
+        .is_none());
+        assert!(params_for("setVolume", &json!({ "volume": 1.01 })).is_none());
+        assert!(params_for("seek", &json!({ "seconds": -1 })).is_none());
+        assert!(params_for("station", &json!({ "stationId": "ra." })).is_none());
+        assert!(params_for(
+            "addPlaylistTracks",
+            &json!({ "playlistId": "p.x", "catalogIds": [] })
+        )
+        .is_none());
+        // 不认识的操作仍然拒绝。
+        assert!(params_for("definitely-not-an-operation", &json!({})).is_none());
+    }
+
+    #[test]
+    fn params_cover_the_playback_and_library_operations() {
+        assert_eq!(
+            params_for("playSong", &json!({ "catalogId": "6784560665" })).unwrap(),
+            json!({ "catalogId": "6784560665", "startSec": 0 })
+        );
+        let play = params_for(
+            "playSong",
+            &json!({ "catalogId": "1", "startSec": 12.5, "requestKey": "abc-1", "adoptCurrent": true }),
+        )
+        .unwrap();
+        assert_eq!(play["startSec"], json!(12.5));
+        assert_eq!(play["requestKey"], json!("abc-1"));
+        assert_eq!(play["adoptCurrent"], json!(true));
+        assert_eq!(
+            params_for(
+                "prepareNext",
+                &json!({ "catalogId": "1", "nextIds": ["2", "3"] })
+            )
+            .unwrap(),
+            json!({ "catalogId": "1", "nextIds": ["2", "3"] })
+        );
+        assert_eq!(
+            params_for(
+                "addPlaylistTracks",
+                &json!({ "playlistId": "p.a", "catalogIds": ["1", "1", "2"] })
+            )
+            .unwrap(),
+            json!({ "playlistId": "p.a", "catalogIds": ["1", "2"] })
+        );
+        assert_eq!(
+            params_for("station", &json!({ "stationId": "ra.123" })).unwrap(),
+            json!({ "stationId": "ra.123", "limit": 1, "offset": 0 })
+        );
+        assert_eq!(
+            params_for("personalFm", &json!({})).unwrap(),
+            json!({ "limit": 2, "offset": 0 })
+        );
+        assert_eq!(params_for("showWindow", &json!({})).unwrap(), json!({}));
+        assert_eq!(
+            params_for(
+                "libraryAlbumTracks",
+                &json!({ "albumId": "l.abc", "limit": 7 })
+            )
+            .unwrap(),
+            json!({ "albumId": "l.abc", "offset": 0, "limit": 7 })
+        );
+        assert_eq!(
+            params_for("likeSong", &json!({ "catalogId": "42", "liked": true })).unwrap(),
+            json!({ "catalogId": "42", "liked": true })
+        );
+        assert_eq!(
+            params_for("seek", &json!({ "seconds": 90 })).unwrap(),
+            json!({ "seconds": 90 })
+        );
+        assert_eq!(
+            params_for("setVolume", &json!({ "volume": 0.35 })).unwrap(),
+            json!({ "volume": 0.35 })
+        );
+        assert_eq!(
+            params_for("search", &json!({ "query": " a " })).unwrap(),
+            json!({ "offset": 0, "limit": 25, "query": "a" })
+        );
+    }
+
+    #[test]
+    fn storefront_navigation_matches_companion_storefront() {
+        // 已在该区：不动。
+        assert_eq!(
+            storefront_target("https://music.apple.com/cn/browse", "cn"),
+            None
+        );
+        assert_eq!(
+            storefront_target("https://music.apple.com/cn/browse", "jp"),
+            Some("https://music.apple.com/jp/".to_string())
+        );
+        // 不在 Apple Music 页面（比如刚启动的 about:blank）就不猜。
+        assert_eq!(storefront_target("about:blank", "jp"), None);
+        assert_eq!(storefront_target("https://example.com/jp/", "jp"), None);
+        // 区域码只认两位小写。
+        assert_eq!(storefront_target("https://music.apple.com/cn/", "CN"), None);
+        assert_eq!(
+            page_storefront("https://music.apple.com/jp/browse"),
+            Some("jp")
+        );
+        assert_eq!(page_storefront("https://music.apple.com/"), None);
     }
 
     #[test]

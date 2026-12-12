@@ -1633,6 +1633,37 @@ WebView2 user data 目录，于是 QQ 窗口一打开就摸到旧的 `qqmusic_ke
 （副作用：Spotify 客户端在冷却期内刚启动时，最迟 2.5s 后才被识别；`force=1` 的校准请求不受冷却影响。）
 
 
+## 0.40 第七十五刀：苹果音乐 companion 后端接入（2026-12-11，本刀提交）
+
+用户要求把苹果音乐从「明确提示未接入」改成真实现。JS 链路是：`window.desktopWindow.appleMusicRequest`
+→ preload ipc `apple-music-request` → `desktop/apple-music/companionClient.cjs`（校验/超时/重试/窗口可见性）
+→ `nativeSpawn.cjs`（C# companion 的 stdin/stdout 行协议）→ companion 在 Apple Music 页里
+`evaluateJavaScript`（5 个读取表达式 + show/hide/keepVisible/navigate/evaluate/clear）。Rust 侧原先只搬了 5 个读操作。
+
+**落点**：
+- `crates/mineradio-core/src/apple_music_host.rs`：新增 `Companion::request_op(operation, params)`——
+  完整校验（`validateOperation` + `validateRequest` 的必填/类型/枚举/逐操作参数，`invalid-request` 原文），
+  `hideWindow` 无窗口即 ok，预算（冷启动 70s、普通 25s 不可覆盖），`not-ready|busy` 每 250ms 重试直到预算耗尽，
+  超时断开；窗口可见性（`windowsVisible` / `sessionBusy` / `keptAway`）、播放命令串行链（`playSong`/
+  `playStation`/`resume`/`warm` 之后 `playbackStatus` 等最长 12s，revision 变化即跳出）、keepVisible 钉住
+  （3s 预算 / 65s 上限 / ticket 回滚）、登录窗口三步（about:blank → clear → home）、`prepareNext` 链式预取、
+  `logout` 三步 + storefront 对齐。
+- `crates/mineradio-server/src/handlers.rs`：`/api/apple-music/request` 从 503 改为解析 `{operation, params}`
+  并调 companion；非 POST 仍 405。**这是对 JS 的有意补全**：Electron 里这条走 ipc 不经 HTTP，Rust 壳没有对应桥，
+  所以前端 JS 覆写改走本机 HTTP。
+- `src-tauri/src/bridge/commands_p3_misc.js`：`appleMusicRequest` 不再调未实现的 Tauri 命令，改同源 fetch；
+  网络失败回 `{ok:false, error:'disconnected'}`（JS 侧原样返回）。
+
+**验证**：`cargo test -p mineradio-core --lib` 572 passed（`apple_music_host` 10 条，含 playSong/prepareNext/
+addPlaylistTracks/station/storefront）；`cargo test -p mineradio-server --lib` 含 `/request` 的 405/无效操作/
+无宿主降级三条断言；`node .workbuddy/bridge-count.js` 130/130；全量闸门 10/10（1158 tests）。
+
+**已知偏差**：`pause` 不抢串行链（JS 允许 urgent pause 打断长链）；keepVisible 的 `supported:false` 分支
+未单独建模（用 storefront 回包推断）；真机播放/登录窗口流程待冒烟（§0.39 的登录隔离对 Apple Music 同样生效）。
+
+**下一步**：真机登录 + 播放冒烟；`/request` 的 25 条操作逐条对照 `companionClient` 的测试用例补回放。
+
+
 ## 2. 已完成
 
 ### P0 / P1

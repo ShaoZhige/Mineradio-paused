@@ -65,15 +65,30 @@
     };
   }
 
-  // ---- 苹果音乐（companion 外部进程保留，P4 不重写）----
+  // ---- 苹果音乐（C# companion 宿主，由 Rust 服务端代管）----
   // Electron: ipcRenderer.invoke('apple-music-request', String(operation||''), params||{})。
-  // Rust 侧目前只返回同形降级值 { ok:false, error:'runtime-unavailable' }；宿主探测走
-  // `p3_misc_apple_music_detect`（诊断命令，渲染层不直接调用）。
+  // 现在直接 POST 本地服务端的 /api/apple-music/request：Rust 的 Companion 驱动同一个
+  // C# 宿主，播放/账号/登录窗口都走那条通道。不再调 Tauri 命令 —— 两条路径会抢同一个
+  // profile（一个进程在跑时另一个只会 spawn 失败）。
   api.appleMusicRequest = function (operation, params) {
-    return call('p3_misc_apple_music_request', {
+    var payload = JSON.stringify({
       operation: String(operation || ''),
       params: params && typeof params === 'object' ? params : {},
     });
+    if (typeof fetch !== 'function') {
+      return Promise.resolve({ ok: false, error: 'runtime-unavailable' });
+    }
+    return fetch('/api/apple-music/request', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: payload,
+    })
+      .then(function (response) {
+        return response.json();
+      })
+      .catch(function () {
+        return { ok: false, error: 'disconnected' };
+      });
   };
 
   // ---- 全局热键 ----

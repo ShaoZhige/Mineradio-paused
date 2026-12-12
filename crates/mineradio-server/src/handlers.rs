@@ -433,7 +433,9 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/spotify/client/uia" => Some(spotify_client_degraded()),
         "/api/spotify/client/media-key" => Some(spotify_client_degraded()),
         "/api/spotify/client/minimize" => Some(spotify_client_degraded()),
-        "/api/apple-music/request" => Some(apple_music_request(state, &method, body.as_deref())),
+        "/api/apple-music/request" => {
+            Some(apple_music_request(state, &method, body.as_deref()).await)
+        }
         "/api/apple-music/search" => Some(apple_music_search(state, &query).await),
         "/api/apple-music/playlists" => Some(apple_music_playlists(state, &query).await),
         "/api/apple-music/playlist/counts" => {
@@ -3034,25 +3036,39 @@ fn clamped_query_int(
     value.clamp(min, max)
 }
 
-/// `/api/apple-music/request`：通用转发。
+/// `/api/apple-music/request`：渲染层 `appleMusicRequest` 的通用入口。
 ///
-/// **仍然是 503**，但理由变了：这一条不是"没有宿主"，而是"宿主客户端只接了五个读操作"。
-/// 它转发的是播放/账号/电台/收藏这类渲染层操作（`appleMusicRequest` 桥），需要
-/// `keepVisible`、播放串行链与 `prepareNext` 代次 —— 都在 `nativeSpawn.cjs` 里，
-/// 这一刀没搬（见 `apple_music_host.rs` 头注释）。回 503 + `runtime-unavailable`
-/// 与 JS 在宿主没起来时的分支逐字一致，前端仍会走重试提示而不是把入口藏起来。
-fn apple_music_request(state: &AppState, method: &Method, body: Option<&[u8]>) -> Response {
-    let _ = (state, body);
+/// 请求体 `{ operation, params }`，返回宿主/页面给的那个对象（`{ok,data|error}`），
+/// 与 Electron 主进程 `requestAppleMusic()` 的返回**逐字段一致**：前端按
+/// `result.ok` / `result.error` 分支，不包一层。
+async fn apple_music_request(state: &AppState, method: &Method, body: Option<&[u8]>) -> Response {
     if *method != Method::POST {
         return send_json(
             json!({ "provider": "appleMusic", "ok": false, "error": "METHOD_NOT_ALLOWED" }),
             StatusCode::METHOD_NOT_ALLOWED,
         );
     }
-    send_json(
-        json!({ "provider": "appleMusic", "ok": false, "error": "runtime-unavailable" }),
-        StatusCode::SERVICE_UNAVAILABLE,
-    )
+    let request: Value = match body.and_then(|bytes| serde_json::from_slice(bytes).ok()) {
+        Some(value) => value,
+        None => {
+            return send_json(
+                json!({ "ok": false, "error": "invalid-request" }),
+                StatusCode::OK,
+            );
+        }
+    };
+    let Some(operation) = request.get("operation").and_then(Value::as_str) else {
+        return send_json(
+            json!({ "ok": false, "error": "invalid-request" }),
+            StatusCode::OK,
+        );
+    };
+    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+    let result = state
+        .apple_music_companion
+        .request_op(operation, &params)
+        .await;
+    send_json(result, StatusCode::OK)
 }
 
 async fn apple_music_search(state: &AppState, query: &Map<String, Value>) -> Response {

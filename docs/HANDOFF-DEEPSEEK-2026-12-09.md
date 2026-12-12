@@ -155,8 +155,10 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
   `/api/podcast/dj-beatmap` 与汽水 `#auth=` 解密分支仍整段缓冲（后者是解密算法决定的），
   见 STATUS §3.2。
 - 🖼 **壁纸引擎（WE）**：Electron 侧那一套（`desktop/wallpaper-engine-*.js`）在 Tauri 侧还没对等实现。
-- 🎛 **`desktopWindow` 桥**：契约 130 项（116 个顶层方法），shim 全部装了占位；`bridge/commands.js` 已把 **33 项**改成真通道（原 16 项 + P3 两批：内置歌单 9、窗口/语言/更新/歌词缓存 8），其余仍返回 `NOT_IMPLEMENTED`。
-- 🎵 Apple Music 的 `/request` 仍是 503（播放/账号/电台不在那一层）。
+- 🎛 **`desktopWindow` 桥**：契约 130 项（116 个顶层方法）**已全部接上**（§0.38 全量桥接，
+  `node .workbuddy/bridge-count.js` → 130/130），不再是占位。
+- 🎵 Apple Music 的 `/request` **已接**（§0.40，2026-12-11 晚）：播放/账号/登录窗口走 companion 行协议，
+  不再是 503；真机播放/登录窗口流程待冒烟。
 - 🧪 `dj-beatmap` 只有 2 条端到端回放，真播客的节拍图还没跟 Electron 版对比过。
 
 ## 10. 2026-12-11 补记（用户四项拍板 + 剩余计划落盘）
@@ -189,3 +191,13 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 - 必须真机冒烟：托盘/热键/单实例、无边框全屏、桌面歌词窗 hover/穿透、桌面模式图标层、WPE 预览协议、
   文件拖入路径、自定义音源真实 JS、相机授权（WebView2 自弹权限条）。
 - 已知集成缺口：`mineradio-wallpaper://` 自定义协议未注册（WPE 预览图/视频可能加载失败），P4 补。
+
+## 12. 2026-12-11 深夜补记：登录隔离 + 苹果音乐后端
+
+- **登录串号/闪退**（§0.39）：每个 provider 专用 WebView2 `data_directory`；登录窗口先隐藏、首轮轮询命中即销毁；
+  `clear*MusicLogin` 删除整个 provider 目录。**登出卡顿**：9222 探测失败 2.5s 冷却，避免 6 条连接被 3.5s 探测占满。
+  提交 `78803df`，已推送；实测 `/api/spotify/client/state` 24–49ms、`/api/logout` 0.19s。
+- **苹果音乐**（§0.40）：`apple_music_host::Companion::request_op` 完整实现 companion 协议（校验/预算/重试/
+  可见性/播放串行链/keepVisible 钉窗/登录三步）；`/api/apple-music/request` 由 503 改为真转发；
+  `commands_p3_misc.js` 的 `appleMusicRequest` 改同源 fetch。已知偏差：`pause` 不抢串行链。
+- **仍需真机验证**：苹果音乐登录窗口 → 播放 → 账号状态；以及用户报的四项登录问题（网易云/QQ/酷狗/苹果）。

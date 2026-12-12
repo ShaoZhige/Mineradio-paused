@@ -2417,7 +2417,7 @@ mod tests {
             serde_json::json!("APPLE_MUSIC_RUNTIME_UNAVAILABLE")
         );
 
-        // 通用转发：GET 是 405，POST 是 503 —— 两条分支都在 JS 里。
+        // 通用转发：GET 是 405；POST 走 Companion，没有宿主时回 200 + 同形降级值。
         let (status, _, _) = request(port, &host, "/api/apple-music/request", &[]).await;
         assert_eq!(status, 405);
         let payload = br#"{"operation":"accountStatus","params":{}}"#;
@@ -2426,10 +2426,22 @@ mod tests {
             payload.len()
         );
         let (status, _, body) = raw_exchange(port, &head, payload).await;
-        assert_eq!(status, 503, "{}", String::from_utf8_lossy(&body));
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
         let value = parse_body(&body);
-        assert_eq!(value["provider"], serde_json::json!("appleMusic"));
+        assert_eq!(value["ok"], serde_json::json!(false));
         assert_eq!(value["error"], serde_json::json!("runtime-unavailable"));
+
+        // 未知操作走的是新的校验分支（`invalid-request`），不是伴侣降级值。
+        let payload = br#"{"operation":"nope","params":{}}"#;
+        let head = format!(
+            "POST /api/apple-music/request HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            payload.len()
+        );
+        let (status, _, body) = raw_exchange(port, &head, payload).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["ok"], serde_json::json!(false));
+        assert_eq!(value["error"], serde_json::json!("invalid-request"));
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&root);
