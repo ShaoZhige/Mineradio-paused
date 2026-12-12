@@ -4616,3 +4616,7 @@ body(fromKey,toKey,fromLrc,toLrc,exitBias,maxEntryTime,recentRecipes,
 **进展（2026-12-10 续）**：第六十五刀（候选层）已落地——`adapter_mineradio.rs` 624 行、
 `transition_evaluator.rs` 642 行（JS 隐性依赖）、`section_candidates.rs` 866 行，
 录制 17 例（含 28 个打分探针）。下一刀：窗口层 `transition-window-planner`。
+
+**进展（2026-12-10 续 2）**：第六十六刀与第六十七刀之间的拆分已落地第一半——
+`transition-router` / `musical-profile` / `boundary-evidence` 三模块 1,113 行 + 78 例回放。
+下一个：`recipe-planner`（1,287 行）+ `lyric-link` + `transition-artifact`。

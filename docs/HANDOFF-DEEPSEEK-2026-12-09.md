@@ -43,7 +43,7 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 124
 
 | 项 | 命令 | 期望 |
 |---|---|---|
-| Rust 测试 | `node scripts/gate.js`（nextest 全量） | 950 passed / 0 failed / 2 skipped |
+| Rust 测试 | `node scripts/gate.js`（nextest 全量） | 952 passed / 0 failed / 2 skipped |
 | 格式 | `cargo fmt --all --check` | 干净 |
 | 静态检查 | `cargo clippy -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log --all-targets -- -D warnings` | 干净 |
 | 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 76/76（同上：`dj:check` 既存漂移），约 26 s |

@@ -30,7 +30,10 @@ fn clamp(value: f64, min_value: f64, max_value: f64) -> f64 {
 }
 
 /// `Math.round((value + Number.EPSILON) * 1000) / 1000`。
-fn round(value: f64) -> f64 {
+///
+/// 与 `cue_profile::round` 的差别只在这里的 `Number.EPSILON`；`boundary_evidence` 的
+/// `round` 是同一份语义，因此复用这个实现而不是再抄一遍。
+pub(crate) fn round(value: f64) -> f64 {
     js_round((value + EPSILON) * 1000.0) / 1000.0
 }
 

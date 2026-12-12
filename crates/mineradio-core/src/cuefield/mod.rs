@@ -10,12 +10,18 @@
 //! | `cuefield/adapter-mineradio.js` | [`adapter_mineradio`] |
 //! | `cuefield/transition-evaluator.js` | [`transition_evaluator`] |
 //! | `cuefield/section-candidates.js` | [`section_candidates`] |
+//! | `cuefield/transition-router.js` | [`transition_router`] |
+//! | `cuefield/musical-profile.js` | [`musical_profile`] |
+//! | `cuefield/boundary-evidence.js` | [`boundary_evidence`] |
 //!
-//! 行为由 `scripts/record-cuefield-data.js` / `scripts/record-cuefield-candidates.js`
-//! 录下的 fixture（`crates/mineradio-core/tests/fixtures/cuefield-data-cases.jsonl`、
-//! `crates/mineradio-core/tests/fixtures/cuefield-candidates-cases.jsonl`）钉住，
-//! 回放测试是 `crates/mineradio-core/tests/cuefield_data_recorded.rs` 与
-//! `crates/mineradio-core/tests/cuefield_candidates_recorded.rs`。
+//! 行为由 `scripts/record-cuefield-data.js` / `scripts/record-cuefield-candidates.js` /
+//! `scripts/record-cuefield-transition-parts.js` 录下的 fixture
+//! （`crates/mineradio-core/tests/fixtures/cuefield-data-cases.jsonl`、
+//! `crates/mineradio-core/tests/fixtures/cuefield-candidates-cases.jsonl`、
+//! `crates/mineradio-core/tests/fixtures/cuefield-transition-parts-cases.jsonl`）钉住，
+//! 回放测试是 `crates/mineradio-core/tests/cuefield_data_recorded.rs`、
+//! `crates/mineradio-core/tests/cuefield_candidates_recorded.rs` 与
+//! `crates/mineradio-core/tests/cuefield_transition_parts_recorded.rs`。
 //! 约定：JS 返回的 JSON 结构与这里的 `serde_json::Value` **逐字段相等**，
 //! 数字一律经 [`crate::js::json_number`] 落成「整数值写成整数」的形态
 //! （`JSON.stringify(1.0)` 是 `"1"`，`serde_json` 的 `1.0f64` 是 `"1.0"`）。
@@ -24,19 +30,27 @@
 //! `structure_map` 复用 `cue_profile` 的 `round` / `toNumber` 语义。
 
 pub mod adapter_mineradio;
+pub mod boundary_evidence;
 pub mod cue_profile;
 pub mod lrc_anchors;
+pub mod musical_profile;
 pub mod planner_contracts;
 pub mod section_candidates;
 pub mod shadow_diagnostics;
 pub mod structure_map;
 pub mod transition_evaluator;
+pub mod transition_router;
 
 pub use adapter_mineradio::{normalize_mineradio_beat_map, MINERADIO_BEAT_COMBOS};
+pub use boundary_evidence::{choose_end_crossfade_duration, evaluate_cadence_boundary};
 pub use cue_profile::build_cue_profile;
 pub use lrc_anchors::{
     find_hook_entry, find_outgoing_phrase, find_section_entries, find_section_entry,
     normalize_text, parse_lrc,
+};
+pub use musical_profile::{
+    build_musical_profile, compare_local_musical_windows, compare_musical_profiles,
+    distance_to_window, estimate_key, key_compatibility, nearest_reliable_window,
 };
 pub use planner_contracts::{
     fallback_listen_floor, overlap_contract_for, resolve_listening_floor, score_overlap_contract,
@@ -51,6 +65,7 @@ pub use structure_map::build_structure_map;
 pub use transition_evaluator::{
     evaluate_transition_pair, infer_style_compatibility, is_closed_outgoing_phrase,
 };
+pub use transition_router::classify_transition_route;
 
 /// JS 值语义里几个在两个以上模块都会用到的小工具。
 ///
@@ -103,6 +118,30 @@ pub(crate) mod js_value {
             base.get(key)
         } else {
             Some(base)
+        }
+    }
+
+    /// [`and_prop`] 的 `Option` 版本：`base` 缺失时整个表达式是 `undefined`。
+    pub(crate) fn and_prop_opt<'a>(base: Option<&'a Value>, key: &str) -> Option<&'a Value> {
+        base.and_then(|base| and_prop(base, key))
+    }
+
+    /// JS 的 `finiteOrNull(value)`：`null` / `undefined` / 空串先折成 `null`，
+    /// 其余走 `Number()`，非有限值也折成 `null`。
+    ///
+    /// 注意空串是**显式**判断：`Number('') === 0` 是有限值，`' '` 则真的按 `0` 处理。
+    pub(crate) fn finite_or_null(value: Option<&Value>) -> Option<f64> {
+        match value {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) if text.is_empty() => None,
+            Some(value) => {
+                let number = js_number(value);
+                if number.is_finite() {
+                    Some(number)
+                } else {
+                    None
+                }
+            }
         }
     }
 
