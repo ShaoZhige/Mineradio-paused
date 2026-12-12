@@ -57,10 +57,6 @@ jobs:
       - name: Build NSIS installer
         run: npx tauri build --bundles nsis --config src-tauri/tauri.conf.json
 
-      # 产物命名对齐 Electron：Mineradio-<version>-Setup.exe（P5-2 的 rename 脚本）。
-      - name: Align installer name
-        run: node scripts/rename-nsis-artifact.js --dir target/release/bundle/nsis
-
       - name: Upload installer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
