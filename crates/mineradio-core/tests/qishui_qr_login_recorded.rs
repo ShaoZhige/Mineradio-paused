@@ -578,3 +578,55 @@ async fn replays_recorded_session_behaviour() {
         failures.join("\n\n")
     );
 }
+
+/// 回归：扫码确认时，宿主在 `checkQrConnect` 的 `await` 期间把会话 cookie
+/// 写进配置文件（真实链路 `AuthHost::patch_config` → `QishuiAuthConfig`）。
+///
+/// 外层 `QrLogin` 的内存配置副本必须重新读盘才能看到这条 cookie，否则
+/// `confirmed` 永远是 false —— 前端会一直等到二维码过期。
+#[tokio::test]
+async fn check_sees_cookie_patched_by_host_mid_check() {
+    let auth = MockAuth::new(vec![
+        (
+            "getQrCode".to_string(),
+            json!({ "message": "success", "data": { "token": "tok-1", "qrcode": "data:qr" } }),
+        ),
+        (
+            "checkQrConnect".to_string(),
+            json!({ "message": "success", "data": { "error_code": 0, "status": "3" } }),
+        ),
+    ]);
+    let store = MockStore::new(None);
+    {
+        // 钩子模拟宿主：读-合并-写配置文件。
+        let store = store.clone();
+        auth.set_check_hook(Arc::new(move || {
+            let store = store.clone();
+            Box::pin(async move {
+                let mut map = store
+                    .parsed()
+                    .and_then(|value| match value {
+                        Value::Object(map) => Some(map),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                map.insert(
+                    "cookie".to_string(),
+                    json!("sessionid_ss=abc; uid_tt_ss=def"),
+                );
+                store.write_plaintext(&Value::Object(map).to_string());
+            })
+        }));
+    }
+    let login = Arc::new(QrLogin::new(auth.clone(), store.clone(), None, None));
+    let qr = login.create_qr_code().await.expect("出码");
+    let token = qr["data"]["token"].as_str().unwrap_or_default().to_string();
+    let polled = login.check_qr_connect(&token).await.expect("轮询");
+    assert_eq!(
+        polled["data"]["confirmed"],
+        json!(true),
+        "宿主在 await 期间落盘的 cookie 没被看到：{polled}"
+    );
+    assert_eq!(login.get_status()["loggedIn"], json!(true));
+    assert!(login.get_cookie().contains("sessionid_ss=abc"));
+}

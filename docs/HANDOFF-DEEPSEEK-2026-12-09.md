@@ -259,3 +259,16 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
   媒体键 `keybd_event`、`Spotify.exe` 检测；7 条单测（解析/键位/真机往返）。
 - 未搬 debug-port / 窗口抑制：服务端 CDP 覆盖前者、后者无消费方（Electron 也未接线）。
 - 环境事故：E: 盘被 `E:\mr-target` 打满（20G）；已删并改 `ztest/cargo.bat` → `D:\mr-target`。
+
+## 19. 2026-12-12 晚间补记：汽水扫码登录时序修复
+
+- 现象：汽水扫码手机已确认，MR 直到二维码过期都不进登录态。
+- 根因：`QrLogin` 的 `state.config` 是构造期的内存副本；宿主的 `patch_config` 在
+  `check_qr_connect` 的 `await` 期间已把会话 cookie 写进 `.qishui-qr-login.json`，
+  但内存没重读 → `has_login_cookie` 恒 false → `confirmed` 恒 false。
+  （`server/qishui-qr-login.js` 里 `config` 是共享对象，原版无此问题。）
+- 修复：`sync_config_from_store()` 在 check 的 `await` 之后重读；无文件时不动内存
+  （保 `initialConfig` 与 `clear()` 语义）；重读静默，不重复发坏配置警告。
+- 测试：新增 `check_sees_cookie_patched_by_host_mid_check`；`qishui_qr_login` 2/2。
+- 闸门 10/10、1224 tests；另修 `tests/spotify-bundled-login.test.js` 对真实
+  `.spotify-credentials.json` 的非隔离假设（临时挪开/还原）。

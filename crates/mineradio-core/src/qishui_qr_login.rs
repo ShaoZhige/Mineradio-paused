@@ -160,27 +160,37 @@ impl<A: QrAuth, S: QrConfigStore> QrLogin<A, S> {
     // ----- 配置 -----
 
     fn load_config(&self, hostname: &str) -> Map<String, Value> {
+        let (config, invalid) = self.parse_config(hostname);
+        if invalid {
+            // V8 的解析报错文案没法逐字复刻，这里只说"这条配置被忽略了"。
+            // JS 只在构造期 `readConfig` 时警告一次，所以只有构造期走这里发警告。
+            self.warn_line("[QishuiQrLogin] ignored invalid config");
+        }
+        config
+    }
+
+    /// 读配置但不发警告（重读磁盘时用，避免构造期警告重复）。
+    fn parse_config(&self, hostname: &str) -> (Map<String, Value>, bool) {
         let mut config = default_config(hostname);
         let Some(raw) = self.store.read_plaintext() else {
-            return config;
+            return (config, false);
         };
         let text = raw.trim_start_matches('\u{feff}').trim();
-        match serde_json::from_str::<Value>(text) {
+        let invalid = match serde_json::from_str::<Value>(text) {
             Ok(Value::Object(parsed)) => {
                 for (key, value) in parsed {
                     config.insert(key, value);
                 }
+                false
             }
             Ok(_) => {
                 // `typeof parsed === 'object'` 为假（数字 / 字符串 / null / 数组）时只留默认值。
                 // JSON 数组在 JS 里也是 object，但展开成 `{...[]}` 等于什么都没写，结果一致。
+                false
             }
-            Err(_) => {
-                // V8 的解析报错文案没法逐字复刻，这里只说"这条配置被忽略了"。
-                self.warn_line("[QishuiQrLogin] ignored invalid config");
-            }
-        }
-        config
+            Err(_) => true,
+        };
+        (config, invalid)
     }
 
     /// `updateConfig(partial)`：合并 → 落盘 → 返回新配置。键序按 `Object.assign` 语义。
@@ -202,6 +212,29 @@ impl<A: QrAuth, S: QrConfigStore> QrLogin<A, S> {
 
     pub fn config(&self) -> Value {
         Value::Object(self.state().config.clone())
+    }
+
+    /// 把磁盘上的配置重新读进内存。
+    ///
+    /// JS 里 `auth.configure({ getConfig, updateConfig })` 拿到的是同一个 `config`
+    /// 闭包变量，所以扫码流程里 `persistSessionCookies → updateConfig({cookie})` 之后，
+    /// 外层 `hasLoginCookie(config.cookie)` 立刻能看到新 cookie。
+    ///
+    /// Rust 版本没有这个共享变量：`AuthHost::patch_config` 写的是
+    /// [`QrConfigStore`]，而本结构的内存副本只在构造时读一次。结果是扫码确认后
+    /// 上游已经给了会话，`confirmed` 却按旧 cookie 判成 false —— 前端只能一直等到
+    /// 二维码过期。凡是"别的写入口可能刚改过配置"的地方，都先调这里。
+    fn sync_config_from_store(&self) {
+        // 磁盘上还没有配置文件时什么都不做：内存里可能带着构造期的 `initialConfig`
+        // 覆盖项，或者刚被 `clear()` 抹掉，不能拿默认值把它们盖回去。
+        if self.store.read_plaintext().is_none() {
+            return;
+        }
+        let (file_config, _) = self.parse_config(&self.store.hostname());
+        let mut state = self.state();
+        for (key, value) in file_config {
+            state.config.insert(key, value);
+        }
     }
 
     // ----- 公开能力 -----
@@ -274,6 +307,10 @@ impl<A: QrAuth, S: QrConfigStore> QrLogin<A, S> {
             .check_qr_connect(&token)
             .await
             .map_err(QrLoginError::from_auth)?;
+        // 上游确认这次扫码之后，`AuthHost::patch_config` 已经把会话 cookie 写进
+        // 配置文件；内存副本必须重新读一次，否则下面的 `has_login_cookie` 看到的
+        // 还是扫码前的空 cookie，`confirmed` 永远为 false。
+        self.sync_config_from_store();
         let data = data_of(&result);
         // 代次与 cookie 都必须在 `await` **之后**再看：轮询在路上的时候，用户可能
         // 刷新了二维码，或者上游刚把会话 cookie 写进配置。

@@ -20,6 +20,33 @@ for (const key of [
   'SPOTIFY_SCOPES', 'SPOTIFY_SCOPE', 'MINERADIO_SPOTIFY_SCOPES',
 ]) delete process.env[key];
 
+// 真实用户目录里可能有 `.spotify-credentials.json`（server 运行时写出来的），
+// 它会被 readSpotifyFileConfig 当作兜底配置，让"全新安装"的假说不成立。
+// 测试期间先把它挪开，退出时原样放回；崩了也不会丢（备份名固定可见）。
+const repoRoot = path.join(__dirname, '..');
+const hidden = [];
+for (const file of [
+  path.join(repoRoot, '.spotify-credentials.json'),
+  path.join(repoRoot, 'spotify-credentials.json'),
+]) {
+  const backup = `${file}.test-bak`;
+  if (fs.existsSync(file) && !fs.existsSync(backup)) {
+    fs.renameSync(file, backup);
+    hidden.push([backup, file]);
+  }
+}
+const restore = () => {
+  for (const [backup, file] of hidden.splice(0)) {
+    try {
+      if (fs.existsSync(backup) && !fs.existsSync(file)) fs.renameSync(backup, file);
+    } catch (err) {
+      // 恢复失败不掩盖测试结果。
+    }
+  }
+};
+process.on('exit', restore);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { restore(); process.exit(1); });
+
 const spotify = require('../server/spotify-api');
 
 test('a fresh install uses the bundled Spotify desktop client and loopback redirect', () => {

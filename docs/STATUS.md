@@ -2250,3 +2250,23 @@ helper（约 900 行）移植成 Rust，让壁纸引擎（Wallpaper Engine）场
 全屏（1920×1080 无边框，`p4-fullscreen.png`）、游戏模式（真实 HKCU：Children `Type=1/Flags=17/Revision=2639`，
 Parents `Children` 多字符串；关闭后两键删除）、Spotify 探测宿主（7/7）。
 WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024、媒体 `<video>` 3.8s/814×720，见 §2.5）。残项：Electron 逐帧对比、图标点击穿透（Electron 亦未接线）、多屏/DPI、Win11 圆角、Halo/HID 真机。
+
+## 0.48 第八十一刀：汽水扫码登录「确认后仍停在等待」修复（2026-12-12，本刀提交）
+
+- 现象：汽水音乐扫码，手机端已确认（上游也收到登录请求），MR 侧一直等到二维码过期，
+  始终不进登录态（用户 2026-12-11 报告）。
+- 根因：`mineradio-core` 的 `QrLogin` 构造期把配置读进内存副本；`check_qr_connect` 里
+  `auth.check_qr_connect()` 返回后，宿主 `QishuiAuthHost::patch_config` 已把会话 cookie 写进
+  `.qishui-qr-login.json`，但 `has_login_cookie(config.cookie)` 读的还是扫码前的空 cookie，
+  `confirmed` 恒为 false，前端只能一直轮询到过期。对照 `server/qishui-qr-login.js`：JS 的
+  `config` 是共享对象（`auth.configure({updateConfig})` 写回同一对象），所以原版没有这个时序问题。
+- 修复：`QrLogin::sync_config_from_store()`——`await` 返回后重读配置文件；磁盘上还没有文件时
+  什么都不做（保住构造期 `initialConfig` 覆盖与 `clear()` 刚抹掉的值）；重读走静默解析，
+  坏配置警告仍只在构造期发一次。
+- 回归测试：`crates/mineradio-core/tests/qishui_qr_login_recorded.rs` 新增
+  `check_sees_cookie_patched_by_host_mid_check`（MockAuth 在 check 的 await 期间模拟宿主
+  `patch_config` 写入 `sessionid_ss=abc; uid_tt_ss=def`，断言 `data.confirmed===true`、
+  `get_status().loggedIn===true`、`get_cookie()` 含新 cookie）；`qishui_qr_login` 2/2 PASS。
+- 顺带：`tests/spotify-bundled-login.test.js` 在仓库根真实存在 `.spotify-credentials.json`
+  （应用内保存 Spotify 凭据后产生）时会误判 `configSource`，改为测试期间临时挪开、退出还原。
+- 闸门：10/10，**1224 tests**；bridge 130/130、parity 125/125 不变。
