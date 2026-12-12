@@ -185,8 +185,9 @@ windows-sys）；DWM / HID / 图标层 / 整桌 / WPE 全部未搬。Electron �
   读到图标位置）只用于**排期与拆刀**，不作为砍功能依据。
 
 ### 2.7 其它
-- Spotify 客户端窗口/UIA/PowerShell 探测（`spotify-client-probe.js` 584 行）：服务端 6 条路由现已
-  如实回 `CDP_UNAVAILABLE`，宿主侧补齐后接真。
+- Spotify 客户端窗口/UIA/PowerShell 探测（`spotify-client-probe.js` 584 行）：**已完成宿主层**
+  （`crates/mineradio-native/src/spotify_probe.rs`，STATUS §0.46：SMTC 会话读取、媒体键、进程检测，7 单测）；
+  未搬 debug-port 启动与窗口抑制（服务端 CDP 覆盖前者、后者 Electron 也未接线）。
 - Apple Music companion（C# 外部进程）与 Cuefield/AM 的 Node 子进程：**保留外部进程**，不在 P4 重写。
 - AM `/request` 已接（STATUS §0.40，2026-12-12）：播放/账号/登录窗口走 companion 行协议，不再是 503；
   真机已验到登录成功 + 搜索 + playbackStatus。
