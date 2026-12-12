@@ -243,6 +243,12 @@ fn main() {
     };
 
     tauri::Builder::default()
+        // 壁纸引擎预览图/媒体文件的本地协议（渲染端
+        // `07-fx/03-wallpaper-engine-library.js` 的 `mineradio-wallpaper://...` URL）。
+        // 处理逻辑全在 `p3::wpe`，这里只做转发；见 `wpe.rs` 里 `mediaResponse` 对照说明。
+        .register_uri_scheme_protocol("mineradio-wallpaper", |_ctx, request| {
+            p3::wpe::wallpaper_protocol_response(&request)
+        })
         .setup(move |app| {
             let parsed = url
                 .parse()

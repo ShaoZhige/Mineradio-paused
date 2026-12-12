@@ -2135,3 +2135,34 @@ Rust 拿 `serde_json::to_string` 逐字节比 —— `Value` 的 `PartialEq` 不
 - overlay 路径不隐藏 Explorer 图标（按 lead 澄清改为独立开关），`desktopIconsVisible` 默认 true。
 
 **下一步**：WPE 合成层（desktopCapturer/DWM 缩略图替代）与 `mineradio-wallpaper://` 协议注册；整桌模式真机逐帧对比。
+
+## 0.43 第七十八刀：`mineradio-wallpaper://` 协议（2026-12-12，本刀提交）
+
+**做了什么**：把 Electron `desktop/wallpaper-engine-library.js:888-941` 的 `protocol.handle` 搬到 Rust，
+让渲染端壁纸库的预览图/媒体文件走 Tauri 自定义协议。
+
+**落点**：
+- `src-tauri/src/p3/wpe.rs`（+838 行）：`wallpaper_protocol_response()`（GET/HEAD、host=`preview|media`、
+  token 必须等于最近一次 `snapshot.mediaToken`、id 必须 24 位 hex）、`resolve_media()`（路径必须在
+  `project_root` 内、扩展名在 `SAFE_MIME` 表）、`parse_byte_range`/MIME 表逐行照抄 JS；
+  新增 `Record.preview` 字段（索引时用 Electron 同款 `first_project_file` 算好，不请求时临时找）；
+  16 个单测（method/token/id/kind/200/Range 206+416/HEAD/目录穿越/空文件/MIME/range 语义）。
+- `src-tauri/src/main.rs`（+6 行）：`register_uri_scheme_protocol("mineradio-wallpaper", …)`。
+- `public/js/modules/07-fx/03-wallpaper-engine-library.js:384`：`wallpaperEngineMediaUrl()` 在
+  `window.__TAURI_INTERNALS__` 存在时改用 `http://mineradio-wallpaper.<kind>/...`（WebView2 只拦截
+  http(s) 形式的自定义协议；Electron 仍用字面 scheme）。
+
+**验证**（真机，非单测）：
+- `nextest -p mineradio-desktop` **230/230**；`-E test(/p3::wpe/)` **27/27**。
+- 重启调试版后，在真实页面里 `openWallpaperEngineLibrary()`，DOM 里
+  `img[src^="http://mineradio-wallpaper.preview/"]` 全部 `complete && naturalWidth>0`
+  （实测 192/1024/526/256/864 px 五张真图），即协议 → 真实项目预览图端到端可用。
+
+**已知偏差**：
+- 200 响应整文件读进内存（Tauri 自定义协议响应体是 `Cow<'static,[u8]>`，不能流式）；Range 只读区间。
+- 不按 TTL 重扫：只有“完全无快照”时才扫描，避免换 `mediaToken` 让页面已发 URL 全部 404（与 Electron 一致）。
+- 字面 `mineradio-wallpaper://` 在 WebView2 页面内不可达（wry 只注册 `http(s)://mineradio-wallpaper.*` 过滤器），
+  故渲染端按壳切换 URL 形式；Electron 侧代码路径保持不变。
+
+**下一步**：WPE 合成层（engine 窗口 → 页面内的 DWM 缩略图/抓帧表面，Electron 的
+`native-dwm-thumbnail-surface` 替代）；整桌模式真机逐帧对比；shield 窗口。

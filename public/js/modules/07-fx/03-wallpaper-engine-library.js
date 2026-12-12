@@ -384,7 +384,14 @@ function wallpaperEngineProjectById(id) {
 function wallpaperEngineMediaUrl(item, kind) {
   item = item || {};
   kind = kind === 'media' ? 'media' : 'preview';
-  return 'mineradio-wallpaper://' + kind + '/' + encodeURIComponent(item.id || '') + '?v=' + encodeURIComponent(String(item.updatedAt || 0)) + '&token=' + encodeURIComponent(wallpaperEngineMediaToken);
+  // WebView2 只拦截 http(s) 的自定义协议：Tauri 把 `mineradio-wallpaper` 注册为
+  // URI scheme 后，页面里要写成 `http://mineradio-wallpaper.<kind>/...` 才能到达
+  // Rust 的 handler（Electron 用字面 `mineradio-wallpaper://` 由 Electron 主进程
+  // 的 protocol.handle 接管）。两种壳共用这份渲染端代码，所以按运行时区分。
+  var mediaOrigin = (typeof window !== 'undefined' && window.__TAURI_INTERNALS__)
+    ? 'http://mineradio-wallpaper.' + kind
+    : 'mineradio-wallpaper://' + kind;
+  return mediaOrigin + '/' + encodeURIComponent(item.id || '') + '?v=' + encodeURIComponent(String(item.updatedAt || 0)) + '&token=' + encodeURIComponent(wallpaperEngineMediaToken);
 }
 
 function wallpaperEngineProjectLabel(item) {

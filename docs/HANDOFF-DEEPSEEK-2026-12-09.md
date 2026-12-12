@@ -222,3 +222,10 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
   `wallpaper_mode_set` 已委托给 `desktop_mode_set`。
 - 验证：desktop+native nextest 249/249、全量闸门 10/10（1197 tests）、bridge 130/130。
 - 未做：shield 窗口、`workArea` 真实值、WPE 合成层、真机逐帧对比。
+
+## 15. 2026-12-12 凌晨补记：wallpaper 协议
+
+- `mineradio-wallpaper://` 已由 Rust 实现（`p3/wpe.rs::wallpaper_protocol_response` + main.rs 注册），
+  渲染端在 Tauri 壳里改用 `http://mineradio-wallpaper.<kind>/`；壁纸库预览图真机可加载。
+- 验证：desktop nextest 230/230；DOM 里预览 img 全部 naturalWidth>0。
+- 下一步仍是 WPE 合成层（engine 窗口 → 页面内表面）与整桌模式逐帧对比。

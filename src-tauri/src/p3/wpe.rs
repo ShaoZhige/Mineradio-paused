@@ -35,15 +35,18 @@
 //!     （`-control openWallpaper -file ... -playInWindow ... -borderless`）；
 //!     Electron 版没有 `--remote-debugging-port`，这里也不加。
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+
+use tauri::http::{header, Request, Response, StatusCode, Uri};
 
 use windows::core::HSTRING;
 use windows::Win32::Foundation::HWND;
@@ -1230,6 +1233,8 @@ struct Record {
     title: String,
     project_root: String,
     media: String,
+    /// 预览图相对绝对路径（与 JS `record.preview` 对齐；协议 `preview` 用它）
+    preview: String,
     mime: &'static str,
     scene_package: String,
     workshop_id: String,
@@ -1503,6 +1508,7 @@ fn index_project(root: &str, source: &Source, scene_package_override: &str) -> O
         title,
         project_root,
         media,
+        preview,
         mime: media_type,
         scene_package,
         workshop_id,
@@ -1681,6 +1687,411 @@ fn project_details_json(id: &str) -> Value {
         "audioPropertyCount": analysis.audio_count,
         "mutedAudioPropertyCount": analysis.muted_count,
         "properties": analysis.properties,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 自定义协议：mineradio-wallpaper://<kind>/<id>?v=<updatedAt>&token=<mediaToken>
+// ---------------------------------------------------------------------------
+//
+// 渲染端 `public/js/modules/07-fx/03-wallpaper-engine-library.js` 的
+// `wallpaperEngineMediaUrl()` 把壁纸引擎项目的预览图/媒体文件拼成上面这种 URL，
+// Electron 侧由 `desktop/wallpaper-engine-library.js` 的 `mediaResponse()`
+// （888-941 行）处理。这里逐行为照抄，偏差集中在「取快照时机」与「不流式」两处。
+//
+// URL 示例：
+//   mineradio-wallpaper://preview/0123456789abcdef01234567?v=1730000000000&token=<24hex>
+//   mineradio-wallpaper://media/0123456789abcdef01234567?v=1730000000000&token=<24hex>
+// `v` 只是渲染端的缓存破坏参数，服务端不读。
+//
+// scheme 特权：Electron 用 `protocol.registerSchemesAsPrivileged` 把该 scheme 注册为
+// `standard/secure/supportFetchAPI/corsEnabled/stream`；Tauri 2 的
+// `register_uri_scheme_protocol` 没有等价的特权列表，也不需要 —— 自定义协议请求由 wry
+// 交给 `WebResourceRequested`，本模块在每个 200/206 响应上自带
+// `Cross-Origin-Resource-Policy: cross-origin`，`<img src>`/`<video src>` 即可跨源加载。
+// 注意 scheme 必须带连字符（`mineradio-wallpaper`），Tauri 2 对不含连字符的自定义
+// scheme 会 panic。
+//
+// Windows 注意：WebView2 只拦截 http(s) 请求，wry 的 `custom_protocol_workaround` 把
+// 自定义协议 URL 换成 `http(s)://mineradio-wallpaper.<host>/...` 来拦截，并在交给
+// handler 前用 `revert_uri_work_around()` 还原。所以 handler 正常收到的是还原后的
+// `mineradio-wallpaper://<kind>/...`；解析器同时容忍未还原的
+// `http(s)://mineradio-wallpaper.<kind>/...` 形式。若运行时发现渲染端发出的字面
+// scheme URL 没有被 WebView2 拦截（字面 scheme 的子资源请求不走 wry 的改写，只有
+// 导航类调用会改写），把渲染端里的 URL 换成上面那种 http 形式即可 —— 解析逻辑无需再动。
+//
+// 解析规则（与 `mediaResponse` 对齐）：
+//   1. 只接受 GET/HEAD，其它 405 + `Allow: GET, HEAD`；
+//   2. host 必须是 `preview`/`media`（其它 404）；`token` 必须等于当前快照的
+//      `mediaToken`（没有快照时先复用 `ensure_snapshot` 触发一次扫描）；
+//   3. id 必须是 24 位 hex（大小写不敏感，统一转小写），否则 404；
+//   4. kind=media 用 `record.media`，kind=preview 用 `record.preview`（索引时已按
+//      Electron 同款 `first_project_file` 找过 preview/cover/poster 与
+//      preview/cover.{jpg,jpeg,png,webp,gif}）；解析出的绝对路径必须仍在
+//      `record.project_root` 内，扩展名必须在 SAFE_MIME 里，文件不存在也 404；
+//   5. 单区间 Range 语义照抄 JS `parseByteRange`（568-584 行）：格式不认识 →
+//      忽略 Range 返回 200 全量；语义非法（空区间、start>end、start>=size）→ 416 +
+//      `Content-Range: bytes */size`；合法 → 206 + `Content-Range: bytes start-end/size`。
+//      HEAD 返回空 body，但保留 `Content-Length`/`Content-Range`。
+//
+// 与 Electron 的偏差：
+//   * 取快照：Electron 只在「完全没有快照」时 `await this.list({force:false})`，这里
+//     相同；不会因 `CACHE_TTL` 到期而提前重扫（重扫会换掉 `mediaToken`，让渲染端手里
+//     的 URL 立刻 404）。扫描之后写入的媒体文件需要等下一次显式刷新索引。
+//   * 不流式：`Response<Cow<'static, [u8]>>` 只能带完整 body，200 会把文件整读进内存；
+//     206 只读请求区间，`<video>` 通常会走 Range，实际影响小。
+//   * 预览图不做「请求时再扫目录」的回退：`record.preview` 与 Electron 的
+//     `record.preview` 一样是索引时算好的，索引后新增的预览图要等重扫。
+
+const WALLPAPER_ENGINE_SCHEME: &str = "mineradio-wallpaper";
+/// 与 JS `mediaResponse` 的 `Cache-Control: private, max-age=300` 一致。
+const WALLPAPER_PROTOCOL_CACHE_CONTROL: &str = "private, max-age=300";
+const WALLPAPER_PROTOCOL_NOT_FOUND_BODY: &[u8] = b"Not found";
+const WALLPAPER_PROTOCOL_METHOD_NOT_ALLOWED_BODY: &[u8] = b"Method not allowed";
+
+/// 与 JS `mimeForPath` / `SAFE_MIME`（`IMAGE_MIME` ∪ `VIDEO_MIME`）一致的扩展名映射。
+fn wallpaper_mime(path: &Path) -> &'static str {
+    match ext_lower(path.to_string_lossy().as_ref()).as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        _ => "application/octet-stream",
+    }
+}
+
+fn wallpaper_is_safe_mime(path: &Path) -> bool {
+    matches!(
+        ext_lower(path.to_string_lossy().as_ref()).as_str(),
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "mp4" | "webm" | "m4v" | "mov"
+    )
+}
+
+fn wallpaper_hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// `decodeURIComponent` 的严格版本：畸形 `%` 序列或非 UTF-8 返回 `None`
+/// （JS 里 `decodeURIComponent` 抛 URIError，`mediaResponse` 捕获后 404）。
+fn wallpaper_percent_decode(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let high = wallpaper_hex_value(*bytes.get(index + 1)?)?;
+            let low = wallpaper_hex_value(*bytes.get(index + 2)?)?;
+            decoded.push(high * 16 + low);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+/// `URLSearchParams#get` 的近似：返回第一个同名参数的解码值。
+fn wallpaper_query_parameter(query: &str, name: &str) -> Option<String> {
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if wallpaper_percent_decode(key).as_deref() != Some(name) {
+            continue;
+        }
+        return wallpaper_percent_decode(value);
+    }
+    None
+}
+
+struct WallpaperTarget {
+    kind: String,
+    id: String,
+    token: String,
+}
+
+/// 拆 `mineradio-wallpaper://<kind>/<id>?...`，只做语法拆解；语义校验（token/id/
+/// 索引/路径）都在 [`resolve_media`] 里，便于单测逐条覆盖。
+fn parse_wallpaper_target(uri: &Uri) -> Option<WallpaperTarget> {
+    let scheme = uri.scheme_str()?.to_ascii_lowercase();
+    let host = uri.authority()?.host().to_ascii_lowercase();
+    let kind = if scheme == WALLPAPER_ENGINE_SCHEME {
+        host
+    } else if scheme == "http" || scheme == "https" {
+        // wry 在 Windows 上没还原 URI 时的形式：http://mineradio-wallpaper.<kind>/...
+        host.strip_prefix(WALLPAPER_ENGINE_SCHEME)
+            .and_then(|rest| rest.strip_prefix('.'))
+            .map(str::to_string)?
+    } else {
+        return None;
+    };
+    if kind.is_empty() {
+        return None;
+    }
+    let id = wallpaper_percent_decode(uri.path().trim_start_matches('/'))?.to_ascii_lowercase();
+    let token = wallpaper_query_parameter(uri.query().unwrap_or(""), "token")?;
+    Some(WallpaperTarget { kind, id, token })
+}
+
+/// 协议语义解析：token/kind/id 校验 + 索引查找 + 文件安全校验，返回可读的绝对路径。
+/// 等价于 JS `mediaResponse` 里的 token 判断 + `validatedRecordFile()`。
+fn resolve_media(id: &str, kind: &str, token: &str, book: &LibraryBook) -> Option<PathBuf> {
+    let expected_token = book.snapshot.get("mediaToken").and_then(Value::as_str)?;
+    if expected_token.is_empty() || token != expected_token {
+        return None;
+    }
+    if !is_opaque_id(id) {
+        return None;
+    }
+    let record = book
+        .by_id
+        .get(id)
+        .and_then(|index| book.records.get(*index))?;
+    let relative = match kind {
+        "media" => record.media.as_str(),
+        "preview" => record.preview.as_str(),
+        _ => return None,
+    };
+    if relative.is_empty() {
+        return None;
+    }
+    let candidate = if Path::new(relative).is_absolute() {
+        PathBuf::from(relative)
+    } else {
+        Path::new(&record.project_root).join(relative)
+    };
+    if !is_path_inside(&record.project_root, &candidate) {
+        return None;
+    }
+    if !is_file(candidate.to_string_lossy().as_ref()) || !wallpaper_is_safe_mime(&candidate) {
+        return None;
+    }
+    Some(candidate)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum WallpaperByteRange {
+    /// 没有 Range 头，或格式不认识：照 JS 行为整文件 200。
+    Ignored,
+    /// 语法合法但语义无效：416。
+    Invalid,
+    Valid(u64, u64),
+}
+
+/// JS `Number(...)` 的近似：非数字/溢出按 `u64::MAX`（最终都会落进 `start >= size`
+/// 的无效分支，等价于 JS 里的大数）。
+fn wallpaper_parse_number(value: &str) -> u64 {
+    value.parse::<u64>().unwrap_or(u64::MAX)
+}
+
+/// 逐行照抄 JS `parseByteRange`（`desktop/wallpaper-engine-library.js` 568-584 行）。
+fn parse_wallpaper_byte_range(header_value: &str, size: u64) -> WallpaperByteRange {
+    let trimmed = header_value.trim();
+    if trimmed.len() < 6 || !trimmed[..6].eq_ignore_ascii_case("bytes=") {
+        return WallpaperByteRange::Ignored;
+    }
+    let rest = &trimmed[6..];
+    let mut parts = rest.split('-');
+    let start_raw = parts.next().unwrap_or("");
+    let end_raw = parts.next().unwrap_or("");
+    if parts.next().is_some() {
+        return WallpaperByteRange::Ignored;
+    }
+    if !start_raw.bytes().all(|byte| byte.is_ascii_digit())
+        || !end_raw.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return WallpaperByteRange::Ignored;
+    }
+    let last = size.saturating_sub(1);
+    if start_raw.is_empty() {
+        if end_raw.is_empty() {
+            return WallpaperByteRange::Invalid;
+        }
+        // `-suffix` 形式：从尾部取 suffix 字节。
+        let start = size.saturating_sub(wallpaper_parse_number(end_raw));
+        if size == 0 || start > last || start >= size {
+            return WallpaperByteRange::Invalid;
+        }
+        return WallpaperByteRange::Valid(start, last);
+    }
+    let start = wallpaper_parse_number(start_raw);
+    let end = if end_raw.is_empty() {
+        last
+    } else {
+        wallpaper_parse_number(end_raw).min(last)
+    };
+    if size == 0 || start > end || start >= size {
+        return WallpaperByteRange::Invalid;
+    }
+    WallpaperByteRange::Valid(start, end)
+}
+
+fn wallpaper_error_response(
+    status: StatusCode,
+    body: &'static [u8],
+    allow: Option<&'static str>,
+) -> Response<Cow<'static, [u8]>> {
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header(header::CONTENT_LENGTH, body.len().to_string())
+        .header("X-Content-Type-Options", "nosniff");
+    if let Some(allow) = allow {
+        builder = builder.header(header::ALLOW, allow);
+    }
+    builder
+        .body(Cow::Borrowed(body))
+        .unwrap_or_else(|_| Response::new(Cow::Owned(Vec::new())))
+}
+
+fn wallpaper_not_found_response() -> Response<Cow<'static, [u8]>> {
+    wallpaper_error_response(
+        StatusCode::NOT_FOUND,
+        WALLPAPER_PROTOCOL_NOT_FOUND_BODY,
+        None,
+    )
+}
+
+fn wallpaper_invalid_range_response(size: u64) -> Response<Cow<'static, [u8]>> {
+    Response::builder()
+        .status(StatusCode::RANGE_NOT_SATISFIABLE)
+        .header(header::CONTENT_RANGE, format!("bytes */{size}"))
+        .header(header::CONTENT_LENGTH, "0")
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(Cow::Owned(Vec::new()))
+        .unwrap_or_else(|_| Response::new(Cow::Owned(Vec::new())))
+}
+
+fn wallpaper_file_response(
+    request: &Request<Vec<u8>>,
+    path: &Path,
+    file: &mut fs::File,
+    size: u64,
+) -> Response<Cow<'static, [u8]>> {
+    let head = request.method().as_str().eq_ignore_ascii_case("HEAD");
+    let range = match request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+    {
+        Some(value) => parse_wallpaper_byte_range(value, size),
+        None => WallpaperByteRange::Ignored,
+    };
+    let (status, start, end, content_range) = match range {
+        WallpaperByteRange::Invalid => return wallpaper_invalid_range_response(size),
+        WallpaperByteRange::Ignored => {
+            let end = size.saturating_sub(1);
+            (StatusCode::OK, 0, end, None)
+        }
+        WallpaperByteRange::Valid(start, end) => (
+            StatusCode::PARTIAL_CONTENT,
+            start,
+            end,
+            Some(format!("bytes {start}-{end}/{size}")),
+        ),
+    };
+    let length = if size == 0 { 0 } else { end - start + 1 };
+    let body = if head || length == 0 {
+        Vec::new()
+    } else {
+        if file.seek(SeekFrom::Start(start)).is_err() {
+            return wallpaper_not_found_response();
+        }
+        let mut buffer = Vec::with_capacity(length as usize);
+        if file.by_ref().take(length).read_to_end(&mut buffer).is_err()
+            || buffer.len() as u64 != length
+        {
+            return wallpaper_not_found_response();
+        }
+        buffer
+    };
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, wallpaper_mime(path))
+        .header(header::CONTENT_LENGTH, length.to_string())
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, WALLPAPER_PROTOCOL_CACHE_CONTROL)
+        .header("Cross-Origin-Resource-Policy", "cross-origin")
+        .header("X-Content-Type-Options", "nosniff");
+    if let Some(content_range) = content_range {
+        builder = builder.header(header::CONTENT_RANGE, content_range);
+    }
+    builder
+        .body(Cow::Owned(body))
+        .unwrap_or_else(|_| Response::new(Cow::Owned(Vec::new())))
+}
+
+/// 协议实现本体。`resolve` 负责把（已语法解析的）目标解析成磁盘路径 ——
+/// 生产路径查全局快照，单测直接注入构造好的 `LibraryBook`。
+fn protocol_response(
+    request: &Request<Vec<u8>>,
+    resolve: impl FnOnce(&WallpaperTarget) -> Option<PathBuf>,
+) -> Response<Cow<'static, [u8]>> {
+    let method = request.method().as_str();
+    if !method.eq_ignore_ascii_case("GET") && !method.eq_ignore_ascii_case("HEAD") {
+        return wallpaper_error_response(
+            StatusCode::METHOD_NOT_ALLOWED,
+            WALLPAPER_PROTOCOL_METHOD_NOT_ALLOWED_BODY,
+            Some("GET, HEAD"),
+        );
+    }
+    let Some(target) = parse_wallpaper_target(request.uri()) else {
+        return wallpaper_not_found_response();
+    };
+    let Some(path) = resolve(&target) else {
+        return wallpaper_not_found_response();
+    };
+    let Ok(mut file) = fs::File::open(&path) else {
+        return wallpaper_not_found_response();
+    };
+    let Ok(size) = file.metadata().map(|metadata| metadata.len()) else {
+        return wallpaper_not_found_response();
+    };
+    wallpaper_file_response(request, &path, &mut file, size)
+}
+
+/// 单测用入口：直接注入快照，避开全局缓存与并行测试互踩。
+#[cfg(test)]
+fn protocol_response_for_book(
+    request: &Request<Vec<u8>>,
+    book: &LibraryBook,
+) -> Response<Cow<'static, [u8]>> {
+    protocol_response(request, |target| {
+        resolve_media(&target.id, &target.kind, &target.token, book)
+    })
+}
+
+/// 生产入口（main.rs 在 `tauri::Builder` 上注册后转发进来）。
+///
+/// 只有当全局缓存里**完全没有快照**时才触发一次扫描，且沿用 `ensure_snapshot(false)`
+/// 的缓存/配置逻辑；已有快照时直接用，避免重扫换掉 `mediaToken`。
+pub(crate) fn wallpaper_protocol_response(
+    request: &Request<Vec<u8>>,
+) -> Response<Cow<'static, [u8]>> {
+    protocol_response(request, |target| {
+        {
+            let store = lock_library();
+            if let Some(book) = store.snapshot.as_ref() {
+                return resolve_media(&target.id, &target.kind, &target.token, book);
+            }
+        }
+        let _ = ensure_snapshot(false);
+        let store = lock_library();
+        store
+            .snapshot
+            .as_ref()
+            .and_then(|book| resolve_media(&target.id, &target.kind, &target.token, book))
     })
 }
 
@@ -3551,5 +3962,431 @@ mod tests {
             path_key(&loaded.manual_roots[0]),
             path_key("C:\\Wallpapers")
         );
+    }
+
+    // ------------------------------------------------------------------
+    // 自定义协议 mineradio-wallpaper://（对照 Electron mediaResponse）
+    // ------------------------------------------------------------------
+
+    const PROTOCOL_ID: &str = "0123456789abcdef01234567";
+    const PROTOCOL_TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    fn protocol_book(root: &Path, preview: &str, media: &str) -> LibraryBook {
+        let record = Record {
+            item: json!({ "id": PROTOCOL_ID, "hasPreview": !preview.is_empty() }),
+            id: PROTOCOL_ID.to_string(),
+            title: "协议测试".to_string(),
+            project_root: root.to_string_lossy().to_string(),
+            media: media.to_string(),
+            preview: preview.to_string(),
+            mime: "image",
+            scene_package: String::new(),
+            workshop_id: String::new(),
+        };
+        let mut by_id = HashMap::new();
+        by_id.insert(PROTOCOL_ID.to_string(), 0usize);
+        LibraryBook {
+            records: vec![record],
+            by_id,
+            snapshot: json!({ "ok": true, "mediaToken": PROTOCOL_TOKEN }),
+            scanned_at: Instant::now(),
+        }
+    }
+
+    fn protocol_request(method: &str, url: &str, range: Option<&str>) -> Request<Vec<u8>> {
+        let mut builder = Request::builder().method(method).uri(url);
+        if let Some(range) = range {
+            builder = builder.header(header::RANGE, range);
+        }
+        builder.body(Vec::new()).expect("构造协议测试请求")
+    }
+
+    fn protocol_url(kind: &str) -> String {
+        format!("mineradio-wallpaper://{kind}/{PROTOCOL_ID}?v=1&token={PROTOCOL_TOKEN}")
+    }
+
+    fn response_header(
+        response: &Response<Cow<'static, [u8]>>,
+        name: header::HeaderName,
+    ) -> String {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_string()
+    }
+
+    fn assert_not_found(response: &Response<Cow<'static, [u8]>>) {
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            response_header(
+                response,
+                header::HeaderName::from_static("x-content-type-options")
+            ),
+            "nosniff"
+        );
+        assert_eq!(response.body().as_ref(), WALLPAPER_PROTOCOL_NOT_FOUND_BODY);
+    }
+
+    #[test]
+    fn wallpaper_protocol_rejects_unknown_method() {
+        let book = protocol_book(Path::new("C:\\wallpaper-test"), "", "");
+        let request = protocol_request("POST", &protocol_url("preview"), None);
+        let response = protocol_response_for_book(&request, &book);
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(response_header(&response, header::ALLOW), "GET, HEAD");
+        assert_eq!(
+            response_header(
+                &response,
+                header::HeaderName::from_static("x-content-type-options")
+            ),
+            "nosniff"
+        );
+        assert_eq!(
+            response.body().as_ref(),
+            WALLPAPER_PROTOCOL_METHOD_NOT_ALLOWED_BODY
+        );
+    }
+
+    #[test]
+    fn wallpaper_protocol_rejects_bad_token() {
+        let dir = test_dir("proto-token");
+        let preview = dir.join("preview.png");
+        write_file(&preview, b"png-bytes");
+        let book = protocol_book(&dir, preview.to_string_lossy().as_ref(), "");
+        let urls = [
+            format!("mineradio-wallpaper://preview/{PROTOCOL_ID}?v=1"),
+            format!("mineradio-wallpaper://preview/{PROTOCOL_ID}?token=deadbeef"),
+            format!("mineradio-wallpaper://media/{PROTOCOL_ID}?token=deadbeef"),
+        ];
+        for url in urls {
+            let response = protocol_response_for_book(&protocol_request("GET", &url, None), &book);
+            assert_not_found(&response);
+        }
+    }
+
+    #[test]
+    fn wallpaper_protocol_rejects_bad_id_and_kind() {
+        let dir = test_dir("proto-id");
+        let preview = dir.join("preview.png");
+        write_file(&preview, b"png-bytes");
+        let book = protocol_book(&dir, preview.to_string_lossy().as_ref(), "");
+        let urls = [
+            // id 不是 24 位 hex
+            format!("mineradio-wallpaper://preview/abc?token={PROTOCOL_TOKEN}"),
+            format!("mineradio-wallpaper://preview/0123456789abcdef0123456?token={PROTOCOL_TOKEN}"),
+            format!(
+                "mineradio-wallpaper://preview/zzzzzzzzzzzzzzzzzzzzzzzz?token={PROTOCOL_TOKEN}"
+            ),
+            // host 不认识
+            format!("mineradio-wallpaper://other/{PROTOCOL_ID}?token={PROTOCOL_TOKEN}"),
+            format!(
+                "mineradio-wallpaper://preview/ffffffffffffffffffffffff?token={PROTOCOL_TOKEN}"
+            ),
+            // wry Windows 未还原 URI 的 http 形式：host 不是 kind
+            format!("http://mineradio-wallpaper.localhost/{PROTOCOL_ID}?token={PROTOCOL_TOKEN}"),
+            format!("http://example.com/{PROTOCOL_ID}?token={PROTOCOL_TOKEN}"),
+        ];
+        for url in urls {
+            let response = protocol_response_for_book(&protocol_request("GET", &url, None), &book);
+            assert_not_found(&response);
+        }
+    }
+
+    #[test]
+    fn wallpaper_protocol_serves_preview_with_headers() {
+        let dir = test_dir("proto-preview");
+        let root = dir.join("root");
+        let preview = root.join("preview.png");
+        let bytes = b"preview-bytes";
+        write_file(&preview, bytes);
+        let book = protocol_book(&root, preview.to_string_lossy().as_ref(), "");
+        let response = protocol_response_for_book(
+            &protocol_request("GET", &protocol_url("preview"), None),
+            &book,
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.body().as_ref(), bytes);
+        assert_eq!(
+            response_header(&response, header::CONTENT_TYPE),
+            "image/png"
+        );
+        assert_eq!(
+            response_header(&response, header::CONTENT_LENGTH),
+            bytes.len().to_string()
+        );
+        assert_eq!(response_header(&response, header::ACCEPT_RANGES), "bytes");
+        assert_eq!(
+            response_header(&response, header::CACHE_CONTROL),
+            WALLPAPER_PROTOCOL_CACHE_CONTROL
+        );
+        assert_eq!(
+            response_header(
+                &response,
+                header::HeaderName::from_static("cross-origin-resource-policy")
+            ),
+            "cross-origin"
+        );
+        assert_eq!(
+            response_header(
+                &response,
+                header::HeaderName::from_static("x-content-type-options")
+            ),
+            "nosniff"
+        );
+        assert!(response.headers().get(header::CONTENT_RANGE).is_none());
+
+        // id 大小写不敏感：索引键是归一小写后的 id。
+        let upper = format!(
+            "mineradio-wallpaper://preview/{}?token={PROTOCOL_TOKEN}",
+            PROTOCOL_ID.to_ascii_uppercase()
+        );
+        let response = protocol_response_for_book(&protocol_request("GET", &upper, None), &book);
+        assert_eq!(response.status(), StatusCode::OK);
+
+        // wry 在 Windows 上未还原 URI 时会是 http://mineradio-wallpaper.<kind>/...
+        let workaround =
+            format!("http://mineradio-wallpaper.preview/{PROTOCOL_ID}?token={PROTOCOL_TOKEN}");
+        let response =
+            protocol_response_for_book(&protocol_request("GET", &workaround, None), &book);
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.body().as_ref(), bytes);
+    }
+
+    #[test]
+    fn wallpaper_protocol_serves_media_video() {
+        let dir = test_dir("proto-media");
+        let root = dir.join("root");
+        let media = root.join("video.mp4");
+        write_file(&media, b"video-bytes");
+        let book = protocol_book(&root, "", media.to_string_lossy().as_ref());
+        let response = protocol_response_for_book(
+            &protocol_request("GET", &protocol_url("media"), None),
+            &book,
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.body().as_ref(), b"video-bytes");
+        assert_eq!(
+            response_header(&response, header::CONTENT_TYPE),
+            "video/mp4"
+        );
+    }
+
+    #[test]
+    fn wallpaper_protocol_range_requests() {
+        let dir = test_dir("proto-range");
+        let root = dir.join("root");
+        let preview = root.join("preview.jpg");
+        write_file(&preview, b"0123456789");
+        let book = protocol_book(&root, preview.to_string_lossy().as_ref(), "");
+        let url = protocol_url("preview");
+
+        let partial = [
+            ("bytes=0-3", &b"0123"[..], "bytes 0-3/10"),
+            ("bytes=2-", &b"23456789"[..], "bytes 2-9/10"),
+            ("bytes=-3", &b"789"[..], "bytes 7-9/10"),
+            ("bytes=8-100", &b"89"[..], "bytes 8-9/10"),
+        ];
+        for (range, body, content_range) in partial {
+            let response =
+                protocol_response_for_book(&protocol_request("GET", &url, Some(range)), &book);
+            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT, "{range}");
+            assert_eq!(response.body().as_ref(), body, "{range}");
+            assert_eq!(
+                response_header(&response, header::CONTENT_LENGTH),
+                body.len().to_string(),
+                "{range}"
+            );
+            assert_eq!(
+                response_header(&response, header::CONTENT_RANGE),
+                content_range,
+                "{range}"
+            );
+        }
+
+        // 语义非法 → 416 + `Content-Range: bytes */size`，空 body。
+        for range in ["bytes=10-", "bytes=5-3", "bytes=-", "bytes=-0"] {
+            let response =
+                protocol_response_for_book(&protocol_request("GET", &url, Some(range)), &book);
+            assert_eq!(
+                response.status(),
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                "{range}"
+            );
+            assert!(response.body().is_empty(), "{range}");
+            assert_eq!(
+                response_header(&response, header::CONTENT_RANGE),
+                "bytes */10",
+                "{range}"
+            );
+            assert_eq!(
+                response_header(
+                    &response,
+                    header::HeaderName::from_static("x-content-type-options")
+                ),
+                "nosniff",
+                "{range}"
+            );
+        }
+
+        // 格式不认识 → 忽略 Range，整文件 200（JS `parseByteRange` 返回 null）。
+        for range in ["items=0-1", "bytes=abc", "bytes=0-1,3-4"] {
+            let response =
+                protocol_response_for_book(&protocol_request("GET", &url, Some(range)), &book);
+            assert_eq!(response.status(), StatusCode::OK, "{range}");
+            assert_eq!(response.body().as_ref(), b"0123456789", "{range}");
+        }
+    }
+
+    #[test]
+    fn wallpaper_protocol_handles_empty_files() {
+        let dir = test_dir("proto-empty");
+        let root = dir.join("root");
+        let preview = root.join("preview.gif");
+        write_file(&preview, b"");
+        let book = protocol_book(&root, preview.to_string_lossy().as_ref(), "");
+        let url = protocol_url("preview");
+        let response = protocol_response_for_book(&protocol_request("GET", &url, None), &book);
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.body().is_empty());
+        assert_eq!(response_header(&response, header::CONTENT_LENGTH), "0");
+        assert_eq!(
+            response_header(&response, header::CONTENT_TYPE),
+            "image/gif"
+        );
+        let response =
+            protocol_response_for_book(&protocol_request("GET", &url, Some("bytes=0-")), &book);
+        assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(
+            response_header(&response, header::CONTENT_RANGE),
+            "bytes */0"
+        );
+    }
+
+    #[test]
+    fn wallpaper_protocol_head_returns_empty_body() {
+        let dir = test_dir("proto-head");
+        let root = dir.join("root");
+        let preview = root.join("preview.webp");
+        write_file(&preview, b"0123456789");
+        let book = protocol_book(&root, preview.to_string_lossy().as_ref(), "");
+        let url = protocol_url("preview");
+        let response = protocol_response_for_book(&protocol_request("HEAD", &url, None), &book);
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response.body().is_empty());
+        assert_eq!(response_header(&response, header::CONTENT_LENGTH), "10");
+        assert_eq!(
+            response_header(&response, header::CONTENT_TYPE),
+            "image/webp"
+        );
+
+        let response =
+            protocol_response_for_book(&protocol_request("HEAD", &url, Some("bytes=2-4")), &book);
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert!(response.body().is_empty());
+        assert_eq!(response_header(&response, header::CONTENT_LENGTH), "3");
+        assert_eq!(
+            response_header(&response, header::CONTENT_RANGE),
+            "bytes 2-4/10"
+        );
+    }
+
+    #[test]
+    fn wallpaper_protocol_blocks_directory_traversal_and_missing_files() {
+        let dir = test_dir("proto-traversal");
+        let root = dir.join("root");
+        fs::create_dir_all(&root).expect("create root");
+        let outside = dir.join("outside.mp4");
+        write_file(&outside, b"outside-bytes");
+
+        // record 的路径指到 project_root 外：必须 404。
+        let book = protocol_book(
+            &root,
+            outside.to_string_lossy().as_ref(),
+            outside.to_string_lossy().as_ref(),
+        );
+        for kind in ["preview", "media"] {
+            let response = protocol_response_for_book(
+                &protocol_request("GET", &protocol_url(kind), None),
+                &book,
+            );
+            assert_not_found(&response);
+        }
+
+        // `..` 相对路径同理。
+        let book = protocol_book(&root, "../outside.mp4", "../outside.mp4");
+        for kind in ["preview", "media"] {
+            let response = protocol_response_for_book(
+                &protocol_request("GET", &protocol_url(kind), None),
+                &book,
+            );
+            assert_not_found(&response);
+        }
+
+        // project_root 内但文件不存在 / 没有预览图。
+        let missing = root.join("missing.png");
+        let book = protocol_book(&root, missing.to_string_lossy().as_ref(), "");
+        assert_not_found(&protocol_response_for_book(
+            &protocol_request("GET", &protocol_url("preview"), None),
+            &book,
+        ));
+        let empty = protocol_book(&root, "", "");
+        assert_not_found(&protocol_response_for_book(
+            &protocol_request("GET", &protocol_url("preview"), None),
+            &empty,
+        ));
+        assert_not_found(&protocol_response_for_book(
+            &protocol_request("GET", &protocol_url("media"), None),
+            &empty,
+        ));
+    }
+
+    #[test]
+    fn wallpaper_byte_range_matches_electron_semantics() {
+        use WallpaperByteRange::{Ignored, Invalid, Valid};
+        assert_eq!(parse_wallpaper_byte_range("bytes=0-1", 10), Valid(0, 1));
+        assert_eq!(parse_wallpaper_byte_range("BYTES=5-", 10), Valid(5, 9));
+        assert_eq!(parse_wallpaper_byte_range(" bytes=-3 ", 10), Valid(7, 9));
+        assert_eq!(parse_wallpaper_byte_range("bytes=0-", 10), Valid(0, 9));
+        assert_eq!(
+            parse_wallpaper_byte_range("bytes=0-999999999999999999999", 10),
+            Valid(0, 9)
+        );
+        assert_eq!(
+            parse_wallpaper_byte_range("bytes=-999999999999999999999", 10),
+            Valid(0, 9)
+        );
+        assert_eq!(parse_wallpaper_byte_range("bytes=10-", 10), Invalid);
+        assert_eq!(parse_wallpaper_byte_range("bytes=10-20", 10), Invalid);
+        assert_eq!(parse_wallpaper_byte_range("bytes=5-3", 10), Invalid);
+        assert_eq!(parse_wallpaper_byte_range("bytes=-", 10), Invalid);
+        assert_eq!(parse_wallpaper_byte_range("bytes=-0", 10), Invalid);
+        assert_eq!(parse_wallpaper_byte_range("bytes=0-", 0), Invalid);
+        assert_eq!(parse_wallpaper_byte_range("bytes=-0", 0), Invalid);
+        assert_eq!(parse_wallpaper_byte_range("items=0-1", 10), Ignored);
+        assert_eq!(parse_wallpaper_byte_range("bytes=0-1,3-4", 10), Ignored);
+        assert_eq!(parse_wallpaper_byte_range("bytes=0 -1", 10), Ignored);
+        assert_eq!(parse_wallpaper_byte_range("bytes=abc-def", 10), Ignored);
+    }
+
+    #[test]
+    fn wallpaper_mime_matches_electron_mime_map() {
+        assert_eq!(wallpaper_mime(Path::new("a.JPG")), "image/jpeg");
+        assert_eq!(wallpaper_mime(Path::new("a.jpeg")), "image/jpeg");
+        assert_eq!(wallpaper_mime(Path::new("a.png")), "image/png");
+        assert_eq!(wallpaper_mime(Path::new("a.webp")), "image/webp");
+        assert_eq!(wallpaper_mime(Path::new("a.gif")), "image/gif");
+        assert_eq!(wallpaper_mime(Path::new("a.mp4")), "video/mp4");
+        assert_eq!(wallpaper_mime(Path::new("a.m4v")), "video/mp4");
+        assert_eq!(wallpaper_mime(Path::new("a.webm")), "video/webm");
+        assert_eq!(wallpaper_mime(Path::new("a.mov")), "video/quicktime");
+        assert_eq!(
+            wallpaper_mime(Path::new("a.txt")),
+            "application/octet-stream"
+        );
+        assert!(!wallpaper_is_safe_mime(Path::new("a.txt")));
+        assert!(!wallpaper_is_safe_mime(Path::new("no-extension")));
+        assert!(wallpaper_is_safe_mime(Path::new("a.MP4")));
     }
 }
