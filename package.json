@@ -161,7 +161,9 @@
     "cuefieldcandidates:record": "node scripts/record-cuefield-candidates.js --write",
     "cuefieldcandidates:check": "node scripts/record-cuefield-candidates.js --check",
     "cuefieldparts:record": "node scripts/record-cuefield-transition-parts.js --write",
-    "cuefieldparts:check": "node scripts/record-cuefield-transition-parts.js --check"
+    "cuefieldparts:check": "node scripts/record-cuefield-transition-parts.js --check",
+    "cuefieldrecipes:record": "node scripts/record-cuefield-recipes.js --write",
+    "cuefieldrecipes:check": "node scripts/record-cuefield-recipes.js --check"
   },
   "build": {
     "appId": "com.mineradio.desktop",

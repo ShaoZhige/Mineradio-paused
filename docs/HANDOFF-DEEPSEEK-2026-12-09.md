@@ -22,13 +22,13 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 124
 <workspace>\                           ← 外层工作区（不是仓库，只有一个说明 md）
 └── Mineradio-paused-main\             ← ★ 仓库根，所有命令都在这里跑（本机是 E:\Mineradio-paused-main\Mineradio-paused-main）
     ├── crates/
-    │   ├── mineradio-core\            ← 纯逻辑，54,854 行，169 个 .rs，业务都在这里
+    │   ├── mineradio-core\            ← 纯逻辑，94,031 行（含测试），188 个 .rs，业务都在这里
     │   ├── mineradio-server\          ← axum 路由层，9,893 行（handlers.rs 是主体）
     │   ├── mineradio-http\  mineradio-log\  mineradio-desktop\ (Tauri 壳)
     ├── server\                        ← **Electron 时代的 JS 后端，仍然是最好的行为参照**
     │   ├── server.js                  ← 7,222 行，2,400 行 if (pn === '/api/…') 链
     │   ├── kugou-api.js qishui-api.js spotify-api.js qq-vip-api.js
-    ├── cuefield\                      ← 切歌过渡规划库（6,683 行 / 20 模块，只搬了 feedback 半边）
+    ├── cuefield\                      ← 切歌过渡规划库（6,683 行 / 20 模块，已搬数据/候选/窗口/配方四层）
     ├── desktop\custom-source\         ← 洛雪音源宿主（1,580 行，依赖 Electron BrowserWindow）
     ├── scripts\                       ← 录制器 record-*.js + 守卫 check-*.js
     ├── ztest\                         ← 临时脚本区（**被 .gitignore**，160 MB 历史垃圾，见 §6）
@@ -43,10 +43,10 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 124
 
 | 项 | 命令 | 期望 |
 |---|---|---|
-| Rust 测试 | `node scripts/gate.js`（nextest 全量） | 952 passed / 0 failed / 2 skipped |
+| Rust 测试 | `node scripts/gate.js`（nextest 全量） | 956 passed / 0 failed / 2 skipped |
 | 格式 | `cargo fmt --all --check` | 干净 |
 | 静态检查 | `cargo clippy -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log --all-targets -- -D warnings` | 干净 |
-| 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 76/76（同上：`dj:check` 既存漂移），约 26 s |
+| 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 80/80（同上：`dj:check` 既存漂移），约 26 s |
 | 前端 / Node | `npm run test:ci` | 194 passed，约 60 s |
 | 守卫 | `npm run check:quick` | All checks passed |
 | 桌面壳 | `cargo test -p mineradio-desktop` | 33 passed |

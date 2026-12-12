@@ -4620,3 +4620,9 @@ body(fromKey,toKey,fromLrc,toLrc,exitBias,maxEntryTime,recentRecipes,
 **进展（2026-12-10 续 2）**：第六十六刀与第六十七刀之间的拆分已落地第一半——
 `transition-router` / `musical-profile` / `boundary-evidence` 三模块 1,113 行 + 78 例回放。
 下一个：`recipe-planner`（1,287 行）+ `lyric-link` + `transition-artifact`。
+
+**进展（2026-12-10 续 3）**：第六十七刀（配方层）落地——`recipe-planner.js` 1,287 行 →
+`recipe_planner.rs` 2,593 行，`lyric-link.js` 106 → 318，`transition-artifact.js` 196 → 488；
+录制 49 例（6 首歌走安全时间线 → 窗口测量 → 配方候选的真实链，636 KB）。
+下一个：`transition-window-planner`（1,352）+ `bridge-planner`（202）为第六十八刀；
+入口 `mineradio-bridge.js`（717）+ 路由接线为第六十九刀。

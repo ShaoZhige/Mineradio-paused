@@ -33,11 +33,14 @@ pub mod adapter_mineradio;
 pub mod boundary_evidence;
 pub mod cue_profile;
 pub mod lrc_anchors;
+pub mod lyric_link;
 pub mod musical_profile;
 pub mod planner_contracts;
+pub mod recipe_planner;
 pub mod section_candidates;
 pub mod shadow_diagnostics;
 pub mod structure_map;
+pub mod transition_artifact;
 pub mod transition_evaluator;
 pub mod transition_router;
 
@@ -48,6 +51,7 @@ pub use lrc_anchors::{
     find_hook_entry, find_outgoing_phrase, find_section_entries, find_section_entry,
     normalize_text, parse_lrc,
 };
+pub use lyric_link::score_lyric_link;
 pub use musical_profile::{
     build_musical_profile, compare_local_musical_windows, compare_musical_profiles,
     distance_to_window, estimate_key, key_compatibility, nearest_reliable_window,
@@ -56,12 +60,19 @@ pub use planner_contracts::{
     fallback_listen_floor, overlap_contract_for, resolve_listening_floor, score_overlap_contract,
     LANDING_TOLERANCE_SEC,
 };
+pub use recipe_planner::{
+    build_safety_timeline_for_anchors, measure_timeline_window, plan_recipe_candidates,
+};
 pub use section_candidates::{
     analyze_section_candidates, choose_transition_candidates, score_candidate_pair, score_entry,
     score_exit,
 };
 pub use shadow_diagnostics::build_shadow_diagnostics;
 pub use structure_map::build_structure_map;
+pub use transition_artifact::{
+    build_transition_artifact, compute_transition_artifact_id, verify_transition_artifact,
+    ACTION_FIELDS,
+};
 pub use transition_evaluator::{
     evaluate_transition_pair, infer_style_compatibility, is_closed_outgoing_phrase,
 };
