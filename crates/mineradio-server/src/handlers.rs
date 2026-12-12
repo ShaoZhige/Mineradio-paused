@@ -14,11 +14,14 @@
 //! "socket 空闲 9 秒 / 12 秒"的超时语义重新表达一遍 —— 那是独立的一刀，
 //! 现在先保证**字节与头完全正确**，性能留到 P4 的音频链路专项里做。
 
+use std::future::Future;
+
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Map, Value};
 use url::form_urlencoded;
 
+use crate::SpotifyCdp;
 use mineradio_core::app_info::app_version_body;
 use mineradio_core::audio_proxy::{
     audio_proxy_headers, audio_upstream_headers, cover_response_headers, is_valid_cover_url,
@@ -414,6 +417,16 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/spotify/song/like/check" => Some(spotify_like_check(state, &query, "track").await),
         "/api/spotify/song/url" => Some(spotify_song_url_route(&query)),
         "/api/spotify/lyric" => Some(spotify_lyric_route(&query)),
+        "/api/spotify/client/cdp-status" => Some(spotify_client_cdp_status(state).await),
+        "/api/spotify/client/state" => Some(spotify_client_state(state, &query).await),
+        "/api/spotify/client/command" => Some(spotify_client_command(state, &query).await),
+        "/api/spotify/client/play-track" => Some(spotify_client_play_track(state, &query).await),
+        "/api/spotify/client/probe" => Some(spotify_client_degraded()),
+        "/api/spotify/client/launch" => Some(spotify_client_degraded()),
+        "/api/spotify/client/player" => Some(spotify_client_degraded()),
+        "/api/spotify/client/uia" => Some(spotify_client_degraded()),
+        "/api/spotify/client/media-key" => Some(spotify_client_degraded()),
+        "/api/spotify/client/minimize" => Some(spotify_client_degraded()),
         "/api/apple-music/request" => Some(apple_music_request(state, &method, body.as_deref())),
         "/api/apple-music/search" => Some(apple_music_search(state, &query).await),
         "/api/apple-music/playlists" => Some(apple_music_playlists(state, &query).await),
@@ -7498,4 +7511,188 @@ fn spotify_lyric_route(query: &Map<String, Value>) -> Response {
         mineradio_core::spotify_extra::handle_lyric(query_str(query, "id")),
         StatusCode::OK,
     )
+}
+
+// ── Spotify 官方客户机（第七刀）：CDP 通道十条路由 ──────────────────────────────
+//
+// 这十条在 JS 里分两类实现：`cdp-status`/`state`/`command`/`play-track` 走
+// `server/spotify-cdp.js`（CDP 会话 + 表达式层，已整块搬进
+// `mineradio_core::spotify_cdp_session` / `spotify_cdp_bridge`）；其余六条走
+// `desktop/spotify-client-probe.js` —— 那里是 `spawn powershell` 调 Win32
+// SMTC/UIA 与 Electron 窗口操作，Rust 侧没有对应能力（服务 crate 刻意不依赖 tauri）。
+//
+// 降级口径与 JS 的 catch 分支逐字同形：`{ok:false,error}` + HTTP 200。窗口/系统类
+// 操作报 `CDP_UNAVAILABLE`，不 501（会被读成"这个版本还没搬"）、不 500、更不伪造
+// "已经控住客户端"。能拿到真状态的两条（cdp-status / state）如实回状态机的输出。
+
+/// 系统媒体/窗口类客户机路由的降级体。
+///
+/// 对应 JS 十段里六段（`probe` / `launch` / `player` / `uia` / `media-key` /
+/// `minimize`）的失败分支形状：HTTP 200 + `{ok:false,error}`。前端据此把按钮标成
+/// 不可用，而不是把整条链路读成"未实现"。
+fn spotify_client_degraded() -> Response {
+    send_json(
+        json!({ "ok": false, "error": "CDP_UNAVAILABLE" }),
+        StatusCode::OK,
+    )
+}
+
+/// 一次 CDP 状态机操作在独立线程 runtime 里执行时的 boxed future 别名。
+///
+/// `SpotifyCdp` 内部是 `Cell`/`RefCell`（与 JS 的单线程语义一致）→ 它不是 `Sync`，
+/// 任何 `&self` 的 async 方法返回的 future 都**不是 `Send`**；而 axum handler 的
+/// future 必须是 `Send`。这个别名把「借用 + 生命周期」写死，闭包参数类型才能被推断。
+type SpotifyCdpFuture<'a, R> = std::pin::Pin<Box<dyn Future<Output = R> + 'a>>;
+
+/// 把一次 CDP 会话操作搬到 `spawn_blocking` 里跑。
+///
+/// 线程里新建一个 current-thread runtime 再 `block_on`：`CdpSession` 的单线程语义
+/// 保持原样（`Cell`/`RefCell` 不跨线程），而外层 axum 只看到一个 `Send` 的
+/// `spawn_blocking` future。锁用 `std::sync::Mutex`，只在阻塞线程里短暂持有。
+///
+/// 一次请求一个 runtime（不是常驻线程）：避免 `spawn_blocking` 里跑永不结束的
+/// future，外层 runtime 关闭时不会被卡住。
+async fn spotify_cdp_call<F, R>(state: &AppState, f: F) -> Result<R, String>
+where
+    F: for<'a> FnOnce(&'a SpotifyCdp) -> SpotifyCdpFuture<'a, R> + Send + 'static,
+    R: Send + 'static,
+{
+    let cdp = state.spotify_cdp.clone();
+    match tokio::task::spawn_blocking(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())?;
+        let guard = cdp
+            .lock()
+            .map_err(|_| "SPOTIFY_CDP_LOCK_POISONED".to_string())?;
+        Ok::<R, String>(runtime.block_on(f(&guard)))
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// `/api/spotify/client/cdp-status`：CDP 通道自身的状态，不连客户端、不联网。
+///
+/// 与 JS 一致，没客户端时也是 `ok:true` —— 这一条报的是会话对象的状态（`port`、
+/// `available`、`lastError`、缓存的 `state`），不是"客户端活着"。方法是同步的，
+/// 没有 `.await`，所以这里短暂持锁即可（不会跨 await）。
+async fn spotify_client_cdp_status(state: &AppState) -> Response {
+    match state.spotify_cdp.lock() {
+        Ok(cdp) => send_json(cdp.status(), StatusCode::OK),
+        Err(_) => send_json(
+            json!({ "ok": false, "error": "SPOTIFY_CDP_LOCK_POISONED" }),
+            StatusCode::OK,
+        ),
+    }
+}
+
+/// `/api/spotify/client/state`：读客户端播放态。
+///
+/// 没客户端时是 `{ok:false,available:false,error,state:null}`（`error` 来自最后一次
+/// 探测，形如 `SPOTIFY_CDP_HTTP_FAILED: ...`），HTTP 200 —— 与 JS 的 catch 分支同形。
+/// `force=1` 跳过 700ms 缓存，与 JS 的 `get('force') === '1'` 一致。
+async fn spotify_client_state(state: &AppState, query: &Map<String, Value>) -> Response {
+    let force = query_str(query, "force") == "1";
+    match spotify_cdp_call(state, move |cdp| Box::pin(cdp.read_state(force))).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({ "ok": false, "available": false, "error": error }),
+            StatusCode::OK,
+        ),
+    }
+}
+
+/// `/api/spotify/client/command`：播放控制。
+///
+/// 参数全在 query（`name` 必填；`position` / `level` 只在出现时才进 payload），
+/// 与 JS 的 `url.searchParams` 读法逐字段对齐。白名单外的命令仍是 200 +
+/// `{ok:false,error:"unsupported command"}`（JS 原文）。**不读请求体**：JS 这一段
+/// 全部用 `searchParams`，与其它 POST 路由不同。
+async fn spotify_client_command(state: &AppState, query: &Map<String, Value>) -> Response {
+    const ALLOWED: [&str; 7] = [
+        "Play",
+        "Pause",
+        "TogglePlay",
+        "NextSong",
+        "PreviousSong",
+        "Seek",
+        "SetVolume",
+    ];
+    let name = query_str(query, "name").to_string();
+    if !ALLOWED.contains(&name.as_str()) {
+        return send_json(
+            json!({ "ok": false, "error": "unsupported command" }),
+            StatusCode::OK,
+        );
+    }
+    // JS 只在 `searchParams.has(key)` 为真时放这个键，值走 `Number(...) || 0`。
+    let mut payload = Map::new();
+    for key in ["position", "level"] {
+        if query.contains_key(key) {
+            payload.insert(key.to_string(), spotify_query_number(query, key));
+        }
+    }
+    let payload = Value::Object(payload);
+    match spotify_cdp_call(state, move |cdp| {
+        Box::pin(async move { cdp.command(&name, Some(&payload)).await })
+    })
+    .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(json!({ "ok": false, "error": error }), StatusCode::OK),
+    }
+}
+
+/// `/api/spotify/client/play-track`：搜索 + 点结果行点播。
+///
+/// `title` 与 `uri` 都为空时 400 + `SPOTIFY_CDP_NO_TITLE` —— 这是十条里唯一一条
+/// 非 200 的应答（JS 原文）。其余情况交给状态机；没客户端时约 12 秒后
+/// `{ok:false,error:"SPOTIFY_CDP_PAGE_NOT_READY"}`（状态机的页面就绪等待）。
+async fn spotify_client_play_track(state: &AppState, query: &Map<String, Value>) -> Response {
+    let title = query_str(query, "title").trim();
+    let uri = query_str(query, "uri").trim();
+    if title.is_empty() && uri.is_empty() {
+        return send_json(
+            json!({ "ok": false, "error": "SPOTIFY_CDP_NO_TITLE" }),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let payload = json!({
+        "title": title,
+        "artist": query_str(query, "artist").trim(),
+        "uri": uri,
+        // fast=1：桥接受点播就返回，不在服务端等 7 秒确认（JS 原文）。
+        "fast": query_str(query, "fast") == "1",
+    });
+    match spotify_cdp_call(state, move |cdp| {
+        Box::pin(async move { cdp.play_track(Some(&payload)).await })
+    })
+    .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(json!({ "ok": false, "error": error }), StatusCode::OK),
+    }
+}
+
+/// `Number(query[key]) || 0`：JS 的 `|| 0` 同时吃掉 NaN 与 0。
+///
+/// 整数保持整数形态，免得 `JSON.stringify` 把 `12` 写成 `12.0`（CDP 表达式里
+/// 是 `JSON.stringify` 后的字符串，数字形态会原样进页面的 JS）。
+fn spotify_query_number(query: &Map<String, Value>, key: &str) -> Value {
+    let parsed = query
+        .get(key)
+        .map(mineradio_core::js::js_number)
+        .unwrap_or(0.0);
+    let value = if parsed.is_finite() { parsed } else { 0.0 };
+    if value == 0.0 {
+        json!(0)
+    } else if value.fract() == 0.0 && value.abs() <= i64::MAX as f64 {
+        json!(value as i64)
+    } else {
+        json!(value)
+    }
 }

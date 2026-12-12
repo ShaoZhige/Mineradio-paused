@@ -9,15 +9,16 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十九刀）。**服务端 parity 尚未达成**：125 条 `/api` 里
-**112 条**接了真实 handler，其余 13 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
+**122 条**接了真实 handler，其余 3 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
 减去 `handlers.rs` 里出现过的字符串；不要凭肉眼维护的表报数，见 §0.23）。
 **网易云系已清零**（含上一轮漏掉的 `/api/song/comments`，见 §0.23）——
-剩下的 `/api/cuefield/transition` 与 `/api/custom-source/resolve` **都不属于网易云**，
-是两个独立子系统（见 §0.21 末表）。
+剩下的 `/api/spotify/setup/diagnostics`、`/api/cuefield/transition` 与
+`/api/custom-source/resolve` 是三个独立子系统（见 §0.21 末表与 §0.26）。
 第五十一~五十七刀（听歌上报、QQ 曲库/播放、酷狗 K1~K3、酷狗播放地址）
 **全部已提交并推送**（`78cb8d7` `3d83087` `b390760` `46c7e37` `64aa15a` `e44faf1` `fd2bb9b`）；
 **第五十八/五十九刀（汽水 14 条路由）已提交并推送（`3e5d66c`）**；
-**第六十刀（Spotify Web API 14 条路由）已提交并推送（`13d6e4f`）**。
+**第六十刀（Spotify Web API 14 条路由）已提交并推送（`13d6e4f`）**；
+**第七刀 / 第六十一刀（Spotify 客户机 10 条 CDP 路由）本刀**。
 
 - 分支：`tauri-rewrite` · HEAD `13d6e4f`（**已推送**，工作区干净）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
@@ -1284,6 +1285,39 @@ song/like,song/like/check,album/like,album/like/check,playlist/{add-song,collect
 - **缺 id 的写操作是 500 不是 400**：`SPOTIFY_ITEM_ID_REQUIRED` 由 handler 抛，
   与 JS 的 `throw new Error` 保持一致。
 
+## 0.26 第七刀（第六十一刀）：Spotify 客户机 10 条 CDP 路由（2026-12-10，本刀）
+
+把最后一块 501 里的 Spotify 客户机通道接成真 handler：
+`/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}`。
+状态机的「怎么读、怎么控、怎么点播」此前已经搬进 core（`spotify_cdp_session.rs`
+1,039 行 + `spotify_cdp.rs` 表达式层），这一刀补的是**传输层与接线**。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/Cargo.toml` | `tokio-tungstenite = "0.24"`（`rustls-tls-webpki-roots`，不引 OpenSSL）+ `futures-util/sink` + `tokio` 的 `net`/`io-util` |
+| `crates/mineradio-core/src/spotify_ws.rs`（新，631 行） | `WsCdpTransport`：`TcpStream` 手写 `GET /json/list?t=` 解析 page 列表（优先 `open.spotify.com` 的 `webSocketDebuggerUrl`）→ `tokio_tungstenite::client_async`；`WsCdpSession` 收帧循环按 `id` 匹配、忽略事件、分片聚合、ping/pong/close 收尾；`evaluate` 走 `Runtime.evaluate{returnByValue,awaitPromise}` 且结果像 JSON 就解析。`SystemCdpHost`：`std::time` 毫秒 + 单调计数拼 32 位 hex nonce + `tokio::time::sleep`；log 走 `eprintln!` 一次（无 logger 可注入）。6 条单测用本机假 CDP（先回 `/json/list` 再回 evaluate），不出网 |
+| `crates/mineradio-core/src/lib.rs` | `pub mod spotify_ws;` |
+| `crates/mineradio-server/src/lib.rs` | `AppState` 加 `spotify_cdp: Arc<std::sync::Mutex<SpotifyCdp>>`（进程内单例，与 JS 的模块级 `spotifyCdp` 对应）+ 10 条降级契约测试 |
+| `crates/mineradio-server/src/handlers.rs` | 10 个 handler + 分发 10 臂 + `spotify_cdp_call`（见下） |
+
+**关键设计**：`SpotifyCdp` 内部是 `Cell`/`RefCell`（与 JS 的单线程语义一致）→ `!Sync`，
+任何 `&self` 的 async 方法返回的 future 都 **不是 `Send`**，不能跨 axum handler 的
+`.await`（强行用 `tokio::sync::Mutex` 只会得到 `Handler is not satisfied` 编译错）。
+所以一次 CDP 操作整体进 `spawn_blocking`：闭包里新建 current-thread runtime、
+`block_on` 那个 `!Send` future，外层只看到 `Send` 的 join handle。`cdp-status` 是同步
+方法，不需要过这一层。
+
+**如实降级**（不是 501、不伪造「能控」）：`state`/`command`/`play-track` 过状态机，
+没客户端时 `{ok:false, error:"SPOTIFY_CDP_…"}`；`play-track` 缺 title/uri 是唯一一条
+400（`SPOTIFY_CDP_NO_TITLE`）；`cdp-status` 报会话对象本身（`ok:true` + `port`）；
+六条 Electron 窗口 / UIA 路由（`probe`/`launch`/`player`/`uia`/`media-key`/`minimize`）
+按 JS catch 分支回 `{ok:false,error:"CDP_UNAVAILABLE"}`。
+
+三处偏差：①**窗口 / UIA / 启动客户端没有搬**（`desktop/spotify-client-probe.js` 走
+PowerShell + user32，属于 Tauri 侧后续的窗口层），如实报不可用；②`MINERADIO_SPOTIFY_CDP_PORT`
+环境变量未接，初始端口固定 9222；③**本刀没有录制 fixture**：JS 侧没有可在 Node 里
+替换的 transport（`ws` 是真连接），桩不出确定性输入，改为「无客户端降级」契约测试。
+
 ## 1. 本次核验的闸门（2026-12-09 16:0x 实跑）
 
 | 闸门 | 命令 | 结果 |
@@ -1376,7 +1410,7 @@ song/like,song/like/check,album/like,album/like/check,playlist/{add-song,collect
 ### 3.1 服务端 handler 接线（下一步主线）
 
 `/api` 共 125 条去重 path（`api_routes.rs` 里 130 条登记项 —— 同一 path 的 GET / POST
-各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **112 条**：
+各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **122 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
@@ -1487,6 +1521,11 @@ song/like,song/like/check,album/like,album/like/check,playlist/{add-song,collect
 - `/api/spotify/{status,config,logout}` —— 配置 / 令牌 / 状态（第十四刀，**未提交**；
   `spotify_store.rs` 9 条单测 + `spotify_auth::pkce_pair` 2 条单测 +
   1 条服务端路由测试；配置文件的 `MR1` 信封**读作空、写前备份**）
+- `/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}` ——
+  Spotify 官方客户机的 CDP 通道：`spotify_ws.rs` 真实 WebSocket 传输 + `SystemCdpHost` +
+  `AppState` 单例会话（第七刀 / 第六十一刀，本刀；`spotify_ws.rs` 631 行 + 6 条本机假 CDP 单测 +
+  10 条降级契约测试）。`state`/`command`/`play-track` 过状态机，没客户端时
+  `{ok:false,error:"SPOTIFY_CDP_…"}`；六条窗口 / UIA 路由如实回 `CDP_UNAVAILABLE`）
 - `/api/apple-music/{request,search,playlists,playlist/counts,playlist/tracks,lyric}` ——
   六条路由接 **`AppleMusicApi<Companion>`**：`Companion` 是 WebView2 宿主的进程客户端，
   页内表达式由 `apple_music_page.rs`（生成的六个 JS 函数源码）拼成。
@@ -1549,15 +1588,14 @@ song/like,song/like/check,album/like,album/like/check,playlist/{add-song,collect
   业务码非 200 时 `request.js` 会 **reject**，路由 catch 成 500 `{comments: []}`
   （第二十七刀，已提交；`netease_song_comments.rs` 402 行 + 15 条回放 + 3 单测）
 
-**剩余 13 条仍是 501 桩**（差集口径，见 §0.23）：Spotify 客户机通道 10 条
-（`/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}`，
-要 WebView2 / Tauri 侧还没有的 CDP 会话状态机）+ `/api/spotify/setup/diagnostics` +
+**剩余 3 条仍是 501 桩**（差集口径，见 §0.23）：`/api/spotify/setup/diagnostics`
+（Spotify 播放设置诊断，要读本机客户端与凭据的运行时快照）+
 `/api/cuefield/transition` + `/api/custom-source/resolve`。
-每条都要接 `HttpClient` + 账号凭据 + 真实响应验证，或依赖 Tauri 侧还没有的运行时。
+三条都要真实响应验证，或依赖 Tauri 侧还没有的运行时。
 
-⚠️ **「不出网」的路由已用尽**。第六十刀之后（现为 112 条），
+⚠️ **「不出网」的路由已用尽**。第七刀之后（现为 122 条），
 **每一条**都要读账号凭据（Spotify token / 汽水浏览器桥）
-或依赖 Tauri 侧还没有的运行时（Spotify CDP 会话状态机、自定义音源 resolver）。
+或依赖 Tauri 侧还没有的运行时（自定义音源 resolver、cuefield 过渡层）。
 
 出网编排的路子已经趟熟（两刀验证过）：`*Io` trait 注入 + 按脚本应答的假客户端 +
 编排级回放（断言请求序列与最终应答）。`UpdateIo` 与 `SearchIo` 是同一套形状，
@@ -1622,6 +1660,7 @@ DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 | 第五十八刀 | `/api/qishui/{user/playlists,playlist/tracks}` | `qishui_library.rs` 1,180 行（两个 handler + web 会话参数 + 90 秒缓存 + cursor + 4 单测）· `handlers.rs` +230（`ReqwestQishuiLibraryIo` + 两个 handler + 两条分发臂）· `lib.rs` +95（AppState 字段 + 路由测试）· 新测试 265 行 / 6 条回放 · 录制器 `scripts/record-qishui-library.js` 330 行 · fixture 6 条 · `package.json` +2 · `ci.yml` +2 |
 | 第五十九刀 | `/api/qishui/{search,feed,song/comments,lyric,song/url,song/like{,/check},playlist/{collect,add-song},album/collect,signature/{authorize,revoke}}` | `qishui_extra.rs` 1,257 行（SEO 歌词/播放 + 网页搜索/推荐流 + 评论读写 + 喜欢/收藏/加歌 + 签名桥）· `handlers.rs` +约 700（12 个 handler + 分发 12 臂 + body 白名单）· `lib.rs` +`qishui_extra` 字段 + 契约测试 · 11 条回放 · 录制器 `scripts/record-qishui-extra.js` · fixture 11 条 · `package.json` +2 · `ci.yml` +2 |
 | 第六十刀 | `/api/spotify/{search,recommendations,user/playlists,playlist/tracks,album/detail,lyric,song/url,song/like{,/check},album/like{,/check},playlist/{add-song,collect,create}}` | `spotify_extra.rs` 1,268 行（Web API 14 handler + 降级形状）· `spotify_web.rs` 263 行（token/刷新/限流）· `handlers.rs` +约 700（14 handler + 分发 + body 白名单）· 契约测试 · 14 条回放 · 录制器 `scripts/record-spotify-extra.js` · `package.json` +2 · `ci.yml` +2 |
+| 第七刀 / 第六十一刀 | `/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}` | `spotify_ws.rs` 631 行（`WsCdpTransport` + `WsCdpSession` + `SystemCdpHost` + 6 条本机假 CDP 单测）· `handlers.rs` +197（10 handler + `spotify_cdp_call` + 分发 10 臂）· `lib.rs` +`spotify_cdp` 字段 + 10 条降级契约测试 · `Cargo.toml` +`tokio-tungstenite 0.24`；无录制器、无 fixture（JS 侧桩不出确定性输入） |
 
 第三十九刀的手法值得记一笔：这条路由的映射是 `if (pn === …) { … }` 里的**内联表达式**，
 没有具名函数可切，录制器改用「按 `if (pn === …)` 定位 + 同一套花括号配平切出整块 + 包一层 IIFE

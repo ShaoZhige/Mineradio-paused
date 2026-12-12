@@ -8,11 +8,13 @@
 
 ## 1. 一句话状态
 
-分支 `tauri-rewrite`，HEAD = `13d6e4f`（已推送）；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`），
+分支 `tauri-rewrite`，HEAD = 本刀提交 `feat(server): 接 Spotify 客户机 10 条 CDP 路由`（`git log -1 --format=%h` 即得，已推送）；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；**Spotify 第七刀 / 第六十一刀（客户机 10 条 CDP 路由）本刀已提交**；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`），
 **汽水 14 条路由（第五十八/五十九刀）已提交并推送**（`qishui_library.rs` + `qishui_extra.rs`）。
-Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 98 / 125 条**，剩 27 条 501 桩（Spotify 25 + cuefield + custom-source）。
-网易云系**清零**，**QQ 系清零**，**酷狗系清零**，**汽水系清零**（数据读 14 条全接；`track_v2` 原生签名接口不搬，SEO 兜底）。
-四 crate 全量测试 **以闸门实跑为准**（本轮闸门 933 passed；四 crate 全量见下 §3 回填），一致性脚本 **76/76**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
+Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 122 / 125 条**，剩 3 条 501 桩
+（`spotify/setup/diagnostics` + `cuefield/transition` + `custom-source/resolve`）。
+网易云系**清零**，**QQ 系清零**，**酷狗系清零**，**汽水系清零**（数据读 14 条全接；`track_v2` 原生签名接口不搬，SEO 兜底），
+**Spotify 系只剩 `setup/diagnostics` 一条**（Web API 14 条 + 客户机 10 条已接）。
+四 crate 全量测试 **以闸门实跑为准**（本轮闸门 940 passed；四 crate 全量见下 §3 回填），一致性脚本 **76/76**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
 
 ## 2. 目录与入口（三分钟上手）
 
@@ -41,7 +43,7 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 98 
 
 | 项 | 命令 | 期望 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | 86 二进制 / 933 passed / 0 failed / 2 ignored |
+| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | 91 二进制 / 940 passed / 0 failed / 2 ignored |
 | 格式 | `cargo fmt --all --check` | 干净 |
 | 静态检查 | `cargo clippy -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log --all-targets -- -D warnings` | 干净 |
 | 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 76/76（同上：`dj:check` 既存漂移），约 26 s |
@@ -87,12 +89,12 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 98 
 | **QQ** | 0 条 | ✅ 曲库四读 + 播放三读 + 登出全部接完（第五十二/五十三刀） | — |
 | **酷狗** | 0 条 | ✅ 歌单两读 + 登出 + 歌词 + 社交四路由 + `song/url` 全部接完（第五十四~五十七刀，`song/url` 已提交 `fd2bb9b`） | — |
 | **汽水** | 0 条 | ✅ 14 条全部接完（第五十八/五十九刀，未提交）：`qishui_library.rs` + `qishui_extra.rs`（2,437 行） | 数据读不需要 `a_bogus`；`track_v2` 原生签名接口不搬，歌词/播放走 SEO 兜底 |
-| **Spotify** | 25 条（含 `client/*` 13 条） | `spotify-partner.js`(587) + `spotify-cdp.js`(775) + `spotify-cdp-bridge.js`(243)；`spotify_cdp_session.rs`(1,039) 已有状态机与 `CdpTransport` trait，**但没有 ws 实现**（`Cargo.toml` 里没有 tungstenite） | ⚠️ 后置：`client/*` 13 条是**控制本机 Spotify 客户端**，需要 CDP over WebSocket，等于要先选 ws 依赖 + 验能否 attach |
+| **Spotify** | 1 条（`setup/diagnostics`） | ✅ Web API 14 条（第六十刀）+ **客户机 10 条 CDP 路由（第七刀 / 第六十一刀）**已接：`spotify_ws.rs`（`WsCdpTransport` over `tokio-tungstenite 0.24` + `WsCdpSession` + `SystemCdpHost`）+ `AppState.spotify_cdp` 单例 | ⚠️ 剩 `setup/diagnostics` 要读本机客户端与凭据的运行时快照；客户机六条窗口 / UIA 路由（`probe`/`launch`/`player`/`uia`/`media-key`/`minimize`）在 Rust 侧如实回 `CDP_UNAVAILABLE`，等 Tauri 窗口层 |
 | `cuefield/transition` | 1 条 | 入口 34 行，但吃 `transition-window-planner.js`(1,352) + `recipe-planner.js`(1,287) + 十几个模块，**只搬了 feedback 半边** | ⚠️ 独立子系统，3~4 刀 |
 | `custom-source/resolve` | 1 条 | `desktop/custom-source/` 1,580 行，靠 Electron `BrowserWindow` + `runtime-preload.js` 跑用户脚本 | 🔴 **先定架构**，不是搬函数（见下） |
 | `listen/report` | 1 条 | ✅ **已接**（2026-12-09 晚，未提交）：`listen_report.rs` 编排 + `ReqwestListenReportIo` + `AppState.listen_journal`（`data/listen-sync-journal.json`）+ 录制回放测试 + 路由契约测试（已提交 `78cb8d7`） | — |
 
-**建议的刀序**（汽水已清零）：Spotify partner 12 条 → Spotify client 13 条（先做技术验证）→
+**建议的刀序**（汽水 / Spotify 客户机已清零）：Spotify `setup/diagnostics` 1 条 →
 cuefield（3~4 刀）→ custom-source（先拍板架构）。
 
 ### 5.1 `custom-source` 的架构题（要你先拍板）

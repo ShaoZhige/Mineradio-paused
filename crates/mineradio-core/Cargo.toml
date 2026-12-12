@@ -18,7 +18,8 @@ cbc = { workspace = true }
 # weapi 的 encSecKey 是裸 RSA（m^e mod n，无填充），rsa crate 表达不了，只借大数模幂。
 num-bigint = { workspace = true }
 # QQ 会员探测的并发聚合（Promise.allSettled 的等价物）。
-futures-util = { workspace = true }
+# `sink`：Spotify 客户机的 CDP WebSocket 要 `SinkExt::send`（`spotify_ws.rs`）。
+futures-util = { workspace = true, features = ["sink"] }
 # 会话缓存键的 sha256 —— 与 JS 的 crypto.createHash('sha256') 必须逐字节一致。
 sha2 = { workspace = true }
 # 登录请求体的 x-ss-stub。
@@ -31,7 +32,9 @@ url = { workspace = true }
 # 这一层只提供「排队」的原语，谁开 runtime 由调用方决定（axum / tauri / cargo test）。
 # `time` 是 Apple Music 宿主的请求预算：`tokio::time::timeout` 需要一个跑着的 runtime，
 # 但**不建** runtime（core 仍然只是"借"原语）。
-tokio = { workspace = true, features = ["sync", "time"] }
+# `net` / `io-util` 只给 Spotify 客户机的 CDP 传输层用（裸 TCP 发 `/json/list` +
+# tokio-tungstenite 握手），同样不建 runtime。
+tokio = { workspace = true, features = ["sync", "time", "net", "io-util"] }
 serde_json = { workspace = true }
 # 汽水公开搜索的排序键（`qishuiSearchComparable`）要先做 NFKC：全角与兼容字符的
 # 折叠表无法手写，且搜索命中率直接依赖它。
@@ -58,6 +61,7 @@ qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 # feature，坏帧自带容错（播客流的尾巴经常被 Range 切在半帧上）。
 # `default-features = false` 是关键：默认会拖 aac/flac/isomp4 一大票。
 symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
 # resolve_qq_vip_from_probes 是 async，回放要在运行时里跑。

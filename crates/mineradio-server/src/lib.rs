@@ -140,7 +140,21 @@ struct AppState {
     /// [`mineradio_core::apple_music_host::Companion::available`] 为 `false`，六条路由
     /// 回 `APPLE_MUSIC_RUNTIME_UNAVAILABLE` —— 与 Electron 版「宿主没编出来」一致。
     apple_music_companion: Arc<mineradio_core::apple_music_host::Companion>,
+    /// Spotify 官方客户机的 CDP 会话（`/api/spotify/client/*` 十条路由）。
+    ///
+    /// 与 JS 的模块级 `spotifyCdp = createSpotifyCdp(...)` 一致：进程内共享，端口、
+    /// 状态缓存、播放去重都在这里。**必须放状态层**，handler 里 new 一个等于每次请求
+    /// 都换端口、丢缓存。外层用 `std::sync::Mutex`：会话内部是 `Cell`/`RefCell`
+    /// （单线程语义，和 JS 一致）→ `!Sync`，handler 不直接持有它跨 await，而是把一次
+    /// 操作整体交给 `handlers::spotify_cdp_call` 里 `spawn_blocking` 的独立 runtime。
+    spotify_cdp: Arc<std::sync::Mutex<SpotifyCdp>>,
 }
+
+/// `/api/spotify/client/*` 用的 CDP 会话类型别名：真实 WebSocket 传输 + 系统宿主。
+type SpotifyCdp = mineradio_core::spotify_cdp_session::SpotifyCdp<
+    mineradio_core::spotify_ws::SystemCdpHost,
+    mineradio_core::spotify_ws::WsCdpTransport,
+>;
 
 impl AppState {
     /// 写日志的便捷入口：没有 logger 时是纯空转，调用点不用套 `if let`。
@@ -438,6 +452,13 @@ async fn start_inner(
         apple_music_companion: Arc::new(mineradio_core::apple_music_host::Companion::new(
             apple_music_paths,
         )),
+        // 初始端口走默认 9222；JS 的 `createSpotifyCdp` 还会读 `MINERADIO_SPOTIFY_CDP_PORT`
+        // 环境变量，那一小段没接（见 `docs/REWRITE-PLAN.md` 附录 N 的施工记录）。
+        spotify_cdp: Arc::new(std::sync::Mutex::new(SpotifyCdp::new(
+            mineradio_core::spotify_ws::SystemCdpHost::new(),
+            mineradio_core::spotify_ws::WsCdpTransport::new(),
+            None,
+        ))),
     };
     let token = state.token.clone();
 
@@ -988,9 +1009,9 @@ mod tests {
         let (status, _, body) = request(
             port,
             &format!("127.0.0.1:{port}"),
-            // 仍是一条 501 桩（Spotify 客户机通道还没搬）。这里要的不是「某条具体路由」，
+            // 仍是一条 501 桩（Spotify 设置诊断还没搬）。这里要的不是「某条具体路由」，
             // 而是「登记过但没认领 → 501 + NOT_IMPLEMENTED」这条契约。
-            "/api/spotify/client/uia",
+            "/api/spotify/setup/diagnostics",
             &[],
         )
         .await;
@@ -1001,7 +1022,7 @@ mod tests {
             "桩应答缺少 reason：{body}"
         );
         assert!(
-            body.contains("/api/spotify/client/uia"),
+            body.contains("/api/spotify/setup/diagnostics"),
             "桩应答应回报请求路径：{body}"
         );
 
@@ -1258,7 +1279,7 @@ mod tests {
         );
 
         // 3) 不受保护的路由不看门
-        let (status, _, _) = request(port, &host, "/api/spotify/client/uia", &[]).await;
+        let (status, _, _) = request(port, &host, "/api/spotify/setup/diagnostics", &[]).await;
         assert_eq!(status, 501, "门只管 8 条登录路由");
 
         handle.shutdown().await;
@@ -2033,6 +2054,116 @@ mod tests {
         let (status, _, body) =
             request_method(port, &host, "GET", "/api/spotify/playlist/create", &[]).await;
         assert_eq!(status, 405, "{}", String::from_utf8_lossy(&body));
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Spotify 客户机：没有桌面客户端时 10 条 CDP 路由全部 200 + 可渲染降级体。
+    ///
+    /// 十条的形状分三类：`cdp-status` 报的是**会话对象**本身（`ok:true` + `port`，
+    /// 与 JS 一致，不代表客户端活着）；`state` / `command` / `play-track` 走状态机，
+    /// 读不到客户端时 `ok:false` + 明确 error；其余六条是 Electron 的窗口 / UIA 层，
+    /// 本刀按 JS catch 分支返回 `{ok:false,error:"CDP_UNAVAILABLE"}`。
+    /// **共同点**：没有一条是 501（"这个版本还没搬"）或 500。
+    ///
+    /// 前提是本机没有开着调试端口的 Spotify 客户端（CI / 闸门机器就是这样）。
+    #[tokio::test]
+    async fn spotify_client_routes_degrade_without_a_client() {
+        let (root, dir) = isolated_public_dir("mineradio-spotify-client");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) cdp-status：会话状态，永远 200 + ok:true。
+        let (status, _, body) = request(port, &host, "/api/spotify/client/cdp-status", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["ok"], serde_json::json!(true));
+        assert!(value["port"].as_u64().unwrap_or(0) > 0, "{value}");
+        assert_eq!(value["available"], serde_json::json!(false), "{value}");
+
+        // 2) state：状态机读不到客户端 → ok:false + available:false + error。
+        let (status, _, body) =
+            request(port, &host, "/api/spotify/client/state?force=1", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["ok"], serde_json::json!(false), "{value}");
+        assert_eq!(value["available"], serde_json::json!(false), "{value}");
+        assert!(
+            !value["error"].as_str().unwrap_or("").is_empty(),
+            "降级体必须带明确 error：{value}"
+        );
+        assert_eq!(value["state"], serde_json::Value::Null, "{value}");
+
+        // 3) command：白名单外的命令 200 + JS 原文 unsupported command。
+        let (status, _, body) = request(
+            port,
+            &host,
+            "/api/spotify/client/command?name=Rickroll",
+            &[],
+        )
+        .await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["ok"], serde_json::json!(false));
+        assert_eq!(value["error"], serde_json::json!("unsupported command"));
+
+        // 4) command：白名单内过状态机，没客户端时 ok:false + error + name 回显。
+        let (status, _, body) =
+            request(port, &host, "/api/spotify/client/command?name=Play", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["ok"], serde_json::json!(false), "{value}");
+        assert_eq!(value["name"], serde_json::json!("Play"));
+        assert!(
+            !value["error"].as_str().unwrap_or("").is_empty(),
+            "降级体必须带明确 error：{value}"
+        );
+
+        // 5) play-track：title 与 uri 都空 → 唯一一条 400（JS 原文）。
+        let (status, _, body) = request(port, &host, "/api/spotify/client/play-track", &[]).await;
+        assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["ok"], serde_json::json!(false));
+        assert_eq!(value["error"], serde_json::json!("SPOTIFY_CDP_NO_TITLE"));
+
+        // 6) 六条窗口 / 系统类路由：200 + ok:false + CDP_UNAVAILABLE（不 501）。
+        for path in [
+            "/api/spotify/client/probe",
+            "/api/spotify/client/launch",
+            "/api/spotify/client/player",
+            "/api/spotify/client/uia?limit=300&raw=1",
+            "/api/spotify/client/media-key?key=playpause",
+            "/api/spotify/client/minimize",
+        ] {
+            let (status, _, body) = request(port, &host, path, &[]).await;
+            assert_eq!(status, 200, "{path}：{}", String::from_utf8_lossy(&body));
+            let value = parse_body(&body);
+            assert_eq!(value["ok"], serde_json::json!(false), "{path}：{value}");
+            assert_eq!(
+                value["error"],
+                serde_json::json!("CDP_UNAVAILABLE"),
+                "{path}：{value}"
+            );
+        }
+
+        // 7) play-track：带 uri 过状态机。没客户端时页面等不到就绪（约 12 秒），
+        //    返回 200 + ok:false + SPOTIFY_CDP_PAGE_NOT_READY —— 与 JS 同一形状。
+        let (status, _, body) = request(
+            port,
+            &host,
+            "/api/spotify/client/play-track?title=x&artist=y&uri=spotify:track:abc",
+            &[],
+        )
+        .await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["ok"], serde_json::json!(false), "{value}");
+        assert_eq!(
+            value["error"],
+            serde_json::json!("SPOTIFY_CDP_PAGE_NOT_READY")
+        );
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&root);

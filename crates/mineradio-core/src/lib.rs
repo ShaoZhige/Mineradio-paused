@@ -81,6 +81,7 @@ pub mod spotify_cdp_session;
 pub mod spotify_extra;
 pub mod spotify_mapping;
 pub mod spotify_partner;
+pub mod spotify_ws;
 pub mod static_assets;
 pub mod update_check;
 pub mod update_fetch;

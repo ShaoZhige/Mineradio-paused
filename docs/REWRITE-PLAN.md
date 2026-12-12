@@ -4505,42 +4505,55 @@ parity 86 → **98 / 125**（剩 27 条 501）；闸门 core+server 931 条测�
   `ids` 是 `song/like/check` 的。
 - `json!` 宏里不能塞含 `let` 的块表达式。
 
-## 附录 N：Spotify 客户机 10 条开工前踏勘（2026-12-10，S2）
+## 附录 N：Spotify 客户机 10 条施工记录（2026-12-10，第七刀 / 第六十一刀）
 
-目标：把 `/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}`
-从 501 接成真编排。踏勘结论：**核心状态机已经搬完，缺的是真实 CDP 传输**。
+开工前踏勘结论：核心状态机已搬完（`spotify_cdp_session.rs` 1,039 行 + `spotify_cdp.rs` 461 行 +
+`spotify_cdp_bridge.rs` 284 行 + 回放测试），缺的只是生产版传输、host 与 server 接线。
+下面是实际做法与踩到的坑。
 
-已有（`crates/mineradio-core/src/spotify_cdp_session.rs`，1,039 行）：
+### N.1 实际做法
 
-- `CdpSession`（`send` / `evaluate` / `close`）、`CdpTransport`（`open(port, timeout)`）、
-  `CdpHost`（时钟 / nonce / 日志 / sleep）三个注入点；
-- `SpotifyCdpSession` 的 `read_state` / `command` / `play_track` / `status` / 端口探测
-  （9222 → 9223 …）；
-- 表达式生成层 `spotify_cdp.rs`（460 行）与注入桥 `spotify_cdp_bridge.rs`（284 行）；
-- 回放测试 `spotify_cdp_session_recorded.rs`（脚本化 host/transport）。
+1. **依赖**：`mineradio-core/Cargo.toml` 加
+   `tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }`；
+   `futures-util` 补 `sink` feature（`SinkExt`/`StreamExt`），`tokio` 补 `net`/`io-util`。
+   走 rustls + webpki-roots，避开 Windows 上的 OpenSSL 链接问题。rsproxy 镜像实证可拉包。
+2. **`crates/mineradio-core/src/spotify_ws.rs`**（新，631 行）实现三个东西：
+   - `WsCdpTransport`：`open(port, timeout)` 先用 `tokio::net::TcpStream` 发
+     `GET /json/list?t=<ts> HTTP/1.1`（`Host: 127.0.0.1:<port>`、`Connection: close`），
+     手写解析响应头与 `Content-Length` 定长体（Chromium 的响应带 length，不做 chunked），
+     按 `serde_json` 数组挑 `webSocketDebuggerUrl`：优先 `url` 含 `open.spotify.com` 的 page，
+     否则第一个带 ws url 的；再 `client_async(url, stream)` 建会话。
+     非 200 报 `CDP_HTTP_<code>`，没有目标报 `CDP_NO_TARGET`，连接失败报底层错误。
+   - `WsCdpSession`：`send` 发 `{"id":n,"method":…,"params":…}` 文本帧，循环收帧直到 `id` 匹配；
+     忽略无 `id` 事件；`Text` 与 continuation 分片聚合；`Ping` 回 `Pong`、`Close` 收尾。
+     `evaluate` 走 `Runtime.evaluate{returnByValue:true, awaitPromise:true}`，取 `result.result.value`，
+     String 且看起来是 JSON（`{`/`[` 开头且 `serde_json` 能解析）就解析，否则原样返回。
+   - `SystemCdpHost`：`now_ms` 取 `SystemTime` 的 UNIX_EPOCH 毫秒；`nonce` 用单调计数 + 时间低位拼
+     32 位 hex；`sleep` = `tokio::time::sleep`；`log` = `eprintln!`（Tauri 侧以后可换 tracing）。
+3. **server 接线**：`AppState.spotify_cdp = Arc<std::sync::Mutex<SpotifyCdp>>`（对应 JS 的模块级
+   `spotifyCdp` 单例，`SpotifyCdp::new(SystemCdpHost, WsCdpTransport, None)`）；
+   `handlers.rs` 加 10 个 handler、10 条 dispatch 臂、`command`/`play-track` 的 body 白名单；
+   查询参数沿用既有 `query_str` / `query_number` / `clamped_query_int` 风格逐字段对齐 JS。
+4. **测试**：`spotify_ws` 6 条本机假 CDP 单测（`TcpListener` 手回 `/json/list` 与 evaluate，
+   不出网）+ 10 条「无客户端降级」契约测试（不允许 501/500）。
+5. **录制器**：没做，也不补。JS 侧的 CDP 客户端是真 `ws` 连接，没有可注入的 transport 桩，
+   桩不出确定性输入，所以本刀不录 fixture，用降级契约测试兜底。
 
-缺的（本刀真正要补的）：
+### N.2 坑与偏差
 
-1. **`impl CdpTransport`（生产版）**：JS 用 `ws` 包连 `ws://127.0.0.1:<port>/devtools/page/<id>`。
-   Rust 侧没有 websocket 依赖（`Cargo.toml` 与 `Cargo.lock` 都没有 tungstenite）。
-   两条路：
-   - **A. 加依赖** `tokio-tungstenite`：最省事。**已实测镜像可拉包**（cargo 走 `rsproxy-sparse`，
-     `tokio-tungstenite 0.24 + rustls-tls-webpki-roots` dry-run 成功）；下一刀第一步再正式加进
-     `mineradio-core/Cargo.toml`（先加会触发 cargo 的 unused-dependency 警告，等 `spotify_ws.rs` 一起进）。
-   - **B. 手写最小 WS 客户端**：`tokio::net::TcpStream` + RFC6455 握手 + 文本帧
-     （客户端 mask、分片合并、`id`/`result` 关联）。约 250–300 行，无新依赖，
-     但要补 4–6 条协议级单测（握手 / 分帧 / 掩码 / 关闭）。
-2. **`CdpHost` 生产版**：直接复用 `SystemClock` 思路（`now_ms` + `rand` nonce + `tracing` 日志 + sleep）。
-3. **server 10 个 handler**：单个 `SpotifyCdpState`（`Arc<Mutex<...>>`）进 `AppState`，
-   按 `client/*` 路由分发；`launch` / `minimize` 在 JS 里走 Electron 窗口 API，
-   Tauri 侧对应 `Window` 控制，需要在 `mineradio-desktop` 暴露命令或在 server 侧回
-   `CDP_UNAVAILABLE`（与 JS 的“桌面端不在”分支一致）。
-4. **录制**：`record-spotify-client.js` 用桩 transport 录 6–8 个用例（state 正常 / 端口探测失败 /
-   play-track 行匹配失败 / command 未知命令 / probe / media-key / uia）；真实客户端路径标
-   `#[ignore]` 真机测试。
-5. **契约测试**：无 Spotify 客户端时 10 条路由都回可渲染的降级体（`ok:false` + 明确 error），
-   不允许 501 / 500 裸奔。
-
-建议顺序：先做 1B（WS 客户端 + 单测）→ 2 → 3 的 status/state/probe/player 四条
-（只读，容易验）→ command/play-track/media-key/uia（写页面）→ launch/minimize（窗口控制，
-依赖 Tauri 侧）→ 录制、文档、闸门、提交。
+- **`SpotifyCdp` 是 `!Sync`**：内部 `Cell`/`RefCell` 与 JS 单线程语义对齐，所以 `&self` 的 async
+  方法返回的 future 全不是 `Send`。`AppState` 里放 `tokio::sync::Mutex<SpotifyCdp>` 时，axum 只在
+  `lib.rs` 的 `.with_state` 处报 `the trait bound … Handler<_, _> is not satisfied`，看不出根因。
+  解决办法：一次 CDP 操作整体进 `spawn_blocking`，闭包里 `Builder::new_current_thread().enable_all()`
+  起 current-thread runtime 再 `block_on` 那个 `!Send` future；外层只拿 `Send` 的 join handle。
+  tokio 1.54.1 的 `enter_runtime` 只在「已进入 runtime 的线程」里 panic，blocking 线程不满足该判定，
+  所以嵌套 runtime 合法（已用 `AssertSendSync` 断言 + 实测验证）。
+- `spawn_blocking` 的 join 失败（panic）回 `CDP_TASK_JOIN_FAILED`，不让 handler panic。
+- `cdp-status` 是同步方法，不要绕 `spawn_blocking`，否则 2s 轮询多一次线程调度。
+- `play-track` 无客户端时会先等页面就绪（500ms × 最多 12s），契约测试单条要 ~12s；
+  全测试实测 21.094s。
+- `MINERADIO_SPOTIFY_CDP_PORT` 未接（JS 从 env 读），初始端口固定 9222；`set_port` 只有 `launch`
+  成功分支能触发，而 `launch` 本刀不搬。
+- 窗口 / UIA 六条（`probe`/`launch`/`player`/`uia`/`media-key`/`minimize`）没有 Rust 等价物：
+  `desktop/spotify-client-probe.js` 走 PowerShell WinRT SMTC + user32，属于 Tauri 窗口层，
+  本刀按 JS catch 分支如实回 `{ok:false, error:"CDP_UNAVAILABLE"}`（`media-key` 带 `key` 回显）。
