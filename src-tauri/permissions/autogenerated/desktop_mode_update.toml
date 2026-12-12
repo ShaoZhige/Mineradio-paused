@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-mode-update"
+description = "Enables the desktop_mode_update command without any pre-configured scope."
+commands.allow = ["desktop_mode_update"]
+
+[[permission]]
+identifier = "deny-desktop-mode-update"
+description = "Denies the desktop_mode_update command without any pre-configured scope."
+commands.deny = ["desktop_mode_update"]

@@ -2212,10 +2212,6 @@ struct WpeState {
     wallpaper_mode_enabled: bool,
     /// 整桌模式：窗口已挂到桌面壁纸宿主（WorkerW）下。
     desktop_mode_pinned: bool,
-    /// 整桌模式：系统桌面图标被隐藏（退出时恢复）。
-    desktop_icons_hidden: bool,
-    /// 整桌模式：进入前的窗口矩形，退出时还原。
-    desktop_prev_rect: Option<(i32, i32, i32, i32)>,
 }
 
 static WPE_STATE: OnceLock<Mutex<WpeState>> = OnceLock::new();
@@ -2230,8 +2226,6 @@ fn lock_state() -> MutexGuard<'static, WpeState> {
                 minimized: None,
                 wallpaper_mode_enabled: false,
                 desktop_mode_pinned: false,
-                desktop_icons_hidden: false,
-                desktop_prev_rect: None,
             })
         })
         .lock()
@@ -2289,10 +2283,6 @@ fn runtime_status_json() -> Value {
         Some(session) => session_json(session),
         None => json!({ "ok": true, "active": false, "id": "", "sessionId": "", "sourceId": "" }),
     }
-}
-
-fn p3_window_main_hwnd() -> Option<isize> {
-    crate::p3::window::main_hwnd()
 }
 
 fn wallpaper_mode_status_json(phase: &str) -> Value {
@@ -3141,50 +3131,24 @@ pub fn wpe_host_bounds(window: tauri::WebviewWindow) -> Value {
 }
 
 /// channel: mineradio-wallpaper-set-enabled（preload: setWallpaperMode）
+///
+/// 整桌模式已经整体搬到 `p3::desktop`（见 `commands_p3_desktop.js` 的覆写）：那里用
+/// Explorer 图标层（ListView 背景色键透明）+ 主窗置底 + 崩溃恢复，而不是隐藏系统图标。
+/// 这条命令只保留 `backdrop: "mineradio"` 的拒绝语义（Tauri 壳没有独立壁纸窗口），
+/// 以及把 `backdrop: "desktop"` 转交给 `desktop_mode_set`（兼容老 shim 直接调的情况）。
 #[tauri::command]
-pub async fn wallpaper_mode_set(enabled: bool, payload: Option<Value>) -> Value {
+pub async fn wallpaper_mode_set(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    enabled: bool,
+    payload: Option<Value>,
+) -> Value {
     let payload = payload.unwrap_or(Value::Null);
     let backdrop = payload
         .get("backdrop")
         .and_then(Value::as_str)
         .unwrap_or("desktop");
-    if !enabled {
-        let mut restored = false;
-        let mut state = lock_state();
-        if state.desktop_icons_hidden {
-            restored |= mineradio_native::desktop::set_icons_visible(true);
-        }
-        if let Some(hwnd) = p3_window_main_hwnd() {
-            if state.desktop_mode_pinned {
-                restored |= mineradio_native::desktop::unpin_from_desktop(hwnd);
-            }
-            if let Some(rect) = state.desktop_prev_rect.take() {
-                restored |= mineradio_native::desktop::restore_window_rect(
-                    hwnd,
-                    mineradio_native::desktop::WindowRect {
-                        x: rect.0,
-                        y: rect.1,
-                        width: rect.2,
-                        height: rect.3,
-                    },
-                );
-            }
-            let _ = mineradio_native::dwm::set_corner_preference(hwnd, true);
-        }
-        state.desktop_mode_pinned = false;
-        state.desktop_icons_hidden = false;
-        state.wallpaper_mode_enabled = false;
-        return json!({
-            "ok": true,
-            "enabled": false,
-            "restored": restored,
-            "status": wallpaper_mode_status_json("renderer-disabled"),
-        });
-    }
-    // `backdrop: "mineradio"` 在 Electron 里会新建一块全屏壁纸窗口并保留普通窗口交互；
-    // Tauri 壳没有独立壁纸窗口，如实拒绝，不伪造。只有 `backdrop: "desktop"`（完整桌面模式）
-    // 才走原生路径：窗口铺满虚拟屏 → 挂到桌面壁纸宿主 → 隐藏系统图标。
-    if backdrop != "desktop" {
+    if backdrop == "mineradio" {
         return json!({
             "ok": false,
             "enabled": false,
@@ -3192,52 +3156,7 @@ pub async fn wallpaper_mode_set(enabled: bool, payload: Option<Value>) -> Value 
             "status": wallpaper_mode_status_json("in-app-backdrop-unsupported"),
         });
     }
-    let Some(hwnd) = p3_window_main_hwnd() else {
-        return json!({
-            "ok": false,
-            "enabled": false,
-            "error": "WALLPAPER_HOST_UNAVAILABLE",
-            "status": wallpaper_mode_status_json("host-unavailable"),
-        });
-    };
-    // 与 Electron 一致：整桌模式期间壁纸由真实桌面提供，应用内 WE 会话必须停掉，
-    // 否则 engine 窗口会叠在挂到桌面下的主窗前面。退出时由渲染层按当前尺寸重开。
-    let suspended_session = {
-        let mut state = lock_state();
-        state.session.take()
-    };
-    if let Some(session) = suspended_session.as_ref() {
-        close_scene_session(session);
-    }
-    let previous_rect = mineradio_native::desktop::fill_virtual_screen(hwnd);
-    let pinned = mineradio_native::desktop::pin_to_desktop(hwnd);
-    let icons_hidden = mineradio_native::desktop::set_icons_visible(false);
-    let _ = mineradio_native::dwm::set_corner_preference(hwnd, false);
-    {
-        let mut state = lock_state();
-        state.wallpaper_mode_enabled = true;
-        state.desktop_mode_pinned = pinned;
-        state.desktop_icons_hidden = icons_hidden;
-        state.desktop_prev_rect =
-            previous_rect.map(|rect| (rect.x, rect.y, rect.width, rect.height));
-    }
-    if !pinned && !icons_hidden {
-        return json!({
-            "ok": false,
-            "enabled": false,
-            "error": "WALLPAPER_DESKTOP_UNAVAILABLE",
-            "status": wallpaper_mode_status_json("desktop-unavailable"),
-        });
-    }
-    json!({
-        "ok": true,
-        "enabled": true,
-        "active": true,
-        "interactive": true,
-        "pinned": pinned,
-        "iconsHidden": icons_hidden,
-        "status": wallpaper_mode_status_json("renderer-enabled"),
-    })
+    crate::p3::desktop::desktop_mode_set(app, window, enabled, Some(payload))
 }
 
 /// channel: mineradio-wallpaper-update（preload: updateWallpaperMode）

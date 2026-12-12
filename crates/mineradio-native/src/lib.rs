@@ -10,6 +10,7 @@
 //! 失败只应降级（例如拿不到 DWM 就回到 CSS 圆角），绝不能把应用带崩。
 
 pub mod desktop;
+pub mod desktop_mode;
 pub mod dwm;
 pub mod hid;
 

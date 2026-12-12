@@ -16,6 +16,9 @@ pub const COMMANDS_P3_WPE_JS: &str = include_str!("commands_p3_wpe.js");
 pub const COMMANDS_P3_MISC_JS: &str = include_str!("commands_p3_misc.js");
 // 自定义音源必须排在 files 之后：它覆写 importLocalMusicFiles（拖放路径 → 文件导入）。
 pub const COMMANDS_P3_CUSTOM_SOURCE_JS: &str = include_str!("commands_p3_custom_source.js");
+// 整桌模式：覆写 setWallpaperMode/setDesktopIconsVisible/updateDesktopIconShields 等，
+// 必须排在 wpe/misc 之后，避免被它们的降级实现盖回去。
+pub const COMMANDS_P3_DESKTOP_JS: &str = include_str!("commands_p3_desktop.js");
 
 const PORT_TOKEN: &str = "__MINERADIO_PORT__";
 const RELEASE_TOKEN: &str = "__MINERADIO_SYSTEM_RELEASE__";
@@ -35,7 +38,8 @@ pub fn shim_for(port: u16, system_release: &str) -> String {
 {COMMANDS_P3_HALO_JS}
 {COMMANDS_P3_WPE_JS}
 {COMMANDS_P3_MISC_JS}
-{COMMANDS_P3_CUSTOM_SOURCE_JS}"
+{COMMANDS_P3_CUSTOM_SOURCE_JS}
+{COMMANDS_P3_DESKTOP_JS}"
     )
 }
 

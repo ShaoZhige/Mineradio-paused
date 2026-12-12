@@ -3,6 +3,7 @@
 //! 前端覆写在 `src-tauri/src/bridge/commands_p3_*.js`。
 
 pub mod custom_source;
+pub mod desktop;
 pub mod files;
 pub mod halo;
 pub mod misc;

@@ -213,3 +213,12 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 - 已知缺口：整桌模式未真机冒烟（会动真实桌面，需用户手动点一次）；WPE 原生嵌入仍受 `capture_host_ready()`
   限制（Electron 的 desktopCapturer/DWM 缩略图合成层没搬）；Spotify SMTC 探针（实验代码、未进 main.js）未搬。
 - 下一刀：WPE 合成层（WGC `windows-capture`）或整桌模式真机回放对比（逐帧）。
+
+## 14. 2026-12-12 凌晨补记：整桌模式 runtime
+
+- 新增 `crates/mineradio-native/src/desktop_mode.rs`（IconHost/IconLayerGuard/主窗置底）+ `src-tauri/src/p3/desktop.rs`
+  （Overlay/Coexist 状态机、指针/guard 轮询）+ `commands_p3_desktop.js`（覆写 6 个方法）。
+- 关键纠正：整桌模式**不隐藏** Explorer 图标，用 ListView 背景色键透明 + 主窗 `HWND_BOTTOM`；`wpe.rs` 的
+  `wallpaper_mode_set` 已委托给 `desktop_mode_set`。
+- 验证：desktop+native nextest 249/249、全量闸门 10/10（1197 tests）、bridge 130/130。
+- 未做：shield 窗口、`workArea` 真实值、WPE 合成层、真机逐帧对比。

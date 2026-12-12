@@ -450,6 +450,11 @@ fn main() {
             p3::wpe::wallpaper_mode_set,
             p3::wpe::wallpaper_mode_update,
             p3::wpe::wallpaper_mode_status,
+            p3::desktop::desktop_mode_set,
+            p3::desktop::desktop_mode_update,
+            p3::desktop::desktop_mode_status,
+            p3::desktop::desktop_mode_set_icons_visible,
+            p3::desktop::desktop_mode_update_icon_shields,
         ])
         .build(tauri::generate_context!())
         .expect("构建 Tauri 应用失败")

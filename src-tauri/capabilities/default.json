@@ -148,6 +148,11 @@
     "allow-wallpaper-mode-update",
     "allow-wallpaper-mode-status",
     "allow-restore-window",
-    "allow-p3-misc-gesture-camera-request-permission"
+    "allow-p3-misc-gesture-camera-request-permission",
+    "allow-desktop-mode-set",
+    "allow-desktop-mode-update",
+    "allow-desktop-mode-status",
+    "allow-desktop-mode-set-icons-visible",
+    "allow-desktop-mode-update-icon-shields"
   ]
 }

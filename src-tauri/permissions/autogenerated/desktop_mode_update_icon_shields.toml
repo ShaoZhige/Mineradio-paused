@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-mode-update-icon-shields"
+description = "Enables the desktop_mode_update_icon_shields command without any pre-configured scope."
+commands.allow = ["desktop_mode_update_icon_shields"]
+
+[[permission]]
+identifier = "deny-desktop-mode-update-icon-shields"
+description = "Denies the desktop_mode_update_icon_shields command without any pre-configured scope."
+commands.deny = ["desktop_mode_update_icon_shields"]
