@@ -17,9 +17,9 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 第五十一~五十七刀（听歌上报、QQ 曲库/播放、酷狗 K1~K3、酷狗播放地址）
 **全部已提交并推送**（`78cb8d7` `3d83087` `b390760` `46c7e37` `64aa15a` `e44faf1` `fd2bb9b`）；
 **第五十八/五十九刀（汽水 14 条路由）已提交并推送（`3e5d66c`）**；
-**第六十刀（Spotify Web API 14 条路由）本次提交**。
+**第六十刀（Spotify Web API 14 条路由）已提交并推送（`13d6e4f`）**。
 
-- 分支：`tauri-rewrite` · HEAD `3e5d66c`（**已推送**，工作区干净）
+- 分支：`tauri-rewrite` · HEAD `13d6e4f`（**已推送**，工作区干净）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
   `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
@@ -1253,7 +1253,7 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 - 录制器的 `status` 含 `tokenFile` / `signatureBridge` 机器字段，**原样当输入**，
   不要试图在 Rust 侧重算；重算就必然和录制机器绑死。
 
-## 0.25 第六十刀：Spotify Web API 14 条（2026-12-10 12:4x，本次提交）
+## 0.25 第六十刀：Spotify Web API 14 条（2026-12-10 12:5x，已提交 `13d6e4f`）
 
 把 Spotify 除客户机通道外的 14 条路由从 501 变成真编排：
 `/api/spotify/{search,recommendations,user/playlists,playlist/tracks,album/detail,lyric,song/url,

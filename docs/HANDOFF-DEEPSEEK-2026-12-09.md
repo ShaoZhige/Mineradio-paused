@@ -8,7 +8,7 @@
 
 ## 1. 一句话状态
 
-分支 `tauri-rewrite`，HEAD = `3e5d66c`（已推送）；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀本次提交；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`），
+分支 `tauri-rewrite`，HEAD = `13d6e4f`（已推送）；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`），
 **汽水 14 条路由（第五十八/五十九刀）已提交并推送**（`qishui_library.rs` + `qishui_extra.rs`）。
 Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 98 / 125 条**，剩 27 条 501 桩（Spotify 25 + cuefield + custom-source）。
 网易云系**清零**，**QQ 系清零**，**酷狗系清零**，**汽水系清零**（数据读 14 条全接；`track_v2` 原生签名接口不搬，SEO 兜底）。
