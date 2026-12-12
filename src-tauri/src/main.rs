@@ -154,11 +154,60 @@ pub(crate) fn webview_extra_args() -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// 启动期 QA 隔离（P6 双壳并行 QA）。环境变量与 Electron `desktop/main.js` 同名同义。
+///
+/// 三个开关都只在显式设置时生效，未设置时下面的默认值让正常启动路径**完全不变**：
+///
+/// - `MINERADIO_STARTUP_QA_USER_DATA`：主窗口 WebView2 的 `data_directory`，同时登记到
+///   [`WebviewEnv`]，让官方登录窗口沿用同一套目录（`login_window.rs` 会再拼 provider 子目录）。
+///   相对路径按 Electron 的规则忽略（那里同样要求 `path.isAbsolute`）。
+/// - `MINERADIO_STARTUP_QA_HIDDEN=1`：建窗时 `.visible(false)`，不抢桌面焦点/不挡用户。
+/// - `MINERADIO_STARTUP_QA_EXIT_MS`：兜底自毁。QA 脚本崩了也不会留下隐藏进程；上限 120s，
+///   避免手滑传入超大值让进程活一整天。
+struct StartupQa {
+    user_data: Option<PathBuf>,
+    hidden: bool,
+    exit_ms: Option<u64>,
+}
+
+fn startup_qa_settings() -> StartupQa {
+    let user_data = std::env::var("MINERADIO_STARTUP_QA_USER_DATA")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute());
+    let hidden = std::env::var("MINERADIO_STARTUP_QA_HIDDEN")
+        .map(|value| value.trim() == "1")
+        .unwrap_or(false);
+    let exit_ms = std::env::var("MINERADIO_STARTUP_QA_EXIT_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(|ms| ms.min(120_000));
+    StartupQa {
+        user_data,
+        hidden,
+        exit_ms,
+    }
+}
+
 fn main() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("创建 tokio 运行时失败");
+
+    // QA 兜底：先于服务与窗口挂定时器，这样即使启动卡死也能自己收尸（不依赖 QA 脚本的 kill）。
+    let startup_qa = startup_qa_settings();
+    if let Some(ms) = startup_qa.exit_ms {
+        println!("[mineradio] startup QA：兜底退出定时器 {ms}ms");
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+            println!("[mineradio] startup QA：兜底退出到期，直接结束进程");
+            std::process::exit(0);
+        });
+    }
 
     // 日志先于服务就位，这样服务启动失败也能留痕（否则只剩一个控制台 panic）。
     let logger = locate_user_data_dir().map(|dir| Arc::new(Logger::for_scope(Scope::App, dir)));
@@ -261,6 +310,8 @@ fn main() {
                 .title("Mineradio")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(960.0, 600.0)
+                // QA 隐藏窗：只改可见性，不碰正常启动（未设环境变量时恒为 true）。
+                .visible(!startup_qa.hidden)
                 // 与 Electron 版逐项对齐（desktop/main.js 的 createWindowOnce）：
                 // `frame: false` + `transparent: true` + `backgroundColor: '#00000000'`。
                 // 窗口圆角是前端画的（`#desktop-window-shell` 的 clip-path），窗口本身
@@ -275,12 +326,29 @@ fn main() {
             if let Some(args) = &browser_args {
                 builder = builder.additional_browser_args(args);
             }
+            // WebView2 的 user data folder：QA 隔离目录优先于调试模式目录。
+            // 两者都是「和正常启动不同的 args 配一个专属目录」；同时设置时以 QA 为准，
+            // 这样 QA 结束后整个目录可以整份删掉，不污染用户的 WebView2 配置。
+            let effective_data_dir = startup_qa
+                .user_data
+                .clone()
+                .or_else(|| webview_debug.as_ref().map(|(_, dir)| dir.clone()));
+            if let Some(data_dir) = &effective_data_dir {
+                if !data_dir.is_dir() {
+                    if let Err(error) = std::fs::create_dir_all(data_dir) {
+                        println!(
+                            "[mineradio] startup QA：创建 data dir 失败（{}）：{error}",
+                            data_dir.display()
+                        );
+                    }
+                }
+            }
             // 登录窗口要复用整套环境，所以在这里登记一份。
             app.manage(WebviewEnv {
                 args: browser_args.clone(),
-                data_dir: webview_debug.as_ref().map(|(_, dir)| dir.clone()),
+                data_dir: effective_data_dir.clone(),
             });
-            if let Some((_, data_dir)) = &webview_debug {
+            if let Some(data_dir) = &effective_data_dir {
                 // 调试模式的额外参数和正常启动不同，必须分家：WebView2 要求同一个
                 // user data folder 始终配同一套 browser args。
                 builder = builder.data_directory(data_dir.clone());

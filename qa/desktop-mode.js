@@ -1,30 +1,20 @@
 'use strict';
 
-// 桌面模式 CDP 冒烟：启动隐藏 Electron，开启全屏桌面覆盖层，验证进入 interactive、
+// 桌面模式 CDP 冒烟：启动隐藏壳（Electron/Tauri 由 MINERADIO_QA_SHELL 选择），开启全屏桌面覆盖层，验证进入 interactive、
 // 覆盖层模式生效、窗口覆盖工作区，再关闭并确认恢复。
 // 需要真实 Windows 桌面（Explorer/Progman）。CI 无交互桌面时可用 MINERADIO_QA_ALLOW_SKIP=1 跳过。
 
-const { spawn } = require('child_process');
 const fs = require('fs');
-const http = require('http');
 const path = require('path');
 
-const ROOT = path.resolve(__dirname, '..');
+// P6 双壳 QA：MINERADIO_QA_SHELL=tauri 时同一份断言跑 Tauri 壳（默认 electron 保持原行为）。
+const { SHELL, launch, waitForPageTarget, stopShell, sleep } = require('./shell');
+
 const WORK = path.join(__dirname, '.tmp');
-const QA = path.join(WORK, 'desktop-userdata');
+// 每个壳一份独立的 userData/WebView2 data dir，避免 Electron profile 与 WebView2 profile 互相污染。
+const QA = path.join(WORK, `desktop-userdata-${SHELL}`);
 const PORT = Number(process.env.MINERADIO_QA_DESKTOP_PORT || 9433);
 const ALLOW_SKIP = process.env.MINERADIO_QA_ALLOW_SKIP === '1';
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function listTargets() {
-  return new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port: PORT, path: '/json/list' }, (res) => {
-      let body = '';
-      res.on('data', (c) => { body += c; });
-      res.on('end', () => { try { resolve(JSON.parse(body)); } catch (e) { reject(e); } });
-    }).on('error', reject);
-  });
-}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -33,12 +23,9 @@ function assert(condition, message) {
 (async () => {
   try { fs.rmSync(QA, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (_) { }
   fs.mkdirSync(QA, { recursive: true });
-  const env = Object.assign({}, process.env);
-  delete env.ELECTRON_RUN_AS_NODE;
-  delete env.NODE_OPTIONS;
-  env.MINERADIO_STARTUP_QA_HIDDEN = '1';
-  env.MINERADIO_STARTUP_QA_USER_DATA = QA;
-  const child = spawn(path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe'), ['.', `--remote-debugging-port=${PORT}`], { cwd: ROOT, env, stdio: 'ignore' });
+  // 隔离数据目录 + 隐藏 + 兜底退出三件套由 qa/shell.js 统一处理；两个壳同名同义。
+  const child = launch({ port: PORT, userData: QA });
+  console.log(`[qa] shell=${SHELL} port=${PORT} userData=${QA}`);
   let ws = null;
   let id = 0;
   const pending = new Map();
@@ -50,15 +37,10 @@ function assert(condition, message) {
   };
   const status = async () => evaluate("(async () => { const s = (await window.desktopWindow.getWallpaperModeStatus()) || {}; return s.status || {}; })()");
   try {
-    let target = null;
-    for (let i = 0; i < 90 && !target; i += 1) {
-      try {
-        const ts = await listTargets();
-        target = ts.find((t) => t.type === 'page' && /:3\d{3}/.test(t.url || '') && !/startup\.html/.test(t.url || '')) || null;
-      } catch (_) { }
-      if (!target) await sleep(500);
-    }
-    assert(target, 'CDP target not found');
+    // 两个壳共用同一套程序化等待：Tauri 的调试端口来自 MINERADIO_WEBVIEW2_DEBUG_PORT，
+    // 但 /json/list 的入口与 target 形状和 Electron 完全一致。
+    const target = await waitForPageTarget(PORT);
+    assert(target, `CDP target not found (shell=${SHELL}, port=${PORT})`);
     ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, { once: true }); ws.addEventListener('error', reject, { once: true }); });
     ws.addEventListener('message', (ev) => {
@@ -118,6 +100,9 @@ function assert(condition, message) {
     process.exitCode = 1;
   } finally {
     try { if (ws) ws.close(); } catch (_) { }
-    try { child.kill(); } catch (_) { }
+    // taskkill /T 连 WebView2 / Electron 子进程树一起收，别在 QA 之外留下运行中的 app。
+    // 桌面模式失败时也必须执行到这里 —— 覆盖层关掉/进程杀掉后桌面才会恢复。
+    stopShell(child);
+    await sleep(1000);
   }
 })();

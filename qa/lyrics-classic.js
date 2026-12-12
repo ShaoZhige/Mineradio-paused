@@ -1,28 +1,18 @@
 'use strict';
 
-// 流光歌词 CDP 冒烟：启动隐藏 Electron，注入一行六词歌词，验证渲染/逐词状态/动效/颜色/辉光开关。
+// 流光歌词 CDP 冒烟：启动隐藏壳（Electron/Tauri 由 MINERADIO_QA_SHELL 选择），注入一行六词歌词，验证渲染/逐词状态/动效/颜色/辉光开关。
 // 与 ztest 里的手工脚本不同，这里以断言为准，失败退出码非 0，可直接进 CI。
 
-const { spawn } = require('child_process');
 const fs = require('fs');
-const http = require('http');
 const path = require('path');
 
-const ROOT = path.resolve(__dirname, '..');
-const WORK = path.join(__dirname, '.tmp');
-const QA = path.join(WORK, 'userdata');
-const PORT = Number(process.env.MINERADIO_QA_PORT || 9432);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// P6 双壳 QA：MINERADIO_QA_SHELL=tauri 时同一份断言跑 Tauri 壳（默认 electron 保持原行为）。
+const { SHELL, launch, waitForPageTarget, stopShell, sleep } = require('./shell');
 
-function listTargets() {
-  return new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port: PORT, path: '/json/list' }, (res) => {
-      let body = '';
-      res.on('data', (c) => { body += c; });
-      res.on('end', () => { try { resolve(JSON.parse(body)); } catch (e) { reject(e); } });
-    }).on('error', reject);
-  });
-}
+const WORK = path.join(__dirname, '.tmp');
+// 每个壳一份独立的 userData/WebView2 data dir，避免 Electron profile 与 WebView2 profile 互相污染。
+const QA = path.join(WORK, `userdata-${SHELL}`);
+const PORT = Number(process.env.MINERADIO_QA_PORT || 9432);
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -31,12 +21,9 @@ function assert(condition, message) {
 (async () => {
   try { fs.rmSync(QA, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (_) { }
   fs.mkdirSync(QA, { recursive: true });
-  const env = Object.assign({}, process.env);
-  delete env.ELECTRON_RUN_AS_NODE;
-  delete env.NODE_OPTIONS;
-  env.MINERADIO_STARTUP_QA_HIDDEN = '1';
-  env.MINERADIO_STARTUP_QA_USER_DATA = QA;
-  const child = spawn(path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe'), ['.', `--remote-debugging-port=${PORT}`], { cwd: ROOT, env, stdio: 'ignore' });
+  // 隔离数据目录 + 隐藏 + 兜底退出三件套由 qa/shell.js 统一处理；两个壳同名同义。
+  const child = launch({ port: PORT, userData: QA });
+  console.log(`[qa] shell=${SHELL} port=${PORT} userData=${QA}`);
   let ws = null;
   let id = 0;
   const pending = new Map();
@@ -46,16 +33,59 @@ function assert(condition, message) {
     if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
     return res.result.value;
   };
-  try {
-    let target = null;
-    for (let i = 0; i < 90 && !target; i += 1) {
-      try {
-        const ts = await listTargets();
-        target = ts.find((t) => t.type === 'page' && /:3\d{3}/.test(t.url || '') && !/startup\.html/.test(t.url || '')) || null;
-      } catch (_) { }
-      if (!target) await sleep(500);
+  // 当前“活着”的歌词行。被替换下来的行会短暂保留为 .is-out 幽灵（280ms 后移除），
+  // 按第一个 .folia-classic-line 取会拿到幽灵并读到旧状态，所以所有读取都排除 .is-out。
+  const LIVE_LINE = "document.querySelector('#folia-classic-lyrics .folia-classic-line:not(.is-out)')";
+  // 隐藏壳会节流 rAF（见 16-folia-classic-lyrics.js 里 __mineradioFoliaTick 的注释），
+  // 词典就绪后的重建、镜头过渡都可能晚于固定 sleep，所以读状态一律「手动推帧 + 轮询等到位」。
+  const waitForEval = async (expression, ok, timeoutMs = 2500) => {
+    const deadline = Date.now() + timeoutMs;
+    let last = null;
+    for (;;) {
+      last = await evaluate(expression);
+      if (ok(last) || Date.now() >= deadline) return last;
+      // 隐藏壳的 rAF 会被节流；每次轮询都顺手推一帧，让状态机真正向前走。
+      await evaluate("document.body.classList.remove('empty-home-active','splash-active'); window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'pump'");
+      await sleep(80);
     }
-    assert(target, 'CDP target not found');
+  };
+  const settleFoliaState = "(function(){var r=document.getElementById('folia-classic-lyrics');var lines=r?r.querySelectorAll('.folia-classic-line'):[];var live=r?r.querySelector('.folia-classic-line:not(.is-out)'):null;return {show:!!(r&&r.classList.contains('show')),total:lines.length,out:r?r.querySelectorAll('.folia-classic-line.is-out').length:0,words:live?live.querySelectorAll('.folia-classic-word').length:0,err:window.__mineradioFoliaLastError||null,style:(typeof fx!=='undefined'?fx.lyricStyle:null),lines:(typeof lyricsLines!=='undefined'?lyricsLines.length:null),token:(typeof trackSwitchToken!=='undefined'?trackSwitchToken:null),body:[].slice.call(document.body.classList)};})()";
+  const isSettled = (s) => !!s && s.show && s.total === 1 && s.out === 0 && s.words === 6;
+  // Tauri 壳的页面启动比 Electron 晚一拍：splash 收尾后会补 empty-home-active 等 home 空态类，
+  // foliaLyricsUsable() 见到它们就 clearOverlay。先等启动流程落定，再注入歌词。
+  const waitForAppStartup = async (timeoutMs = 6000) => {
+    const deadline = Date.now() + timeoutMs;
+    let last = null;
+    for (;;) {
+      last = await evaluate("(function(){var s=document.getElementById('splash');var b=document.body;return {splashHidden:!!(s&&s.classList.contains('hide')),splashActive:!!(b&&b.classList.contains('splash-active')),progressed:!!(b&&(b.classList.contains('home-wallpaper-preview')||b.classList.contains('cursor-hidden')||b.classList.contains('simple-mode'))),hooks:typeof setLyricStyle==='function'&&typeof lyricsLines!=='undefined',body:[].slice.call(document.body.classList)};})()");
+      if (last && last.hooks && (last.splashHidden || !last.splashActive || last.progressed)) return last;
+      if (Date.now() >= deadline) {
+        console.log('app-startup-timeout:', JSON.stringify(last));
+        return last;
+      }
+      await sleep(200);
+    }
+  };
+  // 词典就绪后的重建 / 切歌 quiet 窗口都会 clearOverlay，等叠层重新 show 且只剩一行 6 词活动行。
+  const settleFolia = async (timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
+    let last = null;
+    for (;;) {
+      await evaluate("document.body.classList.remove('empty-home-active','splash-active'); window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'tick'");
+      last = await evaluate(settleFoliaState);
+      if (isSettled(last)) return last;
+      if (Date.now() >= deadline) {
+        console.log('folia-settle-timeout:', JSON.stringify(last));
+        return last;
+      }
+      await sleep(80);
+    }
+  };
+  try {
+    // 两个壳共用同一套程序化等待：Tauri 的调试端口来自 MINERADIO_WEBVIEW2_DEBUG_PORT，
+    // 但 /json/list 的入口与 target 形状和 Electron 完全一致。
+    const target = await waitForPageTarget(PORT);
+    assert(target, `CDP target not found (shell=${SHELL}, port=${PORT})`);
     ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, { once: true }); ws.addEventListener('error', reject, { once: true }); });
     ws.addEventListener('message', (ev) => {
@@ -75,6 +105,8 @@ function assert(condition, message) {
       if (await evaluate("typeof setLyricStyle === 'function' && typeof lyricsLines !== 'undefined'")) break;
       await sleep(250);
     }
+    const startup = await waitForAppStartup();
+    console.log('startup:', JSON.stringify(startup));
     await evaluate("if (typeof dismissSplash === 'function') dismissSplash({ instant: true }); 'ok'");
     await sleep(1200);
     await evaluate("var st=document.createElement('style'); st.id='folia-qa-hide-ui'; st.textContent='#empty-home,#search-area,#top-actions,#playlist-panel,#bottom-bar,.bottom-bar,#player-bar,#top-bar,#home-dashboard,#home-shell,#home-view{display:none!important}'; document.head.appendChild(st); 'ui hidden'");
@@ -84,7 +116,7 @@ function assert(condition, message) {
     // "camera follows the active word" assertion cannot test anything.
     await evaluate("var text='晚风穿过城市灯火慢慢亮起'; var words=[]; var chunks=['晚风','穿过','城市','灯火','慢慢','亮起']; var c0=0; for(var i=0;i<chunks.length;i++){var w=chunks[i]; words.push({text:w,t:0.6+i*0.5,d:0.5,c0:c0,c1:c0+w.length}); c0+=w.length;} lyricsLines=[{t:0.6,duration:3.4,text:text,words:words,charCount:text.length,source:'yrc-word',translation:'晚风穿过城市，灯火慢慢亮起'}]; window.__foliaNow=1.2; getAdjustedLyricPlaybackTime=function(){return window.__foliaNow;}; document.body.classList.remove('empty-home-active','splash-active'); fx.lyricStyle='classic'; if(typeof updateLyricStyleControls==='function')updateLyricStyleControls(); 'ok'");
     for (let i = 0; i < 6; i += 1) {
-      await evaluate("window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'tick'");
+      await evaluate("document.body.classList.remove('empty-home-active','splash-active'); window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'tick'");
       await sleep(200);
     }
     await sleep(350);
@@ -98,15 +130,15 @@ function assert(condition, message) {
     assert(dictState.ready, 'jieba dictionary did not load in the app runtime');
     assert(dictState.words.length === 1 && dictState.words[0] === '愿与愁', 'known single-character title was not merged: ' + JSON.stringify(dictState.words));
     // The dictionary-ready rebuild retires the previous line into a 280ms ghost.
-    await sleep(400);
-    const state = await evaluate("(function(){var root=document.getElementById('folia-classic-lyrics');var chars=root?root.querySelectorAll('.folia-classic-word'):[];return {shown:!!(root&&root.classList.contains('show')),words:chars.length,active:root?root.querySelectorAll('.folia-classic-word.is-active').length:0,passed:root?root.querySelectorAll('.folia-classic-word.is-passed').length:0,waiting:root?root.querySelectorAll('.folia-classic-word.is-waiting').length:0};})()");
+    await settleFolia();
+    const state = await waitForEval("(function(){var root=document.getElementById('folia-classic-lyrics');var line=" + LIVE_LINE + ";var chars=line?line.querySelectorAll('.folia-classic-word'):[];return {shown:!!(root&&root.classList.contains('show')),words:chars.length,active:line?line.querySelectorAll('.folia-classic-word.is-active').length:0,passed:line?line.querySelectorAll('.folia-classic-word.is-passed').length:0,waiting:line?line.querySelectorAll('.folia-classic-word.is-waiting').length:0};})()", (s) => !!s && s.shown && s.words === 6, 3000);
     console.log('state:', JSON.stringify(state));
     assert(state.shown, 'overlay is not shown');
     assert(state.words === 6, `expected 6 words, got ${state.words}`);
     assert(state.active >= 1, 'no active word');
     assert(state.passed >= 1, 'no passed word');
     assert(state.active + state.passed + state.waiting === 6, 'word state counts do not add up');
-    const pose = await evaluate("(function(){var root=document.getElementById('folia-classic-lyrics');var line=root&&root.querySelector('.folia-classic-line');var cs=line?getComputedStyle(line):null;var act=line&&line.querySelector('.folia-classic-word.is-active');var all=line?Array.prototype.slice.call(line.querySelectorAll('.folia-word-ring')):[];var hosts=line?line.querySelectorAll('.folia-word-rings'):[];var layer=hosts[0];var host=layer&&layer.parentNode; return {inline:line?line.style.transform:'',computed:cs?cs.transform:'none',order:line?Array.prototype.map.call(line.querySelectorAll('.folia-classic-word'),function(w){return w.dataset.text||w.textContent;}).join(''):'',camera:line?line.style.translate:'',ringCount:all.length,hostCount:hosts.length,activeRings:act?act.querySelectorAll('.folia-word-ring').length:0,hostActive:!!(host&&host.classList.contains('is-active')),hostDisplay:layer?getComputedStyle(layer).display:'',hostIndex:host?Array.prototype.indexOf.call(line.querySelectorAll('.folia-classic-word'),host):-1,ringWidths:all.map(function(r){return parseFloat(getComputedStyle(r).width);}),ringLefts:all.map(function(r){return parseFloat(getComputedStyle(r).left);}),wordDur:act?getComputedStyle(act).animationDuration:'',wordDelay:act?getComputedStyle(act).animationDelay:'',lineDur:line?line.style.animationDuration:''};})()");
+    const pose = await evaluate("(function(){var root=document.getElementById('folia-classic-lyrics');var line=root&&root.querySelector('.folia-classic-line:not(.is-out)');var cs=line?getComputedStyle(line):null;var act=line&&line.querySelector('.folia-classic-word.is-active');var all=line?Array.prototype.slice.call(line.querySelectorAll('.folia-word-ring')):[];var hosts=line?line.querySelectorAll('.folia-word-rings'):[];var layer=hosts[0];var host=layer&&layer.parentNode; return {inline:line?line.style.transform:'',computed:cs?cs.transform:'none',order:line?Array.prototype.map.call(line.querySelectorAll('.folia-classic-word'),function(w){return w.dataset.text||w.textContent;}).join(''):'',camera:line?line.style.translate:'',ringCount:all.length,hostCount:hosts.length,activeRings:act?act.querySelectorAll('.folia-word-ring').length:0,hostActive:!!(host&&host.classList.contains('is-active')),hostDisplay:layer?getComputedStyle(layer).display:'',hostIndex:host?Array.prototype.indexOf.call(line.querySelectorAll('.folia-classic-word'),host):-1,ringWidths:all.map(function(r){return parseFloat(getComputedStyle(r).width);}),ringLefts:all.map(function(r){return parseFloat(getComputedStyle(r).left);}),wordDur:act?getComputedStyle(act).animationDuration:'',wordDelay:act?getComputedStyle(act).animationDelay:'',lineDur:line?line.style.animationDuration:''};})()");
     console.log('pose:', JSON.stringify(pose));
     assert(pose.inline && pose.inline.indexOf('rotate(') >= 0, 'line has no random rotation');
     assert(pose.computed.indexOf('matrix(') === 0, 'line pose must stay 2D (no perspective)');
@@ -123,8 +155,10 @@ function assert(condition, message) {
     if (pose.hostIndex >= 0) {
       const hostTime = 0.75 + pose.hostIndex * 0.5;
       await evaluate("window.__foliaNow=" + hostTime + "; window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'host'");
-      await sleep(60);
-      const hostState = await evaluate("(function(){var line=document.querySelector('#folia-classic-lyrics .folia-classic-line');var layer=line&&line.querySelector('.folia-word-rings');return {active:!!(layer&&layer.parentNode.classList.contains('is-active')),display:layer?getComputedStyle(layer).display:'',rings:layer?layer.querySelectorAll('.folia-word-ring').length:0};})()");
+      const hostExpr = "(function(){var line=" + LIVE_LINE + ";var layer=line&&line.querySelector('.folia-word-rings');return {active:!!(layer&&layer.parentNode.classList.contains('is-active')),display:layer?getComputedStyle(layer).display:'',rings:layer?layer.querySelectorAll('.folia-word-ring').length:0};})()";
+      // 隐藏壳里镜头/状态更新可能晚一拍，轮询等 host 词亮起；超时交给下面的断言报失败。
+      let hostState = await waitForEval(hostExpr, (s) => !!s && s.active === true && s.display === 'block');
+      if (!hostState) hostState = { active: false, display: '', rings: 0 };
       console.log('ring-host:', JSON.stringify(hostState));
       assert(hostState.active, 'ring host word did not become active');
       assert(hostState.display === 'block', 'halo layer did not show on its active host');
@@ -143,16 +177,16 @@ function assert(condition, message) {
     await sleep(80);
     await evaluate("fx.lyricMotionStyle='glitch'; fx.lyricOffsetX=0.9; fx.lyricOffsetY=-0.4; fx.lyricTiltY=14; fx.lyricScale=0.92; fx.lyricLetterSpacing=1.5; window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'motion'");
     await sleep(450);
-    const motion = await evaluate("(function(){var r=document.getElementById('folia-classic-lyrics');var l=r&&r.querySelector('.folia-classic-line');return {motion:r&&r.dataset.motion,transform:r&&r.style.transform,spacing:l&&getComputedStyle(l).letterSpacing};})()");
+    const motion = await evaluate("(function(){var r=document.getElementById('folia-classic-lyrics');var l=r&&r.querySelector('.folia-classic-line:not(.is-out)');return {motion:r&&r.dataset.motion,transform:r&&r.style.transform,spacing:l&&getComputedStyle(l).letterSpacing};})()");
     console.log('motion:', JSON.stringify(motion));
     assert(motion.motion === 'glitch', 'motion style did not apply');
     assert(/scale|translate|rotate/.test(motion.transform || ''), 'motion transform missing');
     await evaluate("fx.lyricMotionStyle='float'; fx.lyricOffsetX=0; fx.lyricOffsetY=0; fx.lyricTiltY=0; fx.lyricScale=1; fx.lyricLetterSpacing=0; setLyricColorCustom('#ff7a59', true); window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'reset'");
     await sleep(500);
-    const color = await evaluate("(function(){var b=document.querySelector('.folia-classic-body');return b?getComputedStyle(b).color:null;})()");
+    const color = await evaluate("(function(){var l=document.querySelector('#folia-classic-lyrics .folia-classic-line:not(.is-out)');var b=l&&l.querySelector('.folia-classic-body');return b?getComputedStyle(b).color:null;})()");
     console.log('color:', color);
     assert(color && color !== 'rgb(255, 255, 255)', 'custom color did not apply');
-    const glow = await evaluate("(async function(){function wait(ms){return new Promise(function(r){setTimeout(r,ms);});}function read(){var root=document.getElementById('folia-classic-lyrics');var body=root&&root.querySelector('.folia-classic-word.is-active .folia-classic-body');return {level:root?root.style.getPropertyValue('--folia-glow-level'):null,rgb:root?root.style.getPropertyValue('--folia-glow-rgb'):null,shadow:body?getComputedStyle(body).textShadow:null};}fx.lyricGlow=false;window.__mineradioFoliaTick&&window.__mineradioFoliaTick();await wait(500);var off=read();fx.lyricGlow=true;fx.lyricGlowStrength=0.85;fx.lyricGlowLinked=true;window.__mineradioFoliaTick&&window.__mineradioFoliaTick();await wait(500);var full=read();fx.lyricGlowLinked=false;fx.lyricGlowColor='#ff0000';window.__mineradioFoliaTick&&window.__mineradioFoliaTick();await wait(500);var custom=read();fx.lyricGlowStrength=0.28;fx.lyricGlowLinked=true;window.__mineradioFoliaTick&&window.__mineradioFoliaTick();await wait(500);return {off:off,full:full,custom:custom};})()");
+    const glow = await evaluate("(async function(){function wait(ms){return new Promise(function(r){setTimeout(r,ms);});}function read(){var root=document.getElementById('folia-classic-lyrics');var body=document.querySelector('#folia-classic-lyrics .folia-classic-line:not(.is-out) .folia-classic-word.is-active .folia-classic-body');return {level:root?root.style.getPropertyValue('--folia-glow-level'):null,rgb:root?root.style.getPropertyValue('--folia-glow-rgb'):null,shadow:body?getComputedStyle(body).textShadow:null};}fx.lyricGlow=false;window.__mineradioFoliaTick&&window.__mineradioFoliaTick();await wait(500);var off=read();fx.lyricGlow=true;fx.lyricGlowStrength=0.85;fx.lyricGlowLinked=true;window.__mineradioFoliaTick&&window.__mineradioFoliaTick();await wait(500);var full=read();fx.lyricGlowLinked=false;fx.lyricGlowColor='#ff0000';window.__mineradioFoliaTick&&window.__mineradioFoliaTick();await wait(500);var custom=read();fx.lyricGlowStrength=0.28;fx.lyricGlowLinked=true;window.__mineradioFoliaTick&&window.__mineradioFoliaTick();await wait(500);return {off:off,full:full,custom:custom};})()");
     console.log('glow:', JSON.stringify(glow));
     assert(Number(glow.off.level) === 0, 'glow off level is not 0');
     assert(Number(glow.full.level) > 1, 'glow strength did not scale up');
@@ -163,11 +197,21 @@ function assert(condition, message) {
     // incoming node inherits the previous pose. This is the regression that
     // produced the sideways jump and the double-image stutter at every switch.
     await evaluate("lyricsLines=[{t:0.6,duration:2.0,text:text,words:words,charCount:text.length,source:'yrc-word'},{t:2.8,duration:2.0,text:'第二行测试文字',words:[{text:'第二',t:2.8,d:0.5,c0:0,c1:2},{text:'行测',t:3.3,d:0.5,c0:2,c1:4},{text:'试文',t:3.8,d:0.5,c0:4,c1:6},{text:'字',t:4.3,d:0.5,c0:6,c1:7}],charCount:7,source:'yrc-word'}]; window.__foliaNow=1.2; window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'two-lines'");
-    // 入场动画会临时覆盖 inline translate（0.18s），必须等它跑完再读 computed，
-    // 否则 pre 采到的是动画中间值，和切行时冻结的 inline 值对不上，断言会偶发失败。
-    await sleep(280);
-    const pre = await evaluate("(function(){var l=document.querySelector('#folia-classic-lyrics .folia-classic-line.is-in');var cs=l?getComputedStyle(l):null;return {cam:cs?(parseFloat(cs.translate)||0):0,rotate:cs?cs.rotate:'',left:l?l.offsetLeft:-1,top:l?l.offsetTop:-1};})()");
-    await evaluate("window.__foliaNow=3.2; window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'switch'");
+    // 镜头的 translate 有 .55s 过渡；隐藏壳 rAF 被节流时相机只在我们手动 tick 后写入。
+    // 轮询等到 computed translate 连续两次稳定在离中位置；最后把「读 pre」和「切到 3.2s 行」
+    // 放进同一次 evaluate，避免 drift 旋转在两次 CDP 往返之间继续变化导致偶发比对失败。
+    const preExpr = "(function(){var l=document.querySelector('#folia-classic-lyrics .folia-classic-line:not(.is-out)');var cs=l?getComputedStyle(l):null;return {cam:cs?(parseFloat(cs.translate)||0):0,rotate:cs?cs.rotate:'',left:l?l.offsetLeft:-1,top:l?l.offsetTop:-1};})()";
+    let pre = null;
+    let prevCam = null;
+    for (let k = 0; k < 40; k += 1) {
+      pre = await evaluate(preExpr);
+      const cam = pre && pre.cam;
+      if (cam != null && Math.abs(cam) > 0.2 && prevCam != null && Math.abs(cam - prevCam) < 0.05) break;
+      prevCam = cam;
+      await evaluate("document.body.classList.remove('empty-home-active','splash-active'); window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'pump'");
+      await sleep(80);
+    }
+    pre = await evaluate("(function(){var l=document.querySelector('#folia-classic-lyrics .folia-classic-line:not(.is-out)');var cs=l?getComputedStyle(l):null;var p={cam:cs?(parseFloat(cs.translate)||0):0,rotate:cs?cs.rotate:'',left:l?l.offsetLeft:-1,top:l?l.offsetTop:-1};window.__foliaNow=3.2;window.__mineradioFoliaTick&&window.__mineradioFoliaTick();return p;})()");
     await sleep(150);
     const seam = await evaluate("(function(){var root=document.getElementById('folia-classic-lyrics');var out=root&&root.querySelector('.folia-classic-line.is-out');var inn=root&&root.querySelector('.folia-classic-line.is-in');var ocs=out?getComputedStyle(out):null;return {outCam:out?(parseFloat(out.style.translate)||0):0,outTranslate:ocs?ocs.translate:'',outRotate:ocs?ocs.rotate:'',outDur:out?parseFloat(out.style.animationDuration):0,outAnims:out?out.getAnimations().map(function(a){return {name:a.animationName,dur:a.effect&&a.effect.getTiming().duration};}):[],outLeft:out?out.offsetLeft:-1,outTop:out?out.offsetTop:-1,inCount:root?root.querySelectorAll('.folia-classic-line.is-in').length:0,outCount:root?root.querySelectorAll('.folia-classic-line.is-out').length:0,prev:inn?inn.style.getPropertyValue('--pose-prev-transform'):'',inDur:inn?inn.style.animationDuration:''};})()");
     console.log('pre-switch:', JSON.stringify(pre));
@@ -208,6 +252,8 @@ function assert(condition, message) {
     process.exitCode = 1;
   } finally {
     try { if (ws) ws.close(); } catch (_) { }
-    try { child.kill(); } catch (_) { }
+    // taskkill /T 连 WebView2 / Electron 子进程树一起收，别在 QA 之外留下运行中的 app。
+    stopShell(child);
+    await sleep(800);
   }
 })();

@@ -135,6 +135,8 @@
     "build:win:dir": "electron-builder --win dir",
     "qa:lyrics": "node qa/lyrics-classic.js",
     "qa:desktop": "node qa/desktop-mode.js",
+    "qa:lyrics:tauri": "node qa/lyrics-classic.js --shell=tauri",
+    "qa:desktop:tauri": "node qa/desktop-mode.js --shell=tauri",
     "gate": "node scripts/gate.js",
     "parity:status": "node scripts/parity-status.js",
     "port:status": "node scripts/port-status.js",
