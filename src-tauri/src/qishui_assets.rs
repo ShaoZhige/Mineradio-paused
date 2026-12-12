@@ -329,6 +329,11 @@ pub fn resolve_asset_dir() -> std::path::PathBuf {
             if candidate.is_dir() {
                 return candidate;
             }
+            // 安装版：Tauri 的 resources 落在 `<exe>/resources/` 下。
+            let candidate = dir.join("resources").join("server").join("qishui-auth-v6");
+            if candidate.is_dir() {
+                return candidate;
+            }
             // `npm run desktop:build` 把产物放在 `E:\mr-target\debug\`，与仓库不同级。
             let candidate = dir
                 .join("..")

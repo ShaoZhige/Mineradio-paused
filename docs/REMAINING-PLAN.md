@@ -232,7 +232,7 @@ windows-sys）；DWM / HID / 图标层 / 整桌 / WPE 全部未搬。Electron �
 
 ### 3.3 刀序与验收
 
-- P5-1 `tauri bundle` 配置 + 本地能出 Setup.exe（默认 NSIS 页）→ 干净 Win 安装→启动→`desktop:probe` 17/17。
+- P5-1 **完成（2026-12-12）** `tauri bundle` 配置 + 本地出 Setup.exe（默认 NSIS 页，15.69 MiB，含 public/qishui-auth-v6/apple-music/icons resources）→ 安装到 `%LOCALAPPDATA%\Mineradio` → `desktop:probe` 17/17（含「复制安装目录 + 藏起仓库 public」的自包含验证）。遗留：产物命名对齐（`Mineradio-<ver>-Setup.exe`）留 P5-2。
 - P5-2 NSIS 自定义页移植（7 语言 + 固定盘逻辑 + 旧卸载器清理）。
 - P5-3 CI windows job + `NOTICE.md` + `docs/THIRD_PARTY_PORTS.md` 更新。
 - P5-4 更新提示端到端：改 `latest.yml` 版本 → 前端提示出现 → 点开 GitHub Releases。

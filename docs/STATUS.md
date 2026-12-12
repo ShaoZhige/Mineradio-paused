@@ -1988,8 +1988,8 @@ Spotify 的 partner(pathfinder) 通道已接（第七十刀）：有用户令牌
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | P3 | `desktopWindow` 130 项契约（**已接 130/130**，§0.38 全量桥接；含同步 XHR 与文件拖入） | **完成（2026-12-11，待真机冒烟）** · 偏差见 §0.38 |
-| P4 | 原生层（圆角 / DWM / HID / 壁纸宿主 / 桌面模式） | 未开始 · 方案见 §2；**整桌模式+图标层 v1 必带（用户 2026-12-11 拍板）**，观感必须与 v3.3.0 一模一样 |
-| P5 | NSIS 自定义模板（**全部 7 种语言**）+ 打包 / CI + **更新只提示、不自动下载**（与 Electron 一致，不引入 updater） | 未开始 · 方案见 §3 |
+| P4 | 原生层（圆角 / DWM / HID / 壁纸宿主 / 桌面模式） | **完成（2026-12-12，7 项全落地；逐项验证见 `docs/P4-VERIFICATION.md`）** · 整桌模式+图标层 v1 必带已实现 |
+| P5 | NSIS 自定义模板（**全部 7 种语言**）+ 打包 / CI + **更新只提示、不自动下载**（与 Electron 一致，不引入 updater） | **P5-1 完成（2026-12-12）**：NSIS 当前用户安装 + resources 打包，安装→启动→`desktop:probe` 17/17；P5-2/3/4 未开始 · 方案见 §3 |
 | P6 | 双壳并行 QA、`main` 切 Tauri、Electron 归档 tag | 未开始 · 方案见 §4 |
 
 **计划正文 = `docs/REMAINING-PLAN.md`**（每阶段：现状证据 / 先例链接 / 刀序 / 验收 / 止损；
@@ -2284,3 +2284,31 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
 - 偏差：这是对冻结前端（v3.3.0）的**有意修补**（Electron 同样存在该 bug，但 Electron 没有这些桥命令，
   行为保持原样）；已在 HANDOFF §20 记录。
 - 验证：`node --check` 通过；全量闸门 10/10（js 步骤含 provider 静态检查），1224 tests 不变。
+
+## 0.50 第八十三刀：P5-1 打包链（NSIS 当前用户安装 + resources）（2026-12-12，本刀提交）
+
+- 目标（`docs/REMAINING-PLAN.md` §3.3 P5-1）：`tauri bundle` 配置 → 本地出 Setup.exe（默认 NSIS 页）
+  → 干净 Win 安装 → 启动 → `desktop:probe` 17/17。
+- `src-tauri/tauri.conf.json`：`bundle.active=true`、`version` 3.3.0、`targets=["nsis"]`、
+  `windows.nsis`（`installMode="currentUser"`、`languages` 6 个 NSIS 语言覆盖 7 个 locale、
+  `displayLanguageSelector=true`、`lzma`）、`resources` 映射：
+  `../public→public`、`../server/qishui-auth-v6→server/qishui-auth-v6`、
+  `../build/apple-music-native/windows→apple-music/windows`、`icons→icons`。
+- 产物：`npx tauri build --bundles nsis`（release 1m45s）→
+  `D:\mr-target\release\bundle\nsis\Mineradio_3.3.0_x64-setup.exe`（15.69 MiB，含 resources；无 resources 时 7.67 MiB）。
+- 验收证据：
+  - `/S` 静默安装到 `%LOCALAPPDATA%\Mineradio`（用户级，57 MB），目录含 `public/`、`server/qishui-auth-v6/`、
+    `apple-music/windows/`、`icons/`、`uninstall.exe`；
+  - `ztest/probe-desktop-ipc.js` 对安装版连跑两次 **17/17、0 失败**（含窗口状态/全屏/圆角/桥接/彩蛋/退出）；
+  - **自包含验证**：把安装目录整份复制到 `D:\Temp\mr-clean-test`，临时把仓库 `public/` 改名藏起，
+    从复制目录启动 —— 页面正常加载（title=Mineradio、`window.desktopWindow` 在场），证明资源来自安装包而非仓库回退；
+  - 卸载干净（`uninstall.exe /S` 后目录消失）。
+- 两个坑（都已写进探针）：
+  1. 关闭行为是持久偏好（共用 `%APPDATA%\Mineradio`）：偏好为 `tray` 时 `window.desktopWindow.close()`
+     只隐藏窗口、进程故意不退，探针会误判「window_close 后进程还活着」。探针关闭步骤先
+     `setCloseBehavior("exit")` 再 `close()`。
+  2. 启动 splash 未退场时 `body` 背景/圆角读数是过渡态（`rgb(0,0,0)`、`clipPath=none`），探针先等
+     `#desktop-window-shell` 出现且 `body.splash-active` 退场。
+- 未做（留给 P5-2/3）：`artifactName`/`win.executableName` 与 Electron 产物命名对齐（当前默认
+  `Mineradio_3.3.0_x64-setup.exe`）、NSIS 自定义页 7 语言（产物命名在 P5-2 换模板时一起收）。
+- 验证：全量闸门 10/10（1224 tests）。

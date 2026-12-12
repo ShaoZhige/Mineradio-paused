@@ -279,3 +279,15 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 - 「全部退出」原来只发四个服务端 logout，桥命令没发 → WebView2 旧会话残留 → 下次自动登录。
 - 已在 `public/js/modules/08-account/04-user-modal-logout.js` 补 `clearDesktopProviderLogin()` 并并入
   全部退出；这是对冻结前端的**有意修补**（Electron 行为不变，因为它没有这些桥命令）。
+
+## 21. 2026-12-12 晚补记：P5-1 打包链
+
+- `tauri.conf.json` 打开 `bundle`（NSIS `currentUser`、6 个 NSIS 语言 = 7 个 locale、lzma、图标）并加
+  `resources`：`public/`、`server/qishui-auth-v6/`、`apple-music/windows/`（companion）、`icons/`。
+- 产物 `Mineredio_3.3.0_x64-setup.exe`（15.69 MiB）→ `/S` 装到 `%LOCALAPPDATA%\Mineradio`（57 MB）→
+  `desktop:probe` 17/17（连跑两次）。
+- **自包含已证明**：安装目录整份复制到 `D:\Temp`、把仓库 `public/` 临时改名藏起后仍能正常启动 ——
+  资源确实来自安装包。
+- 探针补了两个环境假设：先 `setCloseBehavior("exit")` 再关窗（持久 tray 偏好会让 close 只隐藏窗口）；
+  等 splash 退场后再读 body/clipPath。
+- 未做：产物命名对齐 Electron（`Mineradio-<ver>-Setup.exe`）——P5-2 换模板时一起收。
