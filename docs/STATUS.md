@@ -2464,3 +2464,13 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
   - `#desktop-mode-control-panel` 换成与 DIY/搜索面板同配方：`var(--glass-bg)` 渐变 + `1px rgba(0,245,212,.16)` 细边 + `var(--glass-shadow)` + `blur(44px) saturate(1.34)`。
 - **为什么在整桌模式下也成立**：整桌模式窗口本身逐像素透明，玻璃渐变里的 alpha 直接透出桌面壁纸，所以看上去是「真玻璃」而不是一块黑；backdrop-filter 在没有页内背景时无副作用。
 - **验证**：dev 构建真机核过计算样式（handle：渐变/描边/blur 26px saturate1.34；panel：`--glass-bg` 生效，面板底色已是渐变）；闸门 10/10（1224 tests）。
+
+## 0.58 商籁补译文 + 流光/商籁译文接入 DIY（2026-12-13）
+
+- **现象**：用户反馈商籁（sonnet）样式没有歌词译文；流光的译文大小/透明度/距离也没有跟随 DIY 面板的「双语翻译」三项滑杆。
+- **修法**：
+  - `public/js/modules/02-visual/18-folia-sonnet-lyrics.js`：DOM 增加 `.folia-sonnet-translation`，`tick()` 每帧按播放时间取当前行 `translation` 渲染；`syncTranslation()` 写入 `--folia-translation-scale/opacity/lift` 三个 CSS 变量，并受「双语翻译」开关（`lyricTranslationMode !== off`）控制。
+  - `public/js/modules/02-visual/16-folia-classic-lyrics.js`：`syncTranslationStyle()` 同样每帧写三个变量、按开关控制显隐；原来写死的 `font-size: clamp(13px,1.05vw,17px)` 改为乘 `--folia-translation-scale`。
+  - `public/css/lyrics.css`：`.folia-classic-translation` 用上三个变量；新增 `.folia-sonnet-translation`（与流光同观感：居中、`max-width:72vw`、ellipsis、`rgba(205,228,255,.58)`）。
+- **验证**（QA 隐藏壳 + CDP 注入两行带译文歌词）：商籁 `.folia-sonnet-translation` 文本 = 「你好，世界」；`--folia-translation-scale/opacity/lift` = 0.8/0.9/8.4px 时计算字号 10.75px、透明度 0.9；流光同歌词 fs 13.44px（scale 1）、opacity 1、lift 42px（gap 2.0）。
+- 提交：本刀；闸门 10/10（1224 tests）。

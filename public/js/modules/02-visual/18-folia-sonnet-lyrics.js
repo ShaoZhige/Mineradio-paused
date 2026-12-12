@@ -96,6 +96,7 @@
   var layoutNode = null;
   var cameraNode = null;
   var shotNode = null;
+  var translationNode = null;
   var activeShotIndex = -1;
   var program = null;
   var programKey = '';
@@ -835,9 +836,11 @@
         + '  <b class="fs-star">✦</b>'
         + '</div>'
         + '<div class="fs-viewport"><div class="fs-layout"><div class="fs-camera"><div class="fs-shot"></div></div></div></div>'
+        + '<div class="folia-sonnet-translation"></div>'
         + '<div class="fs-meta"><span class="fs-meta-side">[ MINERADIO ] SONNET</span>'
         + '<span class="fs-meta-note">KINETIC TYPOGRAPHY / PV</span></div>';
       host.appendChild(root);
+      translationNode = root.querySelector('.folia-sonnet-translation');
     }
     mgCanvas = root.querySelector('.fs-mg');
     mgCtx = mgCanvas && mgCanvas.getContext ? mgCanvas.getContext('2d') : null;
@@ -929,6 +932,36 @@
     return unit.role === 'hero' ? Math.min(210, base * unit.fontScale)
       : unit.role === 'decoration' ? Math.min(240, base * unit.fontScale)
         : base * unit.fontScale;
+  }
+
+  // 译文跟随 DIY：双语翻译开关 + 大小/透明度/距离三条滑杆。
+  // 与流光（16-folia-classic-lyrics.js）共用同一组取值器与 CSS 变量。
+  function syncTranslation(now) {
+    if (!translationNode) return;
+    var on = true;
+    var scale = 1;
+    var opacity = 1;
+    var lift = 0;
+    if (typeof lyricTranslationLayoutActive === 'function') on = lyricTranslationLayoutActive();
+    if (typeof lyricTranslationScaleValue === 'function') scale = lyricTranslationScaleValue();
+    if (typeof lyricTranslationOpacityValue === 'function') opacity = lyricTranslationOpacityValue();
+    if (typeof lyricTranslationGapValue === 'function') lift = (lyricTranslationGapValue() - 1) * 42;
+    var lines = lyricsLines || [];
+    var text = '';
+    if (on) {
+      for (var i = lines.length - 1; i >= 0; i--) {
+        var line = lines[i];
+        if (line && Number(line.t) <= now) {
+          text = line.translation ? String(line.translation) : '';
+          break;
+        }
+      }
+    }
+    if (translationNode.textContent !== text) translationNode.textContent = text;
+    root.style.setProperty('--folia-translation-scale', String(scale));
+    root.style.setProperty('--folia-translation-opacity', String(opacity));
+    root.style.setProperty('--folia-translation-lift', lift.toFixed(1) + 'px');
+    translationNode.style.display = (on && text) ? '' : 'none';
   }
 
   function buildShotDom(shot) {
@@ -1200,6 +1233,7 @@
         if (activeShotIndex !== -2) {
           activeShotIndex = -2;
           if (shotNode) shotNode.textContent = '';
+        if (translationNode) translationNode.textContent = '';
           glyphs = [];
           wordNodes = [];
         }
@@ -1212,6 +1246,7 @@
         buildShotDom(shot);
       }
       syncPalette();
+      syncTranslation(now);
       root.classList.add('show');
       root.dataset.transition = shot.transition;
       lastFocus = activeTracking ? resolveCameraFocus(shot, now, activeTracking) : null;

@@ -340,13 +340,30 @@
   position: absolute;
   left: 50%;
   bottom: 15%;
-  transform: translateX(-50%);
+  transform: translate(-50%, var(--folia-translation-lift, 0px));
   max-width: 72vw;
   color: rgba(205, 228, 255, .58);
-  font-size: clamp(13px, 1.05vw, 17px);
+  font-size: calc(clamp(13px, 1.05vw, 17px) * var(--folia-translation-scale, 1));
+  opacity: var(--folia-translation-opacity, 1);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis
+}
+
+/* 商籁（sonnet）译文：与流光同一套 DIY 变量与观感 */
+.folia-sonnet-translation {
+  position: absolute;
+  left: 50%;
+  bottom: 14%;
+  transform: translate(-50%, var(--folia-translation-lift, 0px));
+  max-width: 72vw;
+  color: rgba(205, 228, 255, .58);
+  font-size: calc(clamp(13px, 1.05vw, 17px) * var(--folia-translation-scale, 1));
+  opacity: var(--folia-translation-opacity, 1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none
 }
 
 @keyframes folia-classic-glow {

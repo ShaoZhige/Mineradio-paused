@@ -744,6 +744,25 @@
     root.classList.remove('show');
   }
 
+  // 译文样式跟随 DIY：大小/透明度/距离三条滑杆与「双语翻译」开关。
+  // 这些取值器定义在 08-lyrics-display-modes.js（同一全局作用域），加载顺序上
+  // 先于本模块；用 typeof 兜底，避免测试夹具里只加载单个模块时炸掉。
+  function syncTranslationStyle() {
+    if (!root || !translationNode) return;
+    var scale = 1;
+    var opacity = 1;
+    var lift = 0;
+    var on = true;
+    if (typeof lyricTranslationScaleValue === 'function') scale = lyricTranslationScaleValue();
+    if (typeof lyricTranslationOpacityValue === 'function') opacity = lyricTranslationOpacityValue();
+    if (typeof lyricTranslationGapValue === 'function') lift = (lyricTranslationGapValue() - 1) * 42;
+    if (typeof lyricTranslationLayoutActive === 'function') on = lyricTranslationLayoutActive();
+    root.style.setProperty('--folia-translation-scale', String(scale));
+    root.style.setProperty('--folia-translation-opacity', String(opacity));
+    root.style.setProperty('--folia-translation-lift', lift.toFixed(1) + 'px');
+    translationNode.style.display = on ? '' : 'none';
+  }
+
   // QA/debug hook: the resolved per-word windows for the line on screen.
   window.__mineradioFoliaWords = function () {
     return wordTimes.map(function (t) { return { start: t.start, end: t.end }; });
@@ -758,6 +777,7 @@
         return;
       }
       hideStageWebglLyrics(true);
+      syncTranslationStyle();
       // 切歌瞬间封面纹理、边缘深度图和新的歌词会同时进来；叠层这时继续画
       // 只会把 GPU 峰值推高。等这一小段过去再恢复，视觉上只是一次淡出。
       var trackToken = (typeof trackSwitchToken !== 'undefined') ? trackSwitchToken : 0;
