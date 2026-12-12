@@ -537,6 +537,16 @@ fn enable_mode_inner(window: &WebviewWindow, payload: Option<Value>) -> Result<(
             runtime_guard.last_error = error.code.clone();
             return Err(error.code);
         }
+        // coexist 挂在图标宿主下，理论上没有 DWM frame；用户仍偶发看到顶部
+        // 「Mineradio」小灰条，所以这里也剥一次（幂等）。
+        let stripped = mineradio_native::dwm::strip_caption(hwnd);
+        crate::log_app(
+            "desktop-mode-strip",
+            mineradio_log::Fields::new()
+                .num("hwnd", hwnd as i64)
+                .bool("applied", stripped)
+                .str("when", "coexist"),
+        );
         runtime_guard.desktop_icons_visible = guard.desktop_icons_visible;
         runtime_guard.guard = Some(guard);
     } else {
