@@ -4504,3 +4504,43 @@ parity 86 → **98 / 125**（剩 27 条 501）；闸门 core+server 931 条测�
 - `song/like` 的 query 形参是 `id` / `spotifyId` / `uri`（不是 `ids` 数组）；
   `ids` 是 `song/like/check` 的。
 - `json!` 宏里不能塞含 `let` 的块表达式。
+
+## 附录 N：Spotify 客户机 10 条开工前踏勘（2026-12-10，S2）
+
+目标：把 `/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}`
+从 501 接成真编排。踏勘结论：**核心状态机已经搬完，缺的是真实 CDP 传输**。
+
+已有（`crates/mineradio-core/src/spotify_cdp_session.rs`，1,039 行）：
+
+- `CdpSession`（`send` / `evaluate` / `close`）、`CdpTransport`（`open(port, timeout)`）、
+  `CdpHost`（时钟 / nonce / 日志 / sleep）三个注入点；
+- `SpotifyCdpSession` 的 `read_state` / `command` / `play_track` / `status` / 端口探测
+  （9222 → 9223 …）；
+- 表达式生成层 `spotify_cdp.rs`（460 行）与注入桥 `spotify_cdp_bridge.rs`（284 行）；
+- 回放测试 `spotify_cdp_session_recorded.rs`（脚本化 host/transport）。
+
+缺的（本刀真正要补的）：
+
+1. **`impl CdpTransport`（生产版）**：JS 用 `ws` 包连 `ws://127.0.0.1:<port>/devtools/page/<id>`。
+   Rust 侧没有 websocket 依赖（`Cargo.toml` 与 `Cargo.lock` 都没有 tungstenite）。
+   两条路：
+   - **A. 加依赖** `tokio-tungstenite`：最省事。**已实测镜像可拉包**（cargo 走 `rsproxy-sparse`，
+     `tokio-tungstenite 0.24 + rustls-tls-webpki-roots` dry-run 成功）；下一刀第一步再正式加进
+     `mineradio-core/Cargo.toml`（先加会触发 cargo 的 unused-dependency 警告，等 `spotify_ws.rs` 一起进）。
+   - **B. 手写最小 WS 客户端**：`tokio::net::TcpStream` + RFC6455 握手 + 文本帧
+     （客户端 mask、分片合并、`id`/`result` 关联）。约 250–300 行，无新依赖，
+     但要补 4–6 条协议级单测（握手 / 分帧 / 掩码 / 关闭）。
+2. **`CdpHost` 生产版**：直接复用 `SystemClock` 思路（`now_ms` + `rand` nonce + `tracing` 日志 + sleep）。
+3. **server 10 个 handler**：单个 `SpotifyCdpState`（`Arc<Mutex<...>>`）进 `AppState`，
+   按 `client/*` 路由分发；`launch` / `minimize` 在 JS 里走 Electron 窗口 API，
+   Tauri 侧对应 `Window` 控制，需要在 `mineradio-desktop` 暴露命令或在 server 侧回
+   `CDP_UNAVAILABLE`（与 JS 的“桌面端不在”分支一致）。
+4. **录制**：`record-spotify-client.js` 用桩 transport 录 6–8 个用例（state 正常 / 端口探测失败 /
+   play-track 行匹配失败 / command 未知命令 / probe / media-key / uia）；真实客户端路径标
+   `#[ignore]` 真机测试。
+5. **契约测试**：无 Spotify 客户端时 10 条路由都回可渲染的降级体（`ok:false` + 明确 error），
+   不允许 501 / 500 裸奔。
+
+建议顺序：先做 1B（WS 客户端 + 单测）→ 2 → 3 的 status/state/probe/player 四条
+（只读，容易验）→ command/play-track/media-key/uia（写页面）→ launch/minimize（窗口控制，
+依赖 Tauri 侧）→ 录制、文档、闸门、提交。
