@@ -2455,3 +2455,12 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
 - 新 feature：`mineradio-native` 打开 `Win32_UI_Controls`（`MARGINS`）。
 - 观测：`app.log` 新增 `desktop-mode`（enabled/disabled、mode、hwnd）与 `desktop-mode-strip`（when=enter/delayed、applied）事件，下次再复现可以直接看这两类事件。
 - 若用户在**共存模式**下不触发（那是 SetParent 进 DefView，没有顶层窗口 frame），但覆盖层是默认路径，仍必须修。
+
+## 0.57 桌面控制按钮/面板材质统一（2026-12-13）
+
+- **现象**：整桌模式右上角「桌面控制」把手与展开面板是近实心黑（`rgba(10,14,18,.72)` / `rgba(0,0,0,.90)`），和软件里其它悬浮按钮、DIY 面板的毛玻璃不是一套材质。
+- **修法**（`public/css/core.css`）：
+  - `#desktop-mode-control-handle` 换成与 `#fx-fab` 同配方：`linear-gradient(145deg, rgba(255,255,255,.16), rgba(255,255,255,.055) 48%, rgba(0,245,212,.055))` + `1px rgba(0,245,212,.30)` 描边 + `blur(26px) saturate(1.34)` + 同款投影。
+  - `#desktop-mode-control-panel` 换成与 DIY/搜索面板同配方：`var(--glass-bg)` 渐变 + `1px rgba(0,245,212,.16)` 细边 + `var(--glass-shadow)` + `blur(44px) saturate(1.34)`。
+- **为什么在整桌模式下也成立**：整桌模式窗口本身逐像素透明，玻璃渐变里的 alpha 直接透出桌面壁纸，所以看上去是「真玻璃」而不是一块黑；backdrop-filter 在没有页内背景时无副作用。
+- **验证**：dev 构建真机核过计算样式（handle：渐变/描边/blur 26px saturate1.34；panel：`--glass-bg` 生效，面板底色已是渐变）；闸门 10/10（1224 tests）。
