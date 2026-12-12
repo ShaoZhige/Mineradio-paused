@@ -551,6 +551,9 @@ fn enable_mode_inner(window: &WebviewWindow, payload: Option<Value>) -> Result<(
             display.physical_bounds.height.max(1) as u32,
         ));
         let _ = window.set_resizable(false);
+        // 透明覆盖层 resize 之后系统可能重算出非客户区，DWM 会把标题栏画成
+        // 「Mineradio」灰条（用户反馈：整桌模式顶部时有时无）。这里再剥一次。
+        let _ = mineradio_native::dwm::strip_caption(hwnd);
         let _ = window.show();
         runtime_guard.desktop_icons_visible = native::list_view_visible();
     }

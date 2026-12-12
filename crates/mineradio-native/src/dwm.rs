@@ -18,7 +18,8 @@
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmRegisterThumbnail, DwmSetWindowAttribute, DwmUnregisterThumbnail,
-    DwmUpdateThumbnailProperties, DWMWINDOWATTRIBUTE, DWM_THUMBNAIL_PROPERTIES,
+    DwmUpdateThumbnailProperties, DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DWMWINDOWATTRIBUTE,
+    DWM_THUMBNAIL_PROPERTIES,
 };
 
 /// `DWMWA_WINDOW_CORNER_PREFERENCE`
@@ -91,6 +92,62 @@ pub fn apply_borderless_look(raw: isize, rounded: bool) -> bool {
     let corner = set_corner_preference(raw, rounded);
     let border = set_border_color(raw, BORDER_COLOR_NONE);
     corner || border
+}
+
+/// 去掉窗口的标题栏样式（`WS_CAPTION` / 系统菜单 / 最小化 / 最大化按钮）。
+///
+/// 背景：Tauri 2 在 Windows 上即使 `decorations(false)`，窗口样式里仍保留
+/// `WS_CAPTION`（靠 `WM_NCCALCSIZE` 把非客户区压成 0 来实现无边框）。普通
+/// 窗口形态下页面内容盖住标题栏区域，看不出问题；整桌模式的透明覆盖层在
+/// 某些尺寸/状态切换（`set_fullscreen(false)` + 全屏 `set_size`）之后
+/// `WM_NCCALCSIZE` 会重新留出非客户区，DWM 就把灰色标题栏 + 「Mineradio」
+/// 画在壁纸上方（用户反馈：顶部一条灰蓝色横线，时有时无）。
+///
+/// 这里把标题栏相关样式位直接去掉并 `SWP_FRAMECHANGED`，让系统不再绘制标题
+/// 栏；应用自己的窗口按钮全是前端 DOM 自绘，不依赖这些样式位。
+///
+/// 返回 `false` 仅表示句柄无效。
+pub fn strip_caption(raw: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_CAPTION, WS_MAXIMIZEBOX,
+        WS_MINIMIZEBOX, WS_SYSMENU,
+    };
+
+    if raw == 0 {
+        return false;
+    }
+    let hwnd = hwnd(raw);
+    unsafe {
+        // 关键：Tauri/wry 在 Windows 上会做 `DwmExtendFrameIntoClientArea(-1)`，
+        // 让客户区覆盖整个窗口。DWM 因此在客户区顶部再画一遍标题栏文字
+        // （「Mineradio」灰蓝色横线）。`DWMWA_NCRENDERING_POLICY=DISABLED`
+        // 关掉非客户区渲染，透明页面上就不会再出现这条标题栏。
+        let nc_policy: i32 = DWMNCRP_DISABLED.0;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_NCRENDERING_POLICY,
+            &nc_policy as *const i32 as *const core::ffi::c_void,
+            core::mem::size_of::<i32>() as u32,
+        );
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let remove = (WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize;
+        let stripped = style & !remove;
+        if stripped != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, stripped);
+            // 样式位改完必须让系统重算一次非客户区。
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        true
+    }
 }
 
 // ===========================================================================

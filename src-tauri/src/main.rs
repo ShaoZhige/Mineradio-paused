@@ -384,6 +384,10 @@ fn main() {
                 p3::window::set_main_hwnd(raw);
                 let applied = mineradio_native::dwm::apply_borderless_look(raw, true);
                 println!("[mineradio] setup：DWM 圆角/边框已应用={applied}");
+                // 透明整桌模式下 DWM 会把残留的标题栏样式画成「Mineradio」灰条，
+                // 这里在启动时直接剥掉标题栏相关样式位（窗口按钮是前端自绘的）。
+                let stripped = mineradio_native::dwm::strip_caption(raw);
+                println!("[mineradio] setup：标题栏样式已移除={stripped}");
             } else {
                 println!("[mineradio] setup：拿不到主窗口 HWND，跳过 DWM 圆角");
             }
