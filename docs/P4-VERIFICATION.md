@@ -12,7 +12,7 @@
 | DWM live thumbnail | `dwm::Thumbnail::register/update/show/hide/unregister` | `wpe_surface` 冒烟：`startWallpaperEngineScene` 返回 `captureMode:"dwm-thumbnail"`、DWM `S_OK`，场景在页面壁纸区可见（`wpe-final.png`，STATUS §0.44） | ✅（手动停/退无残留） |
 | Halo PixelBar HID | `mineradio-native::hid`（枚举/打开/写）+ `p3/halo.rs` | nextest 45 项 halo（协议 golden 字节、重连、屏色/氛围灯时序）；本机无 HID 设备 → 运行时如实 `no-device` | ⚠️ 协议已验，真机待设备 |
 | 游戏模式注册表 | `mineradio-native::desktop_mode` + `p3/system.rs` | 桥 `enableWindowsGameMode()` → `guid=babd3459-…`、`parentName=mineradio-ee161ca9…`；注册表 `Children\{guid}` = Type 1 / Flags 17 / Revision 2639 / GameDVR_GameGUID / MatchedExeFullPath，`Parents\{hash}` 的 `Children` 多字符串指向该 GUID；`disableWindowsGameMode()` 后两键均删除（`Test-Path=False`） | ✅（与 Electron `windows-game-mode.js` 同形） |
-| WPE 壁纸协议 | `p3/wpe.rs::wallpaper_protocol_response` + `main.rs` 注册 | `mineradio-wallpaper://` 预览图 `naturalWidth>0`（STATUS §0.43）；协议媒体流走 Range | ✅ |
+| WPE 壁纸协议 | `p3/wpe.rs::wallpaper_protocol_response` + `main.rs` 注册 | 真机壁纸库 **24 个项目**：`http://mineradio-wallpaper.preview/<id>?token=…` 用 `<img>` 解码成功（1024×1024）；`…/media/` 用 `<video preload=metadata>` 读到时长 3.8s / 814×720（走 Range）；见 §2.5 | ✅（真项目） |
 | 整桌模式 + 图标层（v1 必带） | `mineradio-native::desktop_mode` + `p3/desktop.rs` + `p3/desktop.rs` 状态机 | coexist：`coexisting=true`、`parentClassName=SHELLDLL_DefView`、`iconLayerMode=explorer-layered-colorkey`，窗口树 `SysListView32` 在 `Tauri Window` 之上（`p4-coexist2.png`）；overlay：渲染端路径 `fx.wallpaperMode=true` → 全屏透明、壁纸与图标透出（`p4-transparent4.png` / `p4-ui-overlay.png`）；关闭后 1280×800 恢复、body 类名清空（`p4-ui-exit.png`） | ✅（overlay 为 Electron 生产默认） |
 | Spotify 客户端探测宿主 | `mineradio-native::spotify_probe` | `nextest -p mineradio-native -E "test(spotify_probe)"` 7/7，含真机 SMTC 往返 0.38s；`send_media_key` 键位单测；`is_client_running` Toolhelp | ✅（探测性质，未接 UI，与 Electron 基线一致） |
 
@@ -35,6 +35,20 @@ cargo nextest run -p mineradio-native -E "test(spotify_probe)"
 整桌模式回滚兜底：`disableWindowsGameMode` 不依赖 IPC 状态，直接按 exe 路径重算 Parents 键并整棵删除；
 若应用崩溃残留，可在 `HKCU\System\GameConfigStore\{Children,Parents}` 下按 `mineradio-*` 前缀手工清理
 （Electron 版同样如此）。
+
+## 2.5 WPE 协议真项目验证（2026-12-12）
+
+用本机 `Y:\Wallpaper_Engine` 的真实库（`listWallpaperEngineProjects` 返回 24 项，含 Steam 创意工坊项目）验证：
+
+- 预览：`http://mineradio-wallpaper.preview/<24hex>?v=<updatedAt>&token=<mediaToken>` 放进 `<img>`，
+  `onload` 触发，`naturalWidth×naturalHeight = 1024×1024`；响应带正确 `Content-Type`。
+- 媒体：`…/media/` 放进 `<video preload="metadata">`，`loadedmetadata` 在 104ms 内触发，
+  `duration=3.8s`、`videoWidth×videoHeight=814×720`（Range 生效才能读到元数据）。
+- 注意：`fetch()` 打该协议会被 CORS 挡（自定义协议不带 `Access-Control-Allow-Origin`），
+  但渲染端只用 `<img>/<video>/<audio>` 加载，浏览器原生加载器不受影响——与 Electron `protocol.handle`
+  的行为一致，刻意不加 CORS 头以免扩大暴露面。
+- 点「开始场景」会拉起 `wallpaper64.exe` 并替换用户当前壁纸，属于有副作用操作，本轮未自动执行；
+  合成层本身已用 DWM 缩略图冒烟验证（`wpe-final.png`）。
 
 ## 3. 未完成 / 残项（如实登记）
 
