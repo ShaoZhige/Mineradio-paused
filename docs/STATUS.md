@@ -2249,4 +2249,4 @@ helper（约 900 行）移植成 Rust，让壁纸引擎（Wallpaper Engine）场
 逐项证据、重放命令与残项见 **`docs/P4-VERIFICATION.md`**。本轮补验：
 全屏（1920×1080 无边框，`p4-fullscreen.png`）、游戏模式（真实 HKCU：Children `Type=1/Flags=17/Revision=2639`，
 Parents `Children` 多字符串；关闭后两键删除）、Spotify 探测宿主（7/7）。
-残项：Electron 逐帧对比、图标点击穿透（Electron 亦未接线）、多屏/DPI、Win11 圆角、Halo/HID 真机、WPE 真实项目。
+WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024、媒体 `<video>` 3.8s/814×720，见 §2.5）。残项：Electron 逐帧对比、图标点击穿透（Electron 亦未接线）、多屏/DPI、Win11 圆角、Halo/HID 真机。
