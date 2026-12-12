@@ -9,6 +9,7 @@ description = "Mineradio 的 P4 原生层：DWM（圆角/缩略图）、HID（Ha
 # 这个 crate 只放 Win32 调用与可单测的纯逻辑，不依赖 tauri，也不依赖业务 crate。
 # 目的：能在 `cargo test` 里直接跑（真机可用时），不需要起 WebView2。
 [dependencies]
+serde = { workspace = true }
 serde_json = { workspace = true }
 windows = { version = "0.62", features = [
   "Win32_Foundation",
@@ -25,5 +26,8 @@ windows = { version = "0.62", features = [
   "Win32_System_Diagnostics_Debug",
   "Win32_System_Memory",
   "Win32_System_Threading",
+  # spotify_probe：Toolhelp 进程快照（判断 Spotify.exe 是否在跑）。
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }

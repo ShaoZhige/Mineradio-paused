@@ -13,6 +13,7 @@ pub mod desktop;
 pub mod desktop_mode;
 pub mod dwm;
 pub mod hid;
+pub mod spotify_probe;
 pub mod wpe_surface;
 
 /// P3 留下的所有 Win32 调用都走「失败降级」语义；这里给一个统一的日志前缀，

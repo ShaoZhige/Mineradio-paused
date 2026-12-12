@@ -22,7 +22,7 @@ Cuefield 全链（6,683 行 JS）由第六十四～六十九刀搬完，入口�
 **第六十三刀（自定义音源解析转发）已提交 `7b6478d`**；
 **第六十四刀（Cuefield 数据层）已提交 `fd10c40`**；**第六十五刀（候选层）已提交 `eb41800`**；**第六十六刀（窗口层部件）已提交 `e17be73`**；**第六十七刀（配方层）已提交 `3bd2b40`**；**第六十八刀（窗口规划+桥接规划）已提交 `841c560`**（§0.33）；**第六十九刀（入口桥 + `/api/cuefield/transition` 接线）已提交 `1ddeb18`** —— **125/125，0 条 501**（§0.34）；**第七十刀（§3.2 偏差修正）已提交 `b3be306`**（§0.35）。
 
-- 分支：`tauri-rewrite` · HEAD `7752687`（**已推送**）
+- 分支：`tauri-rewrite` · HEAD `af98bca`（**已推送**）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
   `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
@@ -2229,3 +2229,17 @@ helper（约 900 行）移植成 Rust，让壁纸引擎（Wallpaper Engine）场
   （`D:/Temp/p4-ui-overlay.png`）；退出恢复 1280×800、body 类名清空、图标可见（`p4-ui-exit.png`）。
 - 闸门：10/10，**1216 tests**；两 crate `cargo check` 干净。
 - 未做：图标点击穿透 / 指针转发真机回放、双屏与 DPI、与 Electron 逐帧对比。
+
+## 0.46 第八十刀：P4-7 Spotify 客户端探测宿主（2026-12-12，本刀提交）
+
+- 新增 `crates/mineradio-native/src/spotify_probe.rs`：按 Electron `desktop/spotify-client-probe.js`
+  的同一路径（PowerShell 5.1 + WinRT，一次 `-File` 调用 + UTF-8 BOM + 8s 超时）实现——
+  `read_media_sessions()`（GlobalSystemMediaTransportControls 全量会话：appId/status/曲目/进度/时长）、
+  `send_media_key(kind)`（`keybd_event` 成对发 VK_MEDIA_*）、`is_client_running()`（Toolhelp 快照找
+  `Spotify.exe`）；`parse_sessions` 容错单对象/数组/空表。
+- 未搬：debug-port 启动/存取（服务端 CDP 路由已有）、窗口最小化/抑制轮询（无消费方，Electron 也未接线）。
+  本层是**探测宿主**，不是 UI 功能，故不新增桥命令（前端零引用，与 Electron 基线一致）。
+- 验证：`cargo check -p mineradio-native` 干净；`nextest -p mineradio-native -E "test(spotify_probe)"`
+  **7/7 PASS**（含真机 SMTC 往返）；全量闸门 10/10，**1223 tests**。
+- 另：E: 盘 target 打满（0.1 GB 余量）导致闸门磁盘错误；已停掉旧进程、清掉 `E:\mr-target`，
+  `ztest/cargo.bat` 的 `CARGO_TARGET_DIR` 改指 `D:\mr-target`（D: 剩余 702 GB）。

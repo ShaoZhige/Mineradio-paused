@@ -252,3 +252,10 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
   页面会自己画底色，看上去是纯黑覆盖——不是缺陷。
 - 验证：`cargo check` 两 crate 干净；全量闸门 10/10（**1216 tests**）。
 - 未做：桌面图标点击穿透/指针转发真机回放、双屏与 DPI、与 Electron 逐帧对比。
+
+## 18. 2026-12-12 凌晨补记：P4-7 Spotify 探测宿主
+
+- `crates/mineradio-native/src/spotify_probe.rs`：SMTC 全量会话读取（PowerShell+WinRT，8s 超时）、
+  媒体键 `keybd_event`、`Spotify.exe` 检测；7 条单测（解析/键位/真机往返）。
+- 未搬 debug-port / 窗口抑制：服务端 CDP 覆盖前者、后者无消费方（Electron 也未接线）。
+- 环境事故：E: 盘被 `E:\mr-target` 打满（20G）；已删并改 `ztest/cargo.bat` → `D:\mr-target`。
