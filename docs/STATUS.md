@@ -20,7 +20,7 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 **第七刀 / 第六十一刀（Spotify 客户机 10 条 CDP 路由）已提交并推送（`11578de`）**；
 **第六十二刀（Spotify 设置诊断）已提交 `64ca162`**；
 **第六十三刀（自定义音源解析转发）已提交 `7b6478d`**；
-**第六十四刀（Cuefield 数据层）已提交 `fd10c40`**；**第六十五刀（候选层）已提交 `eb41800`**；**第六十六刀（窗口层部件）已提交 `e17be73`**；**第六十七刀（配方层）本刀**（路由仍 501，见 §0.32）。
+**第六十四刀（Cuefield 数据层）已提交 `fd10c40`**；**第六十五刀（候选层）已提交 `eb41800`**；**第六十六刀（窗口层部件）已提交 `e17be73`**；**第六十七刀（配方层）已提交 `3bd2b40`**；**第六十八刀（窗口规划+桥接规划）本刀**（路由仍 501，见 §0.33）。
 
 - 分支：`tauri-rewrite` · HEAD `3bd2b40`（**已推送**，工作区干净）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
@@ -1424,19 +1424,55 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 污染 gain 包络，measure 找不到可听窗口）；② `chosenOverlapDiagnostics.duration` 用 cue-profile 的
 3 位 `round`，不是整数 `Math.round`；③ `barLength` 的 `toNumber(gridStep, 0.5)` 缺省值是 0.5 不是 0。
 
-后续：`transition-window-planner`(1,352) + `bridge-planner`(202) 是第六十八刀；
+后续：`transition-window-planner`(1,352) + `bridge-planner`(202) 已由第六十八刀搬完（见 §0.33）；
 入口 `mineradio-bridge.js`(717) + 路由接线是第六十九刀。
+
+## 0.33 第六十八刀：Cuefield 窗口规划 + 桥接规划（2026-12-10，本刀）
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/cuefield/transition_window_planner.rs` 2,944 行 | `chooseTransitionWindow`：窗口候选（landingOptions/exitOptions 各 6/8 上限）、`rejectionReasons` 9 类、`rankWindow` 权重、`compactWindow`；`terminal-rescue` 的 A/B/C 三档时间线与 technical-failure 兜底；cadence 三兜底 `cadence-complete` / `full-outro-intro` / `end-of-track-crossfade`；`isAnchoredLandingDiagnosticValid` |
+| `…/bridge_planner.rs` 567 行 | `planBridge` / `trustedClimax`：usableGrid、climax 排序（typeDelta→confidence→time）、bars 4/8/16、模板 drum-build/impact-drop/echo-break/loop-rise、11 步时间线、predictedScore/improvement 门限 |
+| `crates/mineradio-core/tests/cuefield_windows_recorded.rs` 149 行 | 32 条录制回放（window 17 + anchored 6 + bridge 9），逐 `Value` 全等；失败打印用例名与第一处差异路径 |
+| `scripts/record-cuefield-windows.js` 434 行 + `crates/mineradio-core/tests/fixtures/cuefield-windows.jsonl`（32 例，729,431 字节） | 9 首歌走真实链（normalize → section candidates → cue profile → structure map），覆盖 structure-mix / late-contrast-rise / clean-boundary-handoff / cadence 三兜底 / terminal-rescue A·B·C / technical-failure / preRoll 5 与 2.5 夹取；bridge 覆盖 contrast、loop-rise、echo-break、bars-medium 与各 null 分支 |
+
+两个移植期结论：
+
+1. **anchored landing 失败的三个理由从真实链不可达**：recipe 层 `recipeEligibility` 先用
+   `window.runwayAvailable` 把候选标成 `eligible: false` 过滤掉，而 `validateLanding` 的 runway
+   判定与 `isAnchoredLandingDiagnosticValid` 同为 0.05 容差。全枚举 9 歌 × 9 × 7 组 option
+   只出现 4 类 rejection（`direct hook has no compatible runway` / `handoff exceeds source duration` /
+   `mix start precedes protected section` / `outgoing vocal phrase incomplete`）。
+   anchored 语义因此改成直接录制导出函数（6 例：hook 0.02 / hook 0.4 / intro −0.08 /
+   drop 缺 `landingError` / 非 anchored start / direct-hook entry）。
+2. **原版 `bridge-planner.js` 在 `directPlan` 缺 `exit` 时会抛 `TypeError`**：`chooseExit` 的
+   `valid` 先算 `Number.isFinite(Number(candidate && candidate.time))`，`Number(null) = 0` 有限，
+   随后 `candidate.time` 属性访问崩溃（bridge-planner.js:91）。Rust 侧 `choose_exit` 对该输入
+   保守返回 `false`，不 panic（回放不覆盖崩溃路径）。
+
+3. **前几刀 `recipe_planner.rs` 的 `pickAnchors` 有 null/undefined 混淆 bug（本刀回放暴露并已修）**：
+   JS 写的是 `toNumber(intro && intro.time, toNumber(toCue.introStart, 0))`，而 `firstCandidate`
+   找不到时返回 `null`（不是 `undefined`），`null && ...` 得 `null`、`Number(null) === 0`，
+   因此缺 intro/hook/resolvesTo 时 JS 取 **0**；旧 Rust 用 `and_then` 把 null 与 undefined
+   都折成 `None`→fallback（例如 bStart=19.2 而不是 0），把 `bassScore` 算到别的锚点窗上
+   （0.756 vs JS 0.729），窗口 `rankWindow` 分数就差 0.001（0.088 vs 0.087）。修复按
+   `match { None => fallback, Some(Null) => 0, Some(_) => time }` 逐处拆开；回放 32 例全等，
+   配方层 3 个 fixture 测试无回归。
+
+32 例最终全等，无容差调整；clippy 只做了等价改写（`is_none_or`、范围 `contains`、
+`partial_cmp`，`!(x > 0)` 保留 NaN 语义）。
+
 
 ## 1. 本次核验的闸门（2026-12-10 20:1x 实测）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **956 passed / 0 failed / 2 skipped**，exit 0 |
+| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **958 passed / 0 failed / 2 skipped**，exit 0 |
 | 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed**（本轮未重跑，未改壳） |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
 | 静态检查（壳） | `cargo clippy -p mineradio-desktop --all-targets -- -D warnings` | ✅ 干净（**单 crate 可以跑**，`--workspace` 不行）（本轮未重跑） |
-| 一致性脚本 | 80 个 `*:check` 逐个跑 | ✅ **80/80 一致**（0 失败，`node scripts/gate.js` 的 js/quick/status 三步覆盖） |
+| 一致性脚本 | 81 个 `*:check` 逐个跑 | ✅ **81/81 一致**（0 失败，`node scripts/gate.js` 的 js/quick/status 三步覆盖） |
 | 前端 / Node | `npm run test:ci` | ✅ **194 passed / 0 failed**（60s） |
 | 守卫 | `npm run check:quick` | ✅ All checks passed（Electron 冒烟按设计跳过） |
 | **真宿主** | `cargo test -p mineradio-core --test apple_music_host_live -- --ignored` | ✅ 1 passed：WebView2 真页面回 `auth-required`（4.2s，与 JS 基线逐字相同；**本轮未重跑**） |
@@ -1503,14 +1539,14 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 
 | crate | 行数 |
 |---|---:|
-| `mineradio-core` | 94,031（188 个 `.rs`，含测试） |
+| `mineradio-core` | 97,716（191 个 `.rs`，含测试） |
 | `mineradio-http` | 2,192 |
 | `mineradio-log` | 1,938 |
 | `mineradio-server` | 13,744（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
-| **合计** | **111,905 行 / 213 个 `.rs`** |
+| **合计** | **115,590 行 / 216 个 `.rs`** |
 
-测试资源：`mineradio-core` 下 **86 个集成测试文件 / 88 份 fixture**（另加一条
-`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **80 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放、酷狗歌单 / 歌词 / 社交 / 播放、汽水歌单 / 剩余路由、Spotify 剩余路由、Cuefield 数据层十组录制器）。
+测试资源：`mineradio-core` 下 **87 个集成测试文件 / 89 份 fixture**（另加一条
+`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **81 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放、酷狗歌单 / 歌词 / 社交 / 播放、汽水歌单 / 剩余路由、Spotify 剩余路由、Cuefield 数据层十组录制器）。
 第十六刀之后 `mineradio-core` 多了 1,484 行，其中 **610 行是生成物**
 （`apple_music_page.rs`，六个 JS 函数的源码原文）。
 
@@ -1770,7 +1806,8 @@ DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 | 第七刀 / 第六十一刀 | `/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}` | `spotify_ws.rs` 631 行（`WsCdpTransport` + `WsCdpSession` + `SystemCdpHost` + 6 条本机假 CDP 单测）· `handlers.rs` +197（10 handler + `spotify_cdp_call` + 分发 10 臂）· `lib.rs` +`spotify_cdp` 字段 + 10 条降级契约测试 · `Cargo.toml` +`tokio-tungstenite 0.24`；无录制器、无 fixture（JS 侧桩不出确定性输入） |
 | 第六十二刀 | `/api/spotify/setup/diagnostics` | `spotify_diagnostics.rs` 514 行（七项检查 + 429 冷却早退 + 2 单测）· `spotify_web.rs` +36（进程内 429 记录）· `handlers.rs` +18（handler + 分发一臂）· `lib.rs` +新增契约测试（7 项 id 顺序）· 无录制器（同一批 `/v1/me*` 探针已由 `spotify-extra` fixture 覆盖形状） |
 | 第六十六刀 | Cuefield 窗口层部件（3 模块，1,113 行 Rust） | `transition_router.rs` 396 · `musical_profile.rs` 534 · `boundary_evidence.rs` 183 · 回放 78 条 · 录制器 `record-cuefield-transition-parts.js` |
-| 第六十七刀（本刀） | Cuefield 配方层（3 模块，3,399 行 Rust） | `recipe_planner.rs` 2,593 · `lyric_link.rs` 318 · `transition_artifact.rs` 488 · 回放 49 条（636 KB）· 录制器 `record-cuefield-recipes.js` |
+| 第六十七刀 | Cuefield 配方层（3 模块，3,399 行 Rust） | `recipe_planner.rs` 2,593 · `lyric_link.rs` 318 · `transition_artifact.rs` 488 · 回放 49 条（636 KB）· 录制器 `record-cuefield-recipes.js` |
+| 第六十八刀（本刀） | Cuefield 窗口规划 + 桥接规划（2 模块，3,511 行 Rust） | `transition_window_planner.rs` 2,944 · `bridge_planner.rs` 567 · 回放 32 条（729 KB）· 录制器 `record-cuefield-windows.js`；顺带修 `pick_anchors` 的 null/undefined 混淆 |
 | 第六十五刀 | Cuefield 候选层（3 模块，2,132 行 Rust） | `adapter_mineradio.rs` 624 · `transition_evaluator.rs` 642 · `section_candidates.rs` 866 · 回放 17 条（635 KB）· 录制器 `record-cuefield-candidates.js` |
 | 第六十四刀 | Cuefield 数据层（5 模块，2,330 行 Rust） | `planner_contracts.rs` 157 · `lrc_anchors.rs` 343 · `cue_profile.rs` 642 · `shadow_diagnostics.rs` 422 · `structure_map.rs` 666 · 回放 21 条（`cuefield-data-cases.jsonl`）· 录制器 `record-cuefield-data.js` |
 | 第六十三刀 | `/api/custom-source/resolve` | `custom_source.rs` 150 行（trait + 进程级注入点 + quality 直译 + 2 单测）· `handlers.rs` +45（handler + 分发一臂 + body 白名单）· `lib.rs` +契约测试（无解析器 / 注入透传 / 错误 502）· 无录制器（解析器在桌面侧，服务端只转发） |

@@ -281,6 +281,8 @@ jobs:
         run: npm run cuefieldparts:check
       - name: cuefield 配方层录制检查
         run: npm run cuefieldrecipes:check
+      - name: cuefield 窗口规划/桥接规划录制检查
+        run: npm run cuefieldwindows:check
       - name: Update latest orchestration fixtures match JS behaviour
         run: npm run updatelatest:check
       - name: Netease search fixtures match JS behaviour

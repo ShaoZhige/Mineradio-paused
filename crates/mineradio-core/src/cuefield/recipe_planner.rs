@@ -696,31 +696,42 @@ fn pick_anchors(from: &Value, to: &Value, opts: &Value) -> Anchors {
         candidate.get("role").and_then(Value::as_str) == Some("entry")
             && candidate.get("type").and_then(Value::as_str) == Some("intro")
     });
-    let a_exit = r3(to_number_opt(
-        prop(section_choice, "exit").and_then(|exit| exit.get("time")),
-        to_number_opt(
-            prop(from_cue, "outroStart"),
-            max(0.0, nn(from.get("duration")) - 16.0),
-        ),
-    ));
-    let b_intro = r3(to_number_opt(
-        intro.and_then(|intro| intro.get("time")),
-        to_number_opt(prop(to_cue, "introStart"), 0.0),
-    ));
+    let a_exit_fallback = to_number_opt(
+        prop(from_cue, "outroStart"),
+        max(0.0, nn(from.get("duration")) - 16.0),
+    );
+    // JS 侧是 `toNumber(sectionChoice.exit && sectionChoice.exit.time, fallback)`：
+    // `exit` 为 `null` 时 `null && ...` 得到 `null`，`Number(null) === 0`；
+    // 只有属性缺失（undefined）才走 fallback。原实现用 and_then 把两者折成 None，
+    // 会把 `null` 误当 undefined，进而把 bassScore 等诊断算到别的锚点上。
+    let a_exit = r3(match prop(section_choice, "exit") {
+        Some(Value::Null) => 0.0,
+        exit => to_number_opt(exit.and_then(|exit| exit.get("time")), a_exit_fallback),
+    });
+    let b_intro_fallback = to_number_opt(prop(to_cue, "introStart"), 0.0);
+    // `firstCandidate` 找不到时返回 `null`：`null && intro.time` 是 `null` → 0。
+    let b_intro = r3(match intro {
+        Some(intro) => to_number_opt(intro.get("time"), b_intro_fallback),
+        None => 0.0,
+    });
     let section_entry = prop(section_choice, "entry");
-    let b_anchor = r3(to_number_opt(
-        and_prop_opt(
-            section_entry.and_then(|entry| entry.get("resolvesTo")),
-            "time",
-        ),
-        to_number_opt(
-            prop(section_entry, "time"),
-            to_number_opt(
-                hook.and_then(|hook| hook.get("time")),
-                to_number_opt(prop(to_cue, "firstStrongDownbeat"), b_intro),
-            ),
-        ),
-    ));
+    let hook_fallback = to_number_opt(prop(to_cue, "firstStrongDownbeat"), b_intro);
+    // 同理 `toNumber(hook && hook.time, fallback)`：`hook` 为 `null` → 0。
+    let hook_time = match hook {
+        Some(hook) => to_number_opt(hook.get("time"), hook_fallback),
+        None => 0.0,
+    };
+    let b_anchor_fallback =
+        to_number_opt(section_entry.and_then(|entry| entry.get("time")), hook_time);
+    // `toNumber(sectionEntry.resolvesTo && resolvesTo.time, fallback)`：
+    // resolvesTo 为 `null` → 0，缺失 → fallback，`time: null` → 0。
+    let b_anchor = r3(
+        match section_entry.and_then(|entry| entry.get("resolvesTo")) {
+            None => b_anchor_fallback,
+            Some(Value::Null) => 0.0,
+            Some(resolves_to) => to_number_opt(resolves_to.get("time"), b_anchor_fallback),
+        },
+    );
     let b_start = r3(max(0.0, min(b_intro, b_anchor)));
     let bar = bar_length(from);
     let a_downbeat_offset = nearest_downbeat_offset(from, a_exit);

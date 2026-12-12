@@ -4626,3 +4626,9 @@ body(fromKey,toKey,fromLrc,toLrc,exitBias,maxEntryTime,recentRecipes,
 录制 49 例（6 首歌走安全时间线 → 窗口测量 → 配方候选的真实链，636 KB）。
 下一个：`transition-window-planner`（1,352）+ `bridge-planner`（202）为第六十八刀；
 入口 `mineradio-bridge.js`（717）+ 路由接线为第六十九刀。
+
+**进展（2026-12-10 续 4）**：第六十八刀（窗口规划 + 桥接规划）落地——
+`transition-window-planner.js` 1,352 行 → `transition_window_planner.rs` 2,944 行，
+`bridge-planner.js` 202 → `bridge_planner.rs` 567；录制 32 例（9 首歌真实链，729 KB）。
+顺带修了第六十七刀 `pick_anchors` 的 `null`/`undefined` 混淆（`null &&` 得 0，不是 fallback，
+证据见 STATUS §0.33）。最后一个：`mineradio-bridge.js`（717）+ 路由接线 = 第六十九刀。

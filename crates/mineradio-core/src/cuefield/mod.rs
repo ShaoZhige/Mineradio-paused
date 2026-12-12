@@ -13,15 +13,20 @@
 //! | `cuefield/transition-router.js` | [`transition_router`] |
 //! | `cuefield/musical-profile.js` | [`musical_profile`] |
 //! | `cuefield/boundary-evidence.js` | [`boundary_evidence`] |
+//! | `cuefield/bridge-planner.js` | [`bridge_planner`] |
+//! | `cuefield/transition-window-planner.js` | [`transition_window_planner`] |
 //!
 //! 行为由 `scripts/record-cuefield-data.js` / `scripts/record-cuefield-candidates.js` /
-//! `scripts/record-cuefield-transition-parts.js` 录下的 fixture
+//! `scripts/record-cuefield-transition-parts.js` / `scripts/record-cuefield-windows.js`
+//! 录下的 fixture
 //! （`crates/mineradio-core/tests/fixtures/cuefield-data-cases.jsonl`、
 //! `crates/mineradio-core/tests/fixtures/cuefield-candidates-cases.jsonl`、
-//! `crates/mineradio-core/tests/fixtures/cuefield-transition-parts-cases.jsonl`）钉住，
+//! `crates/mineradio-core/tests/fixtures/cuefield-transition-parts-cases.jsonl`、
+//! `crates/mineradio-core/tests/fixtures/cuefield-windows.jsonl`）钉住，
 //! 回放测试是 `crates/mineradio-core/tests/cuefield_data_recorded.rs`、
-//! `crates/mineradio-core/tests/cuefield_candidates_recorded.rs` 与
-//! `crates/mineradio-core/tests/cuefield_transition_parts_recorded.rs`。
+//! `crates/mineradio-core/tests/cuefield_candidates_recorded.rs`、
+//! `crates/mineradio-core/tests/cuefield_transition_parts_recorded.rs` 与
+//! `crates/mineradio-core/tests/cuefield_windows_recorded.rs`。
 //! 约定：JS 返回的 JSON 结构与这里的 `serde_json::Value` **逐字段相等**，
 //! 数字一律经 [`crate::js::json_number`] 落成「整数值写成整数」的形态
 //! （`JSON.stringify(1.0)` 是 `"1"`，`serde_json` 的 `1.0f64` 是 `"1.0"`）。
@@ -31,6 +36,7 @@
 
 pub mod adapter_mineradio;
 pub mod boundary_evidence;
+pub mod bridge_planner;
 pub mod cue_profile;
 pub mod lrc_anchors;
 pub mod lyric_link;
@@ -43,9 +49,11 @@ pub mod structure_map;
 pub mod transition_artifact;
 pub mod transition_evaluator;
 pub mod transition_router;
+pub mod transition_window_planner;
 
 pub use adapter_mineradio::{normalize_mineradio_beat_map, MINERADIO_BEAT_COMBOS};
 pub use boundary_evidence::{choose_end_crossfade_duration, evaluate_cadence_boundary};
+pub use bridge_planner::{plan_bridge, trusted_climax};
 pub use cue_profile::build_cue_profile;
 pub use lrc_anchors::{
     find_hook_entry, find_outgoing_phrase, find_section_entries, find_section_entry,
@@ -77,6 +85,9 @@ pub use transition_evaluator::{
     evaluate_transition_pair, infer_style_compatibility, is_closed_outgoing_phrase,
 };
 pub use transition_router::classify_transition_route;
+pub use transition_window_planner::{
+    choose_transition_window, is_anchored_landing_diagnostic_valid,
+};
 
 /// JS 值语义里几个在两个以上模块都会用到的小工具。
 ///
