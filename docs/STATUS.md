@@ -2312,3 +2312,60 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
 - 未做（留给 P5-2/3）：`artifactName`/`win.executableName` 与 Electron 产物命名对齐（当前默认
   `Mineradio_3.3.0_x64-setup.exe`）、NSIS 自定义页 7 语言（产物命名在 P5-2 换模板时一起收）。
 - 验证：全量闸门 10/10（1224 tests）。
+
+## 0.51 第八十四刀：P5-2 NSIS 自定义安装器（2026-12-12，本刀提交）
+
+- 目标（`docs/REMAINING-PLAN.md` §3.3 P5-2）：把 Electron 的 NSIS 自定义安装器移植到 Tauri 打包链：
+  7 种语言、目录页固定盘逻辑、旧卸载器隔离/清理、语言码落盘、产物命名对齐 Electron。
+- 做法：Tauri v2 的 `installerHooks` 只有 PRE/POSTINSTALL、PREUNINSTALL 三个宏，做不出自定义页面，
+  所以按 §3.4 止损**整替模板**：`src-tauri/windows/installer.nsi`（2194 行）以本地 CLI 2.13 对应的
+  tauri-bundler 官方 `installer.nsi` 为基线，保留 WebView2 bootstrapper、currentUser 安装、资源安装、
+  注册表/卸载注册、`/P /NS /UPDATE` 等全部原逻辑，只替换页面与自定义 Function（注释中英双语，风格同仓库）。
+- 页面：欢迎页自绘（7 语言下拉 + 安装位置说明）、目录页自绘（固定盘默认 + 桌面快捷方式勾选）、
+  finish 页官方模板加主题色；`tauri.conf.json` 加 `bundle.windows.nsis.template="windows/installer.nsi"`、
+  `displayLanguageSelector=false`（语言在自绘欢迎页选）。
+- 7 语言（用户拍板不降数）：`zh_cn`/`zh_tw`/`zh_hk`/`en_us`/`es_es`/`ja_jp`/`ru_ru` ↔ NSIS LCID
+  2052/1028/3076/1033/3082/1041/1049。NSIS 只有 6 个 MUI 语言资源（没有香港中文），`zh_hk` 复用
+  TradChinese 文案，但落盘语言码仍是 `zh_hk`。静默参数：`/S`、`/LANG=<lcid>`、`/APP_LANG=<code>`、
+  `/D=<dir>`（必须最后、不带引号）、`/UPDATE`、`/NS`。
+- 语言标记：显式语言（页面选择或 `/LANG=`/`/APP_LANG=`）写**两处** ——
+  `%APPDATA%\Mineradio\.installer-language`（`src-tauri/src/commands.rs:375-397` 读）与
+  `$INSTDIR\userdata\.installer-language`（Electron 兼容）；裸 `/S` 无显式语言不写标记
+  （与 Electron `customInstall` 同规则），静默更新不覆盖旧标记。
+- 目录页固定盘：默认 = 第一个非系统本地固定盘（本机 `D:`）；没有 D 盘时回退系统盘（`$WINDIR` 前两位，
+  不写死 `C:`）。显式 `/D=` 先规范化（`E:`→`E:\Mineradio`、`E:\Games`→`E:\Games\Mineradio`），
+  再按 `MineradioGetInstallDirProblem` 校验：C 盘但存在其它固定盘（1）/ 末级不是独立 Mineradio 文件夹（2）/
+  已有文件的非专属目录（3）→ 交互弹窗中止、静默 `SetErrorLevel 2` 退出；已有安装（注册表位置 +
+  归属标记 `.mineradio-install-root`）可沿用。
+- 旧卸载器隔离：`MineradioDisableUnsafeOldUninstallers` 读旧 Electron 的 4 组注册表位置
+  （HKCU/HKLM × `Software\<APP_GUID>` / Uninstall 键），能沿用的保留；目录已不能认领的删旧卸载器文件
+  并摘掉两组键，避免新旧卸载器同时删文件、ARP 里出现两个 Mineradio。
+- 产物命名：Tauri v2 没有 `artifactName`；`scripts/rename-nsis-artifact.js` 构建后把
+  `Mineradio_3.3.0_x64-setup.exe` 拷成 `Mineradio-3.3.0-Setup.exe`（读 `tauri.conf.json` 的
+  productName/version，支持 `--dir` 与 `CARGO_TARGET_DIR`；拷贝而非移动，Tauri 默认名给 CI 用）。
+- 验收证据（本机 2026-12-12）：
+  - 构建：`CARGO_TARGET_DIR=D:/mr-target npx tauri build --bundles nsis` 成功；产物
+    `D:\mr-target\release\bundle\nsis\Mineradio-3.3.0-Setup.exe`，`ls -l` = 16445597 bytes（15.68 MiB），
+    resources（public/server/apple-music/icons）仍在。
+  - 安装验收 harness（`D:\Temp\p52\run-tests-v3.ps1`，真装真卸）**60/60 PASS**：
+    A 默认目录/卸载 5 项；B 7 语言 × 6 项（安装退出码、InstallLocation=目标目录、两处 marker 内容、
+    静默不写原 `MineradioLanguage` 注册表值、卸载干净）；C 静默更新 3 项（沿用旧目录 + 不覆盖 marker）；
+    D 非法目录 2 项（`C:\Windows\System32` exit 2、预置文件目录 exit 2 且不写任何文件）；E 旧卸载器隔离 6 项
+    （伪造旧 appId 键 + 假卸载器 + 无关文件，验证旧键/假卸载器被清、无关文件保留、新卸载器可用）。
+  - 冒烟：安装版启动后 CDP probe `window.desktopWindow.getLoginEasterEggStatus()` 返回
+    `{"ok":true,"gateVersion":"world-peace-v1","unlocked":false,"resetComplete":true}`（冒烟脚本 6/6）。
+  - 闸门：`node scripts/gate.js` 10/10，**1224 tests**。
+- 坑：
+  1. NSIS 的 `$0-$5` 是**所有函数共享**的全局寄存器，被调函数会覆盖它们。初版照抄 Electron 的
+     `MineradioUseRegisteredInstallDir` 时踩中：`ReadRegStr $0` → `Call`（内部用 $0-$5）→ 再 `Push "$0"`，
+     推的是垃圾 → 静默更新不沿用旧目录（C3 一直 FAIL）。修法：跨 Call 的路径/标志一律放进 `Var`；
+     同批修了 `ExistingInstallPathCanBeAdopted`、`RegisteredInstallDirCanBeAdopted`、
+     `OldInstallPathNeedsQuarantine`、`DisableUnsafeOldUninstallers`。
+  2. 模板文件必须 UTF-8 **no BOM**：makensis 会把 BOM 当脚本首字符，报 `!ifmacrodef: open at EOF`。
+  3. `/D=` 必须是最后一个参数且不带引号；PowerShell 里 `@('/S','/D=' + $dir)` 的逗号优先级坑会把路径
+     拆成两个参数，NSIS 收到空 `/D=` 落默认盘（验收脚本已改为单字符串参数）。
+  4. 静默拒绝非法目录用 `SetErrorLevel 2; Quit`，不要 MessageBox（自动化会挂住）；卸载 `uninstall.exe /S`。
+- 遗留/风险：`zh_hk` 的 MUI 文案复用 TradChinese（语言码仍落 `zh_hk`）；7 语言文案是机器翻译后人工过一遍，
+  仍建议母语校对；未在干净 Windows 虚拟机验证（与 P5-1 同限制）；自定义页为 Win32/NSD 自绘控件，
+  键盘可达性只覆盖 Tab/空格/Enter 基本路径；`template` 能力依赖 tauri CLI 2.13（本机构建已验证生效）。
+- 验证：全量闸门 10/10（1224 tests）。

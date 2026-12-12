@@ -291,3 +291,22 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 - 探针补了两个环境假设：先 `setCloseBehavior("exit")` 再关窗（持久 tray 偏好会让 close 只隐藏窗口）；
   等 splash 退场后再读 body/clipPath。
 - 未做：产物命名对齐 Electron（`Mineradio-<ver>-Setup.exe`）——P5-2 换模板时一起收。
+
+## 22. 2026-12-12 晚补记：P5-2 NSIS 自定义安装器
+
+- `src-tauri/windows/installer.nsi`（2194 行）：以 tauri-bundler 官方 `installer.nsi` 为基线整替模板
+  （`tauri.conf.json` 的 `bundle.windows.nsis.template`），保留 WebView2 bootstrapper、currentUser、
+  resources 安装、注册表/卸载注册逻辑；自绘欢迎页（7 语言下拉）与目录页（固定盘优先、快捷方式勾选）。
+- 7 语言：`zh_cn`/`zh_tw`/`zh_hk`/`en_us`/`es_es`/`ja_jp`/`ru_ru` ↔ LCID 2052/1028/3076/1033/3082/1041/1049；
+  `zh_hk` 复用 TradChinese 文案（NSIS 无港中资源），语言码仍落 `zh_hk`。语言标记写
+  `%APPDATA%\Mineradio\.installer-language` 与 `$INSTDIR\userdata\.installer-language`；裸 `/S` 不写。
+- 目录页：默认第一个非系统固定盘，无 D 盘回退系统盘；`/D=` 非法路径（C 盘且存在其它固定盘 / 末级非 Mineradio /
+  非空非专属目录）交互中止、静默 exit 2；已有安装可沿用。旧 Electron 卸载器按 4 组注册表位置隔离/摘键。
+- **踩坑（值得记）**：NSIS `$0-$5` 是所有函数共享的全局寄存器，`Call` 会覆盖；照抄 Electron 逻辑时
+  「`ReadRegStr $0` → `Call` → `Push "$0"`」导致静默更新不沿用旧目录。跨 Call 的值必须放 `Var`。
+- 产物命名：`scripts/rename-nsis-artifact.js`（Tauri v2 无 artifactName）→ `Mineradio-3.3.0-Setup.exe`
+  （16445597 bytes / 15.68 MiB）。
+- 验收：安装 harness 60/60（A 默认目录 5、B 7 语言×6、C 更新 3、D 非法目录 2、E 旧卸载器 6）；
+  冒烟 CDP `getLoginEasterEggStatus` 返回 `{"ok":true,...}`；全量闸门 10/10（1224 tests）。
+- 遗留：zh_hk 文案复用、母语校对、未上干净 Windows 虚拟机；P5-3 的 CI job 需把
+  `npx tauri build --bundles nsis` + `node scripts/rename-nsis-artifact.js` 串进 workflow（P5-3 处理）。

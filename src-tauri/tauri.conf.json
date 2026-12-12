@@ -22,7 +22,7 @@
     ],
     "windows": {
       "nsis": {
-        "displayLanguageSelector": true,
+        "displayLanguageSelector": false,
         "languages": [
           "SimpChinese",
           "TradChinese",
@@ -32,7 +32,8 @@
           "Russian"
         ],
         "compression": "lzma",
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "template": "windows/installer.nsi"
       }
     },
     "resources": {
