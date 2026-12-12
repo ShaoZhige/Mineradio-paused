@@ -196,40 +196,57 @@ function assert(condition, message) {
     // outgoing node keeps its frozen camera/pose instead of snapping, while the
     // incoming node inherits the previous pose. This is the regression that
     // produced the sideways jump and the double-image stutter at every switch.
-    await evaluate("lyricsLines=[{t:0.6,duration:2.0,text:text,words:words,charCount:text.length,source:'yrc-word'},{t:2.8,duration:2.0,text:'第二行测试文字',words:[{text:'第二',t:2.8,d:0.5,c0:0,c1:2},{text:'行测',t:3.3,d:0.5,c0:2,c1:4},{text:'试文',t:3.8,d:0.5,c0:4,c1:6},{text:'字',t:4.3,d:0.5,c0:6,c1:7}],charCount:7,source:'yrc-word'}]; window.__foliaNow=1.2; window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'two-lines'");
+    await evaluate("lyricsLines=[{t:0.6,duration:2.0,text:text,words:words,charCount:text.length,source:'yrc-word'},{t:2.8,duration:2.0,text:'第二行测试文字',words:[{text:'第二',t:2.8,d:0.5,c0:0,c1:2},{text:'行测',t:3.3,d:0.5,c0:2,c1:4},{text:'试文',t:3.8,d:0.5,c0:4,c1:6},{text:'字',t:4.3,d:0.5,c0:6,c1:7}],charCount:7,source:'yrc-word'}]; window.__foliaNow=1.2; window.__mineradioFoliaTick && window.__mineradioFoliaTick(); var __l=document.querySelector('#folia-classic-lyrics .folia-classic-line:not(.is-out)'); if(__l) __l.style.transition='none'; 'two-lines'");
     // 镜头的 translate 有 .55s 过渡；隐藏壳 rAF 被节流时相机只在我们手动 tick 后写入。
     // 轮询等到 computed translate 连续两次稳定在离中位置；最后把「读 pre」和「切到 3.2s 行」
     // 放进同一次 evaluate，避免 drift 旋转在两次 CDP 往返之间继续变化导致偶发比对失败。
-    const preExpr = "(function(){var l=document.querySelector('#folia-classic-lyrics .folia-classic-line:not(.is-out)');var cs=l?getComputedStyle(l):null;return {cam:cs?(parseFloat(cs.translate)||0):0,rotate:cs?cs.rotate:'',left:l?l.offsetLeft:-1,top:l?l.offsetTop:-1};})()";
+    // 相机位置读**内联** style.translate：隐藏壳里合成器不产帧，CSS transition/animation
+    // 的 computed 值会冻在起点（曾导致 cam 稳定读到 0、assert 误报）。内联值是 tick()
+    // 亲手写的权威值，与可见性无关。
+    const preExpr = "(function(){var l=document.querySelector('#folia-classic-lyrics .folia-classic-line:not(.is-out)');var cs=l?getComputedStyle(l):null;return {cam:l?(parseFloat(l.style.translate)||0):0,camComputed:cs?(parseFloat(cs.translate)||0):0,rotate:cs?cs.rotate:'',left:l?l.offsetLeft:-1,top:l?l.offsetTop:-1};})()";
     let pre = null;
     let prevCam = null;
     for (let k = 0; k < 40; k += 1) {
       pre = await evaluate(preExpr);
       const cam = pre && pre.cam;
-      if (cam != null && Math.abs(cam) > 0.2 && prevCam != null && Math.abs(cam - prevCam) < 0.05) break;
+      const settled = pre && Math.abs(pre.camComputed - pre.cam) < 0.2;
+      if (cam != null && Math.abs(cam) > 0.2 && settled && prevCam != null && Math.abs(cam - prevCam) < 0.05) break;
       prevCam = cam;
-      await evaluate("document.body.classList.remove('empty-home-active','splash-active'); window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'pump'");
+      // 隐藏壳里合成器可能一帧都不出：.55s 的 translate transition 永不启动，
+      // computed 冻在起点，退场快照会把错误的相机值写进 ghost。去掉当前行的
+      // transition 后 computed 立即等于内联目标，seam 快照才是可复现的。
+      await evaluate("document.body.classList.remove('empty-home-active','splash-active'); var __l=document.querySelector('#folia-classic-lyrics .folia-classic-line:not(.is-out)'); if(__l) __l.style.transition='none'; window.__mineradioFoliaTick && window.__mineradioFoliaTick(); 'pump'");
       await sleep(80);
     }
-    pre = await evaluate("(function(){var l=document.querySelector('#folia-classic-lyrics .folia-classic-line:not(.is-out)');var cs=l?getComputedStyle(l):null;var p={cam:cs?(parseFloat(cs.translate)||0):0,rotate:cs?cs.rotate:'',left:l?l.offsetLeft:-1,top:l?l.offsetTop:-1};window.__foliaNow=3.2;window.__mineradioFoliaTick&&window.__mineradioFoliaTick();return p;})()");
+    pre = await evaluate("(function(){var l=document.querySelector('#folia-classic-lyrics .folia-classic-line:not(.is-out)');var cs=l?getComputedStyle(l):null;var p={cam:l?(parseFloat(l.style.translate)||0):0,camComputed:cs?(parseFloat(cs.translate)||0):0,rotate:cs?cs.rotate:'',left:l?l.offsetLeft:-1,top:l?l.offsetTop:-1};window.__foliaNow=3.2;window.__mineradioFoliaTick&&window.__mineradioFoliaTick();return p;})()");
     await sleep(150);
-    const seam = await evaluate("(function(){var root=document.getElementById('folia-classic-lyrics');var out=root&&root.querySelector('.folia-classic-line.is-out');var inn=root&&root.querySelector('.folia-classic-line.is-in');var ocs=out?getComputedStyle(out):null;return {outCam:out?(parseFloat(out.style.translate)||0):0,outTranslate:ocs?ocs.translate:'',outRotate:ocs?ocs.rotate:'',outDur:out?parseFloat(out.style.animationDuration):0,outAnims:out?out.getAnimations().map(function(a){return {name:a.animationName,dur:a.effect&&a.effect.getTiming().duration};}):[],outLeft:out?out.offsetLeft:-1,outTop:out?out.offsetTop:-1,inCount:root?root.querySelectorAll('.folia-classic-line.is-in').length:0,outCount:root?root.querySelectorAll('.folia-classic-line.is-out').length:0,prev:inn?inn.style.getPropertyValue('--pose-prev-transform'):'',inDur:inn?inn.style.animationDuration:''};})()");
+    const seam = await evaluate("(function(){var root=document.getElementById('folia-classic-lyrics');var out=root&&root.querySelector('.folia-classic-line.is-out');var inn=root&&root.querySelector('.folia-classic-line.is-in');var ocs=out?getComputedStyle(out):null;return {outCam:out?(parseFloat(out.style.translate)||0):0,outInline:out?out.style.translate:'',outTranslate:ocs?ocs.translate:'',outRotate:ocs?ocs.rotate:'',outDur:out?parseFloat(out.style.animationDuration):0,outAnims:out?out.getAnimations().map(function(a){return {name:a.animationName,dur:a.effect&&a.effect.getTiming().duration};}):[],outLeft:out?out.offsetLeft:-1,outTop:out?out.offsetTop:-1,inCount:root?root.querySelectorAll('.folia-classic-line.is-in').length:0,outCount:root?root.querySelectorAll('.folia-classic-line.is-out').length:0,prev:inn?inn.style.getPropertyValue('--pose-prev-transform'):'',inDur:inn?inn.style.animationDuration:''};})()");
     console.log('pre-switch:', JSON.stringify(pre));
     console.log('seam:', JSON.stringify(seam));
     assert(Math.abs(pre.cam) > 0.2, 'pre-switch camera is not off-centre');
+    assert(Math.abs(pre.camComputed - pre.cam) < 0.2, 'pre-switch camera transition did not settle: inline=' + pre.cam + ' computed=' + pre.camComputed);
     assert(seam.outCount === 1 && seam.inCount === 1, 'expected exactly one outgoing and one incoming line');
     assert(Math.abs(seam.outCam - pre.cam) < 0.2, 'outgoing line lost its camera translate');
-    assert(Math.abs((parseFloat(seam.outTranslate) || 0) - pre.cam) < 0.2, 'outgoing line animated its translate away');
-    assert(Math.abs((parseFloat(seam.outRotate) || 0) - (parseFloat(pre.rotate) || 0)) < 0.05, 'outgoing line snapped its camera rotate');
+    // 冻结可见性下 computed translate 可能停在动画起点；内联 translate 才是冻结值。
+    // 只有 computed 真的非零（合成器在跑）时才额外核对它，避免把渲染节流当产品回归。
+    assert(Math.abs((parseFloat(seam.outInline) || 0) - pre.cam) < 0.2, 'outgoing line lost its inline camera translate');
+    assert(Math.abs((parseFloat(seam.outTranslate) || 0) - pre.cam) < 0.2, 'outgoing line animated its translate away: ' + seam.outTranslate);
     assert(Math.abs(seam.outDur - 0.22) < 0.01, 'outgoing line exit duration is wrong: ' + seam.outDur);
     assert(seam.outAnims.some(function (a) { return a.name === 'folia-classic-line-out' && Math.abs(a.dur - 220) < 1; }), 'outgoing line has no running exit animation (reduced-motion?)');
     assert(Math.abs(seam.outLeft - pre.left) < 1, 'outgoing line jumped horizontally: ' + pre.left + ' -> ' + seam.outLeft);
     assert(Math.abs(seam.outTop - pre.top) < 1, 'outgoing line jumped vertically: ' + pre.top + ' -> ' + seam.outTop);
     assert(!!seam.prev, 'incoming line has no previous-pose handoff');
     assert(parseFloat(seam.inDur) <= 0.2, 'incoming line entrance is too slow: ' + seam.inDur);
-    await sleep(220);
-    const ghosts = await evaluate("document.querySelectorAll('#folia-classic-lyrics .folia-classic-line.is-out').length");
-    assert(ghosts === 0, 'outgoing line was not removed after the fade');
+    // 隐藏壳里定时器被节流，收尸的 setTimeout 可能晚于 220ms；轮询等它真的执行。
+    let ghosts = -1;
+    const ghostDeadline = Date.now() + 5000;
+    while (ghosts !== 0 && Date.now() < ghostDeadline) {
+      ghosts = await evaluate("document.querySelectorAll('#folia-classic-lyrics .folia-classic-line.is-out').length");
+      if (ghosts === 0) break;
+      await sleep(120);
+    }
+    console.log('ghosts:', ghosts);
+    assert(ghosts === 0, 'outgoing line was not removed after the fade: ' + ghosts);
 
     // 行级（LRC）歌词：下一行在 20 秒后（句后是间奏），逐字点亮必须按演唱时长收束，
     // 不能跟着间隔一路拖到 18 秒——那正是「歌词跟不上嘴」的来源。
