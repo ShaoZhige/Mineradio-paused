@@ -18,6 +18,7 @@ mod api;
 mod handlers;
 mod qishui_host;
 pub mod spotify_store;
+mod spotify_web;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -987,9 +988,9 @@ mod tests {
         let (status, _, body) = request(
             port,
             &format!("127.0.0.1:{port}"),
-            // 仍是一条 501 桩（Spotify 搜索还没搬）。这里要的不是「某条具体路由」，
+            // 仍是一条 501 桩（Spotify 客户机通道还没搬）。这里要的不是「某条具体路由」，
             // 而是「登记过但没认领 → 501 + NOT_IMPLEMENTED」这条契约。
-            "/api/spotify/search?keywords=x",
+            "/api/spotify/client/uia",
             &[],
         )
         .await;
@@ -1000,7 +1001,7 @@ mod tests {
             "桩应答缺少 reason：{body}"
         );
         assert!(
-            body.contains("/api/spotify/search"),
+            body.contains("/api/spotify/client/uia"),
             "桩应答应回报请求路径：{body}"
         );
 
@@ -1257,7 +1258,7 @@ mod tests {
         );
 
         // 3) 不受保护的路由不看门
-        let (status, _, _) = request(port, &host, "/api/spotify/search?keywords=x", &[]).await;
+        let (status, _, _) = request(port, &host, "/api/spotify/client/uia", &[]).await;
         assert_eq!(status, 501, "门只管 8 条登录路由");
 
         handle.shutdown().await;
@@ -1912,6 +1913,126 @@ mod tests {
             root.join(".spotify-credentials.json").exists(),
             "登出不该动配置"
         );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Spotify：没有令牌时 14 条 Web API 路由全部走本地降级，不碰网络。
+    ///
+    /// 断言的是 **降级形状**，不是"能搜到歌" —— 令牌由用户在外面授权，
+    /// 这里只证明"没授权时前端拿到的是可渲染的空列表 + 明确的错误码"。
+    #[tokio::test]
+    async fn spotify_web_routes_degrade_without_a_token() {
+        let (root, dir) = isolated_public_dir("mineradio-spotify-web");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 搜歌：没授权 → 本地报 SPOTIFY_AUTH_REQUIRED，不建 TCP 连接。
+        let (status, _, body) =
+            request(port, &host, "/api/spotify/search?keywords=x&limit=10", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("spotify"));
+        assert_eq!(value["songs"], serde_json::json!([]));
+        assert_eq!(value["error"], serde_json::json!("SPOTIFY_AUTH_REQUIRED"));
+        assert_eq!(value["reason"], serde_json::json!("missing_spotify_auth"));
+
+        // 常听歌曲：未登录 → unavailable，同样为空列表。
+        let (status, _, body) =
+            request(port, &host, "/api/spotify/recommendations?limit=10", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["mode"], serde_json::json!("unavailable"));
+        assert_eq!(value["songs"], serde_json::json!([]));
+        assert_eq!(value["error"], serde_json::json!("SPOTIFY_AUTH_REQUIRED"));
+
+        // 我的歌单：未登录 → loggedIn:false + 空列表。
+        let (status, _, body) =
+            request(port, &host, "/api/spotify/user/playlists?limit=300", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("spotify"));
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["playlists"], serde_json::json!([]));
+
+        // 歌单曲目：未登录 → 空 tracks，歌单壳还在。
+        let (status, _, body) = request(
+            port,
+            &host,
+            "/api/spotify/playlist/tracks?playlistId=abc&limit=48",
+            &[],
+        )
+        .await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["loggedIn"], serde_json::json!(false));
+        assert_eq!(value["tracks"], serde_json::json!([]));
+        assert_eq!(value["playlist"]["id"], serde_json::json!("abc"));
+
+        // 专辑详情：没令牌时请求被本地拦下，返回 album:null + 空 songs。
+        let (status, _, body) = request(
+            port,
+            &host,
+            "/api/spotify/album/detail?albumId=abc&limit=80",
+            &[],
+        )
+        .await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("spotify"));
+        assert_eq!(value["album"], serde_json::Value::Null);
+        assert_eq!(value["songs"], serde_json::json!([]));
+
+        // 播放直链：Spotify 固定 metadata-only（这一刀不换源）。
+        let (status, _, body) = request(port, &host, "/api/spotify/song/url?id=abc", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["playable"], serde_json::json!(false));
+        assert_eq!(value["url"], serde_json::json!(""));
+        assert_eq!(
+            value["restriction"]["reason"],
+            serde_json::json!("spotify_metadata_only")
+        );
+
+        // 歌词：这一刀没接 spclient，固定空歌词。
+        let (status, _, body) = request(port, &host, "/api/spotify/lyric?id=abc", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["lyric"], serde_json::json!(""));
+        assert_eq!(value["source"], serde_json::json!("none"));
+
+        // 收藏检查：没有 id 时不发请求，空结果。
+        let (status, _, body) = request(port, &host, "/api/spotify/song/like/check", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["ids"], serde_json::json!([]));
+        assert_eq!(value["liked"], serde_json::json!({}));
+
+        // 写操作：没授权时缺 scope 是 403，不是 501 也不是 500。
+        let (status, _, body) = request(port, &host, "/api/spotify/song/like?id=abc", &[]).await;
+        assert_eq!(status, 403, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["success"], serde_json::json!(false));
+        assert_eq!(
+            value["error"],
+            serde_json::json!("SPOTIFY_WRITE_SCOPE_REQUIRED")
+        );
+
+        // 带守卫的写路由：方法不对直接 405，体是路由级契约。
+        let (status, _, body) =
+            request_method(port, &host, "PUT", "/api/spotify/playlist/add-song", &[]).await;
+        assert_eq!(status, 405, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("spotify"));
+        assert_eq!(value["success"], serde_json::json!(false));
+        assert_eq!(value["error"], serde_json::json!("METHOD_NOT_ALLOWED"));
+
+        let (status, _, body) =
+            request_method(port, &host, "GET", "/api/spotify/playlist/create", &[]).await;
+        assert_eq!(status, 405, "{}", String::from_utf8_lossy(&body));
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&root);

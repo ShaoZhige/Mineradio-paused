@@ -9,14 +9,15 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十九刀）。**服务端 parity 尚未达成**：125 条 `/api` 里
-**98 条**接了真实 handler，其余 27 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
+**112 条**接了真实 handler，其余 13 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
 减去 `handlers.rs` 里出现过的字符串；不要凭肉眼维护的表报数，见 §0.23）。
 **网易云系已清零**（含上一轮漏掉的 `/api/song/comments`，见 §0.23）——
 剩下的 `/api/cuefield/transition` 与 `/api/custom-source/resolve` **都不属于网易云**，
 是两个独立子系统（见 §0.21 末表）。
 第五十一~五十七刀（听歌上报、QQ 曲库/播放、酷狗 K1~K3、酷狗播放地址）
 **全部已提交并推送**（`78cb8d7` `3d83087` `b390760` `46c7e37` `64aa15a` `e44faf1` `fd2bb9b`）；
-**第五十八/五十九刀（汽水 14 条路由）已提交并推送（`3e5d66c`）**。
+**第五十八/五十九刀（汽水 14 条路由）已提交并推送（`3e5d66c`）**；
+**第六十刀（Spotify Web API 14 条路由）本次提交**。
 
 - 分支：`tauri-rewrite` · HEAD `3e5d66c`（**已推送**，工作区干净）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
@@ -1252,6 +1253,37 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 - 录制器的 `status` 含 `tokenFile` / `signatureBridge` 机器字段，**原样当输入**，
   不要试图在 Rust 侧重算；重算就必然和录制机器绑死。
 
+## 0.25 第六十刀：Spotify Web API 14 条（2026-12-10 12:4x，本次提交）
+
+把 Spotify 除客户机通道外的 14 条路由从 501 变成真编排：
+`/api/spotify/{search,recommendations,user/playlists,playlist/tracks,album/detail,lyric,song/url,
+song/like,song/like/check,album/like,album/like/check,playlist/{add-song,collect,create}}`。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/spotify_extra.rs`（新，1,268 行） | `SpotifyWebIo` / `SpotifyContext` + 14 个 handler + 30 秒搜索缓存 + liked/专辑/歌单三套降级形状 |
+| `crates/mineradio-server/src/spotify_web.rs`（新，263 行） | `SpotifyWebApi`：令牌读写 + 401 刷新 + 429 限流折成 `SPOTIFY_RATE_LIMITED` |
+| `crates/mineradio-core/tests/spotify_extra_recorded.rs`（新） | 14 条回放：请求序列 + 最终应答；未登录 / 缺 scope / 上游 500 三个分支 |
+| `scripts/record-spotify-extra.js`（新）+ `fixtures/spotify-extra-cases.jsonl`（14 条） | 录制时把 `withSpotifyPartner` 打成失败，强制走 Web API 兜底分支 |
+| `crates/mineradio-server/src/handlers.rs` | `ReqwestSpotifyWebIo` + 14 个 handler（路由层 clamp）+ 分发 14 臂 + body 白名单 5 条 |
+| `crates/mineradio-server/src/lib.rs` | 契约测试：无令牌时 14 条全走本地降级，写操作 403 / 方法守卫 405 |
+| `package.json` + `.github/workflows/ci.yml` | `spotifyextra:record` / `spotifyextra:check` 进 CI（76 个 `*:check`） |
+
+三处如实记录的偏差：①**pathfinder（partner）通道没接**，搜索/歌单/收藏都走官方 Web API；
+②**歌词走 spclient**（`pathfinder` 里的 `lyrics`），这一刀没接，固定回空歌词；
+③**播放直链固定 metadata-only**（Spotify Web API 不提供可播放音频），不伪造换源结果。
+
+本刀踩到的坑：
+- **scope 要看已存令牌，不是 `status.scopes`**：状态接口在未登录时用默认全量 scope 兜底，
+  拿它判 `has_scope` 会把 403 误放行成 401（实测：写喜欢返回 `SPOTIFY_AUTH_REQUIRED` 而非
+  `SPOTIFY_WRITE_SCOPE_REQUIRED`）。
+- **`json!` 里不能塞含 `let` 的块表达式**：先算好局部变量再进宏，否则编译期报
+  `expected value`（本刀三处）。
+- **有方法守卫的写路由 405 体是路由级契约**：`PUT /api/spotify/playlist/add-song` 要回
+  `{"provider":"spotify","success":false,"error":"METHOD_NOT_ALLOWED"}`，不是通用 405。
+- **缺 id 的写操作是 500 不是 400**：`SPOTIFY_ITEM_ID_REQUIRED` 由 handler 抛，
+  与 JS 的 `throw new Error` 保持一致。
+
 ## 1. 本次核验的闸门（2026-12-09 16:0x 实跑）
 
 | 闸门 | 命令 | 结果 |
@@ -1328,14 +1360,14 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 
 | crate | 行数 |
 |---|---:|
-| `mineradio-core` | 80,951（165 个 `.rs`，含测试） |
+| `mineradio-core` | 82,608（167 个 `.rs`，含测试） |
 | `mineradio-http` | 2,183 |
 | `mineradio-log` | 1,930 |
-| `mineradio-server` | 12,149（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
-| **合计** | **97,213 行 / 188 个 `.rs`** |
+| `mineradio-server` | 13,063（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
+| **合计** | **99,784 行 / 191 个 `.rs`** |
 
-测试资源：`mineradio-core` 下 **81 个集成测试文件 / 83 份 fixture**（另加一条
-`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **75 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放、酷狗歌单 / 歌词 / 社交 / 播放、汽水歌单 / 剩余路由八组录制器）。
+测试资源：`mineradio-core` 下 **82 个集成测试文件 / 84 份 fixture**（另加一条
+`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **76 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放、酷狗歌单 / 歌词 / 社交 / 播放、汽水歌单 / 剩余路由、Spotify 剩余路由九组录制器）。
 第十六刀之后 `mineradio-core` 多了 1,484 行，其中 **610 行是生成物**
 （`apple_music_page.rs`，六个 JS 函数的源码原文）。
 
@@ -1344,7 +1376,7 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
 ### 3.1 服务端 handler 接线（下一步主线）
 
 `/api` 共 125 条去重 path（`api_routes.rs` 里 130 条登记项 —— 同一 path 的 GET / POST
-各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **83 条**：
+各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **112 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
@@ -1517,11 +1549,13 @@ server 侧 `ReqwestWeatherSearchIo` 内部转调 `search_with_status`（顺带�
   业务码非 200 时 `request.js` 会 **reject**，路由 catch 成 500 `{comments: []}`
   （第二十七刀，已提交；`netease_song_comments.rs` 402 行 + 15 条回放 + 3 单测）
 
-**剩余 27 条仍是 501 桩**（差集口径，见 §0.23）。：Spotify 25 条（搜索 / 歌单 / 点赞 / 播放 /
-CDP 客户端状态机 / 诊断）+ `/api/cuefield/transition` + `/api/custom-source/resolve`。
+**剩余 13 条仍是 501 桩**（差集口径，见 §0.23）：Spotify 客户机通道 10 条
+（`/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}`，
+要 WebView2 / Tauri 侧还没有的 CDP 会话状态机）+ `/api/spotify/setup/diagnostics` +
+`/api/cuefield/transition` + `/api/custom-source/resolve`。
 每条都要接 `HttpClient` + 账号凭据 + 真实响应验证，或依赖 Tauri 侧还没有的运行时。
 
-⚠️ **「不出网」的路由已用尽**。第五十九刀之后（现为 98 条），
+⚠️ **「不出网」的路由已用尽**。第六十刀之后（现为 112 条），
 **每一条**都要读账号凭据（Spotify token / 汽水浏览器桥）
 或依赖 Tauri 侧还没有的运行时（Spotify CDP 会话状态机、自定义音源 resolver）。
 
@@ -1587,6 +1621,7 @@ DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 | 第五十四/五十五刀 | `/api/podcast/{detail,programs}` | `podcast_detail.rs` 330 行（两个 build + 两个 clamp + `PodcastDetailIo` + 6 条单测）· `handlers.rs` +150（`send_weapi` 抽公共 + `ReqwestPodcastDetailIo` + 两个 handler + 两条分发臂；`dj_hot` 改走 `send_weapi`）· `lib.rs` +45（路由级测试）· 新测试 150 行 / 2 条 · 录制器 `scripts/record-podcast-detail.js` 265 行 · fixture 7 + 64 条 · `package.json` +1 · `ci.yml` +2 |
 | 第五十八刀 | `/api/qishui/{user/playlists,playlist/tracks}` | `qishui_library.rs` 1,180 行（两个 handler + web 会话参数 + 90 秒缓存 + cursor + 4 单测）· `handlers.rs` +230（`ReqwestQishuiLibraryIo` + 两个 handler + 两条分发臂）· `lib.rs` +95（AppState 字段 + 路由测试）· 新测试 265 行 / 6 条回放 · 录制器 `scripts/record-qishui-library.js` 330 行 · fixture 6 条 · `package.json` +2 · `ci.yml` +2 |
 | 第五十九刀 | `/api/qishui/{search,feed,song/comments,lyric,song/url,song/like{,/check},playlist/{collect,add-song},album/collect,signature/{authorize,revoke}}` | `qishui_extra.rs` 1,257 行（SEO 歌词/播放 + 网页搜索/推荐流 + 评论读写 + 喜欢/收藏/加歌 + 签名桥）· `handlers.rs` +约 700（12 个 handler + 分发 12 臂 + body 白名单）· `lib.rs` +`qishui_extra` 字段 + 契约测试 · 11 条回放 · 录制器 `scripts/record-qishui-extra.js` · fixture 11 条 · `package.json` +2 · `ci.yml` +2 |
+| 第六十刀 | `/api/spotify/{search,recommendations,user/playlists,playlist/tracks,album/detail,lyric,song/url,song/like{,/check},album/like{,/check},playlist/{add-song,collect,create}}` | `spotify_extra.rs` 1,268 行（Web API 14 handler + 降级形状）· `spotify_web.rs` 263 行（token/刷新/限流）· `handlers.rs` +约 700（14 handler + 分发 + body 白名单）· 契约测试 · 14 条回放 · 录制器 `scripts/record-spotify-extra.js` · `package.json` +2 · `ci.yml` +2 |
 
 第三十九刀的手法值得记一笔：这条路由的映射是 `if (pn === …) { … }` 里的**内联表达式**，
 没有具名函数可切，录制器改用「按 `if (pn === …)` 定位 + 同一套花括号配平切出整块 + 包一层 IIFE

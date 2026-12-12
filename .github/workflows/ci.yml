@@ -267,6 +267,9 @@ jobs:
 
       - name: 汽水剩余路由录制检查
         run: npm run qishuiextra:check
+
+      - name: Spotify 剩余路由录制检查
+        run: npm run spotifyextra:check
       - name: Cuefield feedback fixtures match JS behaviour
         run: npm run cuefieldfeedback:check
       - name: Update latest orchestration fixtures match JS behaviour

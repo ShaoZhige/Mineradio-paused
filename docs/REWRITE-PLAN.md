@@ -4481,3 +4481,26 @@ Rust 宿主的 `load_binding` 明确不提供；歌词与播放地址改走公�
 ### 数字
 
 parity 86 → **98 / 125**（剩 27 条 501）；闸门 core+server 931 条测试；一致性脚本 74 → **75**。
+
+## 附录 M：Spotify Web API 14 条施工记录（2026-12-10，S1）
+
+把 Spotify 14 条数据路由从 501 一次接完：`search`、`recommendations`、`user/playlists`、
+`playlist/tracks`、`album/detail`、`lyric`、`song/url`、`song/like{,/check}`、
+`album/like{,/check}`、`playlist/{add-song,collect,create}`。实现面 `spotify_extra.rs`
+（1,268 行）+ `spotify_web.rs`（263 行，token 读取 / 401 刷新 / 429 限流）。
+
+本刀取舍：
+1. **只接 Web API 线**。JS 优先走 pathfinder（`withSpotifyPartner`），录制时把它打成失败，
+   强制走官方 Web API 兜底分支；partner 通道要 web-player 的 `client-token` + spclient，
+   单独一刀（与 CDP 客户机一起评估）。
+2. **歌词**在 spclient `pathfinder` 上，不在 Web API；本刀固定回空歌词（`source:"none"`），
+   不伪造。
+3. **播放直链**固定 metadata-only（Web API 不提供音频），如实回 `provider_limited`。
+
+坑：
+- `requireSpotifyScopes` 读的是**已存令牌里的 scope**。status 接口在未登录时用
+  `DEFAULT_SPOTIFY_SCOPES` 兜底，拿 status.scopes 判权限会 401 而不是 403。
+- 写操作缺 id 是 500 `SPOTIFY_ITEM_ID_REQUIRED`（JS `throw`），不是 400。
+- `song/like` 的 query 形参是 `id` / `spotifyId` / `uri`（不是 `ids` 数组）；
+  `ids` 是 `song/like/check` 的。
+- `json!` 宏里不能塞含 `let` 的块表达式。

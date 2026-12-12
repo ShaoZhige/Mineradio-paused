@@ -153,7 +153,9 @@
     "qishuilibrary:record": "node scripts/record-qishui-library.js --write",
     "qishuilibrary:check": "node scripts/record-qishui-library.js --check",
     "qishuiextra:record": "node scripts/record-qishui-extra.js --write",
-    "qishuiextra:check": "node scripts/record-qishui-extra.js --check"
+    "qishuiextra:check": "node scripts/record-qishui-extra.js --check",
+    "spotifyextra:record": "node scripts/record-spotify-extra.js --write",
+    "spotifyextra:check": "node scripts/record-spotify-extra.js --check"
   },
   "build": {
     "appId": "com.mineradio.desktop",

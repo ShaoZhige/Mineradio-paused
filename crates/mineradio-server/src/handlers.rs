@@ -208,6 +208,13 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         // 酷狗喜欢 / 加歌只读 POST 体（GET 走 query）。
         || ((path == "/api/kugou/song/like" || path == "/api/kugou/playlist/add-song")
             && method == Method::POST)
+        // Spotify 写操作只在 POST 时读体。
+        || ((path == "/api/spotify/song/like"
+            || path == "/api/spotify/album/like"
+            || path == "/api/spotify/playlist/add-song"
+            || path == "/api/spotify/playlist/create"
+            || path == "/api/spotify/playlist/collect")
+            && method == Method::POST)
     {
         match axum::body::to_bytes(req.into_body(), BEATMAP_CACHE_BODY_LIMIT).await {
             Ok(bytes) => Some(bytes),
@@ -383,6 +390,30 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/spotify/status" => Some(spotify_status_route(state)),
         "/api/spotify/config" => Some(spotify_config_route(state, &method, body.as_deref())),
         "/api/spotify/logout" => Some(spotify_logout(state)),
+        "/api/spotify/search" => Some(spotify_search(state, &query).await),
+        "/api/spotify/recommendations" => Some(spotify_recommendations(state, &query).await),
+        "/api/spotify/user/playlists" => Some(spotify_user_playlists(state, &query).await),
+        "/api/spotify/playlist/tracks" => Some(spotify_playlist_tracks(state, &query).await),
+        "/api/spotify/playlist/add-song" => {
+            Some(spotify_playlist_add_song(state, body.as_deref()).await)
+        }
+        "/api/spotify/playlist/create" => {
+            Some(spotify_playlist_create(state, body.as_deref()).await)
+        }
+        "/api/spotify/playlist/collect" => {
+            Some(spotify_playlist_collect(state, body.as_deref()).await)
+        }
+        "/api/spotify/album/detail" => Some(spotify_album_detail(state, &query).await),
+        "/api/spotify/album/like" => {
+            Some(spotify_album_like(state, &method, &query, body.as_deref()).await)
+        }
+        "/api/spotify/album/like/check" => Some(spotify_like_check(state, &query, "album").await),
+        "/api/spotify/song/like" => {
+            Some(spotify_song_like(state, &method, &query, body.as_deref()).await)
+        }
+        "/api/spotify/song/like/check" => Some(spotify_like_check(state, &query, "track").await),
+        "/api/spotify/song/url" => Some(spotify_song_url_route(&query)),
+        "/api/spotify/lyric" => Some(spotify_lyric_route(&query)),
         "/api/apple-music/request" => Some(apple_music_request(state, &method, body.as_deref())),
         "/api/apple-music/search" => Some(apple_music_search(state, &query).await),
         "/api/apple-music/playlists" => Some(apple_music_playlists(state, &query).await),
@@ -6978,4 +7009,493 @@ fn cookie_string(cookie: &Value) -> String {
                 .join(";")
         })
         .unwrap_or_default()
+}
+
+// ---------------------------------------------------------------- Spotify Web API 路由
+
+/// 组装核心层需要的上下文：状态（含能力位）、资料、令牌 scope 与时钟。
+///
+/// JS 的 `getSpotifyProfile()` 返回完整资料对象；这里从状态里拼一个等价子集，
+/// 映射用到的是 `display_name`（歌单创建人）。
+fn spotify_web_context(state: &AppState) -> mineradio_core::spotify_extra::SpotifyContext {
+    let status = spotify_status_value(state);
+    // JS 的 requireSpotifyScopes 读的是**已存令牌里的 scope**，不是 status.scopes
+    // （status 在没登录时用 DEFAULT_SPOTIFY_SCOPES 兜底，直接拿来判权限会误放行）。
+    let root = spotify_root(state);
+    let env = crate::spotify_store::env_snapshot();
+    let token = crate::spotify_store::read_stored_token(&env, &root);
+    let scopes: Vec<String> = mineradio_core::spotify_mapping::normalize_scopes(
+        token.get("scope").unwrap_or(&Value::Null),
+    );
+    let avatar = status["avatar"].as_str().unwrap_or("");
+    let images = if avatar.is_empty() {
+        json!([])
+    } else {
+        json!([{ "url": avatar }])
+    };
+    let profile = json!({
+        "id": status["userId"].clone(),
+        "display_name": status["nickname"].clone(),
+        "country": status["country"].clone(),
+        "product": status["product"].clone(),
+        "images": images,
+    });
+    mineradio_core::spotify_extra::SpotifyContext {
+        status,
+        profile,
+        scopes,
+        now_ms: crate::spotify_store::now_ms(),
+    }
+}
+
+fn spotify_web_io(state: &AppState) -> crate::spotify_web::SpotifyWebApi {
+    crate::spotify_web::SpotifyWebApi::new(state.http.clone(), spotify_root(state))
+}
+
+/// `String(url.searchParams.get('ids') || url.searchParams.get('id') || '').split(',')`。
+fn spotify_id_list(query: &Map<String, Value>, key: &str) -> Value {
+    let raw = {
+        let primary = query_str(query, key);
+        if primary.is_empty() {
+            query_str(query, "id")
+        } else {
+            primary
+        }
+    };
+    Value::Array(
+        raw.split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(|item| json!(item))
+            .collect(),
+    )
+}
+
+/// JS 的 `String(value) !== 'false'`：`undefined`/`null` 落回默认 true。
+fn spotify_like_flag(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::String(text)) => text != "false",
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.to_string() != "false",
+        Some(Value::Null) | None => true,
+        Some(other) => match other.as_str() {
+            Some(value_str) => value_str != "false",
+            None => mineradio_core::js::js_truthy(other),
+        },
+    }
+}
+
+fn spotify_payload(body: Option<&[u8]>) -> Value {
+    mineradio_core::request_body::parse_request_body(body)
+}
+
+fn spotify_body_text(payload: &Value, key: &str) -> String {
+    match payload.get(key) {
+        Some(Value::String(text)) => text.trim().to_string(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// `/api/spotify/search`：路由层 clamp `limit ∈ [4,20]` 缺省 10。
+async fn spotify_search(state: &AppState, query: &Map<String, Value>) -> Response {
+    let keywords = query_str(query, "keywords").to_string();
+    let limit = clamped_query_int(query, "limit", 4, 20, 10);
+    let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
+    let ctx = spotify_web_context(state);
+    let io = spotify_web_io(state);
+    let body = mineradio_core::spotify_extra::handle_search(
+        &io,
+        &ctx,
+        &keywords,
+        limit as f64,
+        offset as f64,
+    )
+    .await;
+    send_json(body, StatusCode::OK)
+}
+
+/// `/api/spotify/recommendations`：路由层 clamp `limit ∈ [4,10]` 缺省 10。
+async fn spotify_recommendations(state: &AppState, query: &Map<String, Value>) -> Response {
+    let limit = clamped_query_int(query, "limit", 4, 10, 10);
+    let ctx = spotify_web_context(state);
+    let io = spotify_web_io(state);
+    let body = mineradio_core::spotify_extra::handle_recommendations(&io, &ctx, limit as f64).await;
+    send_json(body, StatusCode::OK)
+}
+
+/// `/api/spotify/user/playlists`：`handleSpotifyUserPlaylists({ limit, offset })`。
+async fn spotify_user_playlists(state: &AppState, query: &Map<String, Value>) -> Response {
+    let limit = clamped_query_int(query, "limit", 1, 500, 300);
+    let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
+    let ctx = spotify_web_context(state);
+    let io = spotify_web_io(state);
+    let body = mineradio_core::spotify_extra::handle_user_playlists(
+        &io,
+        &ctx,
+        limit as f64,
+        offset as f64,
+    )
+    .await;
+    send_json(body, StatusCode::OK)
+}
+
+/// `/api/spotify/playlist/tracks`：`id || playlistId`，`limit ∈ [1,100]` 缺省 48。
+async fn spotify_playlist_tracks(state: &AppState, query: &Map<String, Value>) -> Response {
+    let id = {
+        let primary = query_str(query, "id");
+        if primary.is_empty() {
+            query_str(query, "playlistId")
+        } else {
+            primary
+        }
+    }
+    .to_string();
+    let limit = clamped_query_int(query, "limit", 1, 100, 48);
+    let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
+    let market = query_str(query, "market").to_string();
+    let ctx = spotify_web_context(state);
+    let io = spotify_web_io(state);
+    let body = mineradio_core::spotify_extra::handle_playlist_tracks(
+        &io,
+        &ctx,
+        &id,
+        limit as f64,
+        offset as f64,
+        &market,
+    )
+    .await;
+    send_json(body, StatusCode::OK)
+}
+
+/// `/api/spotify/album/detail`：`id || albumId`，`limit ∈ [1,100]` 缺省 80。
+async fn spotify_album_detail(state: &AppState, query: &Map<String, Value>) -> Response {
+    let id = {
+        let primary = query_str(query, "id");
+        if primary.is_empty() {
+            query_str(query, "albumId")
+        } else {
+            primary
+        }
+    }
+    .to_string();
+    let limit = clamped_query_int(query, "limit", 1, 100, 80);
+    let market = query_str(query, "market").to_string();
+    let ctx = spotify_web_context(state);
+    let io = spotify_web_io(state);
+    let body =
+        mineradio_core::spotify_extra::handle_album_detail(&io, &ctx, &id, limit as f64, &market)
+            .await;
+    send_json(body, StatusCode::OK)
+}
+
+/// `/api/spotify/song/like/check` 与 `/api/spotify/album/like/check` 的共用实现。
+async fn spotify_like_check(state: &AppState, query: &Map<String, Value>, kind: &str) -> Response {
+    let ids = spotify_id_list(query, "ids");
+    let io = spotify_web_io(state);
+    match mineradio_core::spotify_extra::handle_library_check(&io, kind, &ids).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => {
+            let status = error
+                .status_code
+                .map(|code| StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            send_json(
+                json!({
+                    "provider": "spotify",
+                    "liked": {},
+                    "error": error.code.clone().unwrap_or_else(|| error.message.clone()),
+                    "message": error.message,
+                }),
+                status,
+            )
+        }
+    }
+}
+
+/// `/api/spotify/song/like`：`body.song` 或 `{ id, spotifyId, spotifyUri }` 三元组。
+async fn spotify_song_like(
+    state: &AppState,
+    method: &Method,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    let payload = if *method == Method::POST {
+        spotify_payload(body)
+    } else {
+        json!({})
+    };
+    let body_id = spotify_body_text(&payload, "id");
+    let body_spotify_id = spotify_body_text(&payload, "spotifyId");
+    let body_uri = {
+        let uri = spotify_body_text(&payload, "spotifyUri");
+        if uri.is_empty() {
+            spotify_body_text(&payload, "uri")
+        } else {
+            uri
+        }
+    };
+    let song = match payload.get("song") {
+        Some(value) if value.is_object() => value.clone(),
+        _ => json!({
+            "id": if body_id.is_empty() { query_str(query, "id") } else { body_id.as_str() },
+            "spotifyId": if body_spotify_id.is_empty() { query_str(query, "spotifyId") } else { body_spotify_id.as_str() },
+            "spotifyUri": if body_uri.is_empty() { query_str(query, "uri") } else { body_uri.as_str() },
+        }),
+    };
+
+    let liked = {
+        let raw = match payload.get("like") {
+            Some(Value::Null) | None => Some(json!(query_str(query, "like"))),
+            other => other.cloned(),
+        };
+        spotify_like_flag(raw.as_ref())
+    };
+    let ctx = spotify_web_context(state);
+    let io = spotify_web_io(state);
+    match mineradio_core::spotify_extra::handle_library_set(&io, &ctx, "track", &song, liked).await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => {
+            let message = if error.code == "SPOTIFY_WRITE_SCOPE_REQUIRED" {
+                "请在账号面板重新连接 Spotify，授予资料库写入权限。".to_string()
+            } else {
+                error.message.clone()
+            };
+            let status = StatusCode::from_u16(error.status_code)
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            send_json(
+                json!({
+                    "provider": "spotify",
+                    "success": false,
+                    "error": error.code,
+                    "message": message,
+                    "missingScopes": error.missing_scopes,
+                }),
+                status,
+            )
+        }
+    }
+}
+
+/// `/api/spotify/album/like`：`body.album` 或 `{ id, albumId, spotifyUri }` 三元组。
+async fn spotify_album_like(
+    state: &AppState,
+    method: &Method,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    let payload = if *method == Method::POST {
+        spotify_payload(body)
+    } else {
+        json!({})
+    };
+    let body_album_id = spotify_body_text(&payload, "albumId");
+    let body_id = if body_album_id.is_empty() {
+        spotify_body_text(&payload, "id")
+    } else {
+        body_album_id.clone()
+    };
+    let body_uri = {
+        let uri = spotify_body_text(&payload, "spotifyUri");
+        if uri.is_empty() {
+            spotify_body_text(&payload, "uri")
+        } else {
+            uri
+        }
+    };
+    let album = match payload.get("album") {
+        Some(value) if value.is_object() => value.clone(),
+        _ => json!({
+            "id": if body_id.is_empty() { query_str(query, "id") } else { body_id.as_str() },
+            "albumId": body_album_id,
+            "spotifyUri": body_uri,
+        }),
+    };
+
+    let liked = {
+        let raw = match payload.get("like") {
+            Some(Value::Null) | None => Some(json!(query_str(query, "like"))),
+            other => other.cloned(),
+        };
+        spotify_like_flag(raw.as_ref())
+    };
+    let ctx = spotify_web_context(state);
+    let io = spotify_web_io(state);
+    match mineradio_core::spotify_extra::handle_library_set(&io, &ctx, "album", &album, liked).await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => {
+            let message = error.message.clone();
+            let status = StatusCode::from_u16(error.status_code)
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            send_json(
+                json!({
+                    "provider": "spotify",
+                    "success": false,
+                    "error": error.code,
+                    "message": message,
+                    "missingScopes": error.missing_scopes,
+                }),
+                status,
+            )
+        }
+    }
+}
+
+/// `/api/spotify/playlist/add-song`：POST，`body.pid || body.playlistId`。
+async fn spotify_playlist_add_song(state: &AppState, body: Option<&[u8]>) -> Response {
+    let payload = spotify_payload(body);
+    let pid = {
+        let primary = spotify_body_text(&payload, "pid");
+        if primary.is_empty() {
+            spotify_body_text(&payload, "playlistId")
+        } else {
+            primary
+        }
+    };
+    let song = match payload.get("song") {
+        Some(value) if value.is_object() => value.clone(),
+        _ => payload.clone(),
+    };
+    let ctx = spotify_web_context(state);
+    let io = spotify_web_io(state);
+    match mineradio_core::spotify_extra::handle_playlist_add_song(&io, &ctx, &pid, &song).await {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => {
+            let message = if error.code == "SPOTIFY_WRITE_SCOPE_REQUIRED" {
+                "请重新连接 Spotify，授予歌单写入权限。".to_string()
+            } else {
+                error.message.clone()
+            };
+            let status = StatusCode::from_u16(error.status_code)
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            send_json(
+                json!({
+                    "provider": "spotify",
+                    "success": false,
+                    "error": error.code,
+                    "message": message,
+                    "missingScopes": error.missing_scopes,
+                }),
+                status,
+            )
+        }
+    }
+}
+
+/// `/api/spotify/playlist/create`：POST，`body.name / body.public / body.description`。
+async fn spotify_playlist_create(state: &AppState, body: Option<&[u8]>) -> Response {
+    let payload = spotify_payload(body);
+    let name = spotify_body_text(&payload, "name");
+    let is_public = payload
+        .get("public")
+        .map(Value::is_boolean)
+        .unwrap_or(false)
+        && payload["public"].as_bool().unwrap_or(false);
+    let description = spotify_body_text(&payload, "description");
+    let ctx = spotify_web_context(state);
+    let io = spotify_web_io(state);
+    match mineradio_core::spotify_extra::handle_playlist_create(
+        &io,
+        &ctx,
+        &name,
+        is_public,
+        &description,
+    )
+    .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => {
+            let status = StatusCode::from_u16(error.status_code)
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            send_json(
+                json!({
+                    "provider": "spotify",
+                    "success": false,
+                    "error": error.code,
+                    "message": error.message,
+                    "missingScopes": error.missing_scopes,
+                }),
+                status,
+            )
+        }
+    }
+}
+
+/// `/api/spotify/playlist/collect`：POST，把歌单加入/移出资料库。
+async fn spotify_playlist_collect(state: &AppState, body: Option<&[u8]>) -> Response {
+    let payload = spotify_payload(body);
+    let collected = spotify_like_flag(payload.get("collected"));
+    let playlist_id = {
+        let primary = spotify_body_text(&payload, "id");
+        if primary.is_empty() {
+            spotify_body_text(&payload, "playlistId")
+        } else {
+            primary
+        }
+    };
+    let playlist_uri = {
+        let uri = spotify_body_text(&payload, "spotifyUri");
+        if uri.is_empty() {
+            spotify_body_text(&payload, "uri")
+        } else {
+            uri
+        }
+    };
+    let playlist = json!({ "id": playlist_id, "spotifyUri": playlist_uri });
+
+    let ctx = spotify_web_context(state);
+    let io = spotify_web_io(state);
+    match mineradio_core::spotify_extra::handle_library_set(
+        &io, &ctx, "playlist", &playlist, collected,
+    )
+    .await
+    {
+        Ok(result) => {
+            let mut merged = match result.clone() {
+                Value::Object(map) => map,
+                _ => Map::new(),
+            };
+            merged.insert("collected".to_string(), json!(collected));
+            merged.insert("success".to_string(), json!(true));
+            send_json(Value::Object(merged), StatusCode::OK)
+        }
+        Err(error) => {
+            let status = StatusCode::from_u16(error.status_code)
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            send_json(
+                json!({
+                    "provider": "spotify",
+                    "success": false,
+                    "error": error.code,
+                    "message": error.message,
+                    "missingScopes": error.missing_scopes,
+                }),
+                status,
+            )
+        }
+    }
+}
+
+/// `/api/spotify/song/url`：Spotify 不提供播放直链（固定 metadata-only）。
+fn spotify_song_url_route(query: &Map<String, Value>) -> Response {
+    let track = json!({
+        "id": query_str(query, "id"),
+        "providerSongId": query_str(query, "providerSongId"),
+        "spotifyId": query_str(query, "spotifyId"),
+        "uri": query_str(query, "uri"),
+    });
+    send_json(
+        mineradio_core::spotify_extra::handle_song_url(&track),
+        StatusCode::OK,
+    )
+}
+
+/// `/api/spotify/lyric`：这一刀没接 spclient，固定空歌词。
+fn spotify_lyric_route(query: &Map<String, Value>) -> Response {
+    send_json(
+        mineradio_core::spotify_extra::handle_lyric(query_str(query, "id")),
+        StatusCode::OK,
+    )
 }
