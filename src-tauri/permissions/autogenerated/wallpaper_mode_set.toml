@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wallpaper-mode-set"
+description = "Enables the wallpaper_mode_set command without any pre-configured scope."
+commands.allow = ["wallpaper_mode_set"]
+
+[[permission]]
+identifier = "deny-wallpaper-mode-set"
+description = "Denies the wallpaper_mode_set command without any pre-configured scope."
+commands.deny = ["wallpaper_mode_set"]

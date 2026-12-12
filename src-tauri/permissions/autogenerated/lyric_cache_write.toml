@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lyric-cache-write"
+description = "Enables the lyric_cache_write command without any pre-configured scope."
+commands.allow = ["lyric_cache_write"]
+
+[[permission]]
+identifier = "deny-lyric-cache-write"
+description = "Denies the lyric_cache_write command without any pre-configured scope."
+commands.deny = ["lyric_cache_write"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-visual-settings"
+description = "Enables the wpe_visual_settings command without any pre-configured scope."
+commands.allow = ["wpe_visual_settings"]
+
+[[permission]]
+identifier = "deny-wpe-visual-settings"
+description = "Denies the wpe_visual_settings command without any pre-configured scope."
+commands.deny = ["wpe_visual_settings"]

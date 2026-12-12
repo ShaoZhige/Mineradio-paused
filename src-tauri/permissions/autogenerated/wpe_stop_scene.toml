@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-stop-scene"
+description = "Enables the wpe_stop_scene command without any pre-configured scope."
+commands.allow = ["wpe_stop_scene"]
+
+[[permission]]
+identifier = "deny-wpe-stop-scene"
+description = "Denies the wpe_stop_scene command without any pre-configured scope."
+commands.deny = ["wpe_stop_scene"]

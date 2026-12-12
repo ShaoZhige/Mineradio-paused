@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-custom-source-activate"
+description = "Enables the custom_source_activate command without any pre-configured scope."
+commands.allow = ["custom_source_activate"]
+
+[[permission]]
+identifier = "deny-custom-source-activate"
+description = "Denies the custom_source_activate command without any pre-configured scope."
+commands.deny = ["custom_source_activate"]

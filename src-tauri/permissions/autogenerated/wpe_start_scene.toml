@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-start-scene"
+description = "Enables the wpe_start_scene command without any pre-configured scope."
+commands.allow = ["wpe_start_scene"]
+
+[[permission]]
+identifier = "deny-wpe-start-scene"
+description = "Denies the wpe_start_scene command without any pre-configured scope."
+commands.deny = ["wpe_start_scene"]

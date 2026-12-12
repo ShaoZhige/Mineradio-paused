@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-p3-misc-update-icon-shields"
+description = "Enables the p3_misc_update_icon_shields command without any pre-configured scope."
+commands.allow = ["p3_misc_update_icon_shields"]
+
+[[permission]]
+identifier = "deny-p3-misc-update-icon-shields"
+description = "Denies the p3_misc_update_icon_shields command without any pre-configured scope."
+commands.deny = ["p3_misc_update_icon_shields"]

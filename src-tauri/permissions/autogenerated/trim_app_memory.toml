@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-trim-app-memory"
+description = "Enables the trim_app_memory command without any pre-configured scope."
+commands.allow = ["trim_app_memory"]
+
+[[permission]]
+identifier = "deny-trim-app-memory"
+description = "Denies the trim_app_memory command without any pre-configured scope."
+commands.deny = ["trim_app_memory"]

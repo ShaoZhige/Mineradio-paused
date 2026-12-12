@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-p3-misc-tray-destroy"
+description = "Enables the p3_misc_tray_destroy command without any pre-configured scope."
+commands.allow = ["p3_misc_tray_destroy"]
+
+[[permission]]
+identifier = "deny-p3-misc-tray-destroy"
+description = "Denies the p3_misc_tray_destroy command without any pre-configured scope."
+commands.deny = ["p3_misc_tray_destroy"]

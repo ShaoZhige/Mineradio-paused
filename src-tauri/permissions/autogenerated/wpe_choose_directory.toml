@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-choose-directory"
+description = "Enables the wpe_choose_directory command without any pre-configured scope."
+commands.allow = ["wpe_choose_directory"]
+
+[[permission]]
+identifier = "deny-wpe-choose-directory"
+description = "Denies the wpe_choose_directory command without any pre-configured scope."
+commands.deny = ["wpe_choose_directory"]

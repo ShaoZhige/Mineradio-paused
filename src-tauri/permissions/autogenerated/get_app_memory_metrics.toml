@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-app-memory-metrics"
+description = "Enables the get_app_memory_metrics command without any pre-configured scope."
+commands.allow = ["get_app_memory_metrics"]
+
+[[permission]]
+identifier = "deny-get-app-memory-metrics"
+description = "Denies the get_app_memory_metrics command without any pre-configured scope."
+commands.deny = ["get_app_memory_metrics"]

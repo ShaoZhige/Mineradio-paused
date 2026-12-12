@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-desktop-pointer-route"
+description = "Enables the update_desktop_pointer_route command without any pre-configured scope."
+commands.allow = ["update_desktop_pointer_route"]
+
+[[permission]]
+identifier = "deny-update-desktop-pointer-route"
+description = "Denies the update_desktop_pointer_route command without any pre-configured scope."
+commands.deny = ["update_desktop_pointer_route"]

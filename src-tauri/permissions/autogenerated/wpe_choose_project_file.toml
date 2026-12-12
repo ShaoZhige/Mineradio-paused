@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-choose-project-file"
+description = "Enables the wpe_choose_project_file command without any pre-configured scope."
+commands.allow = ["wpe_choose_project_file"]
+
+[[permission]]
+identifier = "deny-wpe-choose-project-file"
+description = "Denies the wpe_choose_project_file command without any pre-configured scope."
+commands.deny = ["wpe_choose_project_file"]

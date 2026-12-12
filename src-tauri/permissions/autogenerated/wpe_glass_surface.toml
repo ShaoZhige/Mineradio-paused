@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-glass-surface"
+description = "Enables the wpe_glass_surface command without any pre-configured scope."
+commands.allow = ["wpe_glass_surface"]
+
+[[permission]]
+identifier = "deny-wpe-glass-surface"
+description = "Denies the wpe_glass_surface command without any pre-configured scope."
+commands.deny = ["wpe_glass_surface"]

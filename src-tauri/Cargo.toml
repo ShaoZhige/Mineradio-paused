@@ -28,6 +28,23 @@ uuid = { version = "1", features = ["v4"] }
 # 歌词缓存文件名是 sha256(key) 的 hex，必须与 Electron 的
 # `crypto.createHash('sha256')` 逐字节一致；core 已经在用同一个 workspace 依赖。
 sha2 = { workspace = true }
+# P3 的系统级桥项（内存/剪贴板/注册表/DWM/对话框）直接调 Win32。
+# 0.62 已在依赖树与本地 registry 缓存里，提到直接依赖不新增下载。
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [[bin]]
 name = "mineradio-desktop"

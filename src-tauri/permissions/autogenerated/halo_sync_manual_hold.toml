@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-halo-sync-manual-hold"
+description = "Enables the halo_sync_manual_hold command without any pre-configured scope."
+commands.allow = ["halo_sync_manual_hold"]
+
+[[permission]]
+identifier = "deny-halo-sync-manual-hold"
+description = "Denies the halo_sync_manual_hold command without any pre-configured scope."
+commands.deny = ["halo_sync_manual_hold"]

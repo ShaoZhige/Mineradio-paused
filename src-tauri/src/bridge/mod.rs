@@ -7,6 +7,16 @@ pub const SHIM_JS: &str = include_str!("shim.js");
 /// 手写补丁：覆写已注册 `#[tauri::command]` 的那几条（窗口控制 + 登录彩蛋门）+ 拖拽区标记。
 pub const COMMANDS_JS: &str = include_str!("commands.js");
 
+/// P3 三批桥项的补丁：系统/缓存/内存、窗口与桌面歌词、文件与本地曲库。
+pub const COMMANDS_P3_SYSTEM_JS: &str = include_str!("commands_p3_system.js");
+pub const COMMANDS_P3_WINDOW_JS: &str = include_str!("commands_p3_window.js");
+pub const COMMANDS_P3_FILES_JS: &str = include_str!("commands_p3_files.js");
+pub const COMMANDS_P3_HALO_JS: &str = include_str!("commands_p3_halo.js");
+pub const COMMANDS_P3_WPE_JS: &str = include_str!("commands_p3_wpe.js");
+pub const COMMANDS_P3_MISC_JS: &str = include_str!("commands_p3_misc.js");
+// 自定义音源必须排在 files 之后：它覆写 importLocalMusicFiles（拖放路径 → 文件导入）。
+pub const COMMANDS_P3_CUSTOM_SOURCE_JS: &str = include_str!("commands_p3_custom_source.js");
+
 const PORT_TOKEN: &str = "__MINERADIO_PORT__";
 const RELEASE_TOKEN: &str = "__MINERADIO_SYSTEM_RELEASE__";
 
@@ -20,7 +30,13 @@ pub fn shim_for(port: u16, system_release: &str) -> String {
         "shim 里还有没替换掉的占位符"
     );
     // 补丁必须排在后面：它覆写的是上一段刚定义的 `window.desktopWindow` 上的方法。
-    format!("{header}\n{COMMANDS_JS}")
+    format!(
+        "{header}\n{COMMANDS_JS}\n{COMMANDS_P3_SYSTEM_JS}\n{COMMANDS_P3_WINDOW_JS}\n{COMMANDS_P3_FILES_JS}
+{COMMANDS_P3_HALO_JS}
+{COMMANDS_P3_WPE_JS}
+{COMMANDS_P3_MISC_JS}
+{COMMANDS_P3_CUSTOM_SOURCE_JS}"
+    )
 }
 
 /// 版本串只会是 `10.0.19045` 这种，但仍然转义一次：它会被塞进 JS 字符串字面量。

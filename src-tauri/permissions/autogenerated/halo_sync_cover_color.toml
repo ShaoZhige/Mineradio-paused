@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-halo-sync-cover-color"
+description = "Enables the halo_sync_cover_color command without any pre-configured scope."
+commands.allow = ["halo_sync_cover_color"]
+
+[[permission]]
+identifier = "deny-halo-sync-cover-color"
+description = "Denies the halo_sync_cover_color command without any pre-configured scope."
+commands.deny = ["halo_sync_cover_color"]

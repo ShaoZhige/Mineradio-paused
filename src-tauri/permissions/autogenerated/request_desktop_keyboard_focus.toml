@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-request-desktop-keyboard-focus"
+description = "Enables the request_desktop_keyboard_focus command without any pre-configured scope."
+commands.allow = ["request_desktop_keyboard_focus"]
+
+[[permission]]
+identifier = "deny-request-desktop-keyboard-focus"
+description = "Denies the request_desktop_keyboard_focus command without any pre-configured scope."
+commands.deny = ["request_desktop_keyboard_focus"]

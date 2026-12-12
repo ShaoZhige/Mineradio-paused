@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-halo-sync-lyric"
+description = "Enables the halo_sync_lyric command without any pre-configured scope."
+commands.allow = ["halo_sync_lyric"]
+
+[[permission]]
+identifier = "deny-halo-sync-lyric"
+description = "Denies the halo_sync_lyric command without any pre-configured scope."
+commands.deny = ["halo_sync_lyric"]

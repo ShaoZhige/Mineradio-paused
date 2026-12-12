@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-hide-dwm-surface"
+description = "Enables the wpe_hide_dwm_surface command without any pre-configured scope."
+commands.allow = ["wpe_hide_dwm_surface"]
+
+[[permission]]
+identifier = "deny-wpe-hide-dwm-surface"
+description = "Denies the wpe_hide_dwm_surface command without any pre-configured scope."
+commands.deny = ["wpe_hide_dwm_surface"]

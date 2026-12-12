@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-halo-sync-clock-style"
+description = "Enables the halo_sync_clock_style command without any pre-configured scope."
+commands.allow = ["halo_sync_clock_style"]
+
+[[permission]]
+identifier = "deny-halo-sync-clock-style"
+description = "Denies the halo_sync_clock_style command without any pre-configured scope."
+commands.deny = ["halo_sync_clock_style"]

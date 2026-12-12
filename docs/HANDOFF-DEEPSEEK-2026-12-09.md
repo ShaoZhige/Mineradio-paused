@@ -178,3 +178,14 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 - 本文档 §9 的两条「未完成」已被现实推进但仍成立：壁纸引擎 Tauri 侧仍无对等实现；`desktopWindow` 桥仍剩
   97 项。`docs/REWRITE-PLAN.md` §7/§9/§11 已同步本轮拍板；`docs/STATUS.md` §0.36 记录本轮改动。
 - **已提交**（发版红线：仍不 tag）；文档回退/草稿细节见 `.workbuddy/memory/2026-12-11.md`。
+
+## 11. 2026-12-11 晚补记：P3 全量桥接完成
+
+- `desktopWindow` 130 项契约全部接上（`node .workbuddy/bridge-count.js` → 130/130），改动见 `docs/STATUS.md` §0.38。
+- 新增 `src-tauri/src/p3/{system,files,halo,wpe,misc,custom_source}.rs` 与 8 个 `commands_p3_*.js`；
+  `build.rs` 的 `app_manifest` 决定 app 命令的 allow-* 是否生成（命令不在清单里 build 阶段 panic），
+  `.workbuddy/p3-wire.js` 负责同步 handler/清单/capability 四处。
+- 验证：workspace nextest 1095（core/server 979 + 桌面 210 中新增 156 p3 用例）、clippy 全绿、bridge 130/130。
+- 必须真机冒烟：托盘/热键/单实例、无边框全屏、桌面歌词窗 hover/穿透、桌面模式图标层、WPE 预览协议、
+  文件拖入路径、自定义音源真实 JS、相机授权（WebView2 自弹权限条）。
+- 已知集成缺口：`mineradio-wallpaper://` 自定义协议未注册（WPE 预览图/视频可能加载失败），P4 补。

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-halo-sync-connect"
+description = "Enables the halo_sync_connect command without any pre-configured scope."
+commands.allow = ["halo_sync_connect"]
+
+[[permission]]
+identifier = "deny-halo-sync-connect"
+description = "Denies the halo_sync_connect command without any pre-configured scope."
+commands.deny = ["halo_sync_connect"]

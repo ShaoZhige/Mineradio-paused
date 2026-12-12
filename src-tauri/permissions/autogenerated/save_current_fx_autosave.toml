@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-current-fx-autosave"
+description = "Enables the save_current_fx_autosave command without any pre-configured scope."
+commands.allow = ["save_current_fx_autosave"]
+
+[[permission]]
+identifier = "deny-save-current-fx-autosave"
+description = "Denies the save_current_fx_autosave command without any pre-configured scope."
+commands.deny = ["save_current_fx_autosave"]

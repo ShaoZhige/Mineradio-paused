@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-builtin-playlists-list"
+description = "Enables the builtin_playlists_list command without any pre-configured scope."
+commands.allow = ["builtin_playlists_list"]
+
+[[permission]]
+identifier = "deny-builtin-playlists-list"
+description = "Denies the builtin_playlists_list command without any pre-configured scope."
+commands.deny = ["builtin_playlists_list"]

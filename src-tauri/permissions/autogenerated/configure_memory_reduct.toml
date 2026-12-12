@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-configure-memory-reduct"
+description = "Enables the configure_memory_reduct command without any pre-configured scope."
+commands.allow = ["configure_memory_reduct"]
+
+[[permission]]
+identifier = "deny-configure-memory-reduct"
+description = "Denies the configure_memory_reduct command without any pre-configured scope."
+commands.deny = ["configure_memory_reduct"]

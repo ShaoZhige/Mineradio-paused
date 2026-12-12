@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-list"
+description = "Enables the wpe_list command without any pre-configured scope."
+commands.allow = ["wpe_list"]
+
+[[permission]]
+identifier = "deny-wpe-list"
+description = "Denies the wpe_list command without any pre-configured scope."
+commands.deny = ["wpe_list"]

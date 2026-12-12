@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-halo-sync-get-config"
+description = "Enables the halo_sync_get_config command without any pre-configured scope."
+commands.allow = ["halo_sync_get_config"]
+
+[[permission]]
+identifier = "deny-halo-sync-get-config"
+description = "Denies the halo_sync_get_config command without any pre-configured scope."
+commands.deny = ["halo_sync_get_config"]

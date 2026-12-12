@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-p3-misc-configure-global-hotkeys"
+description = "Enables the p3_misc_configure_global_hotkeys command without any pre-configured scope."
+commands.allow = ["p3_misc_configure_global_hotkeys"]
+
+[[permission]]
+identifier = "deny-p3-misc-configure-global-hotkeys"
+description = "Denies the p3_misc_configure_global_hotkeys command without any pre-configured scope."
+commands.deny = ["p3_misc_configure_global_hotkeys"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-window-corner-radius"
+description = "Enables the set_window_corner_radius command without any pre-configured scope."
+commands.allow = ["set_window_corner_radius"]
+
+[[permission]]
+identifier = "deny-set-window-corner-radius"
+description = "Denies the set_window_corner_radius command without any pre-configured scope."
+commands.deny = ["set_window_corner_radius"]

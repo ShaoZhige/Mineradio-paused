@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-local-music-files"
+description = "Enables the import_local_music_files command without any pre-configured scope."
+commands.allow = ["import_local_music_files"]
+
+[[permission]]
+identifier = "deny-import-local-music-files"
+description = "Denies the import_local_music_files command without any pre-configured scope."
+commands.deny = ["import_local_music_files"]

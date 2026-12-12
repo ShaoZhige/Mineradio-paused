@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-qishui-music-login"
+description = "Enables the clear_qishui_music_login command without any pre-configured scope."
+commands.allow = ["clear_qishui_music_login"]
+
+[[permission]]
+identifier = "deny-clear-qishui-music-login"
+description = "Denies the clear_qishui_music_login command without any pre-configured scope."
+commands.deny = ["clear_qishui_music_login"]

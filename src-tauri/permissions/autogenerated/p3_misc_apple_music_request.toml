@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-p3-misc-apple-music-request"
+description = "Enables the p3_misc_apple_music_request command without any pre-configured scope."
+commands.allow = ["p3_misc_apple_music_request"]
+
+[[permission]]
+identifier = "deny-p3-misc-apple-music-request"
+description = "Denies the p3_misc_apple_music_request command without any pre-configured scope."
+commands.deny = ["p3_misc_apple_music_request"]

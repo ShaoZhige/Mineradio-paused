@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-p3-misc-gesture-camera-request-permission"
+description = "Enables the p3_misc_gesture_camera_request_permission command without any pre-configured scope."
+commands.allow = ["p3_misc_gesture_camera_request_permission"]
+
+[[permission]]
+identifier = "deny-p3-misc-gesture-camera-request-permission"
+description = "Denies the p3_misc_gesture_camera_request_permission command without any pre-configured scope."
+commands.deny = ["p3_misc_gesture_camera_request_permission"]

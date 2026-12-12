@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-qq-music-login"
+description = "Enables the clear_qq_music_login command without any pre-configured scope."
+commands.allow = ["clear_qq_music_login"]
+
+[[permission]]
+identifier = "deny-clear-qq-music-login"
+description = "Denies the clear_qq_music_login command without any pre-configured scope."
+commands.deny = ["clear_qq_music_login"]

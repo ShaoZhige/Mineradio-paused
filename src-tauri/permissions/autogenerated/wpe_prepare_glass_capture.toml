@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-prepare-glass-capture"
+description = "Enables the wpe_prepare_glass_capture command without any pre-configured scope."
+commands.allow = ["wpe_prepare_glass_capture"]
+
+[[permission]]
+identifier = "deny-wpe-prepare-glass-capture"
+description = "Denies the wpe_prepare_glass_capture command without any pre-configured scope."
+commands.deny = ["wpe_prepare_glass_capture"]

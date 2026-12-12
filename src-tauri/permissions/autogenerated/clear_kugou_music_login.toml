@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-kugou-music-login"
+description = "Enables the clear_kugou_music_login command without any pre-configured scope."
+commands.allow = ["clear_kugou_music_login"]
+
+[[permission]]
+identifier = "deny-clear-kugou-music-login"
+description = "Denies the clear_kugou_music_login command without any pre-configured scope."
+commands.deny = ["clear_kugou_music_login"]

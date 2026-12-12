@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-remove-directory"
+description = "Enables the wpe_remove_directory command without any pre-configured scope."
+commands.allow = ["wpe_remove_directory"]
+
+[[permission]]
+identifier = "deny-wpe-remove-directory"
+description = "Denies the wpe_remove_directory command without any pre-configured scope."
+commands.deny = ["wpe_remove_directory"]

@@ -1576,6 +1576,40 @@ fire-and-forget），对调用方更保守。④ `desktop-window-close` 的 beha
 **验证**：`cargo test -p mineradio-desktop` → **54 passed**（原 33，+21）；`cargo fmt -p mineradio-desktop` 干净；
 `cargo clippy -p mineradio-desktop --all-targets -- -D warnings` 干净；core/server 未改（979 tests 基线不变）。
 
+## 0.38 第七十三刀：P3 全量桥接（2026-12-11，本刀提交）
+
+`desktopWindow` 的 130 项契约**全部接上**：`node .workbuddy/bridge-count.js` →
+`implemented 130 missing 0`（`isDesktop` / `systemRelease` 是值不是函数，按"存在即实现"计入）。
+本刀把 P3 剩余的 97 项一次接完（第一批两批已接 33 项），共 8 个模块：
+
+| 批次 | 文件 | 命令数 | 单测 | 主要偏差（详见模块文件头） |
+|---|---|---|---|---|
+| 窗口 UX + 桌面歌词 | `src-tauri/src/p3/window.rs`（952 行） | 15 | 10 | `toggleMaximize` 仍走全屏（Electron 同名历史包袱）；歌词窗 hover/点击穿透在真机不可验证 |
+| 系统信息/内存/剪贴板/缓存/游戏模式/诊断 | `src-tauri/src/p3/system.rs`（2,527 行） | 14 | 18 | 游戏模式注册项用 Win32 只读探测；剪贴板读写走 Win32 而非插件 |
+| 本地曲库 / fx 同步存档 / 登录清理 / 导入导出 | `src-tauri/src/p3/files.rs`（3,973 行） | 22 | 22 | 同步 XHR 走本机回环 47840–47847；曲库监听 5s 轮询；登录清理只清 WebView2 cookie 不删凭据文件；JSON 导出无扩展名过滤器；只解 ID3/FLAC/WAV 标签 |
+| halo 音频同步 | `src-tauri/src/p3/halo.rs`（2,037 行） | 15 | 45 | 前端只引用了 14 项；HID 协议按桌面侧原样转发，真机未验证 |
+| 壁纸引擎（WPE） | `src-tauri/src/p3/wpe.rs`（3,412 行） | 21 | 16 | 原生嵌入保留 seam（`capture_host_ready=false`，调试开关 `MINERADIO_WPE_NATIVE_EMBED=1`）；整桌模式返回 `supported:false`；**`mineradio-wallpaper://` 协议未注册**（预览 `<video>/<img>` 可能加载失败，P4 补协议处理器） |
+| 托盘/单实例/全局热键/苹果音乐/桌面图标/相机授权 | `src-tauri/src/p3/misc.rs`（1,720 行） | 9 | 26 | 托盘/热键/单实例用 Win32（不改 Cargo 依赖）；苹果音乐 companion 仍 runtime-unavailable；图标显隐/盾牌降级；相机授权只回执（WebView2 自弹权限条） |
+| 自定义音源宿主（方案 A） | `src-tauri/src/p3/custom_source.rs`（3,405 行） | 9 | 19 | 同步 XHR 走回环 47860–47867；`zlib`/`rsaEncrypt` 降级为同形失败；文件对话框无扩展名过滤器；拖放拿到真实路径后走 files 导入；状态 80ms 轮询 |
+| 桥接补丁 | `src-tauri/src/bridge/commands_p3_*.js`（8 个文件） | — | — | 全部排在 shim 之后拼接；custom 排在 files 之后（覆写 `importLocalMusicFiles`） |
+
+**壳接线（本刀）**：`src-tauri/build.rs` 的 `app_manifest` 白名单 +40 行（134 个 app 命令）；
+`capabilities/default.json` +42 条 `allow-*`，`windows` 加 `desktop-lyrics` / `custom-source-host`；
+`main.rs` 的 `generate_handler!` 134 项；setup 里在窗口建好后调 `p3::misc::init(app.handle())`
+（托盘/热键/单实例宿主）与 `p3::custom_source::init_on_startup(app.handle())`（解析器 + 恢复活跃音源）；
+`bridge/mod.rs` 按 `shim → commands.js → system → window → files → halo → wpe → misc → custom` 顺序拼接。
+`build.rs` 的 `app_manifest` 机制是本刀发现的硬约束：`#[tauri::command]` 即使列进
+`generate_handler!`，不在清单里也会在 build 阶段 panic（`Permission allow-* not found`），
+所以命令清单必须与 handler 列表双向对称 —— 由 `.workbuddy/p3-wire.js` 一次性生成。
+
+**验证**：`cargo nextest -p mineradio-desktop` → **210 passed / 0 failed**；`clippy -p mineradio-desktop --all-targets -- -D warnings` 干净；
+core/server 未改（979 tests 基线不动）；`node .workbuddy/bridge-count.js` → 130/130；`npm run js:test` 5/5。
+
+**必须真机冒烟（单测覆盖不到）**：托盘左键/右键菜单与退出、全局热键占用冲突、单实例第二次启动聚焦、
+无边框窗口全屏切换与任务栏、桌面歌词窗 hover 与点击穿透、桌面模式图标层、WPE 预览加载（协议缺失风险）、
+拖入真实文件路径、自定义音源真实 JS 导入/激活、相机授权。
+
+
 ## 2. 已完成
 
 ### P0 / P1
@@ -1853,7 +1887,7 @@ Spotify 的 partner(pathfinder) 通道已接（第七十刀）：有用户令牌
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| P3 | `desktopWindow` 130 项契约（**已接 33、77 项被前端使用**；§0.37 已接内置歌单 9 + 窗口/语言/更新/歌词缓存 8）+ 同步 XHR + 文件拖入 | **进行中**（2026-12-11 凌晨第一/二批）· 方案见 `docs/REMAINING-PLAN.md` §1 |
+| P3 | `desktopWindow` 130 项契约（**已接 130/130**，§0.38 全量桥接；含同步 XHR 与文件拖入） | **完成（2026-12-11，待真机冒烟）** · 偏差见 §0.38 |
 | P4 | 原生层（圆角 / DWM / HID / 壁纸宿主 / 桌面模式） | 未开始 · 方案见 §2；**整桌模式+图标层 v1 必带（用户 2026-12-11 拍板）**，观感必须与 v3.3.0 一模一样 |
 | P5 | NSIS 自定义模板（**全部 7 种语言**）+ 打包 / CI + **更新只提示、不自动下载**（与 Electron 一致，不引入 updater） | 未开始 · 方案见 §3 |
 | P6 | 双壳并行 QA、`main` 切 Tauri、Electron 归档 tag | 未开始 · 方案见 §4 |

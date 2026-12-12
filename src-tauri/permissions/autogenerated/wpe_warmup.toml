@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-warmup"
+description = "Enables the wpe_warmup command without any pre-configured scope."
+commands.allow = ["wpe_warmup"]
+
+[[permission]]
+identifier = "deny-wpe-warmup"
+description = "Denies the wpe_warmup command without any pre-configured scope."
+commands.deny = ["wpe_warmup"]

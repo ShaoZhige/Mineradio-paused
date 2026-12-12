@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lyric-cache-read"
+description = "Enables the lyric_cache_read command without any pre-configured scope."
+commands.allow = ["lyric_cache_read"]
+
+[[permission]]
+identifier = "deny-lyric-cache-read"
+description = "Denies the lyric_cache_read command without any pre-configured scope."
+commands.deny = ["lyric_cache_read"]

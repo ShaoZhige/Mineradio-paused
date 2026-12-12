@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-login-cookie"
+description = "Enables the export_login_cookie command without any pre-configured scope."
+commands.allow = ["export_login_cookie"]
+
+[[permission]]
+identifier = "deny-export-login-cookie"
+description = "Denies the export_login_cookie command without any pre-configured scope."
+commands.deny = ["export_login_cookie"]

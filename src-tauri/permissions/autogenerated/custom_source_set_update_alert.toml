@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-custom-source-set-update-alert"
+description = "Enables the custom_source_set_update_alert command without any pre-configured scope."
+commands.allow = ["custom_source_set_update_alert"]
+
+[[permission]]
+identifier = "deny-custom-source-set-update-alert"
+description = "Denies the custom_source_set_update_alert command without any pre-configured scope."
+commands.deny = ["custom_source_set_update_alert"]

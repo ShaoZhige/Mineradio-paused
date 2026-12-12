@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-spotify-clear-login"
+description = "Enables the spotify_clear_login command without any pre-configured scope."
+commands.allow = ["spotify_clear_login"]
+
+[[permission]]
+identifier = "deny-spotify-clear-login"
+description = "Denies the spotify_clear_login command without any pre-configured scope."
+commands.deny = ["spotify_clear_login"]

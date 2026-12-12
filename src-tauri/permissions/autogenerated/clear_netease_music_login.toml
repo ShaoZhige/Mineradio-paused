@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-netease-music-login"
+description = "Enables the clear_netease_music_login command without any pre-configured scope."
+commands.allow = ["clear_netease_music_login"]
+
+[[permission]]
+identifier = "deny-clear-netease-music-login"
+description = "Denies the clear_netease_music_login command without any pre-configured scope."
+commands.deny = ["clear_netease_music_login"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-runtime-status"
+description = "Enables the wpe_runtime_status command without any pre-configured scope."
+commands.allow = ["wpe_runtime_status"]
+
+[[permission]]
+identifier = "deny-wpe-runtime-status"
+description = "Denies the wpe_runtime_status command without any pre-configured scope."
+commands.deny = ["wpe_runtime_status"]

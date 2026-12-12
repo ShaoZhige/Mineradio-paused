@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-host-bounds"
+description = "Enables the wpe_host_bounds command without any pre-configured scope."
+commands.allow = ["wpe_host_bounds"]
+
+[[permission]]
+identifier = "deny-wpe-host-bounds"
+description = "Denies the wpe_host_bounds command without any pre-configured scope."
+commands.deny = ["wpe_host_bounds"]

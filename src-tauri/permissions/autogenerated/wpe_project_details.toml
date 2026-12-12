@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-project-details"
+description = "Enables the wpe_project_details command without any pre-configured scope."
+commands.allow = ["wpe_project_details"]
+
+[[permission]]
+identifier = "deny-wpe-project-details"
+description = "Denies the wpe_project_details command without any pre-configured scope."
+commands.deny = ["wpe_project_details"]
