@@ -284,7 +284,7 @@ Format: `crate version — license`
 - phf_macros 0.14.0 — MIT
 - phf_shared 0.13.1 — MIT
 - phf_shared 0.14.0 — MIT
-- pin-project-lite 0.2.18 — Apache-2.0 OR MIT
+- pin-project-lite 0.2.19 — Apache-2.0 OR MIT
 - pkg-config 0.3.34 — MIT OR Apache-2.0
 - plist 1.10.4 — MIT
 - png 0.18.1 — MIT OR Apache-2.0
@@ -341,11 +341,11 @@ Format: `crate version — license`
 - selectors 0.38.0 — MPL-2.0
 - selectors 0.41.0 — MPL-2.0
 - semver 1.0.28 — MIT OR Apache-2.0
-- serde 1.0.229 — MIT OR Apache-2.0
-- serde_core 1.0.229 — MIT OR Apache-2.0
-- serde_derive 1.0.229 — MIT OR Apache-2.0
+- serde 1.0.230 — MIT OR Apache-2.0
+- serde_core 1.0.230 — MIT OR Apache-2.0
+- serde_derive 1.0.230 — MIT OR Apache-2.0
 - serde_derive_internals 0.29.1 — MIT OR Apache-2.0
-- serde_json 1.0.154 — MIT OR Apache-2.0
+- serde_json 1.0.157 — MIT OR Apache-2.0
 - serde_path_to_error 0.1.20 — MIT OR Apache-2.0
 - serde_repr 0.1.21 — MIT OR Apache-2.0
 - serde_spanned 0.6.9 — MIT OR Apache-2.0

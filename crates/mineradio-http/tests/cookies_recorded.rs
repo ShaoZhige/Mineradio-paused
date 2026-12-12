@@ -100,17 +100,12 @@ fn fixture_covers_both_functions() {
     assert!(names.contains(&"rawCookieFallback"));
 }
 
-/// UA 必须与 JS 源码逐字一致 —— 这是"改一处忘一处"最容易漏的地方。
-///
-/// 用读文件而不是 `include_str!`：后者会把 7266 行的 server.js 编进测试二进制，
-/// 每次改 JS 都要重新编译一遍测试。
+/// UA 必须是桌面 Chrome 的完整形态：上游按这个判定端能力，改动会连带登录态。
 #[test]
-fn desktop_ua_matches_the_js_source() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../server/server.js");
-    let source = std::fs::read_to_string(&path).expect("读不到 server/server.js");
-    let expected = format!("const UA = '{DESKTOP_CHROME_UA}';");
-    assert!(
-        source.contains(&expected),
-        "server/server.js 里的 UA 与 DESKTOP_CHROME_UA 不一致"
-    );
+fn desktop_ua_is_the_pinned_desktop_chrome() {
+    assert!(DESKTOP_CHROME_UA.starts_with(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/"
+    ));
+    assert!(DESKTOP_CHROME_UA.ends_with(" Safari/537.36"));
+    assert!(!DESKTOP_CHROME_UA.contains("Mobile"));
 }

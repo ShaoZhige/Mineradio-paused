@@ -1,43 +1,34 @@
-# 发布拆除清单（脚手架 ≠ 产品）
+# 发布检查清单
 
-> 目标：最终交付的是**面向用户的产品**，不是迁移工地。
-> 录制器、回放 fixture、parity/gate 脚本、`.workbuddy/`、Electron 旧 `server/` 都是
-> **开发期脚手架**，发布前必须能整块删掉，且删掉后产品照常跑。
+每次发版按顺序过一遍，全部打勾再打 tag / 上传 Release。
 
-## 0. 硬边界（从现在起每一刀都遵守）
+## 1. 版本号
 
-1. **`crates/*/src` 不许引用脚手架**：不得 `include_str!`/`include_bytes!` 录制的
-   fixture、不得读 `scripts/`、不得依赖 `.workbuddy/`。当前已核过：
-   src 下没有一处 `include_str!`（fixture 只在 `tests/` 里用）。
-2. 录制器只写 `tests/fixtures/*.jsonl`；回放测试只读 `env!("CARGO_MANIFEST_DIR")/tests/fixtures`。
-3. 运行时数据只有用户目录（`data/`、cookie 文件、日志），不得落进仓库。
-4. 新增开发脚本一律放 `scripts/`，并在 `package.json` 用 `*:record` / `*:check` / `gate`
-   这类**一眼可辨的 dev 前缀**命名，方便发布前一键摘除。
+- [ ] `package.json` 的 `version`
+- [ ] `src-tauri/tauri.conf.json` 的 `version`（安装器与 `/api/app/version` 用它）
+- 两处必须一致；`Cargo.toml` 的 crate 版本不参与对外展示。
 
-## 1. 发布前要删/要隔离的东西
+## 2. 校验
 
-| 类别 | 位置 | 处理 |
-|---|---|---|
-| 录制器 | `scripts/record-*.js` | 删 |
-| 回放 fixture | `crates/*/tests/fixtures/*.jsonl` | 删（连同依赖它的 `*_recorded.rs`；保留纯单测） |
-| 迁移工具 | `scripts/gate.js`、`parity-status.js`、`port-status.js`、`record-api-routes.js`、`static-parity.js`、`http-parity.js`、`cargo-target.js` | 删 |
-| 迁移文档 | `docs/REWRITE-PLAN.md`、`docs/STATUS.md`、`docs/RECORDERS.md`、`docs/GATE.md`、`docs/TOOLING.md`、`docs/HANDOFF-*.md` | 不进安装包；仓库可留档或迁到 `docs/archive/` |
-| 工作区残留 | `.workbuddy/`、`gate-logs/` | 删（本就在 gitignore） |
-| 旧运行时 | `server/`（Electron 时代 JS）、`desktop/` 旧入口 | 最后一个功能刀切完后删 |
-| devDependencies | `jscpd` 等迁移期工具 | `npm prune --omit=dev` 后再打包 |
-| CI dev 步骤 | 各 `*:check` 录制/parity 步骤 | 发版分支只留 build + 测试 |
+- [ ] `node scripts/gate.js` 全绿（fmt / clippy / test / doc / build / notice）
+- [ ] `npm run notice:check`（`NOTICE-RUST.txt` 与 `Cargo.lock` 一致；依赖变更后先 `npm run notice`）
+- [ ] 手工冒烟：启动 → 搜索 → 播放 → 登录（网易云/QQ/汽水/酷狗）→ 歌单 → 整桌模式进出 → 退出
 
-## 2. 发布产物只该包含
+## 3. 打包
 
-- `cargo build --release -p mineradio-server`（core/http/log/server 四个 crate）
-- Tauri 桌面壳 + 前端静态资源（`public/` 中实际用到的部分）
-- 用户数据目录约定（`data/`、cookie、日志）
+- [ ] `npm run build`
+- [ ] 产物：`target\release\bundle\nsis\Mineradio_<版本>_x64-setup.exe`
+- [ ] 在干净目录静默安装 `/S` 一次，确认 `public/`、`server/qishui-auth-v6`、`build/apple-music-native/windows` 资源齐全，`/api/app/version` 返回新版本
+- [ ] 卸载一次，确认 `%APPDATA%\Mineradio` 不被误删
 
-验证方式：在**干净克隆**里删掉上表所有脚手架后跑 `cargo test --workspace`（纯单测）+ `cargo build --release`，
-再手工冒烟「搜索 → 播放 → 登录 → 歌单」四条主链路。
+## 4. 发布
 
-## 3. 收尾动作
+- [ ] `git tag -a v<版本> -m "v<版本>"` 并推送（附带 Electron 终版 tag 不变）
+- [ ] Release 附件只放 `Mineradio_<版本>_x64-setup.exe` 与 `latest.yml`
+- [ ] 更新 `docs/update/latest.yml` 的 `version` / `files` / `path`（应用内更新读取它）
+- [ ] Release 说明列出用户可见变更与已知问题
 
-- [ ] 全量 parity 达标（125/125）后，删 `api_routes.rs` 的 501 登记与 `scripts/parity-status.js`
-- [ ] 删 `server/` 旧 JS 前跑一遍 `docs/RECORDERS.md` 里的「真上游冒烟」清单
-- [ ] 发版前确认二进制不含 fixture 字符串：`grep -c "kugou-social-cases" target/release/mineradio-server` 应为 0
+## 5. 发布后
+
+- [ ] 用上一版客户端走一次「检查更新 → 打开 Release 页」
+- [ ] 确认 CI（`.github/workflows/tauri.yml`）在 tag 上通过

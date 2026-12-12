@@ -1,7 +1,6 @@
 name: Tauri Windows
 
-# Tauri 重写的 Windows 产物链：编译 → 冒烟 → NSIS 安装包 → NOTICE 校验。
-# 与 electron-integration.yml / windows-build.yml 并列；Electron 两个 workflow 在重写完成后归档。
+# Windows 产物链：编译 → 冒烟 → NOTICE 校验 → NSIS 安装包。
 
 on:
   push:
