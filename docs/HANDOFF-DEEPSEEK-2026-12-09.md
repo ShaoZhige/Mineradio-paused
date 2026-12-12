@@ -340,3 +340,9 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 - 已知 QA 环境坑（不是产品 bug）：Tauri 服务端口不固定（别用 `:3\d{3}` 谓词）；隐藏窗里 CSS transition 的
   `getComputedStyle` 会冻结，seam 断言要读内联 `style.translate` 并轮询收尸。
 - 整桌 QA 会接管桌面 10–20 秒，跑完务必确认 `phase:"disabled"` 且 `iconCount` 恢复。
+
+## 26. 2026-12-12 深夜：整桌模式顶部「Mineradio」灰条
+
+- 根因是 DWM 在 `DwmExtendFrameIntoClientArea(-1)` 的扩展边框里画非客户区标题栏；页面顶部透明即露出。DWM 缓存 frame，resize 后异步重画 → 时有时无。
+- `dwm::strip_caption` 现在：扩展边框收回（全 0 边距）+ **每次** `SWP_FRAMECHANGED` + `RedrawWindow(RDW_FRAME|RDW_INVALIDATE|RDW_UPDATENOW)`；`p3/desktop.rs` 进入覆盖层后 350ms 再刷一次。
+- 仅改样式位 / NCRENDERING_POLICY / 清标题都不够（都实测过）。改动在 `mineradio-native`（新增 `Win32_UI_Controls` feature）。

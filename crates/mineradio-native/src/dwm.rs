@@ -17,10 +17,12 @@
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
-    DwmRegisterThumbnail, DwmSetWindowAttribute, DwmUnregisterThumbnail,
-    DwmUpdateThumbnailProperties, DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DWMWINDOWATTRIBUTE,
-    DWM_THUMBNAIL_PROPERTIES,
+    DwmExtendFrameIntoClientArea, DwmRegisterThumbnail, DwmSetWindowAttribute,
+    DwmUnregisterThumbnail, DwmUpdateThumbnailProperties, DWMNCRP_DISABLED,
+    DWMWA_NCRENDERING_POLICY, DWMWINDOWATTRIBUTE, DWM_THUMBNAIL_PROPERTIES,
 };
+use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW};
+use windows::Win32::UI::Controls::MARGINS;
 
 /// `DWMWA_WINDOW_CORNER_PREFERENCE`
 const ATTR_CORNER_PREFERENCE: u32 = 33;
@@ -121,8 +123,11 @@ pub fn strip_caption(raw: isize) -> bool {
     unsafe {
         // 关键：Tauri/wry 在 Windows 上会做 `DwmExtendFrameIntoClientArea(-1)`，
         // 让客户区覆盖整个窗口。DWM 因此在客户区顶部再画一遍标题栏文字
-        // （「Mineradio」灰蓝色横线）。`DWMWA_NCRENDERING_POLICY=DISABLED`
-        // 关掉非客户区渲染，透明页面上就不会再出现这条标题栏。
+        // （「Mineradio」灰蓝色横线），页面在该处是透明的，所以壁纸/桌面图标
+        // 之上会夹着这条标题栏。实测 `NCRENDERING_POLICY` 与去 `WS_CAPTION`
+        // 都不足以让 DWM 停止绘制，必须把扩展边框本身收回：
+        // `DwmExtendFrameIntoClientArea(hwnd, {0,0,0,0})`。收回后逐像素透明
+        // 仍然有效（wry 的透明走 DWM 合成，不依赖这段扩展边框）。
         let nc_policy: i32 = DWMNCRP_DISABLED.0;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -130,22 +135,34 @@ pub fn strip_caption(raw: isize) -> bool {
             &nc_policy as *const i32 as *const core::ffi::c_void,
             core::mem::size_of::<i32>() as u32,
         );
+        let no_frame = MARGINS::default();
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &no_frame);
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         let remove = (WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize;
         let stripped = style & !remove;
         if stripped != style {
             SetWindowLongPtrW(hwnd, GWL_STYLE, stripped);
-            // 样式位改完必须让系统重算一次非客户区。
-            let _ = SetWindowPos(
-                hwnd,
-                None,
-                0,
-                0,
-                0,
-                0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
         }
+        // 注意：`SWP_FRAMECHANGED` 必须每次都发，不能只在样式位变化时发。
+        // DWM 会在窗口 resize/全屏切换后按缓存的 frame 重画一次标题栏；
+        // 只改样式位而不强制重算 frame，DWM 就会继续画那条「Mineradio」灰条。
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        // 让 DWM 立刻重画非客户区（实测只发 SWP_FRAMECHANGED 不够，
+        // 不主动 invalidate 时上一次缓存的标题栏还会被合成上来）。
+        let _ = RedrawWindow(
+            Some(hwnd),
+            None,
+            None,
+            RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW,
+        );
         true
     }
 }

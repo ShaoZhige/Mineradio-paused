@@ -2440,3 +2440,17 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
 - 真产品 bug：无。所有失败均为 QA 脚本假设（Tauri 服务端口非固定 3xxxx、Tauri 启动时序、隐藏窗 transition 冻结），
   已就地修正；`public/`/`server/`/`bridge/` 未改。
 - 提交：`846bd77`（主）+ `0b21b48`（隐藏窗 seam 稳定化），已推送；闸门 10/10（1224 tests）。
+
+## 0.56 整桌模式顶部「Mineradio」灰条修复（2026-12-12，本刀提交）
+
+- **现象**：整桌模式（透明覆盖层）顶部**偶发**一条 ~31px 浅蓝系统标题栏，左侧图标 + 黑字「Mineradio」，盖在壁纸/桌面图标之上、页面 UI 之下。
+- **根因**：Tauri/wry 用 `DwmExtendFrameIntoClientArea(-1)` 实现逐像素透明；DWM 仍在「扩展边框」里画窗口的**非客户区标题栏**，页面顶部恰好透明，于是这条 DWM 标题栏就露出来。DWM 在 resize / 全屏切换后会**异步**按缓存 frame 重画一次，所以表现为「时有时无」。
+- **排除**：去 `WS_CAPTION`（style 已到 `0x14000000`）、`DWMWA_NCRENDERING_POLICY=DISABLED`、清空 `WM_SETTEXT` 后条都还在 → 不是实时标题文字，是 DWM 合成层。
+- **修法**（`crates/mineradio-native/src/dwm.rs::strip_caption`）：
+  1. `DwmExtendFrameIntoClientArea(hwnd, {0,0,0,0})` 把扩展边框收回；
+  2. **每次**都发 `SetWindowPos(SWP_FRAMECHANGED)`（之前只在样式位变化时发，所以 resize 后不生效）；
+  3. `RedrawWindow(RDW_INVALIDATE|RDW_FRAME|RDW_UPDATENOW)` 强制立刻重画非客户区；
+  4. `p3/desktop.rs` 进整桌模式剥一次 + 350ms 后再剥一次（覆盖 DWM 的异步重画）。
+- **验证**：debug 构建真机铺到桌面（截图 `D:/Temp/fix8.png`），顶部干净无条；退出整桌正常。闸门 10/10（1224 tests）。
+- 新 feature：`mineradio-native` 打开 `Win32_UI_Controls`（`MARGINS`）。
+- 若用户在**共存模式**下不触发（那是 SetParent 进 DefView，没有顶层窗口 frame），但覆盖层是默认路径，仍必须修。

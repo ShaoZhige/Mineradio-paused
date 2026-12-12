@@ -552,8 +552,13 @@ fn enable_mode_inner(window: &WebviewWindow, payload: Option<Value>) -> Result<(
         ));
         let _ = window.set_resizable(false);
         // 透明覆盖层 resize 之后系统可能重算出非客户区，DWM 会把标题栏画成
-        // 「Mineradio」灰条（用户反馈：整桌模式顶部时有时无）。这里再剥一次。
+        // 「Mineradio」灰条（用户反馈：整桌模式顶部时有时无）。这里剥一次，
+        // 再延迟剥一次：DWM 的 frame 重画是异步的，resize 之后还会再画一遍。
         let _ = mineradio_native::dwm::strip_caption(hwnd);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(350));
+            let _ = mineradio_native::dwm::strip_caption(hwnd);
+        });
         let _ = window.show();
         runtime_guard.desktop_icons_visible = native::list_view_visible();
     }
