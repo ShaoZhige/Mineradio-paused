@@ -16,6 +16,8 @@
 mod bridge;
 mod commands;
 mod login_window;
+mod lyric_cache;
+mod playlists;
 mod qishui_assets;
 mod qishui_auth_host;
 mod qishui_qr;
@@ -306,6 +308,23 @@ fn main() {
             commands::login_easter_egg_status,
             commands::login_easter_egg_unlock,
             commands::login_easter_egg_reset,
+            commands::builtin_playlists_list,
+            commands::builtin_playlist_page,
+            commands::builtin_playlist_create,
+            commands::builtin_playlist_rename,
+            commands::builtin_playlist_delete,
+            commands::builtin_playlist_add_track,
+            commands::builtin_playlist_add_tracks,
+            commands::builtin_playlist_remove_track,
+            commands::builtin_playlist_reorder_track,
+            commands::get_close_behavior,
+            commands::set_close_behavior,
+            commands::set_locale,
+            commands::installer_language,
+            commands::open_update_page,
+            commands::restart_app,
+            commands::lyric_cache_read,
+            commands::lyric_cache_write,
             login_window::open_provider_login_window,
             spotify_login::spotify_open_login,
             spotify_login::spotify_verify_setup,

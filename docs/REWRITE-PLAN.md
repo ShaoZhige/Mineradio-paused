@@ -469,6 +469,12 @@ P6 阶段    ：删掉 napi 桥、删掉 Electron，crate 原样留下
 
 ## 7. 阶段 P0~P6
 
+> **2026-12-11**：P3–P6 的落实方案（现状证据 / 先例链接 / 刀序 / 验收 / 止损）已独立到
+> `docs/REMAINING-PLAN.md`；本节保留阶段契约与止损条款，两处冲突以 REMAINING-PLAN 为准。
+> 当轮用户拍板：**整桌模式+图标层 v1 必带**、安装器**全部 7 种语言**、桌面模式观感**必须一模一样**
+> （=OS 层窗口合成，不是前端 CSS）、P5 更新策略 **notify-only**（只提示、不自动下载，不引入
+> `tauri-plugin-updater`）。
+
 **每阶段五道闸门**（全绿才算完成）：
 
 ```bash
@@ -485,9 +491,9 @@ npm run hash:check          # public/ 逐字节不动，已接进 ci.yml
 | **P0 准备** | 工具链 + 契约冻结 | Rust ≥ 1.90（Tauri 2.12 的 MSRV）+ MSVC Build Tools + Tauri CLI；`tauri-rewrite` 分支；`API-CONTRACT.json`；`PUBLIC-HASHES.txt`；`analyze` 排序表；v3.3.0 四道闸门基线数字 | Rust 装不上/CI 无法缓存 → 先解决环境，别开写 |
 | **P1 壳** | **首页能渲染** | axum 静态 + 空 `/api` 桩 + `/internal`；Tauri 窗口指向 `127.0.0.1`；shim 116 方法返回 `{ok:false,reason:'NOT_IMPLEMENTED'}`；`isDesktop`/`systemRelease` 正确 | **three.js 白屏 / 字体缺失 / CSP 拦截 / WebAudio 静默失败** 任一不解 → 立即评估"是否换 WebView 方案"，这是全局止损点 |
 | **P2 服务端 parity** | 按文件搬（不是按路由搬，`server.js` 自己就 6,957 行） | `mineradio-providers` + axum handlers + `cases.jsonl` 回归集；起点见 7.1.1 | A 级录制 < 60% 通过且改不动 → 降级为契约快照，继续但记录缺口 |
-| **P3 桥 parity** | 116 方法可用 | `commands/` + `events/` + 文件拖入路径方案；同步 XHR 打通 | 同步 XHR 被禁 → 走 5.2.4 备选（丢 fx 持久化），并记录为已知回归 |
-| **P4 原生 parity** | Windows 行为一致 | `mineradio-native` + 桌面模式 + 壁纸宿主 | 完整桌面模式无法在 2 周内稳定 → 把该功能标灰、v1 不带它发（需用户拍板） |
-| **P5 发布链** | 能装能升 | NSIS 自定义模板（7 语言页）、`tauri-plugin-updater` 新密钥、CI 矩阵、`NOTICE.md` | updater 签名/多镜像不通 → 先做手动下载更新，自动更新延后 |
+| **P3 桥 parity** | 130 项契约（116 个顶层方法）可用 | `commands/` + `events/` + 文件拖入路径方案；同步 XHR 打通；落实方案见 `docs/REMAINING-PLAN.md` §1 | 同步 XHR 被禁 → 走 5.2.4 备选（丢 fx 持久化），并记录为已知回归 |
+| **P4 原生 parity** | Windows 行为一致 | `mineradio-native` + 桌面模式 + 壁纸宿主；落实方案见 `docs/REMAINING-PLAN.md` §2 | **整桌模式+图标层 v1 必带（2026-12-11 用户拍板），不再标灰**；风险控制改为排期前置 + 逐帧观感验收（见 §2.6/§2.8） |
+| **P5 发布链** | 能装能升 | NSIS 自定义模板（**全部 7 种语言**）、打包 + CI 矩阵、`NOTICE.md`；**更新只提示不自动下载**（与 Electron 一致，不引入 `tauri-plugin-updater`、不生成签名密钥） | 安装器自定义页 hooks 做不出 → **整体替换 NSIS template**（不降语言数）；更新策略固定 notify-only |
 | **P6 切换** | 正式版 | 双壳并行 QA，`main` 切 Tauri，Electron 归档 tag | 出现 P4 级回归 → 回滚到 v3.3.0，修完再切 |
 
 ### 7.1 P0 立刻可执行（8 条）
@@ -3847,11 +3853,16 @@ Tauri 的 NSIS 由 Handlebars 模板生成。**加钩子（`NSIS_HOOK_PREINSTALL
 
 Win11 自带 WebView2；Win10 绝大多数有。v1 目标 Win x64 → 用 `embedBootstrapper` + 安装失败时给明确提示（别静默退出）。
 
-### 9.3 更新
+### 9.3 更新（2026-12-11 锁定：notify-only，与 Electron 一致）
 
-- `tauri-plugin-updater`，Ed25519 密钥**新生成**（与旧 electron-builder 签名不通用）。
-- 发布物：`latest.json`（不是 `latest.yml`）+ `.nsis.zip` + `.sig`。现有 `archive-release` / `verify-package` / `SHA256SUMS` 脚本要改写。
-- 多镜像：`plugins.updater.endpoints` 支持数组，保留现有镜像顺序与回退。
+- **不引入 `tauri-plugin-updater`，不生成 Ed25519 密钥。** 客户端只提示新版本并打开发布/下载页，
+  **暂时不提供热更新、不自动下载、不自动安装** —— 与 v3.3.0 现行策略一致
+  （`desktop/main.js` 无 `electron-updater`/`autoUpdater`；`docs/update/latest.yml` 是 notify 清单；
+  `/api/update/download*` 恒 410 `UPDATE_EXTERNAL_ONLY`）。
+- 发布物沿用 `latest.yml`（notify 清单，不写 `files/path/url/sha512`）+ 安装包 + `SHA256SUMS`；
+  不生成 `latest.json` / `.nsis.zip.sig`。
+- 多镜像只影响「打开发布页」的候选链接顺序，不涉及 updater endpoints。
+- 将来若要恢复热更新的评估清单见 `docs/REMAINING-PLAN.md` §3.5（密钥托管/镜像/回滚）。
 
 ### 9.4 CI 14 条流水线映射
 
@@ -3859,7 +3870,7 @@ Win11 自带 WebView2；Win10 绝大多数有。v1 目标 Win x64 → 用 `embed
 |---|---|
 | `ci.yml` | 改：`npm test` → `cargo test --workspace` + `npm run check:quick`（旧分支跑） |
 | `windows-build.yml` | 改：`electron-builder` → `tauri build` |
-| `release.yml` | 改：`latest.yml` → `latest.json` + 签名 |
+| `release.yml` | 改：产物改 `tauri build` 的 Setup.exe；`latest.yml` 保持 notify-only（不生成 `latest.json`/签名） |
 | `release-dry-run.yml` | 改：同上，只构建不发布 |
 | `electron-integration.yml` | 删 → 由 L4 e2e 替代 |
 | `qa.yml` | 保留（QA 脚本仍在旧分支跑） |
@@ -3895,16 +3906,17 @@ Win11 自带 WebView2；Win10 绝大多数有。v1 目标 Win x64 → 用 `embed
 
 ## 11. v1 验收清单（DoD）
 
-- [ ] `tauri build` 产出 `Mineradio-<ver>-Setup.exe`，7 语言可选，装完能启动
+- [ ] `tauri build` 产出 `Mineradio-<ver>-Setup.exe`，7 语言可选（**全部 7 种**：`zh_cn`/`zh_tw`/`zh_hk`/`en_us`/`es_es`/`ja_jp`/`ru_ru`），装完能启动
 - [ ] `public/` sha256 与 v3.3.0 完全一致（0 处改动）
 - [ ] 125 条 `/api` 路由全部有 Rust 实现，Top 30 有契约快照且全绿
-- [ ] 116 个 `desktopWindow` 方法全部可用，前端控制台零 "非桌面环境" 报错
+- [ ] 130 项 `desktopWindow` 契约（116 个顶层方法）全部可用，前端控制台零 "非桌面环境" 报错
 - [ ] 6 平台登录（网易云/QQ/酷狗/汽水/Spotify/AM）全通；旧用户重登后数据不丢
 - [ ] 桌面歌词窗透明、无边框、可拖动、歌词跟随
 - [ ] 壁纸引擎：列表、启停、拖动跟手、最小化即停、退出无残留
 - [ ] 本地曲库：拖入文件夹 → 导入 → 播放 → 重启仍在
+- [ ] **整桌模式 + 图标层（v1 必带）与 v3.3.0 观感一模一样**：OS 层窗口合成/层级/DWM 缩略图刷新/图标层透明与点击穿透/进出动画帧序，同桌面同缩放比同操作录屏逐帧对比无差异（例外须用户逐条签字）
 - [ ] 圆角/全屏/最大化在 Win10 与 Win11 均正常
-- [ ] 自动更新能从这里一版升到下一版（含镜像回退）
+- [ ] 更新提示可用：改 `latest.yml` 版本后前端提示出现，点开 GitHub Releases（**不要求自动更新/自动下载**；notify-only 与 v3.3.0 一致）
 - [ ] `cargo test --workspace` + `clippy -D warnings` + `cargo-deny` + L3 契约守卫全绿
 - [ ] `NOTICE.md` / `docs/THIRD_PARTY_PORTS.md` 更新完毕
 - [ ] Electron 代码归档在 tag `v3.3.0-electron-final`，可一键回滚

@@ -25,6 +25,9 @@ tokio = { workspace = true }
 # 两个都已经在依赖树里（rsa / uuid 各自带进来的），提到直接依赖不新增下载。
 getrandom = "0.3"
 uuid = { version = "1", features = ["v4"] }
+# 歌词缓存文件名是 sha256(key) 的 hex，必须与 Electron 的
+# `crypto.createHash('sha256')` 逐字节一致；core 已经在用同一个 workspace 依赖。
+sha2 = { workspace = true }
 
 [[bin]]
 name = "mineradio-desktop"

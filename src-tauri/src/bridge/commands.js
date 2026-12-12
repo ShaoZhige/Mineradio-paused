@@ -186,6 +186,102 @@
     return listenTauriEvent('spotify-oauth-url', handler);
   };
 
+  // ---- 内置歌单库 ----
+  // 9 条命令都在 src-tauri/src/commands.rs（实现见 src-tauri/src/playlists.rs）。
+  // 方法名与参数形状照 `desktop/preload.js:72-80`：page 在桥上的名字是
+  // `readBuiltInPlaylist`（IPC 通道叫 page）。失败时把 Rust 侧的错误码折成
+  // Electron 主进程那套 `{ ok: false, error }` —— 前端只认这个形状。
+  function invokeBuiltInPlaylist(command, args) {
+    return invoke(command, args || {}).catch(function (error) {
+      return { ok: false, error: String(error && error.message ? error.message : error) };
+    });
+  }
+
+  api.listBuiltInPlaylists = function () {
+    return invokeBuiltInPlaylist('builtin_playlists_list');
+  };
+  // 桥上叫 readBuiltInPlaylist；契约里的 getBuiltInPlaylistPage 是同一件事。
+  api.readBuiltInPlaylist = function (id, options) {
+    return invokeBuiltInPlaylist('builtin_playlist_page', {
+      id: String(id || ''),
+      options: options || {},
+    });
+  };
+  api.createBuiltInPlaylist = function (name) {
+    return invokeBuiltInPlaylist('builtin_playlist_create', { name: String(name || '') });
+  };
+  api.renameBuiltInPlaylist = function (id, name) {
+    return invokeBuiltInPlaylist('builtin_playlist_rename', {
+      id: String(id || ''),
+      name: String(name || ''),
+    });
+  };
+  api.deleteBuiltInPlaylist = function (id) {
+    return invokeBuiltInPlaylist('builtin_playlist_delete', { id: String(id || '') });
+  };
+  api.addBuiltInPlaylistTrack = function (id, track) {
+    return invokeBuiltInPlaylist('builtin_playlist_add_track', {
+      id: String(id || ''),
+      track: track || {},
+    });
+  };
+  api.addBuiltInPlaylistTracks = function (id, tracks) {
+    return invokeBuiltInPlaylist('builtin_playlist_add_tracks', {
+      id: String(id || ''),
+      tracks: Array.isArray(tracks) ? tracks : [],
+    });
+  };
+  api.removeBuiltInPlaylistTrack = function (id, index) {
+    return invokeBuiltInPlaylist('builtin_playlist_remove_track', {
+      id: String(id || ''),
+      index: Number(index),
+    });
+  };
+  api.reorderBuiltInPlaylistTrack = function (id, fromIndex, toIndex) {
+    return invokeBuiltInPlaylist('builtin_playlist_reorder_track', {
+      id: String(id || ''),
+      from: Number(fromIndex),
+      to: Number(toIndex),
+    });
+  };
+
+  // ---- 关闭行为 / 语言 / 安装器语言 / 更新页 / 重启（P3 第二批） ----
+  // 对应 Electron 的 ipcMain.handle：desktop-window-get/set-close-behavior、
+  // mineradio-set-locale / mineradio-installer-language / mineradio-open-update-page /
+  // mineradio-restart-app。关闭行为在 Tauri 版暂无托盘，默认值见 src-tauri/src/commands.rs。
+  api.getCloseBehavior = function () {
+    return invoke('get_close_behavior');
+  };
+  api.setCloseBehavior = function (behavior) {
+    return invoke('set_close_behavior', { behavior: String(behavior || '') });
+  };
+  api.setLocale = function (locale) {
+    return invoke('set_locale', { lang: String(locale || '') });
+  };
+  api.installerLanguage = function () {
+    return invoke('installer_language');
+  };
+  api.openUpdatePage = function (url) {
+    return invoke('open_update_page', { url: String(url || '') });
+  };
+  api.restartApp = function () {
+    return invoke('restart_app');
+  };
+
+  // ---- 歌词缓存（P3 第二批） ----
+  // 与 Electron 的 `mineradio-cache-read-lyric` / `mineradio-cache-write-lyric` 对等：
+  // 返回 `{ok,hit,payload,cachedAt}` / `{ok,error}`，路径与 sha256 文件名的算法见
+  // `src-tauri/src/lyric_cache.rs`（与 `desktop/cache-settings.js` 完全一致）。
+  api.readLyricCache = function (key) {
+    return invoke('lyric_cache_read', { key: String(key || '') });
+  };
+  api.writeLyricCache = function (key, payload) {
+    return invoke('lyric_cache_write', {
+      key: String(key || ''),
+      payload: payload && typeof payload === 'object' ? payload : null,
+    });
+  };
+
   // ---- 拖动 ----
   // 前端为 Electron 写的 `-webkit-app-region: drag` 在 WebView2 里不生效（那是
   // Electron 主进程的私有实现）。Tauri 认 `data-tauri-drag-region`，这里在页面

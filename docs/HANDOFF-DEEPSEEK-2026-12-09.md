@@ -14,7 +14,7 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 125
 （Cuefield 入口桥与 `custom-source/resolve` 均已接真编排）。
 网易云系**清零**，**QQ 系清零**，**酷狗系清零**，**汽水系清零**（数据读 14 条全接；`track_v2` 原生签名需官方专有二进制、不可移植，SEO 兜底），
 **Spotify 系清零**（Web API 14 条 + 客户机 10 条 + 设置诊断均已接）。
-四 crate 全量测试 **以闸门实跑为准**（本轮闸门 979 passed），一致性脚本 **82/82**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
+四 crate 全量测试 **以闸门实跑为准**（本轮闸门 1000 passed），一致性脚本 **82/82**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
 
 ## 2. 目录与入口（三分钟上手）
 
@@ -43,7 +43,7 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 125
 
 | 项 | 命令 | 期望 |
 |---|---|---|
-| Rust 测试 | `node scripts/gate.js`（nextest 全量） | 979 passed / 0 failed / 2 skipped |
+| Rust 测试 | `node scripts/gate.js`（nextest 全量） | 1000 passed / 0 failed / 2 skipped |
 | 格式 | `cargo fmt --all --check` | 干净 |
 | 静态检查 | `cargo clippy -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log --all-targets -- -D warnings` | 干净 |
 | 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 82/82（同上：`dj:check` 既存漂移），约 40 s |
@@ -155,6 +155,26 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
   `/api/podcast/dj-beatmap` 与汽水 `#auth=` 解密分支仍整段缓冲（后者是解密算法决定的），
   见 STATUS §3.2。
 - 🖼 **壁纸引擎（WE）**：Electron 侧那一套（`desktop/wallpaper-engine-*.js`）在 Tauri 侧还没对等实现。
-- 🎛 **`desktopWindow` 116 个桥项只接了 8 个**。
+- 🎛 **`desktopWindow` 桥**：契约 130 项（116 个顶层方法），shim 全部装了占位；`bridge/commands.js` 已把 **33 项**改成真通道（原 16 项 + P3 两批：内置歌单 9、窗口/语言/更新/歌词缓存 8），其余仍返回 `NOT_IMPLEMENTED`。
 - 🎵 Apple Music 的 `/request` 仍是 503（播放/账号/电台不在那一层）。
 - 🧪 `dj-beatmap` 只有 2 条端到端回放，真播客的节拍图还没跟 Electron 版对比过。
+
+## 10. 2026-12-11 补记（用户四项拍板 + 剩余计划落盘）
+
+- **P5 更新策略已锁定，与 Electron 一致**：只提示更新（`docs/update/latest.yml` notify + `/api/update/latest`），
+  **暂时不提供热更新、不自动下载、不自动安装**；不引入 `tauri-plugin-updater`、不生成 Ed25519 密钥。
+  依据：`HANDOFF.md:66`、`desktop/main.js` 无 `electron-updater`、`/api/update/download*` 恒 410
+  `UPDATE_EXTERNAL_ONLY`。将来若要恢复，评估清单见 `docs/REMAINING-PLAN.md` §3.5。
+- **用户 2026-12-11 拍板四项**：① 整桌模式 + 图标层 **v1 必带**（不再是"标灰不带"的可选止损）；
+  ② 自定义音源宿主先看取舍（A 隐藏 WebView2 页 / B 子进程 Node / C 砍掉），建议 A、待最终确认；
+  ③ 安装器语言 **全部 7 种**（`zh_cn`/`zh_tw`/`zh_hk`/`en_us`/`es_es`/`ja_jp`/`ru_ru`）；
+  ④ 桌面模式观感与 v3.3.0 **一模一样**（观感指 OS 层窗口合成/层级/缩略图刷新/动画帧序，不是前端 CSS）。
+- **剩余计划正文 = `docs/REMAINING-PLAN.md`**（P3–P6 逐阶段：现状证据 / 先例链接 / 刀序 / 验收 / 止损）。
+  它把「重写前先在网络上检索前辈项目/官方文档」写成工作规则，§5 收了 25+ 条参考（壁纸 .pkg 解析、
+  WGC、DWM thumbnail、NSIS hooks、桌面图标读写、Halo HID、hidapi、lofty、sync XHR 等）。
+- **现状校正**（2026-12-11 实测）：HEAD `ac441cb`（本刀提交前；`tauri-rewrite`）；`npm run parity:status` → 125/125、
+  STATUS.md 一致；workspace nextest 1000 passed（979 + 桌面壳 21 条新增），前端 194、契约 125 路由/130
+  桥项/10 事件、82 个 `*:check`；`desktopWindow` 契约 130 项、已接 33 项。
+- 本文档 §9 的两条「未完成」已被现实推进但仍成立：壁纸引擎 Tauri 侧仍无对等实现；`desktopWindow` 桥仍剩
+  97 项。`docs/REWRITE-PLAN.md` §7/§9/§11 已同步本轮拍板；`docs/STATUS.md` §0.36 记录本轮改动。
+- **已提交**（发版红线：仍不 tag）；文档回退/草稿细节见 `.workbuddy/memory/2026-12-11.md`。

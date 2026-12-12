@@ -88,6 +88,23 @@ mod tests {
             "spotify_verify_setup",
             "spotify_clear_login",
             "open_external_url",
+            "builtin_playlists_list",
+            "builtin_playlist_page",
+            "builtin_playlist_create",
+            "builtin_playlist_rename",
+            "builtin_playlist_delete",
+            "builtin_playlist_add_track",
+            "builtin_playlist_add_tracks",
+            "builtin_playlist_remove_track",
+            "builtin_playlist_reorder_track",
+            "get_close_behavior",
+            "set_close_behavior",
+            "set_locale",
+            "installer_language",
+            "open_update_page",
+            "restart_app",
+            "lyric_cache_read",
+            "lyric_cache_write",
         ] {
             assert!(shim.contains(command), "补丁缺少命令 {command}");
         }

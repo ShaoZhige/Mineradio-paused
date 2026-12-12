@@ -702,9 +702,9 @@ npm run desktop:probe     # 走 WebView2 CDP，验桥接命令（彩蛋一整圈
 
 **能测**：网易云搜索 / 歌词 / 播放地址 / 专辑详情 / 歌单曲目 / 歌手详情 / 播客热门+详情+节目 /
 登录态查询 / 手填 cookie 登录 / 扫码登录 / 登出 / 平台能力表 / 天气 IP 定位 / beatmap 缓存 / 更新检查。
-**不能测**：其余 58 条 `/api`（501）；`desktopWindow` 的 116 个桥项里只接了 **8 个**
+**不能测**（当时口径）：其余 58 条 `/api`（501）；`desktopWindow` 的 116 个顶层方法（契约 130 项）里只接了 **8 个**
 （`minimize` / `toggleFullscreen` / `close` / `getState` / `onStateChange` / 登录彩蛋三条），
-剩下 108 个仍返回 `NOT_IMPLEMENTED` ——
+其余返回 `NOT_IMPLEMENTED` ——
 托盘、桌面歌词、壁纸、全局热键、本地音乐库这些宿主能力都还没有。
 
 ## 0.15 第十九刀：酷狗搜索 `/api/kugou/search`（2026-12-08 12:40，工作区，未提交）
@@ -1487,8 +1487,8 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **979 passed / 0 failed / 2 skipped**，exit 0 |
-| 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed**（本轮未重跑，未改壳） |
+| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **1000 passed / 0 failed / 2 skipped**，exit 0 |
+| 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **54 passed**（2026-12-11 凌晨实测，含 §0.37 的 21 条新增） |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
 | 静态检查（壳） | `cargo clippy -p mineradio-desktop --all-targets -- -D warnings` | ✅ 干净（**单 crate 可以跑**，`--workspace` 不行）（本轮未重跑） |
@@ -1527,6 +1527,54 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 测试增量：`audio_proxy` +4 单测、`js` locale +1、`spotify_extra` partner +7、server `spotify_partner_mod` +3，`audio_proxy_recorded` 的后缀用例改为断言修正后的语义。闸门 10/10，**979 tests**，parity 125/125 不变。
 
 踩到的坑：`status_fields` 在持锁状态下又调 `usable()` 重复加锁（std `Mutex` 不可重入），所有 Spotify 路由挂死 —— 改成单次快照读。
+
+## 0.36 第七十一刀：P3–P6 落实方案 + 四项拍板（2026-12-11，纯文档，本刀同批提交）
+
+把「剩下的计划」从口号变成可执行方案，并把用户当轮四个决定写死进文档。
+
+**新文件** `docs/REMAINING-PLAN.md`（313 行）：P3–P6 逐阶段「现状证据 → 先例链接 → 刀序 → 验收 → 止损」。
+P3 按 130 项契约（已接 16、94 项被前端使用）分 8 刀；P4 逐项给 Rust 方案（圆角 / DWM 缩略图 / HID /
+游戏模式 / WPE / 整桌+图标层）；P5 固定 notify-only；P6 切换与回滚；§5 是 20+ 条前辈项目/官方文档索引
+（壁纸 .pkg 解析、WGC、DWM thumbnail、NSIS hooks、桌面图标读写 C#、Halo HID、hidapi、lofty、sync XHR 与
+WebView2 回环限制等），并写成工作规则：**重写任何一块前先在网络上检索先例，记进 §5**。
+
+**用户 2026-12-11 拍板（已写进文档）**：
+
+| # | 问题 | 决定 | 落点 |
+|---|---|---|---|
+| 1 | 整桌模式 + 图标层是否 v1 必带 | **v1 必带**（不再有"标灰不带"止损） | REMAINING-PLAN §2.6/§2.8；REWRITE-PLAN §7 P4、§11 |
+| 2 | 自定义音源宿主选型 | **已定方案 A**（隐藏 WebView2 页 + 同源 sync XHR 提供 crypto/buffer），4h 探针后按 A 排 P3-3 | REMAINING-PLAN §1.2.3/§6 |
+| 3 | 安装器语言 | **全部 7 种**（`zh_cn`/`zh_tw`/`zh_hk`/`en_us`/`es_es`/`ja_jp`/`ru_ru`） | REMAINING-PLAN §3.2/§3.4；REWRITE-PLAN §7 P5、§11 |
+| 4 | 观感差异 | **必须一模一样**；观感 = OS 层窗口合成（层级/圆角/缩略图刷新/动画帧序），**不是前端 CSS** | REMAINING-PLAN §2.6（录屏逐帧对比验收） |
+
+**P5 依据**：`docs/HANDOFF.md:66`（客户端只打开下载页）、`desktop/main.js` 无 `electron-updater`、
+`docs/update/latest.yml` 是纯 notify 清单、`/api/update/download*` 恒 410 `UPDATE_EXTERNAL_ONLY`。
+**同步改动**：REWRITE-PLAN §7 指针 + P3/P4/P5 行、§9.3 更新整节、§9.4 release.yml、§11 DoD（第 10 条改
+notify-only，新增整桌模式观感条）；本节与 §3.3/§5；HANDOFF §10 补记。
+**验证**：`npm run parity:status` → 125/125、STATUS.md 一致；`npm run check:quick` → All checks passed；
+纯文档无 Rust 改动，未跑 cargo 闸门。
+
+## 0.37 第七十二刀：P3 桥接第一、二批（2026-12-11 凌晨，已提交）
+
+按 `docs/REMAINING-PLAN.md` §1 刀序开工，先做「完全在 Rust/Tauri 侧就能实现」的两批共 17 项：
+P3 已接 16 → **33 项**，前端使用的 94 项里剩 **77 项**（其余都要新机制/新依赖，见下）。
+
+| 批次 | 桥项 | 落点 |
+|---|---|---|
+| 第一刀：内置歌单库（9 项） | `listBuiltInPlaylists` / `readBuiltInPlaylist` / `createBuiltInPlaylist` / `renameBuiltInPlaylist` / `deleteBuiltInPlaylist` / `addBuiltInPlaylistTrack` / `addBuiltInPlaylistTracks` / `removeBuiltInPlaylistTrack` / `reorderBuiltInPlaylistTrack` | 新 `src-tauri/src/playlists.rs`（1,241 行：`%APPDATA%\Mineradio\built-in-playlists.json`、66 字段 `TRACK_FIELDS` 白名单、`sanitizeTrack/sanitizePlaylist` 的 `cleanText/cleanValue` 规则、跨进程互斥、`touch/prune`、6 个错误码原样）；`commands.rs` +9 命令；`bridge/commands.js` 覆写；`commands.rs` 9 条单测 |
+| 第二刀：窗口/语言/更新/歌词缓存（8 项） | `getCloseBehavior` / `setCloseBehavior` / `setLocale` / `installerLanguage` / `openUpdatePage` / `restartApp` / `readLyricCache` / `writeLyricCache` | `commands.rs`（关闭行为、`normalizeDesktopLocale` 七语言白名单、`.installer-language` 读后即删、更新页 `https`+长度校验复用 `open_external_url`、`app.restart()` 后台线程先回包）；新 `src-tauri/src/lyric_cache.rs`（sha256 文件名、`cache-settings.json` 的 `rootPath`、1 MiB/96 MiB 上限、写后同步裁剪）；`bridge/commands.js` 覆写；`bridge/mod.rs` 命令名对账 +8；`src-tauri/Cargo.toml` +`sha2`（workspace 已有）；`commands.rs` +6 单测、`lyric_cache.rs` +6 单测 |
+
+**与 Electron 的偏差（如实记录）**：① 关闭行为默认值 `exit`（Electron 默认 `tray`）——Tauri 侧还没有托盘，按
+`tray` 会让窗口消失后无处唤回；P4 接托盘后改回。② 安装器语言只读 `%APPDATA%\Mineradio\.installer-language`
+（Electron 还查便携版目录，Tauri 暂无便携版）。③ 歌词缓存裁剪改为写后同步执行（JS 异步
+fire-and-forget），对调用方更保守。④ `desktop-window-close` 的 behavior 参数（P4 托盘用）未接。
+
+**P3 剩余 77 项的去处**：系统信息/内存（`getAppMemoryMetrics`、`configureMemoryReduct` 等，要 windows crate）、
+壁纸引擎 19 项（要 WGC + IPC，P4）、自定义音源 8 项（方案 A 宿主页，服务端转发已就绪）、文件对话框
+（`importJsonFile`/`chooseCacheDirectory` 等，要 tauri-plugin-dialog）、同步 XHR（fx-autosave）与文件拖入（收尾两刀）。
+
+**验证**：`cargo test -p mineradio-desktop` → **54 passed**（原 33，+21）；`cargo fmt -p mineradio-desktop` 干净；
+`cargo clippy -p mineradio-desktop --all-targets -- -D warnings` 干净；core/server 未改（979 tests 基线不变）。
 
 ## 2. 已完成
 
@@ -1589,7 +1637,7 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 
 ## 3. 未完成
 
-### 3.1 服务端 handler 接线（下一步主线）
+### 3.1 服务端 handler 接线（已完成，保留清单）
 
 `/api` 共 125 条去重 path（`api_routes.rs` 里 130 条登记项 —— 同一 path 的 GET / POST
 各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **125 条**（全部；0 条 501）：
@@ -1805,12 +1853,14 @@ Spotify 的 partner(pathfinder) 通道已接（第七十刀）：有用户令牌
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| P3 | 116 个 `desktopWindow` 方法 + 同步 XHR + 文件拖入 | 未开始 |
-| P4 | 原生层（圆角 / DWM / HID / 壁纸宿主 / 桌面模式） | 未开始 |
-| P5 | NSIS 自定义模板、`tauri-plugin-updater` 新密钥、CI 矩阵 | 未开始 |
-| P6 | 双壳并行 QA、`main` 切 Tauri、Electron 归档 tag | 未开始 |
+| P3 | `desktopWindow` 130 项契约（**已接 33、77 项被前端使用**；§0.37 已接内置歌单 9 + 窗口/语言/更新/歌词缓存 8）+ 同步 XHR + 文件拖入 | **进行中**（2026-12-11 凌晨第一/二批）· 方案见 `docs/REMAINING-PLAN.md` §1 |
+| P4 | 原生层（圆角 / DWM / HID / 壁纸宿主 / 桌面模式） | 未开始 · 方案见 §2；**整桌模式+图标层 v1 必带（用户 2026-12-11 拍板）**，观感必须与 v3.3.0 一模一样 |
+| P5 | NSIS 自定义模板（**全部 7 种语言**）+ 打包 / CI + **更新只提示、不自动下载**（与 Electron 一致，不引入 updater） | 未开始 · 方案见 §3 |
+| P6 | 双壳并行 QA、`main` 切 Tauri、Electron 归档 tag | 未开始 · 方案见 §4 |
 
-DoD 清单见 `docs/REWRITE-PLAN.md` §11。
+**计划正文 = `docs/REMAINING-PLAN.md`**（每阶段：现状证据 / 先例链接 / 刀序 / 验收 / 止损；
+工作规则：重写前先检索前辈项目/官方文档）。DoD 清单见 `docs/REWRITE-PLAN.md` §11
+（第 10 条已按 notify-only 策略改写，新增整桌模式观感条）。
 
 ## 4. 已提交的刀（截至 2026-12-06 10:57）
 
@@ -1893,6 +1943,7 @@ Rust 拿 `serde_json::to_string` 逐字节比 —— `Value` 的 `PartialEq` 不
 | `README.md` | 面向用户：v3.3.0 发布版 | ✅ 现行（发版用） |
 | `docs/STATUS.md` | 本页：进度与下一步 | ✅ 现行，**先读这份** |
 | `docs/REWRITE-PLAN.md` | 方案 v2 + 施工日志（§7.2） | ✅ 现行，按节检索 |
+| `docs/REMAINING-PLAN.md` | P3–P6 落实方案（现状证据 / 先例链接 / 刀序 / 验收 / 止损；用户四项拍板） | ✅ 现行，P3 起开工前必读 |
 | `docs/ARCHITECTURE.md` | Electron 时代架构 | 🧊 冻结于 v3.3.0，只用于维护发布版 |
 | `docs/TAURI-REWRITE-PLAN.md` | 方案 v1 | 🧊 已被 v2 取代 |
 | `docs/HANDOFF*.md` | 2026-11 之前的会话交接 | ⚠️ 已过期，gitignore，仅供追溯 |

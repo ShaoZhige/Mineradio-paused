@@ -226,6 +226,266 @@ pub fn window_get_state(window: tauri::WebviewWindow) -> Value {
     Value::Object(out)
 }
 
+// ---- 内置歌单库（P3：契约里 `listBuiltInPlaylists` 等 9 个方法） ----
+//
+// 逻辑在 `crate::playlists`，读写与 Electron 共用的
+// `%APPDATA%\Mineradio\built-in-playlists.json`。前端调用点是
+// `public/js/modules/06-lyrics/00-built-in-playlists.js` 等处的
+// `window.desktopWindow.*`，覆写在 `bridge/commands.js`。
+
+/// 内置歌单库单例：第一次调用时才读盘（测试不会碰真用户目录）。
+static BUILT_IN_PLAYLISTS: std::sync::OnceLock<crate::playlists::BuiltInPlaylistLibrary> =
+    std::sync::OnceLock::new();
+
+fn built_in_playlists() -> &'static crate::playlists::BuiltInPlaylistLibrary {
+    BUILT_IN_PLAYLISTS.get_or_init(|| {
+        crate::playlists::BuiltInPlaylistLibrary::new(
+            crate::locate_user_data_dir().unwrap_or_else(std::env::temp_dir),
+        )
+    })
+}
+
+/// JS 的 `undefined` 与 `null` 在这里都折成 `null`：两端对「没有值」的语义一致。
+fn null_if_missing(value: Option<Value>) -> Value {
+    value.unwrap_or(Value::Null)
+}
+
+#[tauri::command]
+pub fn builtin_playlists_list() -> Value {
+    built_in_playlists().list_sync()
+}
+
+#[tauri::command]
+pub fn builtin_playlist_page(id: Option<Value>, options: Option<Value>) -> Value {
+    built_in_playlists().page(&null_if_missing(id), &null_if_missing(options))
+}
+
+#[tauri::command]
+pub fn builtin_playlist_create(name: Option<Value>) -> Result<Value, String> {
+    built_in_playlists().create(&null_if_missing(name))
+}
+
+#[tauri::command]
+pub fn builtin_playlist_rename(id: Option<Value>, name: Option<Value>) -> Result<Value, String> {
+    built_in_playlists().rename(&null_if_missing(id), &null_if_missing(name))
+}
+
+#[tauri::command]
+pub fn builtin_playlist_delete(id: Option<Value>) -> Result<Value, String> {
+    built_in_playlists().delete(&null_if_missing(id))
+}
+
+#[tauri::command]
+pub fn builtin_playlist_add_track(
+    id: Option<Value>,
+    track: Option<Value>,
+) -> Result<Value, String> {
+    built_in_playlists().add_track(&null_if_missing(id), &null_if_missing(track))
+}
+
+#[tauri::command]
+pub fn builtin_playlist_add_tracks(
+    id: Option<Value>,
+    tracks: Option<Value>,
+) -> Result<Value, String> {
+    built_in_playlists().add_tracks(&null_if_missing(id), &null_if_missing(tracks))
+}
+
+#[tauri::command]
+pub fn builtin_playlist_remove_track(
+    id: Option<Value>,
+    index: Option<Value>,
+) -> Result<Value, String> {
+    built_in_playlists().remove_track(&null_if_missing(id), &null_if_missing(index))
+}
+
+#[tauri::command]
+pub fn builtin_playlist_reorder_track(
+    id: Option<Value>,
+    from: Option<Value>,
+    to: Option<Value>,
+) -> Result<Value, String> {
+    built_in_playlists().reorder_track(
+        &null_if_missing(id),
+        &null_if_missing(from),
+        &null_if_missing(to),
+    )
+}
+
+// ---- 关闭行为 / 语言 / 安装器语言 / 更新页 / 重启（P3 第二批） ----
+//
+// Electron 侧对应 `desktop/main.js` 的
+// `desktop-window-get/set-close-behavior`、`mineradio-set-locale`、
+// `mineradio-installer-language`、`mineradio-open-update-page`、
+// `mineradio-restart-app`，覆写在 `bridge/commands.js`。
+
+/// 界面语言白名单，顺序与 `desktop/main.js:3366` 的 `SUPPORTED_LOCALES` 一致。
+pub const SUPPORTED_LOCALES: [&str; 7] = [
+    "zh_cn", "zh_tw", "zh_hk", "en_us", "es_es", "ja_jp", "ru_ru",
+];
+pub const FALLBACK_LOCALE: &str = "zh_cn";
+pub const INSTALLER_LANGUAGE_FILE: &str = ".installer-language";
+
+/// 关闭按钮行为：`exit` 直接退出，`tray` 收进托盘。
+///
+/// Electron 的默认值是 `tray`（`desktop/main.js:80`），但 Tauri 版**还没有托盘**，
+/// 真按 `tray` 处理只会让窗口消失后无处唤回，所以这里默认 `exit`。等 P4 把托盘
+/// 接上后再改回 `tray` —— 这条偏差已记进 `docs/STATUS.md`。
+fn close_behavior_state() -> &'static std::sync::Mutex<&'static str> {
+    static STATE: std::sync::OnceLock<std::sync::Mutex<&'static str>> = std::sync::OnceLock::new();
+    STATE.get_or_init(|| std::sync::Mutex::new("exit"))
+}
+
+/// 与 JS 的 `normalizeCloseBehavior` 一字不差：只有恰好 `"tray"` 才是托盘，其余一律退出。
+fn normalize_close_behavior(value: &Value) -> &'static str {
+    if value.as_str() == Some("tray") {
+        "tray"
+    } else {
+        "exit"
+    }
+}
+
+/// 与 JS 的 `normalizeDesktopLocale` 同一套规则：先精确命中白名单，再按语言前缀回落，
+/// 中文按地区分流（`zh-tw`/`zh-hant` → `zh_tw`，`zh-hk`/`zh-mo` → `zh_hk`）。
+fn normalize_locale(value: &Value) -> String {
+    let raw = value.as_str().unwrap_or("").trim();
+    if SUPPORTED_LOCALES.contains(&raw) {
+        return raw.to_string();
+    }
+    let lower = raw.to_lowercase();
+    let base = lower.split(['-', '_']).next().unwrap_or("");
+    if base == "zh" {
+        let region = lower.replace('_', "-");
+        let region = region.split('-').nth(1).unwrap_or("");
+        return match region {
+            "tw" | "hant" => "zh_tw",
+            "hk" | "mo" => "zh_hk",
+            _ => FALLBACK_LOCALE,
+        }
+        .to_string();
+    }
+    SUPPORTED_LOCALES
+        .iter()
+        .find(|code| code.to_lowercase().split(['-', '_']).next() == Some(base))
+        .copied()
+        .unwrap_or(FALLBACK_LOCALE)
+        .to_string()
+}
+
+/// 读掉 `.installer-language` 并删文件；值不在白名单里就归空。
+///
+/// 目录参数只给测试用；生产路径是 `%APPDATA%\Mineradio`，与 Electron 共用同一个文件。
+fn take_installer_language_from(dir: &Path) -> String {
+    let file = dir.join(INSTALLER_LANGUAGE_FILE);
+    let Ok(raw) = std::fs::read_to_string(&file) else {
+        return String::new();
+    };
+    let _ = std::fs::remove_file(&file);
+    let code = raw.lines().next().unwrap_or("").trim();
+    if SUPPORTED_LOCALES.contains(&code) {
+        code.to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn take_installer_language() -> String {
+    match crate::locate_user_data_dir() {
+        Some(dir) => take_installer_language_from(&dir),
+        None => String::new(),
+    }
+}
+
+/// 进程内只读一次安装器语言：Electron 用 `let installerLanguage = null` 缓存同一语义。
+fn installer_language_cached() -> String {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<String>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = match cache.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some(language) = guard.as_ref() {
+        return language.clone();
+    }
+    let language = take_installer_language();
+    *guard = Some(language.clone());
+    language
+}
+
+/// 更新页地址只允许 `https`：Electron 用 `new URL()` + `protocol === 'https:'` 校验。
+fn validate_update_url(value: &Value) -> Result<String, String> {
+    let target = value.as_str().unwrap_or("").trim();
+    if target.is_empty() || target.len() > 2048 {
+        return Err("INVALID_UPDATE_URL".to_string());
+    }
+    let Some(rest) = target.strip_prefix("https://") else {
+        return Err("INVALID_UPDATE_URL".to_string());
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() {
+        return Err("INVALID_UPDATE_URL".to_string());
+    }
+    Ok(target.to_string())
+}
+
+#[tauri::command]
+pub fn get_close_behavior() -> Value {
+    let behavior = match close_behavior_state().lock() {
+        Ok(guard) => *guard,
+        Err(poisoned) => *poisoned.into_inner(),
+    };
+    serde_json::json!({ "behavior": behavior })
+}
+
+#[tauri::command]
+pub fn set_close_behavior(behavior: Option<Value>) -> Value {
+    let normalized = normalize_close_behavior(&null_if_missing(behavior));
+    if let Ok(mut guard) = close_behavior_state().lock() {
+        *guard = normalized;
+    }
+    serde_json::json!({ "ok": true, "behavior": normalized })
+}
+
+#[tauri::command]
+pub fn set_locale(lang: Option<Value>) -> String {
+    normalize_locale(&null_if_missing(lang))
+}
+
+#[tauri::command]
+pub fn installer_language() -> String {
+    installer_language_cached()
+}
+
+#[tauri::command]
+pub fn open_update_page(url: Option<Value>) -> Value {
+    match validate_update_url(&null_if_missing(url)) {
+        Ok(target) => crate::spotify_login::open_external_url(target),
+        Err(error) => serde_json::json!({ "ok": false, "error": error }),
+    }
+}
+
+#[tauri::command]
+pub fn lyric_cache_read(key: Option<Value>) -> Value {
+    crate::lyric_cache::read_lyric_cache(&null_if_missing(key))
+}
+
+#[tauri::command]
+pub fn lyric_cache_write(key: Option<Value>, payload: Option<Value>) -> Value {
+    crate::lyric_cache::write_lyric_cache(&null_if_missing(key), &null_if_missing(payload))
+}
+
+/// 重启应用：模仿 Electron 的 `app.relaunch(); app.quit(); return {ok:true}` ——
+/// 先让 invoke 的 Promise 有机会回包，再在后台线程里重启。
+#[tauri::command]
+pub fn restart_app(app: tauri::AppHandle) -> Value {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        app.restart();
+    });
+    serde_json::json!({ "ok": true })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,5 +515,102 @@ mod tests {
             .collect();
         assert!(leftovers.is_empty(), "临时文件没被 rename 掉");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_locale_matches_electron_rules() {
+        for (input, expected) in [
+            ("zh_cn", "zh_cn"),
+            ("zh-TW", "zh_tw"),
+            ("zh_Hant", "zh_tw"),
+            ("zh-hk", "zh_hk"),
+            ("zh-mo", "zh_hk"),
+            ("zh", "zh_cn"),
+            ("en-US", "en_us"),
+            ("ja_JP", "ja_jp"),
+            ("pt-BR", "zh_cn"),
+            ("", "zh_cn"),
+        ] {
+            assert_eq!(
+                normalize_locale(&Value::String(input.to_string())),
+                expected,
+                "输入 {input}"
+            );
+        }
+        assert_eq!(normalize_locale(&Value::Null), "zh_cn");
+    }
+
+    #[test]
+    fn close_behavior_normalizes_tray_and_exit() {
+        assert_eq!(
+            normalize_close_behavior(&Value::String("tray".to_string())),
+            "tray"
+        );
+        assert_eq!(
+            normalize_close_behavior(&Value::String("exit".to_string())),
+            "exit"
+        );
+        assert_eq!(normalize_close_behavior(&Value::Null), "exit");
+
+        let set = set_close_behavior(Some(Value::String("tray".to_string())));
+        assert_eq!(set["behavior"], Value::String("tray".to_string()));
+        assert_eq!(
+            get_close_behavior()["behavior"],
+            Value::String("tray".to_string())
+        );
+        // 复位，别让状态漏给其它测试。
+        let _ = set_close_behavior(Some(Value::String("exit".to_string())));
+        assert_eq!(
+            get_close_behavior()["behavior"],
+            Value::String("exit".to_string())
+        );
+    }
+
+    #[test]
+    fn installer_language_is_read_once_then_removed() {
+        let dir = std::env::temp_dir().join(format!(
+            "mineradio-installer-lang-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("建临时目录");
+        let file = dir.join(INSTALLER_LANGUAGE_FILE);
+        std::fs::write(&file, "zh_tw\r\nignored").expect("写标记文件");
+        assert_eq!(take_installer_language_from(&dir), "zh_tw");
+        assert!(!file.exists(), "读完应删掉标记文件");
+        assert_eq!(take_installer_language_from(&dir), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn installer_language_drops_unknown_codes() {
+        let dir = std::env::temp_dir().join(format!(
+            "mineradio-installer-lang-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).expect("建临时目录");
+        let file = dir.join(INSTALLER_LANGUAGE_FILE);
+        std::fs::write(&file, "xx_yy\n").expect("写标记文件");
+        assert_eq!(take_installer_language_from(&dir), "");
+        assert!(!file.exists(), "未知语言也要删掉标记文件");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_url_requires_https_and_host() {
+        assert_eq!(
+            validate_update_url(&Value::String(
+                "https://github.com/a/b/releases".to_string()
+            ))
+            .expect("https 地址应通过"),
+            "https://github.com/a/b/releases"
+        );
+        assert!(validate_update_url(&Value::String("http://example.com".to_string())).is_err());
+        assert!(validate_update_url(&Value::String("https://".to_string())).is_err());
+        assert!(validate_update_url(&Value::String("   ".to_string())).is_err());
+        assert!(validate_update_url(&Value::Null).is_err());
+        let too_long = format!("https://example.com/{}", "a".repeat(2100));
+        assert!(validate_update_url(&Value::String(too_long)).is_err());
     }
 }
