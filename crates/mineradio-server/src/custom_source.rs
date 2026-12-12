@@ -66,7 +66,11 @@ pub fn failure(message: &str) -> Value {
 pub fn quality_value(raw: Option<&Value>) -> String {
     match raw {
         Some(Value::String(text)) if !text.is_empty() => text.clone(),
-        Some(Value::Number(number)) => number.to_string(),
+        // JS 里 0 与 NaN 是假值（落默认）；其余数字照 String(n) 输出。
+        Some(Value::Number(number)) => match number.as_f64() {
+            Some(value) if value != 0.0 && !value.is_nan() => number.to_string(),
+            _ => "hires".to_string(),
+        },
         Some(Value::Bool(true)) => "true".to_string(),
         // `String([])` 是空串、`String([1,2])` 是 `1,2`、`String({})` 是 `[object Object]`
         // —— 与 V8 的数组/对象转字符串一致。

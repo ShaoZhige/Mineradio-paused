@@ -9,18 +9,19 @@
 
 P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按文件搬迁」已全部搬完
 （19 个单元 + `server.js` 十九刀）。**服务端 parity 尚未达成**：125 条 `/api` 里
-**123 条**接了真实 handler，其余 2 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
+**124 条**接了真实 handler，其余 1 条仍是 501 桩（口径 = `api_routes.rs` 的去重 path
 减去 `handlers.rs` 里出现过的字符串；不要凭肉眼维护的表报数，见 §0.23）。
 **网易云系已清零**（含上一轮漏掉的 `/api/song/comments`，见 §0.23）——
-剩下的 `/api/cuefield/transition` 与 `/api/custom-source/resolve` 是最后两个独立子系统（见 §0.21 末表与 §0.27）。
+剩下的 `/api/cuefield/transition` 是最后一个独立子系统（见 §0.21 末表与 §0.28）。
 第五十一~五十七刀（听歌上报、QQ 曲库/播放、酷狗 K1~K3、酷狗播放地址）
 **全部已提交并推送**（`78cb8d7` `3d83087` `b390760` `46c7e37` `64aa15a` `e44faf1` `fd2bb9b`）；
 **第五十八/五十九刀（汽水 14 条路由）已提交并推送（`3e5d66c`）**；
 **第六十刀（Spotify Web API 14 条路由）已提交并推送（`13d6e4f`）**；
 **第七刀 / 第六十一刀（Spotify 客户机 10 条 CDP 路由）已提交并推送（`11578de`）**；
-**第六十二刀（Spotify 设置诊断）本刀**。
+**第六十二刀（Spotify 设置诊断）已提交 `64ca162`**；
+**第六十三刀（自定义音源解析转发）本刀**。
 
-- 分支：`tauri-rewrite` · HEAD `64ca162`（**已推送**，工作区干净）
+- 分支：`tauri-rewrite` · HEAD `56e9c5c`（**已推送**，工作区干净）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
   `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
@@ -1334,11 +1335,28 @@ PowerShell + user32，属于 Tauri 侧后续的窗口层），如实报不可用
 ② 429 冷却时间从「最近一次 429 响应头」推得，进程重启后清零；③ 探针的 `market` 用存档值
 （与 JS 一致）。
 
+## 0.28 第六十三刀：自定义音源解析转发 `/api/custom-source/resolve`（2026-12-10，本刀）
+
+JS 里这条路由只做转发：真正的脚本宿主在 Electron 主进程（`CustomSourceManager`），
+`server.js` 通过模块级 `customSourceResolver` 转达；浏览器直接访问（没有注入）时回
+`{active:false,handled:false}`。这一刀照同一形状搬到 Rust。
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-server/src/custom_source.rs`（新，150 行） | `CustomSourceResolver` trait（boxed future，可进 `dyn`）· 进程级注入点 `set_custom_source_resolver`（对应 JS 模块级变量）· `quality_value` 直译 `String(body?.quality \|\| 'hires')`（假值落 hires、数字转字符串、数组 join、对象 `[object Object]`）· 2 条单测 |
+| `crates/mineradio-server/src/handlers.rs` | `custom_source_resolve`（读体 → 取 `song`/`quality` → 转发；未注入回 inactive；错误 502）· 分发一臂 · body 白名单加 POST |
+| `crates/mineradio-server/src/lib.rs` | `pub use` 注入点与 trait；契约测试 `custom_source_route_forwards_to_the_injected_resolver`（GET 405 / 未注入 inactive / 注入后透传 song+quality / 抛错 502 且体逐字一致） |
+
+**与 JS 的偏差**：① 请求中断（前端 abort）没有往下传——axum 侧拿不到可靠的
+「客户端断开」信号，解析会跑完再丢弃应答；② 脚本宿主本身不在服务端，Tauri 壳层
+要等桌面侧实现后调 `set_custom_source_resolver` 才有真解析（与 Electron 的分层一致，
+不算缺实现）。
+
 ## 1. 本次核验的闸门（2026-12-10 20:1x 实测）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **943 passed / 0 failed / 2 skipped**，exit 0 |
+| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **946 passed / 0 failed / 2 skipped**，exit 0 |
 | 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed**（本轮未重跑，未改壳） |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
@@ -1413,8 +1431,8 @@ PowerShell + user32，属于 Tauri 侧后续的窗口层），如实报不可用
 | `mineradio-core` | 83,122（168 个 `.rs`，含测试） |
 | `mineradio-http` | 2,183 |
 | `mineradio-log` | 1,930 |
-| `mineradio-server` | 13,177（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
-| **合计** | **100,412 行 / 192 个 `.rs`** |
+| `mineradio-server` | 13,425（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
+| **合计** | **100,660 行 / 193 个 `.rs`** |
 
 测试资源：`mineradio-core` 下 **82 个集成测试文件 / 84 份 fixture**（另加一条
 `#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **76 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放、酷狗歌单 / 歌词 / 社交 / 播放、汽水歌单 / 剩余路由、Spotify 剩余路由九组录制器）。
@@ -1426,7 +1444,7 @@ PowerShell + user32，属于 Tauri 侧后续的窗口层），如实报不可用
 ### 3.1 服务端 handler 接线（下一步主线）
 
 `/api` 共 125 条去重 path（`api_routes.rs` 里 130 条登记项 —— 同一 path 的 GET / POST
-各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **123 条**：
+各占一行；`/` 与 `/favicon.ico` 另有两条）。已接真实 handler 的 **124 条**：
 
 - `/api/app/version` —— 包信息 + 更新配置折叠（`app_info.rs`，18 条回放）
 - `/api/audio`（含 Range）、`/api/cover`
@@ -1604,10 +1622,10 @@ PowerShell + user32，属于 Tauri 侧后续的窗口层），如实报不可用
   业务码非 200 时 `request.js` 会 **reject**，路由 catch 成 500 `{comments: []}`
   （第二十七刀，已提交；`netease_song_comments.rs` 402 行 + 15 条回放 + 3 单测）
 
-**剩余 2 条仍是 501 桩**（差集口径，见 §0.23）：`/api/cuefield/transition` + `/api/custom-source/resolve`。
-两条都要真实响应验证，或依赖 Tauri 侧还没有的运行时。
+**剩余 1 条仍是 501 桩**（差集口径，见 §0.23）：`/api/cuefield/transition`。
+它依赖完整 Cuefield 规划器（`cuefield/` 6.2K 行 JS）的搬迁，见 §0.28 末的计划。
 
-⚠️ **「不出网」的路由已用尽**。第七刀之后（现为 123 条），
+⚠️ **「不出网」的路由已用尽**。第七刀之后（现为 124 条），
 **每一条**都要读账号凭据（Spotify token / 汽水浏览器桥）
 或依赖 Tauri 侧还没有的运行时（自定义音源 resolver、cuefield 过渡层）。
 
@@ -1676,6 +1694,7 @@ DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 | 第六十刀 | `/api/spotify/{search,recommendations,user/playlists,playlist/tracks,album/detail,lyric,song/url,song/like{,/check},album/like{,/check},playlist/{add-song,collect,create}}` | `spotify_extra.rs` 1,268 行（Web API 14 handler + 降级形状）· `spotify_web.rs` 263 行（token/刷新/限流）· `handlers.rs` +约 700（14 handler + 分发 + body 白名单）· 契约测试 · 14 条回放 · 录制器 `scripts/record-spotify-extra.js` · `package.json` +2 · `ci.yml` +2 |
 | 第七刀 / 第六十一刀 | `/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}` | `spotify_ws.rs` 631 行（`WsCdpTransport` + `WsCdpSession` + `SystemCdpHost` + 6 条本机假 CDP 单测）· `handlers.rs` +197（10 handler + `spotify_cdp_call` + 分发 10 臂）· `lib.rs` +`spotify_cdp` 字段 + 10 条降级契约测试 · `Cargo.toml` +`tokio-tungstenite 0.24`；无录制器、无 fixture（JS 侧桩不出确定性输入） |
 | 第六十二刀 | `/api/spotify/setup/diagnostics` | `spotify_diagnostics.rs` 514 行（七项检查 + 429 冷却早退 + 2 单测）· `spotify_web.rs` +36（进程内 429 记录）· `handlers.rs` +18（handler + 分发一臂）· `lib.rs` +新增契约测试（7 项 id 顺序）· 无录制器（同一批 `/v1/me*` 探针已由 `spotify-extra` fixture 覆盖形状） |
+| 第六十三刀 | `/api/custom-source/resolve` | `custom_source.rs` 150 行（trait + 进程级注入点 + quality 直译 + 2 单测）· `handlers.rs` +45（handler + 分发一臂 + body 白名单）· `lib.rs` +契约测试（无解析器 / 注入透传 / 错误 502）· 无录制器（解析器在桌面侧，服务端只转发） |
 
 第三十九刀的手法值得记一笔：这条路由的映射是 `if (pn === …) { … }` 里的**内联表达式**，
 没有具名函数可切，录制器改用「按 `if (pn === …)` 定位 + 同一套花括号配平切出整块 + 包一层 IIFE
