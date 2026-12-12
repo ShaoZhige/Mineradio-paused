@@ -4557,3 +4557,53 @@ parity 86 → **98 / 125**（剩 27 条 501）；闸门 core+server 931 条测�
 - 窗口 / UIA 六条（`probe`/`launch`/`player`/`uia`/`media-key`/`minimize`）没有 Rust 等价物：
   `desktop/spotify-client-probe.js` 走 PowerShell WinRT SMTC + user32，属于 Tauri 窗口层，
   本刀按 JS catch 分支如实回 `{ok:false, error:"CDP_UNAVAILABLE"}`（`media-key` 带 `key` 回显）。
+
+## 附录 N：Cuefield 过渡规划器搬迁计划（第六十四刀起，待开工）
+
+`/api/cuefield/transition` 是服务端最后一条 501。它不是薄路由，而是把整个
+`cuefield/`（6,683 行 JS）的规划链搬过来才会「真」——照搬 JS 的入口只是壳。
+
+### 真实调用链（`server/server.js:5037`）
+
+```
+body(fromKey,toKey,fromLrc,toLrc,exitBias,maxEntryTime,recentRecipes,
+     minimumListenUntil,enableLiveEndCrossfadeFallback,enableCadenceFallback,
+     boundaryEvidence,tailEvidence)
+  → planCuefieldTransitionFromCache({...readBeatMapCache})   // cuefield/mineradio-bridge.js:495
+      → entryFromCache / analyzeCacheEntry   // 读 beatmap cache + LRC
+          → analyzeStructure / cueProfileFromMap / section candidates
+      → chooseTransitionWindow               // cuefield/transition-window-planner.js (1,352)
+          → recipe planner                   // cuefield/recipe-planner.js (1,287)
+      → transition artifact / bridge plan    // artifact + bridge-planner
+  → sendJSON(plan)；catch → 400 {ok:false,error:err.code||err.message}
+```
+
+依赖模块（行数）：`structure-map`、`cue-profile`、`lrc-anchors`、`section-candidates`、
+`adapter-mineradio`、`transition-window-planner` 1,352、`recipe-planner` 1,287、
+`lyric-link`、`bridge-planner`、`transition-artifact`、`planner-contracts`、
+`mineradio-bridge` 717（含输出组装）。
+
+### 分刀（每刀都走录制器 + 回放 + 闸门）
+
+| 刀 | 内容 | 判据 |
+|---|---|---|
+| 第六十四刀 | 数据层：`structure-map` / `cue-profile` / `lrc-anchors` / `planner-contracts` | 对同一 beatmap+LRC 产出与 JS 深度相等 |
+| 第六十五刀 | 候选层：`section-candidates` + `adapter-mineradio` | 候选集合与打分序列相等 |
+| 第六十六刀 | 窗口层：`transition-window-planner`（含 cadence / live-end 兜底） | 选定窗口、crossfade、preRoll 相等 |
+| 第六十七刀 | 配方层：`recipe-planner` + `lyric-link` + `artifact` | 配方诊断与 artifact 相等 |
+| 第六十八刀 | 接线：`planCuefieldTransitionFromCache` 入口组装 + 路由（读 beatmap cache、400 分支）+ 录制 12～16 例 | 整链输出与 JS 相等，501 清零 |
+
+### 风险与工具
+
+- 规划器大量使用 JS 数字/字符串隐式转换与排序稳定性；沿用 `js-reference` 技能的
+  假值/`Number()`/`String()` 速查，逐处对齐。
+- 输出是深嵌套对象，回放测试建议 `serde_json::Value` 全等比较（已有先例：
+  `spotify-extra` 14 例、`qishui-library` 6 例）。
+- 录制器复用 `scripts/lib` 的 https 桩；`readBeatMapCache` 用固定 JSON 文件替换。
+- JS 侧单测（`tests/cuefield-transition-runtime.test.js` 129 行）可作为语义提示，
+  但最终 oracle 仍以录制器实跑为准。
+
+### 不做的事
+
+- 不接 `cuefield/index.js` 的浏览器运行时（那是前端播放器侧的），只搬服务端规划链。
+- 不做「假成功」：每刀合并前，未搬的链路仍返回 501，直到第六十八刀才切真。
