@@ -2243,3 +2243,10 @@ helper（约 900 行）移植成 Rust，让壁纸引擎（Wallpaper Engine）场
   **7/7 PASS**（含真机 SMTC 往返）；全量闸门 10/10，**1223 tests**。
 - 另：E: 盘 target 打满（0.1 GB 余量）导致闸门磁盘错误；已停掉旧进程、清掉 `E:\mr-target`，
   `ztest/cargo.bat` 的 `CARGO_TARGET_DIR` 改指 `D:\mr-target`（D: 剩余 702 GB）。
+
+## 0.47 P4 验收记录汇总（2026-12-12）
+
+逐项证据、重放命令与残项见 **`docs/P4-VERIFICATION.md`**。本轮补验：
+全屏（1920×1080 无边框，`p4-fullscreen.png`）、游戏模式（真实 HKCU：Children `Type=1/Flags=17/Revision=2639`，
+Parents `Children` 多字符串；关闭后两键删除）、Spotify 探测宿主（7/7）。
+残项：Electron 逐帧对比、图标点击穿透（Electron 亦未接线）、多屏/DPI、Win11 圆角、Halo/HID 真机、WPE 真实项目。
