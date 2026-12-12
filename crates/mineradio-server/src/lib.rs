@@ -1006,12 +1006,12 @@ mod tests {
             "首页内容不对"
         );
 
-        let (status, _, body) = request(
+        // cuefield 过渡仍是 501 桩（这条路由只有 POST 才过方法守卫，GET 会先拿 405）。
+        let (status, _, body) = request_method(
             port,
             &format!("127.0.0.1:{port}"),
-            // 仍是一条 501 桩（Spotify 设置诊断还没搬）。这里要的不是「某条具体路由」，
-            // 而是「登记过但没认领 → 501 + NOT_IMPLEMENTED」这条契约。
-            "/api/spotify/setup/diagnostics",
+            "POST",
+            "/api/cuefield/transition",
             &[],
         )
         .await;
@@ -1022,7 +1022,7 @@ mod tests {
             "桩应答缺少 reason：{body}"
         );
         assert!(
-            body.contains("/api/spotify/setup/diagnostics"),
+            body.contains("/api/cuefield/transition"),
             "桩应答应回报请求路径：{body}"
         );
 
@@ -1278,8 +1278,9 @@ mod tests {
             Some("application/json; charset=utf-8")
         );
 
-        // 3) 不受保护的路由不看门
-        let (status, _, _) = request(port, &host, "/api/spotify/setup/diagnostics", &[]).await;
+        // 3) 不受保护的路由不看门（POST 才过方法守卫，GET 是 405）
+        let (status, _, _) =
+            request_method(port, &host, "POST", "/api/cuefield/transition", &[]).await;
         assert_eq!(status, 501, "门只管 8 条登录路由");
 
         handle.shutdown().await;
@@ -1934,6 +1935,51 @@ mod tests {
             root.join(".spotify-credentials.json").exists(),
             "登出不该动配置"
         );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `/api/spotify/setup/diagnostics`：没有令牌时只做本地三项 + 四个等待项，一次上游都不打。
+    #[tokio::test]
+    async fn spotify_setup_diagnostics_reports_local_checks_without_token() {
+        let (root, dir) = isolated_public_dir("mineradio-spotify-diagnostics");
+        let handle = start(dir.clone()).await.unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        let (status, _, body) = request(port, &host, "/api/spotify/setup/diagnostics", &[]).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let value = parse_body(&body);
+        assert_eq!(value["provider"], serde_json::json!("spotify"));
+        assert_eq!(value["ok"], serde_json::json!(false));
+        assert_eq!(value["ready"], serde_json::json!(false));
+        assert_eq!(value["channel"], serde_json::json!("web-api"));
+        assert_eq!(value["rateLimited"], serde_json::json!(false));
+        let checks = value["checks"].as_array().expect("checks 应为数组");
+        assert_eq!(checks.len(), 7);
+        let ids: Vec<&str> = checks
+            .iter()
+            .map(|check| check["id"].as_str().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                "client",
+                "redirect",
+                "token",
+                "profile",
+                "scopes",
+                "library",
+                "playlists"
+            ]
+        );
+        assert_eq!(checks[3]["ok"], serde_json::json!(false));
+
+        // 没有方法守卫：POST 也是 200（与 JS 一致）。
+        let (status, _, _) =
+            request_method(port, &host, "POST", "/api/spotify/setup/diagnostics", &[]).await;
+        assert_eq!(status, 200);
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&root);

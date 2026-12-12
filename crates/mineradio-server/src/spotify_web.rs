@@ -8,7 +8,7 @@
 //! 令牌后重试，429 直接按错误上抛（路由层的错误体仍与 JS 同形）。
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
@@ -24,6 +24,34 @@ const WEB_UA: &str = "Mineradio/2.1.0 (Spotify Web API bridge)";
 
 /// 令牌在过期前 30 秒就主动换新，避免边界上刚好失效。
 const TOKEN_SKEW_MS: f64 = 30_000.0;
+
+/// JS 的 `spotifyRateLimitState`：429 冷却是应用级的，进程内一份。
+static RATE_LIMIT: OnceLock<Mutex<spotify_auth::RateLimitState>> = OnceLock::new();
+
+fn rate_limit_state() -> &'static Mutex<spotify_auth::RateLimitState> {
+    RATE_LIMIT.get_or_init(|| Mutex::new(spotify_auth::RateLimitState::new()))
+}
+
+/// `spotifyRateLimitSnapshot(now)`：诊断路由用它决定要不要发上游请求。
+pub fn rate_limit_snapshot(now: f64) -> Value {
+    rate_limit_state()
+        .lock()
+        .expect("限流锁被毒化")
+        .snapshot(now)
+}
+
+/// `noteSpotifyRateLimit(err)`：只有 429 才开冷却，并打一行日志。
+fn note_rate_limit(error: &SpotifyApiError) {
+    if error.status_code != Some(429) {
+        return;
+    }
+    let now = spotify_store::now_ms();
+    let mut state = rate_limit_state().lock().expect("限流锁被毒化");
+    let (_, line) = state.note_rate_limit(&error.to_js_error(), now);
+    if let Some(line) = line {
+        eprintln!("{line}");
+    }
+}
 
 /// 宿主实现：一个请求生命周期内持有一个令牌与一个客户端。
 pub struct SpotifyWebApi {
@@ -182,13 +210,15 @@ impl SpotifyWebApi {
                         .and_then(|value| value["error"]["message"].as_str().map(str::to_string))
                         .or_else(|| status.map(|status| format!("HTTP {status}")))
                         .unwrap_or_else(|| error.message());
-                    return Err(SpotifyApiError {
+                    let error = SpotifyApiError {
                         status_code: status,
                         message,
                         body: body_text,
                         code: None,
                         retry_after_ms: None,
-                    });
+                    };
+                    note_rate_limit(&error);
+                    return Err(error);
                 }
             }
         }

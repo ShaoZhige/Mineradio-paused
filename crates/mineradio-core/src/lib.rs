@@ -78,6 +78,7 @@ pub mod spotify_auth;
 pub mod spotify_cdp;
 pub mod spotify_cdp_bridge;
 pub mod spotify_cdp_session;
+pub mod spotify_diagnostics;
 pub mod spotify_extra;
 pub mod spotify_mapping;
 pub mod spotify_partner;

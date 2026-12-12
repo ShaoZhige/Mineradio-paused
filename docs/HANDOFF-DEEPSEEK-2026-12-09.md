@@ -8,13 +8,13 @@
 
 ## 1. 一句话状态
 
-分支 `tauri-rewrite`，HEAD = 本刀提交 `feat(server): 接 Spotify 客户机 10 条 CDP 路由`（`git log -1 --format=%h` 即得，已推送）；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；**Spotify 第七刀 / 第六十一刀（客户机 10 条 CDP 路由）本刀已提交**；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`），
+分支 `tauri-rewrite`，HEAD = 本刀提交 `feat(server): 接 Spotify 设置诊断路由`（`git log -1 --format=%h` 即得）；上一刀 `11578de`（客户机 10 条 CDP 路由）已推送；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；**Spotify 第七刀 / 第六十一刀（客户机 10 条 CDP 路由）本刀已提交**；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`），
 **汽水 14 条路由（第五十八/五十九刀）已提交并推送**（`qishui_library.rs` + `qishui_extra.rs`）。
-Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 122 / 125 条**，剩 3 条 501 桩
+Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 123 / 125 条**，剩 2 条 501 桩
 （`spotify/setup/diagnostics` + `cuefield/transition` + `custom-source/resolve`）。
 网易云系**清零**，**QQ 系清零**，**酷狗系清零**，**汽水系清零**（数据读 14 条全接；`track_v2` 原生签名接口不搬，SEO 兜底），
 **Spotify 系只剩 `setup/diagnostics` 一条**（Web API 14 条 + 客户机 10 条已接）。
-四 crate 全量测试 **以闸门实跑为准**（本轮闸门 940 passed；四 crate 全量见下 §3 回填），一致性脚本 **76/76**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
+四 crate 全量测试 **以闸门实跑为准**（本轮闸门 943 passed；四 crate 全量见下 §3 回填），一致性脚本 **76/76**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
 
 ## 2. 目录与入口（三分钟上手）
 
@@ -43,7 +43,7 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 122
 
 | 项 | 命令 | 期望 |
 |---|---|---|
-| Rust 测试 | `cargo test -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log` | 91 二进制 / 940 passed / 0 failed / 2 ignored |
+| Rust 测试 | `node scripts/gate.js`（nextest 全量） | 943 passed / 0 failed / 2 skipped |
 | 格式 | `cargo fmt --all --check` | 干净 |
 | 静态检查 | `cargo clippy -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log --all-targets -- -D warnings` | 干净 |
 | 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 76/76（同上：`dj:check` 既存漂移），约 26 s |

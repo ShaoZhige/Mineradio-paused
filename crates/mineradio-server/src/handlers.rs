@@ -391,6 +391,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/qishui/signature/revoke" => Some(qishui_signature_revoke(state).await),
         "/api/qishui/signature/status" => Some(qishui_signature_status(state).await),
         "/api/spotify/status" => Some(spotify_status_route(state)),
+        "/api/spotify/setup/diagnostics" => Some(spotify_setup_diagnostics(state).await),
         "/api/spotify/config" => Some(spotify_config_route(state, &method, body.as_deref())),
         "/api/spotify/logout" => Some(spotify_logout(state)),
         "/api/spotify/search" => Some(spotify_search(state, &query).await),
@@ -2659,6 +2660,23 @@ fn spotify_status_value(state: &AppState) -> Value {
 
 fn spotify_status_route(state: &AppState) -> Response {
     crate::handlers::send_json(spotify_status_value(state), StatusCode::OK)
+}
+
+/// `/api/spotify/setup/diagnostics`：Spotify 设置自检（`handleSpotifySetupDiagnostics`）。
+///
+/// 路由没有方法守卫（与 JS 一致）；核心在冷却期内一次上游都不打，这里只把进程级
+/// 429 快照传进去，冷却是 `spotify_web::request` 在收到 429 时开的。
+async fn spotify_setup_diagnostics(state: &AppState) -> Response {
+    let ctx = spotify_web_context(state);
+    let snapshot = crate::spotify_web::rate_limit_snapshot(crate::spotify_store::now_ms());
+    let gate = mineradio_core::spotify_diagnostics::DiagnosticsGate::new(
+        mineradio_core::js::js_truthy(&snapshot["rateLimited"]),
+        mineradio_core::js::js_number(&snapshot["retryAfterSeconds"]),
+    );
+    let io = spotify_web_io(state);
+    let body =
+        mineradio_core::spotify_diagnostics::handle_setup_diagnostics(&io, &ctx, &gate).await;
+    send_json(body, StatusCode::OK)
 }
 
 /// `/api/spotify/config`：保存 Client ID / 回调地址。
