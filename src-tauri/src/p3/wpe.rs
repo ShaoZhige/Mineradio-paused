@@ -7,16 +7,21 @@
 //!   * `desktop/preload.js` 的 `window.desktopWindow.*` 通道签名（channel 由
 //!     `bridge/commands_p3_wpe.js` 负责映射）
 //!
-//! 本模块逐字段照抄返回结构。Tauri 宿主尚未移植的两个能力采用**同形诚实降级**：
+//! 本模块逐字段照抄返回结构。原生合成层已移植 v1（窗口模式 DWM 缩略图，见
+//! `mineradio_native::wpe_surface`）；仍未移植的是玻璃表面（`dwm-glass-svg-sampler`），
+//! 它只影响玻璃 GUI 采样，不影响壁纸主路径：
 //!
-//! 1. 原生场景合成层（DWM 缩略图 / 抓帧 worker / 玻璃表面）。渲染端在
-//!    `captureMode === 'dwm-thumbnail'` 后立刻发 `reportWallpaperEngineCaptureResult(true)`，
-//!    并要求 ACK `captureReady:true`；没有合成层时嵌进来的 WE 子窗口会盖住 WebView 并吞掉点击，
-//!    所以 `wpe_start_scene` 在 `capture_host_ready()` 为 false 时直接返回与 JS 启动失败同形的
-//!    `{ok:false,error:'WALLPAPER_ENGINE_CAPTURE_UNAVAILABLE',...}`，渲染端据此回退封面图。
-//!    启动/找窗/嵌入/解嵌的完整实现保留在 `start_native_scene` 里，宿主合成层落地后把
-//!    `capture_host_ready()` 改成真实探测即可启用；调试时可设 `MINERADIO_WPE_NATIVE_EMBED=1`
-//!    强制走原生嵌入（会遮住 WebView，仅供验证 SetParent 路径）。
+//! 1. 原生场景合成层。`capture_host_ready()` 现在做真实探测（DWM 合成可用即 true）。
+//!    `start_native_scene` 找到 WE 顶层场景窗口后**不再 SetParent**，而是创建
+//!    `WpeSurface`：一个插在主窗口后面的分层窗口，用 `DwmRegisterThumbnail` 把 WE 画面
+//!    缩略上去，并把 WE 窗口压到 surface 底下；宿主页面在壁纸区域整页透明（WebView2 不
+//!    画底），所以壁纸能从宿主窗口后面透出来，UI 仍画在宿主上。渲染端
+//!    `captureMode === 'dwm-thumbnail'` 后发 `reportWallpaperEngineCaptureResult(true)`，
+//!    只有 surface 就绪时才 ACK `captureReady:true`，否则照旧回退封面图
+//!    （`wpe_start_scene` 在 `capture_host_ready()` 为 false 时返回
+//!    `{ok:false,error:'WALLPAPER_ENGINE_CAPTURE_UNAVAILABLE',...}`）。
+//!    调试逃生门：`MINERADIO_WPE_NATIVE_EMBED=1` 会让合成层创建失败时退回旧的 SetParent
+//!    嵌入路径（会遮住 WebView，仅供验证/对比）。
 //! 2. 整桌模式（壁纸模式 3 条 IPC）。`fullDesktopModeRuntime` 依赖主窗与桌面图标层窗口的
 //!    DWM 合成，Tauri 侧没有对应窗口族，状态机返回 `supported:false`；渲染端
 //!    `public/js/modules/07-fx/03-wallpaper-engine-library.js` 会据此置灰开关。
@@ -25,7 +30,7 @@
 //!   * Authenticode 签名校验（JS 用 PowerShell 的 `Get-AuthenticodeSignature`）未做；
 //!     找到的 `wallpaper64.exe`/`wallpaper32.exe` 直接视为可用。
 //!   * 静音属性改写（`_prepareSilentLaunchFile` 复制工程并改 project.json）未做：
-//!     启动时直接用原 project.json。原生场景启动本身目前走不到（见上）。
+//!     启动时直接用原 project.json。
 //!   * 场景标题排序用大小写不敏感字符串比较代替 `localeCompare('zh-CN')`。
 //!   * 文件选择框无法设置扩展名过滤（`Win32_UI_Shell_Common` feature 未开，
 //!     `IFileDialog::SetFileTypes` 被 cfg 掉），与 `p3/files.rs` 相同的降级：
@@ -41,7 +46,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -58,6 +63,8 @@ use windows::Win32::UI::Shell::{
     FileOpenDialog, IFileDialog, IFileOpenDialog, IModalWindow, IShellItem, FOS_FILEMUSTEXIST,
     FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
+
+use mineradio_native::wpe_surface::{self, Visual, WpeSurface};
 
 // ---------------------------------------------------------------------------
 // 常量（与 JS 同名常量一一对应）
@@ -2558,17 +2565,18 @@ fn unembed_scene_window(child_raw: isize) {
     }
 }
 
-/// 合成层探测。宿主还没移植 DWM 缩略图 / 抓帧层，所以恒 false；
-/// 移植完成后把这里改成真实探测（例如缩略图 helper 进程可用）即可打开原生启动路径。
+/// 合成层探测：DWM 合成可用即说明 `wpe_surface` 能建分层窗口 + 注册缩略图。
+///
+/// 保留 `MINERADIO_WPE_NATIVE_EMBED=1` 作为调试强制开关（跳过探测直接走原生路径；
+/// 若合成层仍创建失败，`start_native_scene` 会退回旧的 SetParent 嵌入）。
 fn capture_host_ready() -> bool {
-    // 原生嵌入还需要 DWM 缩略图 / 抓帧合成层：Electron 版把 engine 窗口 SetParent 到一个
-    // 不可见 host，再用 `desktopCapturer`/DWM 缩略图把画面送进页面。Tauri 版没有这套
-    // 合成层，直接把 engine 子窗嵌进主窗口会盖住 WebView 且渲染端无法 ACK 捕获，因此默认
-    // 走诚实降级（`WALLPAPER_ENGINE_CAPTURE_UNAVAILABLE`），渲染端会回退封面图。
-    // 调试/实验时设 `MINERADIO_WPE_NATIVE_EMBED=1` 可强制走真实的 SetParent 原生嵌入路径。
-    std::env::var("MINERADIO_WPE_NATIVE_EMBED")
+    if std::env::var("MINERADIO_WPE_NATIVE_EMBED")
         .map(|value| value == "1")
         .unwrap_or(false)
+    {
+        return true;
+    }
+    wpe_surface::composition_available()
 }
 
 // ---------------------------------------------------------------------------
@@ -2613,6 +2621,8 @@ struct Session {
     glass_active: bool,
     visual: VisualState,
     pointer: Option<(u32, u32)>,
+    /// DWM 缩略图合成层（窗口模式）。`None` = 没有合成层（走 SetParent 调试路径或已销毁）。
+    surface: Option<Arc<WpeSurface>>,
 }
 
 struct WpeState {
@@ -2644,7 +2654,46 @@ fn lock_state() -> MutexGuard<'static, WpeState> {
 }
 
 fn session_json(session: &Session) -> Value {
-    json!({
+    // 合成层的真实状态：surface 存在且 ready 才算「DWM 表面可用」。
+    let surface_snapshot = session
+        .surface
+        .as_ref()
+        .filter(|surface| surface.is_ready())
+        .map(|surface| surface.info());
+    let surface_ready = surface_snapshot.is_some();
+    let surface_active = surface_ready && session.dwm_active;
+    let surface_window_id = surface_snapshot.as_ref().map(|info| info.hwnd).unwrap_or(0);
+    let surface_rect = surface_snapshot.as_ref().map(|info| {
+        json!({
+            "x": info.left,
+            "y": info.top,
+            "width": info.width,
+            "height": info.height,
+        })
+    });
+    let surface_destination = surface_snapshot.as_ref().map(|info| {
+        let (left, top, right, bottom) = info.destination;
+        json!({ "left": left, "top": top, "right": right, "bottom": bottom })
+    });
+    let register_result = surface_snapshot
+        .as_ref()
+        .map(|info| info.register_result.clone())
+        .unwrap_or_default();
+    let last_error = surface_snapshot
+        .as_ref()
+        .map(|info| info.last_error.clone())
+        .unwrap_or_default();
+    let follow_ticks = surface_snapshot
+        .as_ref()
+        .map(|info| info.follow_ticks)
+        .unwrap_or(0);
+    let helper_pid = if surface_ready {
+        std::process::id() as i64
+    } else {
+        0
+    };
+    // 注：整对象一次 `json!` 展开会触发宏递归上限（128），这里先拼基础字段，其余用索引补。
+    let mut value = json!({
         "ok": true,
         "active": true,
         "id": session.id,
@@ -2661,31 +2710,37 @@ fn session_json(session: &Session) -> Value {
         "sourceWindowParked": false,
         "sourceWindowVisibleWidth": session.width,
         "sourceWindowVisibleHeight": session.height,
-        "sourceWindowRect": null,
-        "hostWindowRect": null,
-        "sourceWindowParkingRect": null,
-        "dwmSurfaceActive": session.dwm_active,
-        "dwmSurfaceReady": session.capture_ready,
-        "dwmSurfaceHelperPid": 0,
-        "dwmSurfaceWindowId": 0,
-        "dwmDesktopIconLayering": false,
-        "dwmVisualOpacity": session.visual.opacity,
-        "dwmVisualPositionX": session.visual.position_x,
-        "dwmVisualPositionY": session.visual.position_y,
-        "dwmVisualScale": session.visual.scale,
-        "dwmGlassSurfaceReady": session.glass_ready,
-        "dwmGlassSurfaceActive": session.glass_active,
-        "dwmGlassSurfaceWindowId": 0,
-        "dwmGlassSurfaceSampleMode": "single-dwm-svg-sampler",
-        "dwmGlassSurfaceGeometry": null,
-        "audioMuted": false,
-        "audioPropertySuppressed": false,
-        "audioMuteCommandCount": 0,
-        "silentStageApplied": false,
-        "stagedAudioPropertyCount": 0,
-        "sceneAudioPatched": false,
-        "patchedSceneAudioObjectCount": 0,
-    })
+        "dwmSurfaceActive": surface_active,
+        "dwmSurfaceReady": surface_ready,
+        "dwmSurfaceHelperPid": helper_pid,
+        "dwmSurfaceWindowId": surface_window_id,
+    });
+    value["sourceWindowRect"] = surface_rect.clone().unwrap_or(Value::Null);
+    value["hostWindowRect"] = surface_rect.unwrap_or(Value::Null);
+    value["sourceWindowParkingRect"] = Value::Null;
+    value["dwmDesktopIconLayering"] = json!(false);
+    value["dwmSurfaceHwnd"] = json!(surface_window_id);
+    value["dwmSurfaceRegisterResult"] = json!(register_result);
+    value["dwmSurfaceLastError"] = json!(last_error);
+    value["dwmSurfaceFollowTicks"] = json!(follow_ticks);
+    value["dwmSurfaceDestination"] = surface_destination.unwrap_or(Value::Null);
+    value["dwmVisualOpacity"] = json!(session.visual.opacity);
+    value["dwmVisualPositionX"] = json!(session.visual.position_x);
+    value["dwmVisualPositionY"] = json!(session.visual.position_y);
+    value["dwmVisualScale"] = json!(session.visual.scale);
+    value["dwmGlassSurfaceReady"] = json!(session.glass_ready);
+    value["dwmGlassSurfaceActive"] = json!(session.glass_active);
+    value["dwmGlassSurfaceWindowId"] = json!(0);
+    value["dwmGlassSurfaceSampleMode"] = json!("single-dwm-svg-sampler");
+    value["dwmGlassSurfaceGeometry"] = Value::Null;
+    value["audioMuted"] = json!(false);
+    value["audioPropertySuppressed"] = json!(false);
+    value["audioMuteCommandCount"] = json!(0);
+    value["silentStageApplied"] = json!(false);
+    value["stagedAudioPropertyCount"] = json!(0);
+    value["sceneAudioPatched"] = json!(false);
+    value["patchedSceneAudioObjectCount"] = json!(0);
+    value
 }
 
 fn runtime_status_json() -> Value {
@@ -2772,11 +2827,36 @@ fn clear_session(session_id: &str) -> Option<Session> {
 }
 
 fn close_scene_session(session: &Session) {
+    // 先拆合成层（注销缩略图 + 销毁 surface），再让 WE 自己收窗，最后兜底解嵌。
+    if let Some(surface) = session.surface.as_ref() {
+        surface.destroy();
+    }
     if let Ok(executable) = discover_engine_executable() {
         let _ = spawn_control(&executable, &close_control_args(&session.location_title));
     }
-    if session.child_hwnd != 0 {
+    // 只有旧 SetParent 调试路径才需要解嵌；DWM 合成层的 WE 窗口始终保持顶层。
+    if session.child_hwnd != 0 && session.embedded {
         unembed_scene_window(session.child_hwnd);
+    }
+}
+
+/// 进程退出兜底：销毁合成层并解嵌（不拉起 `wallpaper64.exe -control closeWallpaper`，
+/// 退出路径只做本地清理，避免关停时再起子进程）。幂等。
+pub fn shutdown_surface() {
+    let session = lock_state().session.take();
+    if let Some(session) = session {
+        if let Some(surface) = session.surface.as_ref() {
+            surface.destroy();
+        }
+        if session.child_hwnd != 0 && session.embedded {
+            unembed_scene_window(session.child_hwnd);
+        }
+        // WE 的窗口是独立进程的顶层窗口：进程退出前不投递 closeWallpaper，它会留在桌面上。
+        // 退出路径不能阻塞，所以只投递（fire-and-forget），不等确认；WE 自己异步收窗口。
+        // 合成层已经先销毁，缩略图不会在被销毁的源窗口上重试。
+        if let Ok(executable) = discover_engine_executable() {
+            let _ = spawn_control(&executable, &close_control_args(&session.location_title));
+        }
     }
 }
 
@@ -2792,16 +2872,33 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
     };
     let session_id = random_hex(SESSION_ID_HEX_CHARS / 2);
     let location_title = format!("Mineradio Wallpaper {session_id}");
-    let width = number_field(payload, "width")
+
+    // 合成层按物理像素对齐：宿主 `GetWindowRect` 既是 surface 的矩形，也是 WE 场景窗口
+    // 应该待的矩形（Electron 版 C# helper 的 `FollowHost` 也是这么做的；主窗无边框，
+    // 所以窗口矩形 == 客户区矩形，不需要 DIP→物理换算）。
+    let host_rect = wpe_surface::window_rect(host_hwnd);
+    let fallback_width = number_field(payload, "width")
         .unwrap_or(1920.0)
         .clamp(640.0, 7680.0)
         .round() as i64;
-    let height = number_field(payload, "height")
+    let fallback_height = number_field(payload, "height")
         .unwrap_or(1080.0)
         .clamp(360.0, 4320.0)
         .round() as i64;
-    let x = number_field(payload, "x").unwrap_or(0.0).round() as i64;
-    let y = number_field(payload, "y").unwrap_or(0.0).round() as i64;
+    let (x, y, width, height) = match host_rect {
+        Some(rect) => (
+            rect.left as i64,
+            rect.top as i64,
+            rect.width() as i64,
+            rect.height() as i64,
+        ),
+        None => (
+            number_field(payload, "x").unwrap_or(0.0).round() as i64,
+            number_field(payload, "y").unwrap_or(0.0).round() as i64,
+            fallback_width,
+            fallback_height,
+        ),
+    };
     let fps = number_field(payload, "fps")
         .unwrap_or(60.0)
         .clamp(24.0, 240.0)
@@ -2836,6 +2933,7 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
         glass_active: false,
         visual: VisualState::default(),
         pointer: None,
+        surface: None,
     };
     {
         let mut state = lock_state();
@@ -2856,36 +2954,86 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
             "sessionId": session_id,
         });
     };
-    if let Err(error) = embed_scene_window(
-        child_hwnd,
-        host_hwnd,
-        x as i32,
-        y as i32,
-        width as i32,
-        height as i32,
-        0,
-    ) {
-        close_scene_session(&session);
-        clear_session(&session_id);
-        return json!({
-            "ok": false,
-            "error": error,
-            "errorStage": "embed-window",
-            "sessionId": session_id,
-        });
+
+    // 主路径：DWM 缩略图合成层。**不是** `SetParent` —— WE 场景窗口保持顶层、移到宿主矩形，
+    // 再压到 surface 底下；surface 插在宿主后面，用 `DwmRegisterThumbnail` 把 WE 画面铺上去。
+    // 层级（自底向上）：WE 场景窗口 → surface（缩略图 + 绿色色键透明）→ Tauri 主窗口。
+    match WpeSurface::create(host_hwnd, child_hwnd) {
+        Ok(surface) => {
+            let mut ready_session = session;
+            ready_session.child_hwnd = child_hwnd;
+            ready_session.embedded = false;
+            ready_session.aligned = true;
+            ready_session.rounded = false;
+            ready_session.capture_ready = true;
+            ready_session.dwm_active = true;
+            ready_session.surface = Some(Arc::new(surface));
+            {
+                let mut state = lock_state();
+                state.session = Some(ready_session.clone());
+            }
+            let mut result = session_json(&ready_session);
+            result["capturePrepared"] = json!(true);
+            result["embedded"] = json!(false);
+            result["sourceWindowEmbedded"] = json!(false);
+            result
+        }
+        Err(error) => {
+            let forced_legacy = std::env::var("MINERADIO_WPE_NATIVE_EMBED")
+                .map(|value| value == "1")
+                .unwrap_or(false);
+            if forced_legacy && host_hwnd != 0 {
+                // 调试逃生门：退回旧的 SetParent 嵌入（会遮住 WebView，仅供对比/验证）。
+                if let Err(embed_error) = embed_scene_window(
+                    child_hwnd,
+                    host_hwnd,
+                    x as i32,
+                    y as i32,
+                    width as i32,
+                    height as i32,
+                    0,
+                ) {
+                    let mut closing = session.clone();
+                    closing.child_hwnd = child_hwnd;
+                    close_scene_session(&closing);
+                    clear_session(&session_id);
+                    return json!({
+                        "ok": false,
+                        "error": embed_error,
+                        "errorDetail": error,
+                        "errorStage": "embed-window",
+                        "sessionId": session_id,
+                    });
+                }
+                let mut legacy_session = session;
+                legacy_session.child_hwnd = child_hwnd;
+                legacy_session.embedded = true;
+                legacy_session.aligned = true;
+                legacy_session.capture_ready = false;
+                legacy_session.dwm_active = false;
+                {
+                    let mut state = lock_state();
+                    state.session = Some(legacy_session.clone());
+                }
+                let mut result = session_json(&legacy_session);
+                result["capturePrepared"] = json!(false);
+                result["embedded"] = json!(true);
+                return result;
+            }
+            // 合成层建不起来就把 WE 场景窗口收掉，并如实报告失败阶段；渲染端会回退封面图。
+            let mut closing = session;
+            closing.child_hwnd = child_hwnd;
+            close_scene_session(&closing);
+            clear_session(&session_id);
+            json!({
+                "ok": false,
+                "error": "WALLPAPER_ENGINE_DWM_SURFACE_FAILED",
+                "errorDetail": error,
+                "errorStage": "dwm-surface",
+                "sessionId": session_id,
+            })
+        }
     }
-    let mut embedded_session = session;
-    embedded_session.child_hwnd = child_hwnd;
-    embedded_session.embedded = true;
-    embedded_session.aligned = true;
-    {
-        let mut state = lock_state();
-        state.session = Some(embedded_session.clone());
-    }
-    let mut result = session_json(&embedded_session);
-    result["capturePrepared"] = json!(false);
-    result["embedded"] = json!(true);
-    result
 }
 
 // ---------------------------------------------------------------------------
@@ -3264,8 +3412,7 @@ pub async fn wpe_start_scene(window: tauri::WebviewWindow, payload: Option<Value
             return json!({ "ok": false, "error": "WALLPAPER_SCENE_ID_INVALID", "sessionId": "" });
         }
         if !capture_host_ready() {
-            // 诚实降级：宿主合成层未移植。原生窗口嵌进来会遮住 WebView 且无法 ACK 捕获，
-            // 渲染端拿到 ok:false 会清理会话并回退封面图。
+            // 诚实降级：DWM 合成不可用（极少见）。渲染端拿到 ok:false 会清理会话并回退封面图。
             let native_kind = native_scene_target(&id)
                 .ok()
                 .and_then(|target| target.get("nativeKind").cloned())
@@ -3273,7 +3420,7 @@ pub async fn wpe_start_scene(window: tauri::WebviewWindow, payload: Option<Value
             return json!({
                 "ok": false,
                 "error": "WALLPAPER_ENGINE_CAPTURE_UNAVAILABLE",
-                "errorDetail": "Tauri 宿主尚未移植 DWM 缩略图 / 抓帧合成层，原生壁纸窗口无法在不遮挡界面的前提下嵌入显示",
+                "errorDetail": "DWM 合成不可用（DwmIsCompositionEnabled=false），Tauri 宿主无法创建缩略图合成层，原生壁纸窗口无法在不遮挡界面的前提下显示",
                 "sessionId": "",
                 "nativeKind": native_kind,
             });
@@ -3291,15 +3438,16 @@ pub async fn wpe_capture_result(payload: Option<Value>) -> Value {
     if !is_opaque_id(&session_id) {
         return json!({ "ok": false, "error": "WALLPAPER_ENGINE_SESSION_INVALID" });
     }
-    let matched = {
-        let state = lock_state();
-        state
-            .session
-            .as_ref()
-            .map(|session| session.session_id == session_id)
-            .unwrap_or(false)
+    let state = lock_state();
+    let Some(session) = state.session.as_ref() else {
+        return json!({
+            "ok": false,
+            "accepted": false,
+            "captureReady": false,
+            "error": "WALLPAPER_ENGINE_SESSION_NOT_FOUND",
+        });
     };
-    if !matched {
+    if session.session_id != session_id {
         return json!({
             "ok": false,
             "accepted": false,
@@ -3307,13 +3455,37 @@ pub async fn wpe_capture_result(payload: Option<Value>) -> Value {
             "error": "WALLPAPER_ENGINE_SESSION_NOT_FOUND",
         });
     }
-    json!({
-        "ok": false,
-        "matched": true,
-        "accepted": true,
-        "captureReady": false,
-        "error": "WALLPAPER_ENGINE_DWM_SURFACE_FAILED",
-    })
+    // 只有 surface 真的就绪才 ACK captureReady:true；渲染端据此决定显示还是回退封面图。
+    match session
+        .surface
+        .as_ref()
+        .filter(|surface| surface.is_ready())
+    {
+        Some(surface) => {
+            let info = surface.info();
+            json!({
+                "ok": true,
+                "matched": true,
+                "accepted": true,
+                "captureReady": true,
+                "captureMode": "dwm-thumbnail",
+                "sessionId": &session.session_id,
+                "dwmSurfaceReady": true,
+                "dwmSurfaceActive": session.dwm_active,
+                "dwmSurfaceWindowId": info.hwnd,
+                "dwmSurfaceHelperPid": std::process::id() as i64,
+                "dwmSurfaceRegisterResult": info.register_result,
+                "dwmSurfaceFollowTicks": info.follow_ticks,
+            })
+        }
+        None => json!({
+            "ok": false,
+            "matched": true,
+            "accepted": true,
+            "captureReady": false,
+            "error": "WALLPAPER_ENGINE_DWM_SURFACE_FAILED",
+        }),
+    }
 }
 
 /// channel: mineradio-wallpaper-engine-prepare-glass-capture（preload: prepareWallpaperEngineGlassCapture）
@@ -3341,11 +3513,55 @@ pub async fn wpe_activate_dwm_surface(payload: Option<Value>) -> Value {
     if !is_opaque_id(&session_id) {
         return json!({ "ok": false, "error": "WALLPAPER_ENGINE_SESSION_INVALID" });
     }
+    let state = lock_state();
+    let Some(session) = state.session.as_ref() else {
+        return json!({
+            "ok": false,
+            "active": false,
+            "captureMode": "dwm-thumbnail",
+            "error": "WALLPAPER_ENGINE_SESSION_NOT_FOUND",
+        });
+    };
+    if !session_id.is_empty() && session.session_id != session_id {
+        return json!({
+            "ok": false,
+            "active": false,
+            "captureMode": "dwm-thumbnail",
+            "error": "WALLPAPER_ENGINE_SESSION_NOT_FOUND",
+        });
+    }
+    let Some(surface) = session
+        .surface
+        .as_ref()
+        .filter(|surface| surface.is_ready())
+        .cloned()
+    else {
+        return json!({
+            "ok": false,
+            "active": false,
+            "captureMode": "dwm-thumbnail",
+            "error": "WALLPAPER_ENGINE_DWM_SURFACE_FAILED",
+        });
+    };
+    let sid = session.session_id.clone();
+    drop(state);
+    surface.set_visible(true);
+    {
+        let mut state = lock_state();
+        if let Some(session) = state.session.as_mut() {
+            session.dwm_active = true;
+        }
+    }
+    let info = surface.info();
     json!({
-        "ok": false,
-        "active": false,
+        "ok": true,
+        "active": true,
         "captureMode": "dwm-thumbnail",
-        "error": "WALLPAPER_ENGINE_DWM_SURFACE_FAILED",
+        "sessionId": sid,
+        "dwmSurfaceActive": true,
+        "dwmSurfaceReady": true,
+        "dwmSurfaceWindowId": info.hwnd,
+        "dwmSurfaceHelperPid": std::process::id() as i64,
     })
 }
 
@@ -3354,11 +3570,24 @@ pub async fn wpe_activate_dwm_surface(payload: Option<Value>) -> Value {
 pub async fn wpe_hide_dwm_surface(payload: Option<Value>) -> Value {
     let payload = payload.unwrap_or_else(|| json!({}));
     let session_id = value_str(&payload, "sessionId");
+    let surface = {
+        let state = lock_state();
+        state.session.as_ref().and_then(|session| {
+            if session_id.is_empty() || session.session_id == session_id {
+                session.surface.clone()
+            } else {
+                None
+            }
+        })
+    };
+    if let Some(surface) = surface.as_ref() {
+        surface.set_visible(false);
+    }
     let mut state = lock_state();
     if let Some(session) = state.session.as_mut() {
         if session_id.is_empty() || session.session_id == session_id {
+            // 只收起画面，不销毁合成层：再次 activate 可以立刻恢复。
             session.dwm_active = false;
-            session.capture_ready = false;
         }
     }
     Value::Null
@@ -3395,9 +3624,23 @@ pub async fn wpe_visual_settings(payload: Option<Value>) -> Value {
         return Value::Null;
     };
     let visual = clamp_visual(opacity, position_x, position_y, scale);
-    let mut state = lock_state();
-    if let Some(session) = state.session.as_mut() {
-        session.visual = visual;
+    let surface_visual = Visual {
+        opacity: visual.opacity,
+        position_x: visual.position_x,
+        position_y: visual.position_y,
+        scale: visual.scale,
+    };
+    let surface = {
+        let mut state = lock_state();
+        let mut surface = None;
+        if let Some(session) = state.session.as_mut() {
+            session.visual = visual;
+            surface = session.surface.clone();
+        }
+        surface
+    };
+    if let Some(surface) = surface {
+        surface.update_visual(surface_visual);
     }
     Value::Null
 }
@@ -3911,6 +4154,7 @@ mod tests {
             glass_active: false,
             visual: VisualState::default(),
             pointer: None,
+            surface: None,
         };
         let value = session_json(&session);
         assert_eq!(value["ok"], json!(true));

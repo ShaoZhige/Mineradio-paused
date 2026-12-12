@@ -466,6 +466,10 @@ fn main() {
         .expect("构建 Tauri 应用失败")
         .run(move |_app, event| {
             if let RunEvent::Exit = event {
+                // 进程退出时先拆 WPE 的 DWM 缩略图合成层（注销缩略图 + DestroyWindow），
+                // 再放掉本地服务。合成层窗口属于我们的线程，不拆的话进程退出时可能留下
+                // 一个没有缩略图的透明 surface（DWM 随进程回收，但顺序上先拆更干净）。
+                p3::wpe::shutdown_surface();
                 // 这里**不能** `runtime.block_on(handle.shutdown())`。
                 //
                 // 实测（20:12）：走 WM_CLOSE 后 WebView2 子进程全部退出、窗口没了，但宿主进程

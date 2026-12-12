@@ -18,7 +18,7 @@
 | 阶段 | 目标 | 现状（2026-12-11 实测） | 预估刀数 | 最大风险 |
 |---|---|---|---|---|
 | P3 桥 parity | 130 项 `desktopWindow` 可用 + 同步 XHR + 文件拖入 | **130/130 已接（2026-12-11）**，剩真机冒烟（托盘/热键/桌面歌词窗/拖入路径/自定义音源） | 已完成 | 真机行为与 Electron 观感 |
-| P4 原生 parity | Windows 行为与 Electron 一致 | **三批已落（2026-12-12，STATUS §0.41/§0.42/§0.43）**：`crates/mineradio-native`（DWM 圆角/边框/thumbnail、Halo HID、整桌模式原语）+ 整桌模式 runtime（`p3/desktop.rs`，Overlay/Coexist、图标色键透明、指针/guard 轮询）+ `mineradio-wallpaper://` 协议（预览图真机可加载）+ p3 接线；WPE 合成层与真机逐帧对比待做 | 7–9 | 整桌模式 + 图标层（约 3.6k JS + C#，**v1 必带**） |
+| P4 原生 parity | Windows 行为与 Electron 一致 | **四批已落（2026-12-12，STATUS §0.41/§0.42/§0.43/§0.44）**：`crates/mineradio-native`（DWM 圆角/边框/thumbnail、Halo HID、整桌模式原语）+ 整桌模式 runtime（`p3/desktop.rs`，Overlay/Coexist、图标色键透明、指针/guard 轮询）+ `mineradio-wallpaper://` 协议（预览图真机可加载）+ WPE DWM 缩略图合成层（动态壁纸真机可见）；剩指针转发/图标共存层级/圆角/Win11 与整桌模式逐帧对比 | 7–9 | 整桌模式 + 图标层（约 3.6k JS + C#，**v1 必带**） |
 | P5 发布链 | 能装能升 | 未开始；`bundle.active=false` | 3–4 | NSIS 自定义页（7 语言 + 固定盘逻辑） |
 | P6 切换 | main 切 Tauri | 未开始 | 2–3 | 双壳并行回归 |
 

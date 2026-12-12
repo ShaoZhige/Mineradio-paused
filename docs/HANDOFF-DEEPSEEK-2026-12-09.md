@@ -229,3 +229,11 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
   渲染端在 Tauri 壳里改用 `http://mineradio-wallpaper.<kind>/`；壁纸库预览图真机可加载。
 - 验证：desktop nextest 230/230；DOM 里预览 img 全部 naturalWidth>0。
 - 下一步仍是 WPE 合成层（engine 窗口 → 页面内表面）与整桌模式逐帧对比。
+
+## 16. 2026-12-12 凌晨补记：WPE 合成层
+
+- `crates/mineradio-native/src/wpe_surface.rs`：DWM 缩略图合成层（顶层 popup、色键透明、60ms 跟随、
+  不 SetParent、z-order 源→surface→宿主）；`p3/wpe.rs` 的 `capture_host_ready()` 改为真探测。
+- 真机验证：`startWallpaperEngineScene` 返回 `captureMode:"dwm-thumbnail"`、DWM `S_OK`；截图
+  `D:\Temp/wpe-final.png` 证明场景在页面壁纸区可见；stop/退出无残留。
+- 未做：输入转发、图标共存层级、圆角、多 DPI/Win11、真实 UI 点击回放。

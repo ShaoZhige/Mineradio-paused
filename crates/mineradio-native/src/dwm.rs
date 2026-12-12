@@ -121,6 +121,24 @@ impl Thumbnail {
         }
     }
 
+    /// 同 [`Thumbnail::register`]，但把 DWM 的 HRESULT 带出来，供合成层把失败原因写进
+    /// 状态/日志（`DwmRegisterThumbnail` 成功时 HRESULT 是 `S_OK`）。
+    pub fn register_checked(destination: isize, source: isize) -> Result<Self, String> {
+        if destination == 0 || source == 0 {
+            return Err("DwmRegisterThumbnail skipped: null window handle".to_string());
+        }
+        unsafe {
+            match DwmRegisterThumbnail(hwnd(destination), hwnd(source)) {
+                Ok(id) if id != 0 => Ok(Self(id)),
+                Ok(_) => Err("DwmRegisterThumbnail returned a zero thumbnail id".to_string()),
+                Err(error) => Err(format!(
+                    "DwmRegisterThumbnail failed: 0x{:08X}",
+                    error.code().0 as u32
+                )),
+            }
+        }
+    }
+
     /// 更新缩略图属性：目标矩形、源矩形、不透明度与可见性。
     ///
     /// `destination`/`source` 用 `None` 表示不改（不设对应 `DWM_TNP_*` 标志），

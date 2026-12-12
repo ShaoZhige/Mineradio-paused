@@ -2166,3 +2166,51 @@ Rust 拿 `serde_json::to_string` 逐字节比 —— `Value` 的 `PartialEq` 不
 
 **下一步**：WPE 合成层（engine 窗口 → 页面内的 DWM 缩略图/抓帧表面，Electron 的
 `native-dwm-thumbnail-surface` 替代）；整桌模式真机逐帧对比；shield 窗口。
+
+## 0.44 第七十九刀：WPE DWM 缩略图合成层（2026-12-12，本刀提交）
+
+**做了什么**：把 Electron `desktop/wallpaper-engine-runtime.js` 内嵌的 C# `native-dwm-thumbnail-surface`
+helper（约 900 行）移植成 Rust，让壁纸引擎（Wallpaper Engine）场景真正显示在页面壁纸区域，
+不再永远回退封面图。
+
+**落点**：
+- `crates/mineradio-native/src/wpe_surface.rs`（新增 1052 行）：独立线程 + 消息泵创建顶层
+  `WS_POPUP` 窗口（`WS_EX_LAYERED|TOOLWINDOW|NOACTIVATE|TRANSPARENT`，`LWA_COLORKEY` 色键 `RGB(0,1,0)`），
+  `DwmRegisterThumbnail(engine_hwnd)` → `DwmUpdateThumbnailProperties`（dest 矩形随宿主窗口、
+  60ms 空闲/16ms 变化拍跟随、每 8 拍重申 z-order），`destroy` 时 unregister + `DestroyWindow`。
+  **层级照 C# 原样**：不 SetParent；`SetWindowPos(surface, host)` 让 surface 在宿主之下，
+  `SetWindowPos(source, surface)` 让 WE 源窗口在 surface 之下（自底向上：源 → surface → 宿主）。
+- `src-tauri/src/p3/wpe.rs`（+348/−104）：`capture_host_ready()` 改为真实探测
+  (`wpe_surface::composition_available()`，`MINERADIO_WPE_NATIVE_EMBED=1` 仍可强制)；
+  `start_native_scene` 建 surface、`stop_scene` 销毁、`shutdown_surface()` 挂到 `RunEvent::Exit`；
+  `session_json` 上报 `captureMode:"dwm-thumbnail"`、`dwmSurfaceActive/Ready/RegisterResult/destination`；
+  `hide/activate`、ACK `captureReady` 链路全部走真实 surface。
+- `crates/mineradio-native/src/dwm.rs`（+18）：`Thumbnail::register_checked` 返回 HRESULT（证据用）。
+- `crates/mineradio-native/Cargo.toml`（+4）：新增 `Win32_Graphics_Gdi` feature（`WNDCLASSW` 被 GDI feature
+  门控，色键背景需要 `CreateSolidBrush`）；版本与 `Cargo.lock` 未动。
+- `src-tauri/src/main.rs`（+4）：`RunEvent::Exit` → `p3::wpe::shutdown_surface()`。
+
+**真机验证**（`E:\mr-target\debug\mineradio-desktop.exe`，CDP 驱动真实页面）：
+- `startWallpaperEngineScene({id:'bcd2d679a25f8aa29fa15670',…})` 315ms 返回
+  `captureMode:"dwm-thumbnail"`、`dwmSurfaceRegisterResult:"S_OK Thumbnail(1)"`、
+  `dwmSurfaceDestination:{0,0,1280,800}`、`dwmSurfaceHelperPid:15600`；engine 进程 `wallpaper64.exe`
+  带 `-control openWallpaper -playInWindow "Mineradio Wallpaper <session>"` 启动。
+- **像素级证据**：渲染端 ACK 后（真实类 `wallpaper-engine-dwm-active` + 临时隐藏 splash）截图宿主窗口，
+  `D:\Temp\wpe-final.png` 里黑洞场景完整显示在 UI 控件之下；未加类时只有 splash 深色背景。
+- ACK：`reportWallpaperEngineCaptureResult({captureReady:true})` → `accepted:true`，`followTicks` 约 16/s；
+  `hide` → surface 隐藏、`activate` → 恢复；`stop` → surface HWND 已销毁、无残留 WE 窗口（engine 进程常驻
+  是 WE 设计）；进程退出（`WM_CLOSE`）→ 宿主/surface 全部 `IsWindow=false`。
+- 测试：`cargo test -p mineradio-native` **38 passed / 2 ignored**（ignored 为交互桌面的真机 smoke）；
+  `cargo check -p mineradio-desktop` 通过；单测覆盖 ex 样式位、SWP flags 语义、矩形归一化/clamp、
+  Visual 缩放→destination 换算。
+
+**已知偏差**：
+- 输入/指针转发未做：交互式场景收不到鼠标/键盘（`wpe_pointer_activity` 只写状态）。
+- 桌面图标共存层级（`iconHost=Progman/WorkerW(SHELLDLL_DefView)` 分支）未移植；普通顶层宿主不需要，
+  `dwmDesktopIconLayering:false` 如实上报。
+- surface 圆角未做（C# 用 `SetWindowRgn+CreateRoundRectRgn`），当前整矩形 + 色键。
+- 多显示器/DPI 缩放只做每拍重算，未跨 DPI 验证；Win11 未实测（本机 Win10 19045）。
+- `R|` 视觉重定位用缩略图 dest 缩放/位移 + opacity 实现，未逐像素比对；glass sampler 仍是失败桩。
+- 端到端「从 UI 壁纸库点应用」路径未点击验证（ACK 字段/类名已对齐渲染端代码）。
+
+**下一步**：真实 UI 点击路径回放、指针/输入转发、surface 圆角、Win11 复核；整桌模式逐帧对比。

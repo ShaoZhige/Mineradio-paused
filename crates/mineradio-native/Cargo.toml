@@ -13,6 +13,10 @@ serde_json = { workspace = true }
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
+  # wpe_surface：自定义窗口类要 WNDCLASSW/RegisterClassW，色键背景要 CreateSolidBrush。
+  # 这两个 API 在 windows crate 里都被 Win32_Graphics_Gdi feature 门控（WNDCLASSW 本身
+  # 也带 `#[cfg(feature = "Win32_Graphics_Gdi")]`），所以必须显式打开；版本不变。
+  "Win32_Graphics_Gdi",
   "Win32_Devices_HumanInterfaceDevice",
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Security",
