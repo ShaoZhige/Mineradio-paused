@@ -70,3 +70,7 @@ serde_json = { workspace = true }
 # 只是为了在回放里断言 `DESKTOP_CHROME_UA` 与 `server.js` 的 `UA` 逐字一致 ——
 # `/api/audio` 的请求头直接依赖这条常量，它悄悄漂了会让所有音频 403。
 mineradio-http = { path = "../mineradio-http" }
+
+[target.'cfg(windows)'.dependencies]
+# GetUserDefaultLocaleName：localeCompare 跟随宿主默认 locale。
+windows-sys = { version = "0.52", features = ["Win32_Globalization"] }

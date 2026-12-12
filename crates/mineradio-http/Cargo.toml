@@ -15,6 +15,8 @@ rustls = { workspace = true }
 # 只用 tokio::time::timeout 补上"等待响应头"那一段超时（reqwest 没有单独的 API）。
 tokio = { workspace = true, features = ["time"] }
 futures-util = { workspace = true }
+# 流式响应块：与 reqwest/hyper 用的同一份 ，避免多一次拷贝。
+bytes = "1"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

@@ -8,13 +8,13 @@
 
 ## 1. 一句话状态
 
-分支 `tauri-rewrite`，HEAD = 已提交 `1ddeb18`（feat(server): 接 Cuefield 入口桥与最后一条路由）；上一刀 `11578de`（客户机 10 条 CDP 路由）已推送；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；**Spotify 第七刀 / 第六十一刀（客户机 10 条 CDP 路由）`11578de`；第六十二刀（设置诊断）`64ca162`；第六十三刀（自定义音源转发）`7b6478d`**；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`）；Cuefield 六刀已提交（`fd10c40` `eb41800` `e17be73` `3bd2b40` `841c560`，入口桥本刀），
+分支 `tauri-rewrite`，HEAD = 已提交 `1ddeb18`（第六十九刀：Cuefield 入口桥与最后一条路由）；**第七十刀（§3.2 偏差修正）本刀**；上一刀 `11578de`（客户机 10 条 CDP 路由）已推送；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；**Spotify 第七刀 / 第六十一刀（客户机 10 条 CDP 路由）`11578de`；第六十二刀（设置诊断）`64ca162`；第六十三刀（自定义音源转发）`7b6478d`；第六十九刀（Cuefield 入口桥）`1ddeb18`；第七十刀（§3.2 偏差修正）本刀**；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`）；Cuefield 六刀已提交（`fd10c40` `eb41800` `e17be73` `3bd2b40` `841c560`，入口桥本刀），
 **汽水 14 条路由（第五十八/五十九刀）已提交并推送**（`qishui_library.rs` + `qishui_extra.rs`）。
 Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 125 / 125 条，0 条 501 桩**
 （Cuefield 入口桥与 `custom-source/resolve` 均已接真编排）。
-网易云系**清零**，**QQ 系清零**，**酷狗系清零**，**汽水系清零**（数据读 14 条全接；`track_v2` 原生签名接口不搬，SEO 兜底），
+网易云系**清零**，**QQ 系清零**，**酷狗系清零**，**汽水系清零**（数据读 14 条全接；`track_v2` 原生签名需官方专有二进制、不可移植，SEO 兜底），
 **Spotify 系清零**（Web API 14 条 + 客户机 10 条 + 设置诊断均已接）。
-四 crate 全量测试 **以闸门实跑为准**（本轮闸门 963 passed），一致性脚本 **82/82**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
+四 crate 全量测试 **以闸门实跑为准**（本轮闸门 979 passed），一致性脚本 **82/82**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
 
 ## 2. 目录与入口（三分钟上手）
 
@@ -22,8 +22,8 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 125
 <workspace>\                           ← 外层工作区（不是仓库，只有一个说明 md）
 └── Mineradio-paused-main\             ← ★ 仓库根，所有命令都在这里跑（本机是 E:\Mineradio-paused-main\Mineradio-paused-main）
     ├── crates/
-    │   ├── mineradio-core\            ← 纯逻辑，99,472 行（含测试），193 个 .rs，业务都在这里
-    │   ├── mineradio-server\          ← axum 路由层，9,893 行（handlers.rs 是主体）
+    │   ├── mineradio-core\            ← 纯逻辑，100,933 行（含测试），193 个 .rs，业务都在这里
+    │   ├── mineradio-server\          ← axum 路由层，14,341 行（handlers.rs 是主体）
     │   ├── mineradio-http\  mineradio-log\  mineradio-desktop\ (Tauri 壳)
     ├── server\                        ← **Electron 时代的 JS 后端，仍然是最好的行为参照**
     │   ├── server.js                  ← 7,222 行，2,400 行 if (pn === '/api/…') 链
@@ -43,7 +43,7 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 125
 
 | 项 | 命令 | 期望 |
 |---|---|---|
-| Rust 测试 | `node scripts/gate.js`（nextest 全量） | 963 passed / 0 failed / 2 skipped |
+| Rust 测试 | `node scripts/gate.js`（nextest 全量） | 979 passed / 0 failed / 2 skipped |
 | 格式 | `cargo fmt --all --check` | 干净 |
 | 静态检查 | `cargo clippy -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log --all-targets -- -D warnings` | 干净 |
 | 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 82/82（同上：`dj:check` 既存漂移），约 40 s |
@@ -88,7 +88,7 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 125
 |---|---|---|---|
 | **QQ** | 0 条 | ✅ 曲库四读 + 播放三读 + 登出全部接完（第五十二/五十三刀） | — |
 | **酷狗** | 0 条 | ✅ 歌单两读 + 登出 + 歌词 + 社交四路由 + `song/url` 全部接完（第五十四~五十七刀，`song/url` 已提交 `fd2bb9b`） | — |
-| **汽水** | 0 条 | ✅ 14 条全部接完（第五十八/五十九刀，未提交）：`qishui_library.rs` + `qishui_extra.rs`（2,437 行） | 数据读不需要 `a_bogus`；`track_v2` 原生签名接口不搬，歌词/播放走 SEO 兜底 |
+| **汽水** | 0 条 | ✅ 14 条全部接完（第五十八/五十九刀，未提交）：`qishui_library.rs` + `qishui_extra.rs`（2,437 行） | 数据读不需要 `a_bogus`；`track_v2` 原生签名不可移植，歌词/播放走 SEO 兜底 |
 | **Spotify** | 1 条（`setup/diagnostics`） | ✅ Web API 14 条（第六十刀）+ **客户机 10 条 CDP 路由（第七刀 / 第六十一刀）**已接：`spotify_ws.rs`（`WsCdpTransport` over `tokio-tungstenite 0.24` + `WsCdpSession` + `SystemCdpHost`）+ `AppState.spotify_cdp` 单例 | ⚠️ 剩 `setup/diagnostics` 要读本机客户端与凭据的运行时快照；客户机六条窗口 / UIA 路由（`probe`/`launch`/`player`/`uia`/`media-key`/`minimize`）在 Rust 侧如实回 `CDP_UNAVAILABLE`，等 Tauri 窗口层 |
 | `cuefield/transition` | 1 条 | 入口 34 行，但吃 `transition-window-planner.js`(1,352) + `recipe-planner.js`(1,287) + 十几个模块，**只搬了 feedback 半边** | ⚠️ 独立子系统，3~4 刀 |
 | `custom-source/resolve` | 1 条 | `desktop/custom-source/` 1,580 行，靠 Electron `BrowserWindow` + `runtime-preload.js` 跑用户脚本 | 🔴 **先定架构**，不是搬函数（见下） |
@@ -151,9 +151,9 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 
 ## 9. 未完成事项一览（接手即可查证）
 
-- 🔊 **音频链路整段缓冲**：`/api/audio`、`/api/cover`、`/api/podcast/dj-beatmap` 都是整份进内存
-  （2h 播客 ≈ 115 MB）。流式化要给 `HttpClient` 加 `bytes_stream` 并重表达 Node 的空闲超时，
-  归入 P4 音频专项。
+- 🔊 **音频/封面已流式**（第七十刀：`HttpClient::request_stream` + `Body::from_stream`）；
+  `/api/podcast/dj-beatmap` 与汽水 `#auth=` 解密分支仍整段缓冲（后者是解密算法决定的），
+  见 STATUS §3.2。
 - 🖼 **壁纸引擎（WE）**：Electron 侧那一套（`desktop/wallpaper-engine-*.js`）在 Tauri 侧还没对等实现。
 - 🎛 **`desktopWindow` 116 个桥项只接了 8 个**。
 - 🎵 Apple Music 的 `/request` 仍是 503（播放/账号/电台不在那一层）。

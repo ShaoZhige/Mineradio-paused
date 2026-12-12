@@ -41,7 +41,9 @@ pub fn rate_limit_snapshot(now: f64) -> Value {
 }
 
 /// `noteSpotifyRateLimit(err)`：只有 429 才开冷却，并打一行日志。
-fn note_rate_limit(error: &SpotifyApiError) {
+///
+/// pathfinder 通道也共用这份应用级冷却，所以对 crate 内可见。
+pub(crate) fn note_rate_limit(error: &SpotifyApiError) {
     if error.status_code != Some(429) {
         return;
     }
@@ -78,7 +80,9 @@ impl SpotifyWebApi {
     }
 
     /// 取一个可用令牌：进程内缓存 → 令牌文件 → refresh token 换新。
-    async fn access_token(&self, force: bool) -> Result<String, SpotifyApiError> {
+    ///
+    /// pathfinder 通道的 `getAccessToken` 也走这里，所以对 crate 内可见。
+    pub(crate) async fn access_token(&self, force: bool) -> Result<String, SpotifyApiError> {
         if !force {
             if let Some(token) = self.token.lock().expect("令牌锁被毒化").clone() {
                 return Ok(token);

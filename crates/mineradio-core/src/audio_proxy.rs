@@ -8,9 +8,10 @@
 //! 2. **Content-Type 先看 URL 后缀，再看上游**：上游给 `application/octet-stream` 时
 //!    前端 `<audio>` 不肯播，所以 `.flac` / `.mp3` / `.m4a` / `.ogg` / `.wav` 一律按后缀定
 //!    （注意 `.mp4` 与 `.m4a` 同归 `audio/mp4`）。
-//! 3. **Range 正则只认 `bytes=a-b` 两种都空也算**：`bytes=-500`（尾 500 字节）在 JS 里
-//!    被当成 `start=0, end=500` —— 那是它的**已知 bug**，但前端只用 `bytes=0-`，
-//!    所以照抄比"修好"安全：修了会让两版对同一个请求回不同的字节区间。
+//! 3. **Range 正则只认 `bytes=a-b` 两种都空也算**：JS 把 `bytes=-500`（尾 500 字节）
+//!    当成 `start=0, end=500`，这是它的**已知 bug**（违反 RFC 7233 的 suffix-range 语义）。
+//!    本移植**按 RFC 修好**：`bytes=-N` 取末尾 N 字节，`bytes=-0` 与空体回 416。
+//!    这是与 JS 的一处**有意偏差**，`audio_proxy_recorded.rs` 对这几条用例单独断言修正值。
 //! 4. **`end >= total` 会被夹到 `total-1`，`start >= total` 才 416**：`bytes=0-`（end 空）
 //!    走的是 `total-1`，不是越界。
 //!
@@ -118,6 +119,23 @@ pub fn audio_range_plan(total: usize, range: &str, content_type: &str) -> Value 
     };
     let mut start = start_raw.unwrap_or(0);
     let mut end = end_raw.unwrap_or(total_i - 1);
+    // suffix-range：`bytes=-N` 取末尾 N 字节（RFC 7233 §2.1）。JS 把它当
+    // `start=0, end=N`，这里按规范修正；`bytes=-0` 不可满足，回 416。
+    if start_raw.is_none() && end_raw.is_some() {
+        let suffix = end_raw.unwrap_or(0);
+        if suffix <= 0 || total_i <= 0 {
+            return json!({
+                "status": 416,
+                "start": Value::Null,
+                "end": Value::Null,
+                "headers": {
+                    "Content-Range": format!("bytes */{total}"),
+                },
+            });
+        }
+        start = (total_i - suffix).max(0);
+        end = total_i - 1;
+    }
     if start < 0 {
         start = 0;
     }
@@ -309,6 +327,125 @@ pub fn has_qishui_auth_fragment(audio_url: &str) -> bool {
     audio_url.contains("#auth=")
 }
 
+/// 汽水解密音频缓存的上限：JS 的 `QISHUI_AUDIO_DECRYPT_CACHE_MAX_BYTES = 96 * 1024 * 1024`。
+pub const QISHUI_AUDIO_DECRYPT_CACHE_MAX_BYTES: usize = 96 * 1024 * 1024;
+
+/// 缓存里的一条：buffer 用 `Arc` 共享，命中时不用把几十 MB 再拷一遍。
+#[derive(Debug, Clone)]
+pub struct CachedDecryptedAudio {
+    pub buffer: std::sync::Arc<Vec<u8>>,
+    pub content_type: String,
+}
+
+/// `qishuiAudioDecryptCache`：按 (cleanUrl, auth) 的 sha1 存解密结果，超 96 MB 按 at 淘汰。
+#[derive(Default)]
+pub struct QishuiAudioDecryptCache {
+    entries: std::collections::HashMap<String, (CachedDecryptedAudio, u64)>,
+    bytes: usize,
+}
+
+impl QishuiAudioDecryptCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 命中时刷新 `at`（JS 的 `cached.at = Date.now()`），淘汰按最旧 at。
+    pub fn get(&mut self, key: &str, now: u64) -> Option<CachedDecryptedAudio> {
+        let (payload, at) = self.entries.get_mut(key)?;
+        *at = now;
+        Some(payload.clone())
+    }
+
+    pub fn insert(&mut self, key: String, payload: CachedDecryptedAudio, now: u64) {
+        self.bytes += payload.buffer.len();
+        self.entries.insert(key, (payload, now));
+        while self.bytes > QISHUI_AUDIO_DECRYPT_CACHE_MAX_BYTES && self.entries.len() > 1 {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            if let Some((removed, _)) = self.entries.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(removed.buffer.len());
+            }
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+/// `qishuiAudioAuthFromUrl`：拆出 `#auth=` 前的 cleanUrl 与（percent-decode 过的）auth。
+///
+/// 没有 `#auth=` 返回 `None`（JS 返回 `{ cleanUrl, auth: '' }`，调用方据此回退普通代理）。
+pub fn split_qishui_auth_url(audio_url: &str) -> Option<(String, String)> {
+    let index = audio_url.find("#auth=")?;
+    let clean = audio_url[..index].to_string();
+    let raw = &audio_url[index + 6..];
+    let auth = percent_decode_uri_component(raw).unwrap_or_else(|| raw.to_string());
+    Some((clean, auth))
+}
+
+/// `decodeURIComponent`：只解 `%XX`，**不**把 `+` 当空格（`decodeURIComponent` 与
+/// `decodeURI` 都不转 `+`）。非法序列返回 `None`，调用方按原串兜底。
+fn percent_decode_uri_component(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let high = hex_digit(bytes.get(index + 1).copied()?)?;
+            let low = hex_digit(bytes.get(index + 2).copied()?)?;
+            out.push(high * 16 + low);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// `qishuiAudioCacheKey`：sha1(cleanUrl + '\n' + auth) 的十六进制。
+pub fn qishui_audio_cache_key(clean_url: &str, auth: &str) -> String {
+    use sha1::{Digest, Sha1};
+    let mut hasher = Sha1::new();
+    hasher.update(clean_url.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(auth.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+/// `decrypted.contentType`：`.flac` → audio/flac，其余 → audio/mp4。
+pub fn decrypted_audio_content_type(extension: &str) -> &'static str {
+    if extension == ".flac" {
+        "audio/flac"
+    } else {
+        "audio/mp4"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,6 +513,74 @@ mod tests {
             audio_content_type_for_url("not a url", "audio/aac"),
             "audio/aac"
         );
+    }
+
+    #[test]
+    fn qishui_auth_fragment_is_split_and_decoded() {
+        let (clean, auth) = split_qishui_auth_url("https://x/a.mp4#auth=abc%2Fdef").unwrap();
+        assert_eq!(clean, "https://x/a.mp4");
+        assert_eq!(auth, "abc/def");
+        // decodeURIComponent 不把 + 当空格
+        assert_eq!(
+            split_qishui_auth_url("https://x/a.mp4#auth=a+b").unwrap().1,
+            "a+b"
+        );
+        // 非法序列按原串兜底
+        assert_eq!(
+            split_qishui_auth_url("https://x/a.mp4#auth=%zz").unwrap().1,
+            "%zz"
+        );
+        assert!(split_qishui_auth_url("https://x/a.mp4").is_none());
+        assert!(has_qishui_auth_fragment("https://x/a.mp4#auth="));
+    }
+
+    #[test]
+    fn qishui_audio_cache_key_is_sha1_of_clean_and_auth() {
+        assert_eq!(
+            qishui_audio_cache_key("https://x/a.mp4", "abc"),
+            "4eeb7d400662e8cb0ecba6411df81c51bfd6a3df"
+        );
+    }
+
+    #[test]
+    fn qishui_cache_refreshes_and_reports_size() {
+        let mut cache = QishuiAudioDecryptCache::new();
+        let payload = CachedDecryptedAudio {
+            buffer: std::sync::Arc::new(vec![0u8; 10]),
+            content_type: "audio/mp4".into(),
+        };
+        cache.insert("k".into(), payload, 1);
+        assert!(cache.get("k", 5).is_some());
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.bytes(), 10);
+        assert!(cache.get("missing", 5).is_none());
+    }
+
+    #[test]
+    fn decrypted_content_type_follows_extension() {
+        assert_eq!(decrypted_audio_content_type(".flac"), "audio/flac");
+        assert_eq!(decrypted_audio_content_type(".m4a"), "audio/mp4");
+    }
+
+    #[test]
+    fn suffix_range_follows_rfc_7233() {
+        //  是“末尾 N 字节”，不是 0..N（JS 的 bug）。
+        let tail = audio_range_plan(1000, "bytes=-500", "audio/mp4");
+        assert_eq!(tail["status"], json!(206));
+        assert_eq!(tail["start"], json!(500));
+        assert_eq!(tail["end"], json!(999));
+        assert_eq!(tail["headers"]["Content-Length"], json!(500));
+        assert_eq!(
+            tail["headers"]["Content-Range"],
+            json!("bytes 500-999/1000")
+        );
+        // 后缀超过总长 → 整段
+        let whole = audio_range_plan(100, "bytes=-500", "audio/mp4");
+        assert_eq!(whole["start"], json!(0));
+        assert_eq!(whole["end"], json!(99));
+        // 后缀 0 与空体 → 416
+        assert_eq!(audio_range_plan(100, "bytes=-0", "x")["status"], json!(416));
+        assert_eq!(audio_range_plan(0, "bytes=-1", "x")["status"], json!(416));
     }
 
     #[test]

@@ -544,40 +544,83 @@ pub(crate) fn num(value: f64) -> Value {
 // 大小写只作次级权重。cuefield 反馈统计的 `byPair` 桶键是歌名（`晴天 -> 稻香`），
 // 手写比较器必错，所以引 `icu_collator`。
 //
-// ## locale 固定成 zh-CN —— 与 JS 的唯一已知分歧
+// ## locale 跟着宿主走（与 JS 对齐）
 //
-// JS 的 `localeCompare` 不带参数时用**宿主默认 locale**，所以同一份数据在 zh-CN 与
-// en-US 机器上排出来的桶序不同（spike 实测：`北京 -> 上海` 在 zh-CN 排在 `A -> B` 前，
-// 在 en-US 排在后面）。这里固定 zh-CN，理由：
+// JS 的 `localeCompare` 不带参数时用**宿主默认 locale**。Rust 侧没有进程级 locale 的
+// 可靠来源，所以按顺序取：环境变量 `MINERADIO_LOCALE` / `LC_ALL` / `LC_COLLATE` /
+// `LANG`（去掉 `.UTF-8` 与 `@modifier`）→ Windows `GetUserDefaultLocaleName` →
+// `zh-CN` 兜底。解析失败或 ICU 建不出 collator 时同样落回 `zh-CN`。
 //
-// 1. 录制机是 zh-CN，fixture 钉的就是这个行为；
-// 2. Mineradio 是中文产品，宿主默认 locale 在真实用户机器上绝大多数就是 zh-CN；
-// 3. 「跟着宿主 locale 走」在 Rust 侧没有可靠来源（进程 locale 与 Node 的 ICU 默认
-//    locale 未必一致），猜错比固定更糟。
-//
-// 后果：在一台 en-US 机器上，Rust 的桶序会与那台机器上的 JS 不同。这是显式选择，
-// 不是 bug —— 要跟宿主走就得引入一个「当前 locale」的注入点，目前没有调用方需要。
+// 录制机是 zh-CN，fixture 里按 zh-CN 排的桶序保持不变；换到 en-US 机器上，两边
+// 会一致地改成 en-US 的 collation（以前这里是固定 zh-CN，与 JS 在 en-US 下不同）。
 
-/// 复刻 JS `a.localeCompare(b)`（locale 固定 zh-CN，见上面的说明）。
+/// 读取宿主默认 locale（见上面的取值顺序）。
+pub fn host_locale() -> String {
+    for key in ["MINERADIO_LOCALE", "LC_ALL", "LC_COLLATE", "LANG"] {
+        if let Ok(value) = std::env::var(key) {
+            let value = value.trim();
+            if !value.is_empty() && value != "C" && value != "POSIX" {
+                return normalize_locale(value);
+            }
+        }
+    }
+    #[cfg(windows)]
+    if let Some(locale) = windows_default_locale() {
+        return locale;
+    }
+    "zh-CN".to_string()
+}
+
+/// `zh_CN.UTF-8@euro` → `zh-CN`；ICU 只认 BCP-47 形式。
+fn normalize_locale(raw: &str) -> String {
+    let base = raw.split(['.', '@']).next().unwrap_or(raw);
+    base.replace('_', "-")
+}
+
+#[cfg(windows)]
+fn windows_default_locale() -> Option<String> {
+    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+    let mut buffer = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
+    let length = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
+    if length <= 0 {
+        return None;
+    }
+    let text = String::from_utf16(&buffer[..(length as usize - 1)]).ok()?;
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+/// 按指定 locale 建 collator；locale 非法或 ICU 建不出来时落回 `zh-CN`。
+fn collator_for(locale: &str) -> icu_collator::CollatorBorrowed<'static> {
+    use icu_collator::options::CollatorOptions;
+    use icu_collator::{CollatorBorrowed, CollatorPreferences};
+    let build = |raw: &str| -> Option<CollatorBorrowed<'static>> {
+        let parsed = raw.parse::<icu_locale_core::Locale>().ok()?;
+        let prefs: CollatorPreferences = parsed.into();
+        CollatorBorrowed::try_new(prefs, CollatorOptions::default()).ok()
+    };
+    build(locale)
+        .or_else(|| build("zh-CN"))
+        .expect("zh-CN collator 必须能建出来")
+}
+
+/// 在指定 locale 下比较（测试用；生产走 locale_compare）。
+pub fn locale_compare_in(locale: &str, left: &str, right: &str) -> std::cmp::Ordering {
+    collator_for(locale).compare(left, right)
+}
+
+/// 复刻 JS 不带参数的 `a.localeCompare(b)`：用宿主默认 locale 的 ICU collation。
 ///
 /// 排序用：`Ordering::Less` 对应 JS 的负数返回值。**相等时返回 `Equal`** ——
 /// JS 的 `localeCompare` 对 collation 等价的串（如全角/半角同形）也回 0，
 /// 配合稳定排序（`sort_by`）保持插入序，与 `Array.prototype.sort` 一致。
 pub fn locale_compare(left: &str, right: &str) -> std::cmp::Ordering {
-    use icu_collator::options::CollatorOptions;
-    use icu_collator::{CollatorBorrowed, CollatorPreferences};
     use std::sync::OnceLock;
-
-    // 存 `CollatorBorrowed<'static>` 而不是 `Collator`：前者全是 `&'static` 引用，
-    // 是 `Sync` 的，能进 `OnceLock`；后者包了 `DataPayload`，不是 `Sync`。
-    static COLLATOR: OnceLock<CollatorBorrowed<'static>> = OnceLock::new();
-    let collator = COLLATOR.get_or_init(|| {
-        let prefs: CollatorPreferences = "zh-CN"
-            .parse::<icu_locale_core::Locale>()
-            .expect("zh-CN 是合法 locale")
-            .into();
-        CollatorBorrowed::try_new(prefs, CollatorOptions::default()).expect("collator 初始化失败")
-    });
+    static COLLATOR: OnceLock<icu_collator::CollatorBorrowed<'static>> = OnceLock::new();
+    let collator = COLLATOR.get_or_init(|| collator_for(&host_locale()));
     collator.compare(left, right)
 }
 
@@ -589,6 +632,21 @@ mod tests {
     ///
     /// 这条测试是「码点序 vs collation」的分水岭：把 `locale_compare` 换回
     /// `str::cmp`，`北京 -> 上海` 就会排到 `A -> B` 后面去。
+    #[test]
+    fn locale_compare_follows_the_requested_locale() {
+        // 同一个比较在 zh-CN 与 en-US 下的相对顺序不同 —— 这正是以前固定 zh-CN 时
+        // 与 en-US 机器上的 JS 不一致的地方。
+        assert_eq!(
+            locale_compare_in("zh-CN", "北京 -> 上海", "A -> B"),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            locale_compare_in("en-US", "北京 -> 上海", "A -> B"),
+            std::cmp::Ordering::Greater
+        );
+        assert!(!host_locale().is_empty());
+    }
+
     #[test]
     fn locale_compare_matches_v8_zh_cn() {
         let keys = [
@@ -602,7 +660,7 @@ mod tests {
             "123 -> 456",
         ];
         let mut sorted: Vec<&str> = keys.to_vec();
-        sorted.sort_by(|a, b| locale_compare(a, b));
+        sorted.sort_by(|a, b| locale_compare_in("zh-CN", a, b));
         assert_eq!(
             sorted,
             [

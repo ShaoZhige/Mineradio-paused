@@ -210,6 +210,25 @@ pub struct HttpClient {
     clients: Mutex<HashMap<(u64, TlsConfig), reqwest::Client>>,
 }
 
+/// 流式响应：状态、头、逐块 body。
+pub struct StreamResponse {
+    pub status: u16,
+    /// 上游响应头（重复键按原顺序保留）。
+    pub headers: Vec<(String, String)>,
+    /// body 块。客户端断开时 axum 会 drop 这个流，上游连接随之关闭。
+    pub stream: futures_util::stream::BoxStream<'static, Result<bytes::Bytes, HttpError>>,
+}
+
+impl StreamResponse {
+    /// 按名字取第一个响应头的值（大小写不敏感），与 RawResponse 的同名方法同语义。
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
 impl HttpClient {
     /// 用默认 10 秒超时 + 系统 TLS 栈构造。
     pub fn new() -> Result<Self, HttpError> {
@@ -437,6 +456,88 @@ impl HttpClient {
             status,
             headers,
             body,
+        })
+    }
+
+    /// 流式取回响应：状态 + 头 + body 块，不在内存里攒整段。
+    ///
+    /// 这是 /api/audio、/api/cover 的底座。语义与 request_bytes 相同
+    /// （状态 >= 400 不报错；read_timeout 仍是"块到块"的空闲超时），区别只在 body
+    /// 边收边吐：客户端断开 → axum drop 流 → reqwest 关闭上游连接，与 JS 的
+    /// `reader.cancel()` 对齐。
+    pub async fn request_stream(
+        &self,
+        url: &str,
+        request: &Request,
+    ) -> Result<StreamResponse, HttpError> {
+        let timeout = self.timeout_of(request);
+        let client = self.client_for(timeout)?;
+
+        let method = match request.method.as_deref() {
+            Some(raw) => {
+                reqwest::Method::from_bytes(raw.to_uppercase().as_bytes()).map_err(|err| {
+                    HttpError::Client {
+                        detail: format!("非法的方法 {raw}：{err}"),
+                    }
+                })?
+            }
+            None => reqwest::Method::GET,
+        };
+
+        let mut builder = client.request(method, url);
+        for (name, value) in &request.headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        // 与 request_bytes 保持同一条规则：POST 带 body 且没显式 Content-Type 时补
+        // form-urlencoded，并把 body 包成未知长度的流（Node 是 chunked）。
+        let has_content_type = request
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+        if request.body.is_some() && !has_content_type {
+            let method_allows_body = !matches!(
+                request
+                    .method
+                    .as_deref()
+                    .map(str::to_ascii_uppercase)
+                    .as_deref(),
+                None | Some("GET") | Some("HEAD")
+            );
+            if method_allows_body {
+                builder = builder.header("content-type", "application/x-www-form-urlencoded");
+            }
+        }
+        if let Some(body) = &request.body {
+            let bytes: Vec<u8> = body.clone();
+            builder = builder.body(reqwest::Body::wrap_stream(futures_util::stream::once(
+                async move { Ok::<Vec<u8>, std::io::Error>(bytes) },
+            )));
+        }
+
+        let response = match tokio::time::timeout(timeout, builder.send()).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(err)) => return Err(map_transport_error(err)),
+            Err(_) => return Err(HttpError::Timeout),
+        };
+        let status = response.status().as_u16();
+        let headers = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.as_str().to_string(),
+                    value.to_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect();
+        let stream = response
+            .bytes_stream()
+            .map(|chunk| chunk.map_err(map_transport_error))
+            .boxed();
+        Ok(StreamResponse {
+            status,
+            headers,
+            stream,
         })
     }
 

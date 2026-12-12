@@ -24,8 +24,9 @@ use url::form_urlencoded;
 use crate::SpotifyCdp;
 use mineradio_core::app_info::app_version_body;
 use mineradio_core::audio_proxy::{
-    audio_proxy_headers, audio_upstream_headers, cover_response_headers, is_valid_cover_url,
-    INVALID_COVER_URL_BODY, MISSING_AUDIO_URL_BODY,
+    audio_proxy_headers, audio_range_plan, audio_upstream_headers, cover_response_headers,
+    decrypted_audio_content_type, is_valid_cover_url, qishui_audio_cache_key,
+    split_qishui_auth_url, CachedDecryptedAudio, INVALID_COVER_URL_BODY, MISSING_AUDIO_URL_BODY,
 };
 use mineradio_core::beatmap_cache::{
     beat_cache_root_info, beat_cache_status_body, beat_map_cache_file_name,
@@ -421,7 +422,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         }
         "/api/spotify/song/like/check" => Some(spotify_like_check(state, &query, "track").await),
         "/api/spotify/song/url" => Some(spotify_song_url_route(&query)),
-        "/api/spotify/lyric" => Some(spotify_lyric_route(&query)),
+        "/api/spotify/lyric" => Some(spotify_lyric_route(state, &query).await),
         "/api/spotify/client/cdp-status" => Some(spotify_client_cdp_status(state).await),
         "/api/spotify/client/state" => Some(spotify_client_state(state, &query).await),
         "/api/spotify/client/command" => Some(spotify_client_command(state, &query).await),
@@ -2656,9 +2657,10 @@ fn spotify_status_value(state: &AppState) -> Value {
         Value::Array(missing_write_scopes),
     );
     map.insert("accountWriteReady".to_string(), json!(account_write_ready));
-    // pathfinder 通道这一刀没接，如实报 web-api，不让界面以为压过限流。
-    map.insert("channel".to_string(), json!("web-api"));
-    map.insert("partnerError".to_string(), json!(""));
+    // pathfinder 通道的真实状态：没令牌/被环境变量关掉/刚被上游退役时如实报 web-api。
+    let (channel, partner_error) = crate::spotify_partner_mod::status_fields(has_token);
+    map.insert("channel".to_string(), json!(channel));
+    map.insert("partnerError".to_string(), json!(partner_error));
     map.insert("message".to_string(), json!(message));
 
     Value::Object(map)
@@ -5532,7 +5534,7 @@ async fn cover_proxy(state: &AppState, query: &Map<String, Value>) -> Response {
     let Some(client) = state.http.as_deref() else {
         return (StatusCode::BAD_GATEWAY, "").into_response();
     };
-    let upstream = match client.request_bytes(cover_url, &request).await {
+    let upstream = match client.request_stream(cover_url, &request).await {
         Ok(raw) => raw,
         Err(err) => {
             state.log(
@@ -5544,13 +5546,14 @@ async fn cover_proxy(state: &AppState, query: &Map<String, Value>) -> Response {
         }
     };
 
-    // 先把头和状态取出来，再交出去 body —— `upstream` 是整体 move 不进去的。
+    // 先把头和状态取出来，再交出去 body —— `upstream` 拆开用，stream 是 move 的。
     let outgoing = cover_response_headers(
         upstream.header("content-type").unwrap_or(""),
         upstream.header("content-length"),
     );
     let status = status_of(upstream.status);
-    let mut res = (status, upstream.body).into_response();
+    let mut res = Response::new(axum::body::Body::from_stream(upstream.stream));
+    *res.status_mut() = status;
     let headers = res.headers_mut();
     for (name, value) in outgoing {
         if let (Ok(name), Ok(value)) = (
@@ -5565,14 +5568,27 @@ async fn cover_proxy(state: &AppState, query: &Map<String, Value>) -> Response {
 
 /// `/api/audio`：支持 Range 的音频代理。
 ///
-/// 🔴 汽水的加密音频（URL 带 `#auth=`）本该走本地解密再吐 buffer；解密器还没搬，
-/// 所以这里**直接按普通音频转发**。表现为汽水的高音质源可能放不出来（上游拿到的是
-/// 密文），但不会静默出错 —— 前端会拿到一个解不开的流。已记录在 REWRITE-PLAN 的缺口清单。
+/// 汽水的加密音频（URL 带 `#auth=`）走本地解密：按 `(cleanUrl, auth)` 查 96 MB 缓存，
+/// 未命中就取密文、`qishui_decrypt::decrypt` 后按 buffer 出（Range 在 buffer 上切）。
+/// 解密链路任何一步失败都回 502/504 —— 与 JS 的路由 catch 一致，不退回普通转发。
 async fn audio_proxy(state: &AppState, query: &Map<String, Value>, range: &str) -> Response {
     let audio_url = query_str(query, "url");
     if audio_url.is_empty() {
         return (StatusCode::BAD_REQUEST, MISSING_AUDIO_URL_BODY).into_response();
     }
+    let Some(client) = state.http.as_deref() else {
+        return empty_with_no_store(StatusCode::BAD_GATEWAY);
+    };
+
+    if let Some((clean_url, auth)) = split_qishui_auth_url(audio_url) {
+        if !auth.is_empty() {
+            match decrypted_audio_payload(state, client, &clean_url, &auth).await {
+                Ok(payload) => return send_audio_buffer(payload, range),
+                Err(status) => return empty_with_no_store(status),
+            }
+        }
+    }
+
     let mut request =
         HttpRequest::get().timeout(std::time::Duration::from_millis(AUDIO_UPSTREAM_TIMEOUT_MS));
     if let Some(headers) = audio_proxy_headers(audio_url, range, DESKTOP_CHROME_UA).as_object() {
@@ -5581,10 +5597,7 @@ async fn audio_proxy(state: &AppState, query: &Map<String, Value>, range: &str) 
         }
     }
 
-    let Some(client) = state.http.as_deref() else {
-        return empty_with_no_store(StatusCode::BAD_GATEWAY);
-    };
-    let upstream = match client.request_bytes(audio_url, &request).await {
+    let upstream = match client.request_stream(audio_url, &request).await {
         Ok(raw) => raw,
         Err(err) => {
             state.log(
@@ -5608,7 +5621,8 @@ async fn audio_proxy(state: &AppState, query: &Map<String, Value>, range: &str) 
         upstream.header("content-range"),
     );
     let status = status_of(upstream.status);
-    let mut res = (status, upstream.body).into_response();
+    let mut res = Response::new(axum::body::Body::from_stream(upstream.stream));
+    *res.status_mut() = status;
     let headers = res.headers_mut();
     for (name, value) in outgoing {
         if let (Ok(name), Ok(value)) = (
@@ -5616,6 +5630,108 @@ async fn audio_proxy(state: &AppState, query: &Map<String, Value>, range: &str) 
             HeaderValue::try_from(value.as_str().unwrap_or_default()),
         ) {
             headers.insert(name, value);
+        }
+    }
+    res
+}
+
+/// 汽水解密音频：先查缓存，未命中取密文 + 解密 + 写回缓存。失败映射成 502/504。
+async fn decrypted_audio_payload(
+    state: &AppState,
+    client: &mineradio_http::HttpClient,
+    clean_url: &str,
+    auth: &str,
+) -> Result<CachedDecryptedAudio, StatusCode> {
+    let key = qishui_audio_cache_key(clean_url, auth);
+    if let Some(hit) = state
+        .qishui_audio_cache
+        .lock()
+        .ok()
+        .and_then(|mut cache| cache.get(&key, now_ms() as u64))
+    {
+        return Ok(hit);
+    }
+
+    let mut request =
+        HttpRequest::get().timeout(std::time::Duration::from_millis(AUDIO_UPSTREAM_TIMEOUT_MS));
+    if let Some(headers) = audio_proxy_headers(clean_url, "", DESKTOP_CHROME_UA).as_object() {
+        for (name, value) in headers {
+            request = request.header(name.as_str(), value.as_str().unwrap_or_default());
+        }
+    }
+    let upstream = client
+        .request_bytes(clean_url, &request)
+        .await
+        .map_err(|err| {
+            state.log(
+                Level::Warn,
+                "qishui-decrypt-fetch-failed",
+                Fields::new().str("error", err.message()),
+            );
+            match err {
+                mineradio_http::HttpError::Timeout => StatusCode::GATEWAY_TIMEOUT,
+                _ => StatusCode::BAD_GATEWAY,
+            }
+        })?;
+    // JS：`if (!up.ok) throw` —— 非 2xx 直接落路由 catch → 502。
+    if !(200..300).contains(&upstream.status) {
+        state.log(
+            Level::Warn,
+            "qishui-decrypt-fetch-failed",
+            Fields::new().num("status", upstream.status as i64),
+        );
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+
+    let decrypted = mineradio_core::qishui_decrypt::decrypt(
+        &upstream.body,
+        auth,
+        mineradio_core::qishui_decrypt::TrackMedia::default(),
+    )
+    .map_err(|err| {
+        state.log(
+            Level::Warn,
+            "qishui-decrypt-failed",
+            Fields::new().str("error", err.message()),
+        );
+        StatusCode::BAD_GATEWAY
+    })?;
+    let payload = CachedDecryptedAudio {
+        buffer: std::sync::Arc::new(decrypted.buffer),
+        content_type: decrypted_audio_content_type(decrypted.extension).to_string(),
+    };
+    if let Ok(mut cache) = state.qishui_audio_cache.lock() {
+        cache.insert(key, payload.clone(), now_ms() as u64);
+    }
+    Ok(payload)
+}
+
+/// `sendAudioBuffer`：按 [`audio_range_plan`] 切 buffer 并铺响应头（416 只有 Content-Range）。
+fn send_audio_buffer(payload: CachedDecryptedAudio, range: &str) -> Response {
+    let total = payload.buffer.len();
+    let plan = audio_range_plan(total, range, &payload.content_type);
+    let status = StatusCode::from_u16(plan["status"].as_u64().unwrap_or(200) as u16)
+        .unwrap_or(StatusCode::OK);
+    let body = match (
+        status.as_u16(),
+        plan["start"].as_u64(),
+        plan["end"].as_u64(),
+    ) {
+        (206, Some(start), Some(end)) if (end as usize) < total => {
+            payload.buffer[start as usize..=end as usize].to_vec()
+        }
+        (200, _, _) => payload.buffer.as_ref().clone(),
+        _ => Vec::new(),
+    };
+    let mut res = (status, body).into_response();
+    if let Some(headers) = plan["headers"].as_object() {
+        for (name, value) in headers {
+            if let (Ok(name), Ok(value)) = (
+                axum::http::HeaderName::try_from(name.as_str()),
+                HeaderValue::try_from(value.as_str().unwrap_or_default()),
+            ) {
+                res.headers_mut().insert(name, value);
+            }
         }
     }
     res
@@ -7236,6 +7352,18 @@ fn spotify_web_io(state: &AppState) -> crate::spotify_web::SpotifyWebApi {
     crate::spotify_web::SpotifyWebApi::new(state.http.clone(), spotify_root(state))
 }
 
+/// 本次请求可用的 pathfinder 通道；`None` 表示直接走 Web API。
+///
+/// 对应 JS 的 `spotifyPartnerUsable()`：没授权、被 `MINERADIO_SPOTIFY_CHANNEL=web-api`
+/// 关掉、或 pathfinder 刚被上游退役（5 分钟窗口内）都返回 `None`。
+fn spotify_partner(
+    state: &AppState,
+    ctx: &mineradio_core::spotify_extra::SpotifyContext,
+) -> Option<crate::spotify_partner_mod::PartnerHandle> {
+    let has_token = mineradio_core::js::js_truthy(&ctx.status["tokenConfigured"]);
+    crate::spotify_partner_mod::partner_handle(state.http.clone(), spotify_root(state), has_token)
+}
+
 /// `String(url.searchParams.get('ids') || url.searchParams.get('id') || '').split(',')`。
 fn spotify_id_list(query: &Map<String, Value>, key: &str) -> Value {
     let raw = {
@@ -7288,8 +7416,10 @@ async fn spotify_search(state: &AppState, query: &Map<String, Value>) -> Respons
     let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
     let ctx = spotify_web_context(state);
     let io = spotify_web_io(state);
-    let body = mineradio_core::spotify_extra::handle_search(
+    let partner = spotify_partner(state, &ctx);
+    let body = mineradio_core::spotify_extra::handle_search_with_partner(
         &io,
+        partner.as_ref(),
         &ctx,
         &keywords,
         limit as f64,
@@ -7304,7 +7434,14 @@ async fn spotify_recommendations(state: &AppState, query: &Map<String, Value>) -
     let limit = clamped_query_int(query, "limit", 4, 10, 10);
     let ctx = spotify_web_context(state);
     let io = spotify_web_io(state);
-    let body = mineradio_core::spotify_extra::handle_recommendations(&io, &ctx, limit as f64).await;
+    let partner = spotify_partner(state, &ctx);
+    let body = mineradio_core::spotify_extra::handle_recommendations_with_partner(
+        &io,
+        partner.as_ref(),
+        &ctx,
+        limit as f64,
+    )
+    .await;
     send_json(body, StatusCode::OK)
 }
 
@@ -7314,8 +7451,10 @@ async fn spotify_user_playlists(state: &AppState, query: &Map<String, Value>) ->
     let offset = clamped_query_int(query, "offset", 0, i64::MAX, 0);
     let ctx = spotify_web_context(state);
     let io = spotify_web_io(state);
-    let body = mineradio_core::spotify_extra::handle_user_playlists(
+    let partner = spotify_partner(state, &ctx);
+    let body = mineradio_core::spotify_extra::handle_user_playlists_with_partner(
         &io,
+        partner.as_ref(),
         &ctx,
         limit as f64,
         offset as f64,
@@ -7340,8 +7479,10 @@ async fn spotify_playlist_tracks(state: &AppState, query: &Map<String, Value>) -
     let market = query_str(query, "market").to_string();
     let ctx = spotify_web_context(state);
     let io = spotify_web_io(state);
-    let body = mineradio_core::spotify_extra::handle_playlist_tracks(
+    let partner = spotify_partner(state, &ctx);
+    let body = mineradio_core::spotify_extra::handle_playlist_tracks_with_partner(
         &io,
+        partner.as_ref(),
         &ctx,
         &id,
         limit as f64,
@@ -7367,17 +7508,33 @@ async fn spotify_album_detail(state: &AppState, query: &Map<String, Value>) -> R
     let market = query_str(query, "market").to_string();
     let ctx = spotify_web_context(state);
     let io = spotify_web_io(state);
-    let body =
-        mineradio_core::spotify_extra::handle_album_detail(&io, &ctx, &id, limit as f64, &market)
-            .await;
+    let partner = spotify_partner(state, &ctx);
+    let body = mineradio_core::spotify_extra::handle_album_detail_with_partner(
+        &io,
+        partner.as_ref(),
+        &ctx,
+        &id,
+        limit as f64,
+        &market,
+    )
+    .await;
     send_json(body, StatusCode::OK)
 }
 
 /// `/api/spotify/song/like/check` 与 `/api/spotify/album/like/check` 的共用实现。
 async fn spotify_like_check(state: &AppState, query: &Map<String, Value>, kind: &str) -> Response {
     let ids = spotify_id_list(query, "ids");
+    let ctx = spotify_web_context(state);
     let io = spotify_web_io(state);
-    match mineradio_core::spotify_extra::handle_library_check(&io, kind, &ids).await {
+    let partner = spotify_partner(state, &ctx);
+    match mineradio_core::spotify_extra::handle_library_check_with_partner(
+        &io,
+        partner.as_ref(),
+        kind,
+        &ids,
+    )
+    .await
+    {
         Ok(body) => send_json(body, StatusCode::OK),
         Err(error) => {
             let status = error
@@ -7437,7 +7594,16 @@ async fn spotify_song_like(
     };
     let ctx = spotify_web_context(state);
     let io = spotify_web_io(state);
-    match mineradio_core::spotify_extra::handle_library_set(&io, &ctx, "track", &song, liked).await
+    let partner = spotify_partner(state, &ctx);
+    match mineradio_core::spotify_extra::handle_library_set_with_partner(
+        &io,
+        partner.as_ref(),
+        &ctx,
+        "track",
+        &song,
+        liked,
+    )
+    .await
     {
         Ok(body) => send_json(body, StatusCode::OK),
         Err(error) => {
@@ -7506,7 +7672,16 @@ async fn spotify_album_like(
     };
     let ctx = spotify_web_context(state);
     let io = spotify_web_io(state);
-    match mineradio_core::spotify_extra::handle_library_set(&io, &ctx, "album", &album, liked).await
+    let partner = spotify_partner(state, &ctx);
+    match mineradio_core::spotify_extra::handle_library_set_with_partner(
+        &io,
+        partner.as_ref(),
+        &ctx,
+        "album",
+        &album,
+        liked,
+    )
+    .await
     {
         Ok(body) => send_json(body, StatusCode::OK),
         Err(error) => {
@@ -7544,7 +7719,16 @@ async fn spotify_playlist_add_song(state: &AppState, body: Option<&[u8]>) -> Res
     };
     let ctx = spotify_web_context(state);
     let io = spotify_web_io(state);
-    match mineradio_core::spotify_extra::handle_playlist_add_song(&io, &ctx, &pid, &song).await {
+    let partner = spotify_partner(state, &ctx);
+    match mineradio_core::spotify_extra::handle_playlist_add_song_with_partner(
+        &io,
+        partner.as_ref(),
+        &ctx,
+        &pid,
+        &song,
+    )
+    .await
+    {
         Ok(body) => send_json(body, StatusCode::OK),
         Err(error) => {
             let message = if error.code == "SPOTIFY_WRITE_SCOPE_REQUIRED" {
@@ -7580,8 +7764,10 @@ async fn spotify_playlist_create(state: &AppState, body: Option<&[u8]>) -> Respo
     let description = spotify_body_text(&payload, "description");
     let ctx = spotify_web_context(state);
     let io = spotify_web_io(state);
-    match mineradio_core::spotify_extra::handle_playlist_create(
+    let partner = spotify_partner(state, &ctx);
+    match mineradio_core::spotify_extra::handle_playlist_create_with_partner(
         &io,
+        partner.as_ref(),
         &ctx,
         &name,
         is_public,
@@ -7631,8 +7817,14 @@ async fn spotify_playlist_collect(state: &AppState, body: Option<&[u8]>) -> Resp
 
     let ctx = spotify_web_context(state);
     let io = spotify_web_io(state);
-    match mineradio_core::spotify_extra::handle_library_set(
-        &io, &ctx, "playlist", &playlist, collected,
+    let partner = spotify_partner(state, &ctx);
+    match mineradio_core::spotify_extra::handle_library_set_with_partner(
+        &io,
+        partner.as_ref(),
+        &ctx,
+        "playlist",
+        &playlist,
+        collected,
     )
     .await
     {
@@ -7676,12 +7868,30 @@ fn spotify_song_url_route(query: &Map<String, Value>) -> Response {
     )
 }
 
-/// `/api/spotify/lyric`：这一刀没接 spclient，固定空歌词。
-fn spotify_lyric_route(query: &Map<String, Value>) -> Response {
-    send_json(
-        mineradio_core::spotify_extra::handle_lyric(query_str(query, "id")),
-        StatusCode::OK,
+/// `/api/spotify/lyric`：先走 pathfinder 的 `Lyrics` 查询，失败回退固定空歌词。
+async fn spotify_lyric_route(state: &AppState, query: &Map<String, Value>) -> Response {
+    let ctx = spotify_web_context(state);
+    let partner = spotify_partner(state, &ctx);
+    match mineradio_core::spotify_extra::handle_lyric_with_partner(
+        query_str(query, "id"),
+        partner.as_ref(),
     )
+    .await
+    {
+        Ok(body) => send_json(body, StatusCode::OK),
+        Err(error) => send_json(
+            json!({
+                "provider": "spotify",
+                "error": error.message,
+                "lyric": "",
+                "tlyric": "",
+                "yrc": "",
+                "ytlrc": "",
+            }),
+            StatusCode::from_u16(error.status_code.unwrap_or(500))
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        ),
+    }
 }
 
 // ── Spotify 官方客户机（第七刀）：CDP 通道十条路由 ──────────────────────────────

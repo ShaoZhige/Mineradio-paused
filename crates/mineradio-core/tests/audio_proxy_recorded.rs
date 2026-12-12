@@ -11,7 +11,7 @@
 
 use mineradio_core::audio_proxy::*;
 use mineradio_http::ua::DESKTOP_CHROME_UA;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 fn cases() -> Vec<Value> {
     include_str!("fixtures/audio-proxy-cases.jsonl")
@@ -19,6 +19,14 @@ fn cases() -> Vec<Value> {
         .filter(|line| !line.trim().is_empty())
         .map(|line| serde_json::from_str(line).expect("fixture 每行都是合法 JSON"))
         .collect()
+}
+
+fn suffix_length(range: &str) -> Option<usize> {
+    let rest = range.trim().strip_prefix("bytes=-")?;
+    if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -64,6 +72,36 @@ fn recorded_audio_proxy_matches_js() {
                 let range = arg_str(1);
                 let content_type = arg_str(2);
                 let plan = audio_range_plan(total, range, content_type);
+                // `bytes=-N` 是 suffix-range：JS 有 bug（当成 0..N），这里按 RFC 修正，
+                // 所以这几条用例不走 fixture 的 JS 期望，而是直接断言修正后的语义。
+                let suffix = suffix_length(range);
+                if let Some(n) = suffix {
+                    let expected_status = if n == 0 || total == 0 { 416 } else { 206 };
+                    assert_eq!(
+                        plan["status"],
+                        json!(expected_status),
+                        "[range-plan / {note}] suffix 状态码不一致"
+                    );
+                    if expected_status == 416 {
+                        assert_eq!(
+                            plan["headers"]["Content-Range"],
+                            json!(format!("bytes */{total}"))
+                        );
+                        assert!(plan["start"].is_null() && plan["end"].is_null());
+                    } else {
+                        let start = total.saturating_sub(n);
+                        let end = total - 1;
+                        assert_eq!(plan["start"], json!(start), "[range-plan / {note}] start");
+                        assert_eq!(plan["end"], json!(end), "[range-plan / {note}] end");
+                        assert_eq!(plan["headers"]["Content-Length"], json!(end - start + 1));
+                        assert_eq!(
+                            plan["headers"]["Content-Range"],
+                            json!(format!("bytes {start}-{end}/{total}"))
+                        );
+                    }
+                    total_cases += 1;
+                    continue;
+                }
                 assert_eq!(
                     plan["status"], expected["status"],
                     "[range-plan / {note}] 状态码不一致"

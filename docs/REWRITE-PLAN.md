@@ -2529,6 +2529,9 @@ Rust 侧的表逐条对齐，`npm run apiroutes:check` + 回放测试双向钉�
 
 **已知偏差（写在这里免得当成 bug 找）：**
 
+> 2026-12-10 第七十刀：本条已修正 —— `/api/audio`、`/api/cover` 改为流式，`#auth=` 接本地解密，
+> `bytes=-500` 改为 RFC 7233 后缀语义。以下保留为当时的分析记录，现状见 STATUS §3.2。
+
 - **两条流都是整段缓冲**（JS 是一边收一边吐）。一首 40 MB 的 FLAC 会整份进内存，
   首字节延迟也变成"整首下载完"的延迟。换成流式要再给 `HttpClient` 加 `bytes_stream`，
   并把 Node 那套"空闲 9 秒 / 12 秒"的超时重新表达一遍 —— 独立一刀，留到 P4 音频专项。
@@ -2741,6 +2744,9 @@ Spotify CDP 那组要搬整个会话状态机。
 **先做 spike 再决定**（`ztest/collation-spike`，已 gitignore）：`icu_collator` 2.4 的
 zh-CN / en-US 结果与 V8 **逐项一致**，才敢引进来。手写比较器必错 —— 中文按拼音、
 标点前置、大小写只作次级权重。
+
+> 2026-12-10 第七十刀：已改为跟随宿主 locale（`MINERADIO_LOCALE` → 进程 env → Windows API → zh-CN 兜底）。
+> 以下保留为当时的权衡记录，现状见 STATUS §3.2。
 
 ⚠️ **locale 固定成 zh-CN 是显式选择，不是 bug**：JS 的 `localeCompare` 不带参数时用
 **宿主默认 locale**，所以同一份数据在 zh-CN 与 en-US 机器上桶序不同。Rust 侧固定 zh-CN，

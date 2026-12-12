@@ -18,6 +18,7 @@ mod api;
 mod custom_source;
 mod handlers;
 mod qishui_host;
+mod spotify_partner_mod;
 pub mod spotify_store;
 mod spotify_web;
 
@@ -124,6 +125,9 @@ struct AppState {
     qishui_library: Arc<mineradio_core::qishui_library::QishuiLibraryCache>,
     /// 汽水剩余路由的进程级缓存（搜索 120s / 推荐流 90s / 歌词不失效）。
     qishui_extra: Arc<mineradio_core::qishui_extra::QishuiExtraCache>,
+    /// `/api/audio` 的汽水解密缓存（96 MB / 按 at 淘汰）。与 JS 的模块级
+    /// `qishuiAudioDecryptCache` 一致：跨请求命中才有意义，放 handler 里等于没有。
+    qishui_audio_cache: Arc<std::sync::Mutex<mineradio_core::audio_proxy::QishuiAudioDecryptCache>>,
     /// 汽水扫码登录的后端。空槽 = 裸跑服务（没有窗口），两条扫码路由回 501。
     ///
     /// 为什么走 trait 而不是直接依赖宿主：`/api/qishui/login/qrcode` 要在一个**真实的
@@ -449,6 +453,9 @@ async fn start_inner(
         kugou_playback: Arc::new(mineradio_core::kugou_playback::KugouPlaybackState::new()),
         qishui_library: Arc::new(mineradio_core::qishui_library::QishuiLibraryCache::new()),
         qishui_extra: Arc::new(mineradio_core::qishui_extra::QishuiExtraCache::new()),
+        qishui_audio_cache: Arc::new(std::sync::Mutex::new(
+            mineradio_core::audio_proxy::QishuiAudioDecryptCache::new(),
+        )),
         logger: logger.clone(),
         qishui_qr,
         apple_music_lyrics: Arc::new(std::sync::Mutex::new(

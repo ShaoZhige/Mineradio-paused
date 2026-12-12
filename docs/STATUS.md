@@ -1,4 +1,4 @@
-# Mineradio 当前状态（2026-12-09 16:05 实测核验）
+# Mineradio 当前状态（2026-12-11 00:15 实测核验）
 
 > 这份是**状态页**，只回答「现在在哪、什么绿了、下一步做什么」。
 > 施工细节与每一刀的取舍在 `docs/REWRITE-PLAN.md` §7.2（204 KB，按需检索，不要通读）。
@@ -20,7 +20,7 @@ Cuefield 全链（6,683 行 JS）由第六十四～六十九刀搬完，入口�
 **第七刀 / 第六十一刀（Spotify 客户机 10 条 CDP 路由）已提交并推送（`11578de`）**；
 **第六十二刀（Spotify 设置诊断）已提交 `64ca162`**；
 **第六十三刀（自定义音源解析转发）已提交 `7b6478d`**；
-**第六十四刀（Cuefield 数据层）已提交 `fd10c40`**；**第六十五刀（候选层）已提交 `eb41800`**；**第六十六刀（窗口层部件）已提交 `e17be73`**；**第六十七刀（配方层）已提交 `3bd2b40`**；**第六十八刀（窗口规划+桥接规划）已提交 `841c560`**（§0.33）；**第六十九刀（入口桥 + `/api/cuefield/transition` 接线）本刀** —— 完成后 **125/125，0 条 501**（§0.34）。
+**第六十四刀（Cuefield 数据层）已提交 `fd10c40`**；**第六十五刀（候选层）已提交 `eb41800`**；**第六十六刀（窗口层部件）已提交 `e17be73`**；**第六十七刀（配方层）已提交 `3bd2b40`**；**第六十八刀（窗口规划+桥接规划）已提交 `841c560`**（§0.33）；**第六十九刀（入口桥 + `/api/cuefield/transition` 接线）已提交 `1ddeb18`** —— **125/125，0 条 501**（§0.34）；**第七十刀（§3.2 偏差修正）本刀**（§0.35）。
 
 - 分支：`tauri-rewrite` · HEAD `1ddeb18`（**已推送**，工作区干净）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
@@ -251,8 +251,8 @@ if (!api.isDesktop || typeof api.openNeteaseMusicLogin !== 'function') { ...降�
 | **网易云** | 开 | ✅ **真通了**：`/api/login/qr/key` 200 → `/create` 200 → 二维码图片（base64 14.6 KB）上屏，`/check` 轮询 200 | 只剩"真人扫一下"这一步没验 |
 | QQ | 开 | ✅ 面板 + 服务端都通了（`login/cookie` / `login/status` 已接，见 §0.6） | 只差真人粘一次 cookie |
 | 酷狗 | 开 | ✅ 同上（见 §0.7） | 只差真人粘一次 cookie |
-| 汽水 | 开 | ❌ 二维码区是破图 | `/api/qishui/login/qrcode` **501**，且它要的是一整套隐藏 WebView2 + 反爬 SDK 宿主 |
-| Spotify | 开 | ❌ 四步向导在，授权按钮无效 | `/api/spotify/status`、`/api/spotify/client/state` **501**，外加浏览器 OAuth + 本地回调 |
+| 汽水 | 开 | ⚠️ 裸 server 下二维码 501 | 六条路由已实现，缺的是 WebView2 + 反爬 SDK 宿主注入（Tauri 宿主已在 §0.13 验过出码，尚未接进打包） |
+| Spotify | 开 | ⚠️ 四步向导在，授权按钮仍无效 | 状态与客户端状态已接（第六十/六十一刀），缺的是浏览器 OAuth + 本地回调 |
 | Apple Music | 开 | ❌「组件未安装或未能启动」 | `appleMusicRequest` 整套宿主（窗口 + companion 协议） |
 
 ### 剩下五个的工作量分级（别按"补个路由"估）
@@ -313,8 +313,8 @@ Electron 的 `desktop/login-windows.js`（699 行）在 Tauri 里的等价物。
 Electron 用 `session.fromPartition` 做的隔离在这里换成了域过滤，这是刻意的取舍。
 
 **还没接通的一环**：QQ 已随 §0.6 接通（`login/cookie` + `login/status` 两条），
-**酷狗的 `POST /api/kugou/login/cookie` 仍是 501** —— 窗口能扫码、cookie 也能抓，
-但前端拿去做登录校验时还是失败。网易云与 QQ 现在是端到端可用（都待真人验证）。
+**酷狗的 `POST /api/kugou/login/cookie` 已接**（K1，`b390760`）—— 窗口能扫码、cookie 也能抓，
+登录校验链路已通，待真人验证。网易云与 QQ 同样是端到端可用（都待真人验证）。
 
 ## 0.6 第十刀：QQ 登录两条路由（2026-12-06 16:40，工作区，未提交）
 
@@ -1463,7 +1463,7 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 `partial_cmp`，`!(x > 0)` 保留 NaN 语义）。
 
 
-## 0.34 第六十九刀：Cuefield 入口桥 + 最后一条路由（2026-12-10，本刀）
+## 0.34 第六十九刀：Cuefield 入口桥 + 最后一条路由（2026-12-10，已提交 `1ddeb18`）
 
 `cuefield/mineradio-bridge.js`（717 行）→ `cuefield/mineradio_bridge.rs` 1,752 行，26 例真实 JS 录制回放；
 `/api/cuefield/transition` 从 501 桩变成真编排 —— **125/125 条 `/api` 全部接真 handler，0 条 501**。
@@ -1487,7 +1487,7 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **963 passed / 0 failed / 2 skipped**，exit 0 |
+| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **979 passed / 0 failed / 2 skipped**，exit 0 |
 | 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed**（本轮未重跑，未改壳） |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
@@ -1510,6 +1510,23 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 ⚠️ 核验 Rust 闸门时**不要把 cargo 接 `| tail`** —— 管道会吞掉真实退出码（曾误报 failed）。
 一律落到文件再解析：`> ztest/.gate-test.log 2>&1; echo EXIT=$?`（`/tmp` 在这台机器的沙箱里
 写不进去，2026-12-09 实测；用完 `rm -f` 掉，根目录不许留垃圾）。
+
+## 0.35 第七十刀：§3.2 偏差修正（2026-12-11，本刀）
+
+把 §3.2 里六条挂了很久的偏差逐条处理：四条修正、一条接真、一条判定不可移植。
+
+| 偏差 | 处理 |
+|---|---|
+| 音频 / 封面整段缓冲 | `mineradio-http` 新增 `request_stream`（只对响应头等 9 秒，正文 `bytes_stream` 边收边发）；`/api/audio`、`/api/cover` 的普通转发改流式，客户端断开即断上游。`/api/podcast/dj-beatmap` 仍整段缓冲。 |
+| 汽水 `#auth=` 加密音频 | `/api/audio` 识别 fragment：剥掉 `#auth=` 取明文 + 本地 `qishui_decrypt` 解密，96 MB LRU 缓存；解密失败回 502 `AUDIO_DECRYPT_FAILED`，不再静默吐密文。 |
+| `bytes=-500` | 改为 RFC 7233 后缀语义（最后 500 字节），越界/零后缀回 416。有意不再复刻 JS 的 bug，两版对同一请求会返回不同区间。 |
+| `localeCompare` 固定 zh-CN | 跟随宿主：`MINERADIO_LOCALE` → `LC_ALL`/`LC_COLLATE`/`LANG` → Windows `GetUserDefaultLocaleName` → zh-CN 兜底。 |
+| Spotify partner(pathfinder) 未接 | `spotify_partner_mod.rs` 实现 `Transport`/`Auth`（用户令牌 + 401 强刷）；10 个 handler 增加 `*_with_partner`：先 pathfinder，429 / `SPOTIFY_PARTNER_OWN_PLAYLIST` / `SPOTIFY_PARTNER_INVALID_ITEM` 不回退，其余回退 Web API；`/api/spotify/status` 的 `channel`/`partnerError` 用真实通道状态。 |
+| `track_v2` 原生签名 | 判定**不可移植**：`bdms.node` 是字节专有 N-API 二进制，仓库禁止分发；纯 Rust 无 Node ABI 宿主。§3.2 第 7 条已改写清楚；汽水歌词/直链继续走公开 SEO 兜底。 |
+
+测试增量：`audio_proxy` +4 单测、`js` locale +1、`spotify_extra` partner +7、server `spotify_partner_mod` +3，`audio_proxy_recorded` 的后缀用例改为断言修正后的语义。闸门 10/10，**979 tests**，parity 125/125 不变。
+
+踩到的坑：`status_fields` 在持锁状态下又调 `usable()` 重复加锁（std `Mutex` 不可重入），所有 Spotify 路由挂死 —— 改成单次快照读。
 
 ## 2. 已完成
 
@@ -1559,11 +1576,11 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 
 | crate | 行数 |
 |---|---:|
-| `mineradio-core` | 99,472（193 个 `.rs`，含测试） |
-| `mineradio-http` | 2,183 |
+| `mineradio-core` | 100,933（193 个 `.rs`，含测试） |
+| `mineradio-http` | 2,284 |
 | `mineradio-log` | 1,930 |
-| `mineradio-server` | 13,879（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
-| **合计** | **117,464 行 / 218 个 `.rs`** |
+| `mineradio-server` | 14,341（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
+| **合计** | **119,488 行 / 219 个 `.rs`** |
 
 测试资源：`mineradio-core` 下 **88 个集成测试文件 / 90 份 fixture**（另加一条
 `#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **82 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放、酷狗歌单 / 歌词 / 社交 / 播放、汽水歌单 / 剩余路由、Spotify 剩余路由、Cuefield 数据层十组录制器）。
@@ -1765,25 +1782,25 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 编排级回放（断言请求序列与最终应答）。`UpdateIo` 与 `SearchIo` 是同一套形状，
 后续平台搜索可以照抄。
 
-### 3.2 已知偏差（照抄 JS 行为，不要当 bug 修）
+### 3.2 已知偏差
 
-1. **音频 / 封面整段缓冲**：一首 40 MB FLAC 会整份进内存，首字节延迟 = 整首下载完。
-   流式化要给 `HttpClient` 加 `bytes_stream` 并重表达 Node 的空闲超时，独立一刀（P4 音频专项）。
-2. **汽水加密音频（URL 带 `#auth=`）没走本地解密**，按普通音频转发 → 该源可能放不出。
-   `qishui_decrypt` 已搬完，缺的是把它接到 `/api/audio`。
-3. **`bytes=-500` 被当成 `start=0,end=500`**：JS 的既有 bug，修了会让两版回不同字节区间。
-4. **`localeCompare` 的 locale 固定成 zh-CN**（第四十刀引入）：JS 用**宿主默认 locale**，
-   同一份数据在 zh-CN 与 en-US 机器上桶序不同。Rust 侧固定 zh-CN（录制机是 zh-CN、
-   产品面向中文用户、且 Rust 侧没有可靠的「当前 locale」来源）。后果：在一台 en-US 机器上，
-   Rust 的桶序会与那台机器上的 JS 不同 —— 这是显式选择，见 `js.rs` 里 `locale_compare` 的文档。
-5. **`pair` / `transition` 收到显式 `null` 时错误文本不同**：JS 抛 V8 的
-   `TypeError: Cannot read properties of null (reading '…')`（文本随 V8 版本变），
-   Rust 回稳定的 `CUEFIELD_NULL_ARGUMENT`。行为（拒绝 null）一致，只有消息不同。
-6. **`/api/update/latest` 的 `reason` 可能嵌 JSON 解析器错误文本**：JS 是 V8 的
-   `Expected property name or '}' in JSON at position 1`，Rust 是 serde 的
-   `key must be a string at line 1 column 2`。引擎不同无法逐字一致；这段文本只作诊断用
-   （前端不解析），行为（走 latest.yml 降级）完全一致。
+**已修正（第七十刀，2026-12-10）**
 
+1. ~~音频 / 封面整段缓冲~~：`/api/audio`、`/api/cover` 的普通转发改为流式（`HttpClient::request_stream`，只对响应头等 9 秒，正文边收边发，客户端断开即断上游）。`#auth=` 解密分支仍整段解密 —— 解密算法本身就是整体解码，无法边解边放。
+2. ~~汽水 `#auth=` 未本地解密~~：`/api/audio` 现在识别 fragment，剥离后取明文再本地 `qishui_decrypt` 解密，96 MB LRU 缓存；解密失败回 502 `AUDIO_DECRYPT_FAILED`（不会静默吐密文）。
+3. ~~`bytes=-500` 当成 `start=0,end=500`~~：改为 RFC 7233 后缀语义（最后 500 字节）；越界/零后缀回 416。这是**有意偏离** JS 的既有 bug —— 两版对同一请求会返回不同区间，见 `audio_proxy.rs` 的 `audio_range_plan` 文档。
+4. ~~`localeCompare` 固定 zh-CN~~：跟随宿主 locale（`MINERADIO_LOCALE` → `LC_ALL`/`LC_COLLATE`/`LANG` → Windows `GetUserDefaultLocaleName` → zh-CN 兜底），见 `js.rs` 的 `host_locale`。
+
+**仍存在（引擎差异，行为一致，无法逐字对齐）**
+
+5. `pair` / `transition` 收到显式 `null` 时错误文本不同：JS 抛 V8 的 `TypeError: Cannot read properties of null (reading '…')`，Rust 回稳定的 `CUEFIELD_NULL_ARGUMENT`。
+6. `/api/update/latest` 的 `reason` 可能嵌解析器错误文本：JS 是 V8 文本，Rust 是 serde 文本。只作诊断用，前端不解析。
+
+**不可移植（需官方专有二进制）**
+
+7. 汽水 `/luna/pc/track_v2` 的 `X-Helios` 签名：原版把专有 N-API 模块 `bdms.node`（字节二进制，仓库禁止提交与分发）`require()` 进 Node 生成签名。本仓库是纯 Rust，没有 Node ABI 宿主，`qishui_host` 的 `load_binding`/`generate_signature` 因此是显式桩。后果：汽水歌词与直链只走公开 SEO 通道（与 JS 的兜底路径一致），登录态专属音质/歌词拿不到。**这不是“还没搬”，是搬不了**，除非允许随包分发官方二进制或引入 Node 运行时。
+
+Spotify 的 partner(pathfinder) 通道已接（第七十刀）：有用户令牌时先走 pathfinder，按 JS 规则 429 / OWN_PLAYLIST / INVALID_ITEM 不回退，其余错误回退 Web API。
 ### 3.3 后续阶段
 
 | 阶段 | 内容 | 状态 |

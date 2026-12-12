@@ -2253,6 +2253,7 @@ dependencies = [
  "tokio-tungstenite",
  "unicode-normalization",
  "url",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2276,6 +2277,7 @@ dependencies = [
 name = "mineradio-http"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "futures-util",
  "reqwest",
  "rustls",
