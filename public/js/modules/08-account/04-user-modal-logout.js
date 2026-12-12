@@ -42,6 +42,25 @@ var logoutAllAccountsResetBusy = false;
 var logoutAllAccountsResetConfirmUntil = 0;
 var logoutAllAccountsResetConfirmTimer = null;
 
+// 单平台退出会同时调「服务端 logout + 桥的 clear<Provider>MusicLogin」：前者清 cookie 文件，
+// 后者清 WebView2 里的登录 cookie。全部退出原来只调服务端，WebView2 里的会话还在，
+// 下次打开登录窗就被旧会话自动登回去。这里把同一组桥命令补进全部退出。
+function clearDesktopProviderLogin(provider) {
+  var desktopWindow = (typeof window !== 'undefined' && window.desktopWindow) || null;
+  if (!desktopWindow) return Promise.resolve();
+  var command = provider === 'netease' ? 'clearNeteaseMusicLogin'
+    : provider === 'qq' ? 'clearQQMusicLogin'
+      : provider === 'kugou' ? 'clearKugouMusicLogin'
+        : provider === 'qishui' ? 'clearQishuiMusicLogin'
+          : provider === 'spotify' ? 'clearSpotifyMusicLogin' : '';
+  if (!command || typeof desktopWindow[command] !== 'function') return Promise.resolve();
+  try {
+    return Promise.resolve(desktopWindow[command]()).catch(function () { });
+  } catch (error) {
+    return Promise.resolve();
+  }
+}
+
 function clearLogoutAllAccountsResetConfirmation() {
   logoutAllAccountsResetConfirmUntil = 0;
   if (logoutAllAccountsResetConfirmTimer) {
@@ -113,7 +132,12 @@ async function logoutAllAccountsAndResetEasterEgg() {
       apiJson('/api/logout'),
       apiJson('/api/qq/logout'),
       apiJson('/api/kugou/logout'),
-      apiJson('/api/qishui/logout')
+      apiJson('/api/qishui/logout'),
+      clearDesktopProviderLogin('netease'),
+      clearDesktopProviderLogin('qq'),
+      clearDesktopProviderLogin('kugou'),
+      clearDesktopProviderLogin('qishui'),
+      clearDesktopProviderLogin('spotify')
     ]);
     var result = await requestLoginEasterEggReplayReset();
     if (!result || !result.ok || result.unlocked || result.resetComplete === false) {

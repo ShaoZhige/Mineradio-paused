@@ -2270,3 +2270,17 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
 - 顺带：`tests/spotify-bundled-login.test.js` 在仓库根真实存在 `.spotify-credentials.json`
   （应用内保存 Spotify 凭据后产生）时会误判 `configSource`，改为测试期间临时挪开、退出还原。
 - 闸门：10/10，**1224 tests**；bridge 130/130、parity 125/125 不变。
+
+## 0.49 第八十二刀：全部退出没清 WebView2 登录态（2026-12-12，本刀提交）
+
+- 现象：单平台「退出」能真正清掉登录（下次要重新扫码），但「全部退出」后下次打开登录窗会
+  自动登回旧账号（用户 2026-12-12 报告）。
+- 根因：单平台退出走「服务端 logout + 桥 `clear<Provider>MusicLogin`」两半——服务端清
+  cookie 文件，桥清 WebView2 profile 里的登录 cookie；「全部退出」（`logoutAllAccountsAndResetEasterEgg`）
+  只调了四个服务端 logout，没调桥的 clear，WebView2 里的会话还在。
+- 修复：`public/js/modules/08-account/04-user-modal-logout.js` 增加 `clearDesktopProviderLogin()`
+  （按 provider 调 `clearNetease/QQ/Kugou/Qishui/SpotifyMusicLogin`，带存在性判断，Electron 下自然 no-op），
+  并把它并入全部退出的 `Promise.allSettled`。
+- 偏差：这是对冻结前端（v3.3.0）的**有意修补**（Electron 同样存在该 bug，但 Electron 没有这些桥命令，
+  行为保持原样）；已在 HANDOFF §20 记录。
+- 验证：`node --check` 通过；全量闸门 10/10（js 步骤含 provider 静态检查），1224 tests 不变。

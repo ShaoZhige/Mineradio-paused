@@ -272,3 +272,10 @@ cuefield（3~4 刀）→ custom-source（先拍板架构）。
 - 测试：新增 `check_sees_cookie_patched_by_host_mid_check`；`qishui_qr_login` 2/2。
 - 闸门 10/10、1224 tests；另修 `tests/spotify-bundled-login.test.js` 对真实
   `.spotify-credentials.json` 的非隔离假设（临时挪开/还原）。
+
+## 20. 2026-12-12 晚间补记：全部退出的 WebView2 清理
+
+- 单平台退出 = 服务端 logout（清文件）+ 桥 `clear<Provider>MusicLogin`（清 WebView2 cookie）；
+- 「全部退出」原来只发四个服务端 logout，桥命令没发 → WebView2 旧会话残留 → 下次自动登录。
+- 已在 `public/js/modules/08-account/04-user-modal-logout.js` 补 `clearDesktopProviderLogin()` 并并入
+  全部退出；这是对冻结前端的**有意修补**（Electron 行为不变，因为它没有这些桥命令）。
