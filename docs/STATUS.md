@@ -2453,4 +2453,5 @@ WPE 协议已用本机真实库补验（24 个项目：预览 `<img>` 1024×1024
   4. `p3/desktop.rs` 进整桌模式剥一次 + 350ms 后再剥一次（覆盖 DWM 的异步重画）。
 - **验证**：debug 构建真机铺到桌面（截图 `D:/Temp/fix8.png`），顶部干净无条；退出整桌正常。闸门 10/10（1224 tests）。
 - 新 feature：`mineradio-native` 打开 `Win32_UI_Controls`（`MARGINS`）。
+- 观测：`app.log` 新增 `desktop-mode`（enabled/disabled、mode、hwnd）与 `desktop-mode-strip`（when=enter/delayed、applied）事件，下次再复现可以直接看这两类事件。
 - 若用户在**共存模式**下不触发（那是 SetParent 进 DefView，没有顶层窗口 frame），但覆盖层是默认路径，仍必须修。

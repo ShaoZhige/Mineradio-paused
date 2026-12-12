@@ -554,15 +554,44 @@ fn enable_mode_inner(window: &WebviewWindow, payload: Option<Value>) -> Result<(
         // 透明覆盖层 resize 之后系统可能重算出非客户区，DWM 会把标题栏画成
         // 「Mineradio」灰条（用户反馈：整桌模式顶部时有时无）。这里剥一次，
         // 再延迟剥一次：DWM 的 frame 重画是异步的，resize 之后还会再画一遍。
-        let _ = mineradio_native::dwm::strip_caption(hwnd);
+        let stripped = mineradio_native::dwm::strip_caption(hwnd);
+        crate::log_app(
+            "desktop-mode-strip",
+            mineradio_log::Fields::new()
+                .num("hwnd", hwnd as i64)
+                .bool("applied", stripped)
+                .str("when", "enter"),
+        );
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(350));
-            let _ = mineradio_native::dwm::strip_caption(hwnd);
+            let again = mineradio_native::dwm::strip_caption(hwnd);
+            crate::log_app(
+                "desktop-mode-strip",
+                mineradio_log::Fields::new()
+                    .num("hwnd", hwnd as i64)
+                    .bool("applied", again)
+                    .str("when", "delayed"),
+            );
         });
         let _ = window.show();
         runtime_guard.desktop_icons_visible = native::list_view_visible();
     }
 
+    crate::log_app(
+        "desktop-mode",
+        mineradio_log::Fields::new()
+            .str("phase", "enabled")
+            .str(
+                "mode",
+                if mode == DesktopMode::Coexist {
+                    "coexist"
+                } else {
+                    "overlay"
+                },
+            )
+            .bool("passive", passive)
+            .num("hwnd", hwnd as i64),
+    );
     runtime_guard.enabled = true;
     runtime_guard.interactive = !passive;
     runtime_guard.phase = if passive { "passive" } else { "interactive" };
@@ -636,6 +665,14 @@ fn disable_mode_inner(window: &WebviewWindow) -> Result<bool, String> {
 
     restore_window(window, &snapshot);
 
+    crate::log_app(
+        "desktop-mode",
+        mineradio_log::Fields::new()
+            .str("phase", "disabled")
+            .bool("restored", restored)
+            .str("error", error.clone().unwrap_or_default())
+            .num("hwnd", hwnd as i64),
+    );
     guard.enabled = false;
     guard.interactive = false;
     guard.mode = DesktopMode::Disabled;

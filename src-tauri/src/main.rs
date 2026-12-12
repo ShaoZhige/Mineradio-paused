@@ -192,6 +192,17 @@ fn startup_qa_settings() -> StartupQa {
     }
 }
 
+/// 进程级 app logger。`setup` 之前就要能用（例如桌面模式进入时的抓痕），
+/// 所以放在 static 里而不是 managed state。
+static APP_LOGGER: std::sync::OnceLock<Option<Arc<Logger>>> = std::sync::OnceLock::new();
+
+/// 往 `%APPDATA%\Mineradio\app.log` 写一条 JSON 事件（和 Electron 版同一份文件/格式）。
+pub(crate) fn log_app(event: &str, fields: Fields) {
+    if let Some(Some(logger)) = APP_LOGGER.get() {
+        logger.info(event, fields);
+    }
+}
+
 fn main() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -214,6 +225,7 @@ fn main() {
     if logger.is_none() {
         eprintln!("[mineradio] 找不到 %APPDATA%，本次运行不落日志");
     }
+    let _ = APP_LOGGER.set(logger.clone());
 
     // 登录彩蛋门：服务端在**启动时**读一次这个环境变量，为空就恒放行
     // （见 `mineradio-server` 的 `gate_file_from_env`）。必须在起服务之前设好，
