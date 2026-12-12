@@ -14,19 +14,23 @@
 //! | `cuefield/musical-profile.js` | [`musical_profile`] |
 //! | `cuefield/boundary-evidence.js` | [`boundary_evidence`] |
 //! | `cuefield/bridge-planner.js` | [`bridge_planner`] |
+//! | `cuefield/mineradio-bridge.js` | [`mineradio_bridge`] |
 //! | `cuefield/transition-window-planner.js` | [`transition_window_planner`] |
 //!
 //! 行为由 `scripts/record-cuefield-data.js` / `scripts/record-cuefield-candidates.js` /
-//! `scripts/record-cuefield-transition-parts.js` / `scripts/record-cuefield-windows.js`
+//! `scripts/record-cuefield-transition-parts.js` / `scripts/record-cuefield-windows.js` /
+//! `scripts/record-cuefield-bridge.js`
 //! 录下的 fixture
 //! （`crates/mineradio-core/tests/fixtures/cuefield-data-cases.jsonl`、
 //! `crates/mineradio-core/tests/fixtures/cuefield-candidates-cases.jsonl`、
 //! `crates/mineradio-core/tests/fixtures/cuefield-transition-parts-cases.jsonl`、
-//! `crates/mineradio-core/tests/fixtures/cuefield-windows.jsonl`）钉住，
+//! `crates/mineradio-core/tests/fixtures/cuefield-windows.jsonl`、
+//! `crates/mineradio-core/tests/fixtures/cuefield-bridge.jsonl`）钉住，
 //! 回放测试是 `crates/mineradio-core/tests/cuefield_data_recorded.rs`、
 //! `crates/mineradio-core/tests/cuefield_candidates_recorded.rs`、
-//! `crates/mineradio-core/tests/cuefield_transition_parts_recorded.rs` 与
-//! `crates/mineradio-core/tests/cuefield_windows_recorded.rs`。
+//! `crates/mineradio-core/tests/cuefield_transition_parts_recorded.rs`、
+//! `crates/mineradio-core/tests/cuefield_windows_recorded.rs` 与
+//! `crates/mineradio-core/tests/cuefield_bridge_recorded.rs`。
 //! 约定：JS 返回的 JSON 结构与这里的 `serde_json::Value` **逐字段相等**，
 //! 数字一律经 [`crate::js::json_number`] 落成「整数值写成整数」的形态
 //! （`JSON.stringify(1.0)` 是 `"1"`，`serde_json` 的 `1.0f64` 是 `"1.0"`）。
@@ -40,6 +44,7 @@ pub mod bridge_planner;
 pub mod cue_profile;
 pub mod lrc_anchors;
 pub mod lyric_link;
+pub mod mineradio_bridge;
 pub mod musical_profile;
 pub mod planner_contracts;
 pub mod recipe_planner;
@@ -60,6 +65,9 @@ pub use lrc_anchors::{
     normalize_text, parse_lrc,
 };
 pub use lyric_link::score_lyric_link;
+pub use mineradio_bridge::{
+    build_live_tail_evidence, plan_cuefield_transition_from_cache, BeatMapCache,
+};
 pub use musical_profile::{
     build_musical_profile, compare_local_musical_windows, compare_musical_profiles,
     distance_to_window, estimate_key, key_compatibility, nearest_reliable_window,

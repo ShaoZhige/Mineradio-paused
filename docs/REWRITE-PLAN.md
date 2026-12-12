@@ -4632,3 +4632,44 @@ body(fromKey,toKey,fromLrc,toLrc,exitBias,maxEntryTime,recentRecipes,
 `bridge-planner.js` 202 → `bridge_planner.rs` 567；录制 32 例（9 首歌真实链，729 KB）。
 顺带修了第六十七刀 `pick_anchors` 的 `null`/`undefined` 混淆（`null &&` 得 0，不是 fallback，
 证据见 STATUS §0.33）。最后一个：`mineradio-bridge.js`（717）+ 路由接线 = 第六十九刀。
+
+## 附录 O：Cuefield 入口桥 + 最后一条路由（第六十九刀，2026-12-10）
+
+**目标**：把 `cuefield/mineradio-bridge.js`（717 行）搬成 Rust，并让
+`POST /api/cuefield/transition` 从 501 桩变成真编排 —— 完成后 125/125，0 条 501。
+
+**落地**：
+
+- `crates/mineradio-core/src/cuefield/mineradio_bridge.rs` 1,752 行：
+  `planCuefieldTransitionFromCache` / `buildLiveTailEvidence` / `analyzeCacheEntry` /
+  compact 助手 / `transitionDiagnostics` / `applyBridgePlan`。复用 data / candidates /
+  window / recipe 四层，不复制已搬函数。
+- `pub trait BeatMapCache { fn read(&self, key: &str) -> Option<Value>; }`：JS 的
+  `readBeatMapCache` 由宿主注入；`plan_cuefield_transition_from_cache(cache: &dyn BeatMapCache, args: &Value)`。
+  错误通道：`Err("BEATMAP_CACHE_MISS:<key>")`、`Err("CUEFIELD_CACHE_KEYS_REQUIRED")`。
+- 录制：`scripts/record-cuefield-bridge.js` 219 行，26 例（22 plan + 4 tail），
+  fixture 645,712 字节；`BeatMapCache` 由行内 `cache` 现造，不依赖磁盘缓存。
+  map 用 12 槽稀疏数组 beats 压体积（上游 `normalizeMineradioBeatMap` 接受）。
+- 回放：`tests/cuefield_bridge_recorded.rs` 187 行，逐 `Value` 全等，mutation 反证
+  （改 `chosen.score` 0.001 → FAIL，改回全绿）。
+- 路由：`handlers.rs` 新增 `FileBeatMapCache` + `cuefield_transition` + 分发一臂 +
+  body 白名单；参数 clamp 照抄 `server.js`：`exitBias || 'late'`、
+  `maxEntryTime = Math.max(8, Math.min(32, Number(x) || 32))`、`recentRecipes.slice(-2)`、
+  `forceRegenerate` / `enableLiveEndCrossfadeFallback` 严格 `=== true`。
+  缺键 400、缓存缺失 400（只回 code，不回 key）、非 POST 由守卫先 405。
+
+**这个仓库特有的坑**：
+
+1. `args` 里 `undefined` 不可表示：桥接内部对「缺键」与「显式 null」的处理不同
+   （`null &&` 得 null，`Number(null)=0`）。录制端 `roundTrip` 已把 undefined 落成
+   丢键/ null，桥接再按 `get`/`is_some` 区分，不要在路由层补 null。
+2. `analyzeCacheEntry` 会原地改写 `from.structureMap.protectedUntil`（`resolveListeningFloor`
+   的副作用），下游 `chosen.protectedUntil` 与 artifact 都读它；移植时保留副作用。
+3. `trustedExecutableWindowPlan` 在当前 `section-candidates` 下恒 false（48 例穷举），
+   `preserved-current-plan` 与 `UNEXPECTED_FALLBACK_RECIPE` 在 JS 侧同样不可达，
+   不要为它们造假 fixture。
+4. 缓存文件坏 JSON：JS `JSON.parse` 抛错 → 路由 400；Rust trait 只回 `Option`，
+   坏文件当 miss（偏差，已在 `FileBeatMapCache` 文档里注明）。
+5. 旧测试把 `/api/cuefield/transition` 当 501 样例（`serves_index_and_stubs_api` 与
+   登录门测试），接真后要同步改成 400；`parity-status.js` 的 §0 正则要求
+   `**N 条**接了真实 handler` 与 `其余 N 条` 的字样，改状态页时按正则写。

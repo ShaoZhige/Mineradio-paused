@@ -1011,25 +1011,59 @@ mod tests {
             "首页内容不对"
         );
 
-        // cuefield 过渡仍是 501 桩（这条路由只有 POST 才过方法守卫，GET 会先拿 405）。
-        let (status, _, body) = request_method(
-            port,
-            &format!("127.0.0.1:{port}"),
-            "POST",
-            "/api/cuefield/transition",
-            &[],
-        )
-        .await;
-        assert_eq!(status, 501, "未搬移的接口应 501");
-        let body = String::from_utf8_lossy(&body);
+        // /api/cuefield/transition 现在是真的编排；空体缺 fromKey/toKey → 400。
+        let host = format!("127.0.0.1:{port}");
+        let (status, _, body) =
+            request_body(port, &host, "POST", "/api/cuefield/transition", "").await;
+        assert_eq!(status, 400, "缺缓存键应 400");
         assert!(
-            body.contains("\"reason\":\"NOT_IMPLEMENTED\""),
-            "桩应答缺少 reason：{body}"
+            String::from_utf8_lossy(&body).contains("CUEFIELD_CACHE_KEYS_REQUIRED"),
+            "错误码不对：{}",
+            String::from_utf8_lossy(&body)
         );
+
+        handle.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `/api/cuefield/transition`：缓存缺失、键缺失、方法守卫。
+    ///
+    /// 缓存目录钉在空临时目录，所以两个 key 齐全时必然是 miss：编排层抛
+    /// `BEATMAP_CACHE_MISS:<key>`，路由按 JS 的 `err.code` 只回 `BEATMAP_CACHE_MISS`。
+    #[tokio::test]
+    async fn cuefield_transition_route_reports_cache_misses() {
+        let dir = fixture_dir();
+        let handle = start_with_beat_cache(dir.clone(), dir.join("beatmaps"))
+            .await
+            .unwrap();
+        let port = handle.addr.port();
+        let host = format!("127.0.0.1:{port}");
+
+        // 1) 缺 fromKey/toKey：编排层先拒（与 JS 的 CUEFIELD_CACHE_KEYS_REQUIRED 一致）。
+        let (status, _, body) =
+            request_body(port, &host, "POST", "/api/cuefield/transition", "").await;
+        assert_eq!(status, 400, "缺键应 400");
         assert!(
-            body.contains("/api/cuefield/transition"),
-            "桩应答应回报请求路径：{body}"
+            String::from_utf8_lossy(&body).contains("CUEFIELD_CACHE_KEYS_REQUIRED"),
+            "错误码不对：{}",
+            String::from_utf8_lossy(&body)
         );
+
+        // 2) 键齐全但缓存空：BEATMAP_CACHE_MISS（key 只留在 message 里，不进应答）。
+        let payload = r#"{"fromKey":"from-a","toKey":"to-b","exitBias":"early","maxEntryTime":999,"recentRecipes":[1,2,3]}"#;
+        let (status, _, body) =
+            request_body(port, &host, "POST", "/api/cuefield/transition", payload).await;
+        assert_eq!(status, 400, "缓存缺失应 400");
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("\"ok\":false"), "{text}");
+        assert!(text.contains("BEATMAP_CACHE_MISS"), "{text}");
+        assert!(!text.contains("from-a"), "缓存 key 不应回给前端：{text}");
+
+        // 3) GET 先被方法守卫拦下（405 body 由路由表提供）。
+        let (status, _, body) =
+            request_method(port, &host, "GET", "/api/cuefield/transition", &[]).await;
+        assert_eq!(status, 405, "GET 应 405");
+        assert!(String::from_utf8_lossy(&body).contains("METHOD_NOT_ALLOWED"));
 
         handle.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
@@ -1286,7 +1320,10 @@ mod tests {
         // 3) 不受保护的路由不看门（POST 才过方法守卫，GET 是 405）
         let (status, _, _) =
             request_method(port, &host, "POST", "/api/cuefield/transition", &[]).await;
-        assert_eq!(status, 501, "门只管 8 条登录路由");
+        assert_eq!(
+            status, 400,
+            "门只管 8 条登录路由（这条走到真 handler，缺键 400）"
+        );
 
         handle.shutdown().await;
 

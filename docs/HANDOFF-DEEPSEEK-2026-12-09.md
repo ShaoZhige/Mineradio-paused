@@ -8,13 +8,13 @@
 
 ## 1. 一句话状态
 
-分支 `tauri-rewrite`，HEAD = 本刀提交 `feat(server): 接 Spotify 设置诊断路由`（`git log -1 --format=%h` 即得）；上一刀 `11578de`（客户机 10 条 CDP 路由）已推送；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；**Spotify 第七刀 / 第六十一刀（客户机 10 条 CDP 路由）`11578de`；第六十二刀（设置诊断）`64ca162`；第六十三刀（自定义音源转发）`56e9c5c`**；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`），
+分支 `tauri-rewrite`，HEAD = 本刀提交 `feat(server): 接 Cuefield 入口桥与最后一条路由`（`git log -1 --format=%h` 即得）；上一刀 `11578de`（客户机 10 条 CDP 路由）已推送；汽水四刀已提交（`3e5d66c`/`eff5645`）；Spotify 第六十刀已提交（`13d6e4f`）；**Spotify 第七刀 / 第六十一刀（客户机 10 条 CDP 路由）`11578de`；第六十二刀（设置诊断）`64ca162`；第六十三刀（自定义音源转发）`7b6478d`**；酷狗五批全部已提交（K1 `b390760`、歌词 `46c7e37`、K3 `64aa15a`、`song/url` `fd2bb9b`）；Cuefield 六刀已提交（`fd10c40` `eb41800` `e17be73` `3bd2b40` `841c560`，入口桥本刀），
 **汽水 14 条路由（第五十八/五十九刀）已提交并推送**（`qishui_library.rs` + `qishui_extra.rs`）。
-Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 124 / 125 条**，剩 1 条 501 桩
-（`spotify/setup/diagnostics` + `cuefield/transition` + `custom-source/resolve`）。
+Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 125 / 125 条，0 条 501 桩**
+（Cuefield 入口桥与 `custom-source/resolve` 均已接真编排）。
 网易云系**清零**，**QQ 系清零**，**酷狗系清零**，**汽水系清零**（数据读 14 条全接；`track_v2` 原生签名接口不搬，SEO 兜底），
-**Spotify 系只剩 `setup/diagnostics` 一条**（Web API 14 条 + 客户机 10 条已接）。
-四 crate 全量测试 **以闸门实跑为准**（本轮闸门 946 passed；四 crate 全量见下 §3 回填），一致性脚本 **76/76**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
+**Spotify 系清零**（Web API 14 条 + 客户机 10 条 + 设置诊断均已接）。
+四 crate 全量测试 **以闸门实跑为准**（本轮闸门 963 passed），一致性脚本 **82/82**（本机 `dj:check` 为既存漂移，与本轮无关），`test:ci` 194，`check:quick` 通过。
 
 ## 2. 目录与入口（三分钟上手）
 
@@ -22,7 +22,7 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 124
 <workspace>\                           ← 外层工作区（不是仓库，只有一个说明 md）
 └── Mineradio-paused-main\             ← ★ 仓库根，所有命令都在这里跑（本机是 E:\Mineradio-paused-main\Mineradio-paused-main）
     ├── crates/
-    │   ├── mineradio-core\            ← 纯逻辑，97,716 行（含测试），191 个 .rs，业务都在这里
+    │   ├── mineradio-core\            ← 纯逻辑，99,472 行（含测试），193 个 .rs，业务都在这里
     │   ├── mineradio-server\          ← axum 路由层，9,893 行（handlers.rs 是主体）
     │   ├── mineradio-http\  mineradio-log\  mineradio-desktop\ (Tauri 壳)
     ├── server\                        ← **Electron 时代的 JS 后端，仍然是最好的行为参照**
@@ -43,10 +43,10 @@ Tauri 重写的「按文件搬迁」全部完成，**服务端 parity 完成 124
 
 | 项 | 命令 | 期望 |
 |---|---|---|
-| Rust 测试 | `node scripts/gate.js`（nextest 全量） | 958 passed / 0 failed / 2 skipped |
+| Rust 测试 | `node scripts/gate.js`（nextest 全量） | 963 passed / 0 failed / 2 skipped |
 | 格式 | `cargo fmt --all --check` | 干净 |
 | 静态检查 | `cargo clippy -p mineradio-core -p mineradio-server -p mineradio-http -p mineradio-log --all-targets -- -D warnings` | 干净 |
-| 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 81/81（同上：`dj:check` 既存漂移），约 26 s |
+| 一致性脚本 | `node ztest/run-all-checks.js`（或逐个 `npm run *:check`） | 82/82（同上：`dj:check` 既存漂移），约 40 s |
 | 前端 / Node | `npm run test:ci` | 194 passed，约 60 s |
 | 守卫 | `npm run check:quick` | All checks passed |
 | 桌面壳 | `cargo test -p mineradio-desktop` | 33 passed |

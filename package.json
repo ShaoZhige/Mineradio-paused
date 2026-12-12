@@ -165,7 +165,9 @@
     "cuefieldrecipes:record": "node scripts/record-cuefield-recipes.js --write",
     "cuefieldrecipes:check": "node scripts/record-cuefield-recipes.js --check",
     "cuefieldwindows:record": "node scripts/record-cuefield-windows.js --write",
-    "cuefieldwindows:check": "node scripts/record-cuefield-windows.js --check"
+    "cuefieldwindows:check": "node scripts/record-cuefield-windows.js --check",
+    "cuefieldbridge:record": "node scripts/record-cuefield-bridge.js --write",
+    "cuefieldbridge:check": "node scripts/record-cuefield-bridge.js --check"
   },
   "build": {
     "appId": "com.mineradio.desktop",

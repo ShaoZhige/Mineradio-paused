@@ -203,6 +203,8 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
             && method == Method::POST)
         // 自定义音源解析是 POST JSON（缺体按空对象，与 JS 的 readRequestBody 一致）。
         || (path == "/api/custom-source/resolve" && method == Method::POST)
+        // 切歌过渡也是 POST JSON（GET 会在方法守卫处先拿 405）。
+        || (path == "/api/cuefield/transition" && method == Method::POST)
         // 汽水剩余路由里只有这 5 条 POST 要读体（signature 两条无体）。
         || ((path == "/api/qishui/song/comments"
             || path == "/api/qishui/song/like"
@@ -446,6 +448,7 @@ pub(crate) async fn dispatch(state: &AppState, req: axum::extract::Request) -> O
         "/api/logout" => Some(netease_logout(state).await),
         "/api/cuefield/feedback" => Some(cuefield_feedback(state, &method, body.as_deref())),
         "/api/custom-source/resolve" => Some(custom_source_resolve(body.as_deref()).await),
+        "/api/cuefield/transition" => Some(cuefield_transition(state, body.as_deref())),
         "/api/update/download"
         | "/api/update/download/status"
         | "/api/update/patch"
@@ -5173,6 +5176,110 @@ fn cuefield_feedback(state: &AppState, method: &Method, body: Option<&[u8]>) -> 
             json!({ "ok": false, "error": "METHOD_NOT_ALLOWED" }),
             StatusCode::METHOD_NOT_ALLOWED,
         ),
+    }
+}
+
+/// `readBeatMapCache(key)` 的宿主实现：读 beat 缓存目录里的 `<label>-<hash>.json`。
+///
+/// JS 在 `JSON.parse` 失败时抛错（路由 400）；这里把坏文件当 miss。差异只在"缓存文件
+/// 损坏"这一种情况：JS 回 `CUEFIELD_TRANSITION_FAILED`（V8 的 SyntaxError 文本），
+/// 我们回 `BEATMAP_CACHE_MISS:<key>`。
+struct FileBeatMapCache {
+    dir: String,
+}
+
+impl mineradio_core::cuefield::mineradio_bridge::BeatMapCache for FileBeatMapCache {
+    fn read(&self, key: &str) -> Option<Value> {
+        let file_name = beat_map_cache_file_name(&Value::String(key.to_string()))?;
+        let text = std::fs::read_to_string(std::path::Path::new(&self.dir).join(file_name)).ok()?;
+        let raw: Value = serde_json::from_str(&text).ok()?;
+        // `return raw && raw.map ? raw : null;`
+        raw.get("map").is_some().then_some(raw)
+    }
+}
+
+/// `/api/cuefield/transition`：`server.js` 的过渡编排入口（只 POST）。
+///
+/// 参数 clamp 在路由层（与 JS 逐字对齐）：`exitBias` 假值→`late`、
+/// `maxEntryTime` 按 `Number(x) || 32` 再夹到 [8,32]、`recentRecipes` 只留最后两条、
+/// 两个开关要求严格 `=== true`。缓存经 [`FileBeatMapCache`] 注入，编排本身不碰磁盘。
+fn cuefield_transition(state: &AppState, body: Option<&[u8]>) -> Response {
+    use mineradio_core::cuefield::mineradio_bridge::plan_cuefield_transition_from_cache;
+    use mineradio_core::js::{js_number, js_string, js_truthy};
+
+    let body: Value = body
+        .and_then(|bytes| serde_json::from_slice(bytes).ok())
+        .unwrap_or_else(|| json!({}));
+    let mut args = Map::new();
+    // JS 的 `body.fromKey` 等在 JSON 里可能是显式 null；原样带过去，缺失就不放键。
+    for key in [
+        "fromKey",
+        "toKey",
+        "fromLrc",
+        "toLrc",
+        "minimumListenUntil",
+        "boundaryEvidence",
+        "tailEvidence",
+    ] {
+        if let Some(value) = body.get(key) {
+            args.insert(key.to_string(), value.clone());
+        }
+    }
+    // `body.exitBias || 'late'`
+    let exit_bias = match body.get("exitBias") {
+        Some(value) if js_truthy(value) => js_string(value),
+        _ => "late".to_string(),
+    };
+    args.insert("exitBias".to_string(), Value::String(exit_bias));
+    // `Math.max(8, Math.min(32, Number(body.maxEntryTime) || 32))`
+    let max_entry_time = match body.get("maxEntryTime") {
+        Some(value) => {
+            let number = js_number(value);
+            if number.is_finite() && number != 0.0 {
+                number
+            } else {
+                32.0
+            }
+        }
+        None => 32.0,
+    };
+    args.insert(
+        "maxEntryTime".to_string(),
+        json!(max_entry_time.clamp(8.0, 32.0)),
+    );
+    // `Array.isArray(...) ? body.recentRecipes.slice(-2) : []`
+    let recipes = body
+        .get("recentRecipes")
+        .and_then(Value::as_array)
+        .map(|items| items[items.len().saturating_sub(2)..].to_vec())
+        .unwrap_or_default();
+    args.insert("recentRecipes".to_string(), Value::Array(recipes));
+    for key in ["forceRegenerate", "enableLiveEndCrossfadeFallback"] {
+        args.insert(
+            key.to_string(),
+            Value::Bool(body.get(key).and_then(Value::as_bool) == Some(true)),
+        );
+    }
+
+    let platform = path_platform();
+    let cache = FileBeatMapCache {
+        dir: beat_cache_dir(state, platform),
+    };
+    match plan_cuefield_transition_from_cache(&cache, &Value::Object(args)) {
+        Ok(plan) => send_json(plan, StatusCode::OK),
+        // JS 是 `err.code || err.message || 'CUEFIELD_TRANSITION_FAILED'`。
+        // 我们的 `Err` 是 message；`BEATMAP_CACHE_MISS:<key>` 的 code 取前缀。
+        Err(error) => {
+            let code = if error.starts_with("BEATMAP_CACHE_MISS") {
+                "BEATMAP_CACHE_MISS".to_string()
+            } else {
+                error
+            };
+            send_json(
+                json!({ "ok": false, "error": code }),
+                StatusCode::BAD_REQUEST,
+            )
+        }
     }
 }
 
