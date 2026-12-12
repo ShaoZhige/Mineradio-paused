@@ -404,12 +404,12 @@ fn main() {
                 // 点桌面图标/别的窗口转移焦点，顶部就冒出「Mineradio」窗框）。
                 // 每次激活/失活都重新剥一次，代价只有一次 SetWindowPos。
                 window.on_window_event(|event| {
-                    if !matches!(
-                        event,
-                        tauri::WindowEvent::Focused(true) | tauri::WindowEvent::Focused(false)
-                    ) {
-                        return;
-                    }
+                    let tag = match event {
+                        tauri::WindowEvent::Focused(true) => "focus",
+                        tauri::WindowEvent::Focused(false) => "blur",
+                        tauri::WindowEvent::Resized(_) => "resized",
+                        _ => return,
+                    };
                     let Some(raw) = p3::window::main_hwnd() else {
                         return;
                     };
@@ -419,15 +419,20 @@ fn main() {
                         Fields::new()
                             .num("hwnd", raw as i64)
                             .bool("applied", applied)
-                            .str(
-                                "when",
-                                if matches!(event, tauri::WindowEvent::Focused(true)) {
-                                    "focus"
-                                } else {
-                                    "blur"
-                                },
-                            ),
+                            .str("when", tag),
                     );
+                    // DWM 的 frame 重画是异步的，聚焦/缩放后 150ms 再补一刀。
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                        let again = mineradio_native::dwm::strip_caption(raw);
+                        log_app(
+                            "desktop-mode-strip",
+                            Fields::new()
+                                .num("hwnd", raw as i64)
+                                .bool("applied", again)
+                                .str("when", "delayed"),
+                        );
+                    });
                 });
             } else {
                 println!("[mineradio] setup：拿不到主窗口 HWND，跳过 DWM 圆角");

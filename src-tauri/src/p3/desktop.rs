@@ -431,6 +431,23 @@ fn restore_window(window: &WebviewWindow, snapshot: &WindowSnapshot) {
 // 进入 / 退出
 // ---------------------------------------------------------------------------
 
+/// 任何可能让 DWM 重画非客户区的窗口操作之后都补一刀。
+/// 用户复现：锁定软件操作开关、焦点转移、重新显示窗口都会让「Mineradio」
+/// 窗框回来 —— 与其逐条追事件，不如在这些命令返回前统一剥一次（幂等）。
+pub(crate) fn strip_now(tag: &str) {
+    let Some(raw) = crate::p3::window::main_hwnd() else {
+        return;
+    };
+    let applied = mineradio_native::dwm::strip_caption(raw);
+    crate::log_app(
+        "desktop-mode-strip",
+        mineradio_log::Fields::new()
+            .num("hwnd", raw as i64)
+            .bool("applied", applied)
+            .str("when", tag),
+    );
+}
+
 fn enable_mode(app: &AppHandle, window: &WebviewWindow, payload: Option<Value>) -> Value {
     match enable_mode_inner(window, payload) {
         Ok(()) => {

@@ -326,6 +326,7 @@ pub fn toggle_maximize(window: WebviewWindow) -> Value {
     }
     let fullscreen = window.is_fullscreen().unwrap_or(false);
     apply_native_corner(!fullscreen);
+    crate::p3::desktop::strip_now("toggle-maximize");
     crate::commands::window_get_state(window)
 }
 
@@ -338,6 +339,7 @@ pub fn exit_fullscreen_windowed(window: WebviewWindow) -> Value {
         let _ = window.set_fullscreen(false);
     }
     apply_native_corner(true);
+    crate::p3::desktop::strip_now("exit-fullscreen-windowed");
     crate::commands::window_get_state(window)
 }
 
@@ -346,6 +348,11 @@ pub fn exit_fullscreen_windowed(window: WebviewWindow) -> Value {
 /// exitFullscreenWindowed 处理，这里只 unminimize）。
 pub fn restore_window(window: WebviewWindow) -> Value {
     let _ = window.unminimize();
+    // 从最小化恢复会让 DWM 重新画一遍窗框（用户复现路径之一）。
+    let raw = crate::p3::window::main_hwnd();
+    if let Some(raw) = raw {
+        let _ = mineradio_native::dwm::strip_caption(raw);
+    }
     crate::commands::window_get_state(window)
 }
 
@@ -363,6 +370,7 @@ pub fn set_window_corner_radius(radius: Option<f64>) -> Value {
         state.corner_radius
     });
     apply_native_corner(effective > 0);
+    crate::p3::desktop::strip_now("corner-radius");
     json!({ "ok": true, "radius": effective })
 }
 
@@ -372,6 +380,12 @@ pub fn set_window_corner_radius(radius: Option<f64>) -> Value {
 
 #[tauri::command]
 pub fn set_desktop_software_locked(locked: bool) -> Value {
+    let value = set_desktop_software_locked_inner(locked);
+    crate::p3::desktop::strip_now("software-lock");
+    value
+}
+
+fn set_desktop_software_locked_inner(locked: bool) -> Value {
     // 前端消费形状（04-desktop-overlay-fullscreen.js:582-590）：result 是对象且
     // `result.ok === true` 才认，且**不能**带 `status` 字段（那是别的命令的运行时状态）。
     with_state(|state| {
@@ -393,6 +407,7 @@ pub fn set_desktop_controller_zone(zone: Option<Value>) -> Value {
             state.controller_hover = false;
         }
     });
+    crate::p3::desktop::strip_now("controller-zone");
     json!({ "ok": true })
 }
 
@@ -415,6 +430,7 @@ pub fn update_desktop_pointer_route(route: Option<Value>) -> Value {
             "overDesktopControls": over_desktop_controls,
         });
     });
+    crate::p3::desktop::strip_now("pointer-route");
     json!({ "ok": true })
 }
 
