@@ -275,6 +275,8 @@ jobs:
 
       - name: cuefield 数据层录制检查
         run: npm run cuefielddata:check
+      - name: cuefield 候选层录制检查
+        run: npm run cuefieldcandidates:check
       - name: Update latest orchestration fixtures match JS behaviour
         run: npm run updatelatest:check
       - name: Netease search fixtures match JS behaviour

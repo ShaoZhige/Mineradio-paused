@@ -20,9 +20,9 @@ P0（工具链 + 契约冻结）与 P1（壳能渲染）已完成；P2 的「按
 **第七刀 / 第六十一刀（Spotify 客户机 10 条 CDP 路由）已提交并推送（`11578de`）**；
 **第六十二刀（Spotify 设置诊断）已提交 `64ca162`**；
 **第六十三刀（自定义音源解析转发）已提交 `7b6478d`**；
-**第六十四刀（Cuefield 数据层）进行中**（路由仍 501，见 §0.29）。
+**第六十四刀（Cuefield 数据层）已提交 `fd10c40`**；**第六十五刀（候选层）本刀**（路由仍 501，见 §0.29/§0.30）。
 
-- 分支：`tauri-rewrite` · HEAD `56e9c5c`（**已推送**，工作区干净）
+- 分支：`tauri-rewrite` · HEAD `fd10c40`（**已推送**，工作区干净）
 - 已推送：`Content-Type` 修复（`06ffa1c`）→ 服务端四条 parity 路由（`5155dd1`）→
   Tauri 壳窗口/彩蛋/登录窗口宿主（`78cde8f`）→ 登录卡 UI（`3880a7c`）→
   `desktop:*` 脚本入口（`d775092`）→ 状态页（`489e096`）→ 六平台登录与 AM 六条路由（`11f4a71`）
@@ -1375,11 +1375,29 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 
 下一步（第六十五刀）：section-candidates + adapter-mineradio。
 
+## 0.30 第六十五刀：Cuefield 候选层（2026-12-10，本刀）
+
+| 文件 | 内容 |
+|---|---|
+| `crates/mineradio-core/src/cuefield/adapter_mineradio.rs` 624 行 | `normalizeMineradioBeatMap`：beat combo 归一化、energy 字段补齐、拍点排序 |
+| `…/transition_evaluator.rs` 642 行 | `section-candidates` 的隐性依赖（273 行 JS）：`evaluateTransitionPair`、`inferStyleCompatibility`、`isClosedOutgoingPhrase` |
+| `…/section_candidates.rs` 866 行 | `analyzeSectionCandidates` / `chooseTransitionCandidates` / `scoreExit` / `scoreEntry` / `scoreCandidatePair`（候选去重、打分、窗口贪心选择） |
+| `crates/mineradio-core/tests/cuefield_candidates_recorded.rs` 373 行 | 17 条录制回放（14 条真实链路 + 2 条多 pair choose + 1 条 28 探针打分） |
+| `scripts/record-cuefield-candidates.js` 1,065 行 + `fixtures/cuefield-candidates-cases.jsonl`（17 条，635 KB） | 录制链：`normalize` → `buildCueProfile` → `buildStructureMap` → `analyzeSectionCandidates` → 合并候选后再 profile → `chooseTransitionCandidates` |
+
+**已知差异**：① 非数组输入 JS 会抛 TypeError、Rust 按空数组继续；② `confidence` 为非数值
+字符串时 JS 会字符串拼接（`'NaN0.12'`），Rust 按 `Number()` 处理（真实候选恒为数值）；
+③ `toLowerCase` 的土耳其 `İ` 等边界未逐码点验证。
+
+本刀还修了自测抓到的排序比较器反向 bug（4 处 `b-a` 降序被写成升序），已更正并回放全等。
+
+下一步（第六十六刀）：`transition-window-planner`（1,352 行）。
+
 ## 1. 本次核验的闸门（2026-12-10 20:1x 实测）
 
 | 闸门 | 命令 | 结果 |
 |---|---|---|
-| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **948 passed / 0 failed / 2 skipped**，exit 0 |
+| Rust 测试 | `node scripts/gate.js`（内部 `cargo nextest run --workspace --no-fail-fast`） | ✅ **950 passed / 0 failed / 2 skipped**，exit 0 |
 | 桌面壳单测 | `cargo test -p mineradio-desktop` | ✅ **33 passed**（本轮未重跑，未改壳） |
 | 格式 | `cargo fmt --all --check` | ✅ 干净（含 `src-tauri`） |
 | 静态检查 | `cargo clippy -p …（同四 crate）--all-targets -- -D warnings` | ✅ 干净 |
@@ -1451,14 +1469,14 @@ feature（默认 fast-path 解析 `0.9359999999999999` 会偏 1 ulp，与 JS `JS
 
 | crate | 行数 |
 |---|---:|
-| `mineradio-core` | 85,750（174 个 `.rs`，含测试） |
+| `mineradio-core` | 88,255（178 个 `.rs`，含测试） |
 | `mineradio-http` | 2,183 |
 | `mineradio-log` | 1,930 |
 | `mineradio-server` | 13,425（含 `handlers.rs` 与 `lib.rs` 的服务端测试） |
-| **合计** | **103,288 行 / 199 个 `.rs`** |
+| **合计** | **105,793 行 / 203 个 `.rs`** |
 
-测试资源：`mineradio-core` 下 **83 个集成测试文件 / 85 份 fixture**（另加一条
-`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **77 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放、酷狗歌单 / 歌词 / 社交 / 播放、汽水歌单 / 剩余路由、Spotify 剩余路由、Cuefield 数据层十组录制器）。
+测试资源：`mineradio-core` 下 **84 个集成测试文件 / 86 份 fixture**（另加一条
+`#[ignore]` 的 AM 真宿主端到端 + 酷狗搜索真上游探针）；`package.json` 里 **78 个 `*:check`** 全部接进 CI（另有 QQ 曲库 / 播放、酷狗歌单 / 歌词 / 社交 / 播放、汽水歌单 / 剩余路由、Spotify 剩余路由、Cuefield 数据层十组录制器）。
 第十六刀之后 `mineradio-core` 多了 1,484 行，其中 **610 行是生成物**
 （`apple_music_page.rs`，六个 JS 函数的源码原文）。
 
@@ -1717,7 +1735,8 @@ DoD 清单见 `docs/REWRITE-PLAN.md` §11。
 | 第六十刀 | `/api/spotify/{search,recommendations,user/playlists,playlist/tracks,album/detail,lyric,song/url,song/like{,/check},album/like{,/check},playlist/{add-song,collect,create}}` | `spotify_extra.rs` 1,268 行（Web API 14 handler + 降级形状）· `spotify_web.rs` 263 行（token/刷新/限流）· `handlers.rs` +约 700（14 handler + 分发 + body 白名单）· 契约测试 · 14 条回放 · 录制器 `scripts/record-spotify-extra.js` · `package.json` +2 · `ci.yml` +2 |
 | 第七刀 / 第六十一刀 | `/api/spotify/client/{cdp-status,command,launch,media-key,minimize,play-track,player,probe,state,uia}` | `spotify_ws.rs` 631 行（`WsCdpTransport` + `WsCdpSession` + `SystemCdpHost` + 6 条本机假 CDP 单测）· `handlers.rs` +197（10 handler + `spotify_cdp_call` + 分发 10 臂）· `lib.rs` +`spotify_cdp` 字段 + 10 条降级契约测试 · `Cargo.toml` +`tokio-tungstenite 0.24`；无录制器、无 fixture（JS 侧桩不出确定性输入） |
 | 第六十二刀 | `/api/spotify/setup/diagnostics` | `spotify_diagnostics.rs` 514 行（七项检查 + 429 冷却早退 + 2 单测）· `spotify_web.rs` +36（进程内 429 记录）· `handlers.rs` +18（handler + 分发一臂）· `lib.rs` +新增契约测试（7 项 id 顺序）· 无录制器（同一批 `/v1/me*` 探针已由 `spotify-extra` fixture 覆盖形状） |
-| 第六十四刀（进行中） | Cuefield 数据层（5 模块，2,330 行 Rust） | `planner_contracts.rs` 157 · `lrc_anchors.rs` 343 · `cue_profile.rs` 642 · `shadow_diagnostics.rs` 422 · `structure_map.rs` 666 · 回放 21 条（`cuefield-data-cases.jsonl`）· 录制器 `record-cuefield-data.js` |
+| 第六十五刀（本刀） | Cuefield 候选层（3 模块，2,132 行 Rust） | `adapter_mineradio.rs` 624 · `transition_evaluator.rs` 642 · `section_candidates.rs` 866 · 回放 17 条（635 KB）· 录制器 `record-cuefield-candidates.js` |
+| 第六十四刀 | Cuefield 数据层（5 模块，2,330 行 Rust） | `planner_contracts.rs` 157 · `lrc_anchors.rs` 343 · `cue_profile.rs` 642 · `shadow_diagnostics.rs` 422 · `structure_map.rs` 666 · 回放 21 条（`cuefield-data-cases.jsonl`）· 录制器 `record-cuefield-data.js` |
 | 第六十三刀 | `/api/custom-source/resolve` | `custom_source.rs` 150 行（trait + 进程级注入点 + quality 直译 + 2 单测）· `handlers.rs` +45（handler + 分发一臂 + body 白名单）· `lib.rs` +契约测试（无解析器 / 注入透传 / 错误 502）· 无录制器（解析器在桌面侧，服务端只转发） |
 
 第三十九刀的手法值得记一笔：这条路由的映射是 `if (pn === …) { … }` 里的**内联表达式**，

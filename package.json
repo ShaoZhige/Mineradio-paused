@@ -157,7 +157,9 @@
     "spotifyextra:record": "node scripts/record-spotify-extra.js --write",
     "spotifyextra:check": "node scripts/record-spotify-extra.js --check",
     "cuefielddata:record": "node scripts/record-cuefield-data.js --write",
-    "cuefielddata:check": "node scripts/record-cuefield-data.js --check"
+    "cuefielddata:check": "node scripts/record-cuefield-data.js --check",
+    "cuefieldcandidates:record": "node scripts/record-cuefield-candidates.js --write",
+    "cuefieldcandidates:check": "node scripts/record-cuefield-candidates.js --check"
   },
   "build": {
     "appId": "com.mineradio.desktop",

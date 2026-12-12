@@ -1,4 +1,4 @@
-//! `cuefield/` 五个纯数据模块的 Rust 复刻（「cuefield 过渡规划器」第一层：数据层）。
+//! `cuefield/` 八个纯数据模块的 Rust 复刻（「cuefield 过渡规划器」数据层 + 候选层）。
 //!
 //! | JS | Rust 模块 |
 //! |---|---|
@@ -7,10 +7,15 @@
 //! | `cuefield/cue-profile.js` | [`cue_profile`] |
 //! | `cuefield/shadow-diagnostics.js` | [`shadow_diagnostics`] |
 //! | `cuefield/structure-map.js` | [`structure_map`] |
+//! | `cuefield/adapter-mineradio.js` | [`adapter_mineradio`] |
+//! | `cuefield/transition-evaluator.js` | [`transition_evaluator`] |
+//! | `cuefield/section-candidates.js` | [`section_candidates`] |
 //!
-//! 行为由 `scripts/record-cuefield-data.js` 录下的 fixture
-//! （`crates/mineradio-core/tests/fixtures/cuefield-data-cases.jsonl`）钉住，
-//! 回放测试是 `crates/mineradio-core/tests/cuefield_data_recorded.rs`。
+//! 行为由 `scripts/record-cuefield-data.js` / `scripts/record-cuefield-candidates.js`
+//! 录下的 fixture（`crates/mineradio-core/tests/fixtures/cuefield-data-cases.jsonl`、
+//! `crates/mineradio-core/tests/fixtures/cuefield-candidates-cases.jsonl`）钉住，
+//! 回放测试是 `crates/mineradio-core/tests/cuefield_data_recorded.rs` 与
+//! `crates/mineradio-core/tests/cuefield_candidates_recorded.rs`。
 //! 约定：JS 返回的 JSON 结构与这里的 `serde_json::Value` **逐字段相等**，
 //! 数字一律经 [`crate::js::json_number`] 落成「整数值写成整数」的形态
 //! （`JSON.stringify(1.0)` 是 `"1"`，`serde_json` 的 `1.0f64` 是 `"1.0"`）。
@@ -18,12 +23,16 @@
 //! 模块组合关系照抄 JS：`cue_profile` 调 `shadow_diagnostics`，
 //! `structure_map` 复用 `cue_profile` 的 `round` / `toNumber` 语义。
 
+pub mod adapter_mineradio;
 pub mod cue_profile;
 pub mod lrc_anchors;
 pub mod planner_contracts;
+pub mod section_candidates;
 pub mod shadow_diagnostics;
 pub mod structure_map;
+pub mod transition_evaluator;
 
+pub use adapter_mineradio::{normalize_mineradio_beat_map, MINERADIO_BEAT_COMBOS};
 pub use cue_profile::build_cue_profile;
 pub use lrc_anchors::{
     find_hook_entry, find_outgoing_phrase, find_section_entries, find_section_entry,
@@ -33,8 +42,15 @@ pub use planner_contracts::{
     fallback_listen_floor, overlap_contract_for, resolve_listening_floor, score_overlap_contract,
     LANDING_TOLERANCE_SEC,
 };
+pub use section_candidates::{
+    analyze_section_candidates, choose_transition_candidates, score_candidate_pair, score_entry,
+    score_exit,
+};
 pub use shadow_diagnostics::build_shadow_diagnostics;
 pub use structure_map::build_structure_map;
+pub use transition_evaluator::{
+    evaluate_transition_pair, infer_style_compatibility, is_closed_outgoing_phrase,
+};
 
 /// JS 值语义里几个在两个以上模块都会用到的小工具。
 ///
