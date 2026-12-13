@@ -811,7 +811,7 @@ pub fn map_qq_playlist(pl: &Value, kind: &str) -> Value {
     } else {
         value_chain(source, &["dissid", "tid", "dirid", "id", "diss_id"])
     };
-    let raw_name = value_chain(source, &["diss_name", "name", "title"]);
+    let raw_name = value_chain(source, &["diss_name", "dissname", "name", "title"]);
 
     let mut out = Map::new();
     out.insert("provider".to_string(), Value::from("qq"));
@@ -864,7 +864,11 @@ pub fn map_qq_playlist(pl: &Value, kind: &str) -> Value {
     );
     out.insert(
         "playCount".to_string(),
-        value_chain_or(source, &["listen_num", "visitnum", "play_count"], num(0.0)),
+        value_chain_or(
+            source,
+            &["listen_num", "listennum", "visitnum", "play_count"],
+            num(0.0),
+        ),
     );
     out.insert(
         "creator".to_string(),
@@ -1881,6 +1885,44 @@ mod tests {
         // `digits.replace(/^0+/,'') || digits` —— 去掉前导零后为空就退回原串。
         assert_eq!(normalize_qq_uin(&json!("000")), "000");
         assert_eq!(normalize_qq_uin(&json!("abc")), "");
+    }
+
+    #[test]
+    fn map_qq_playlist_reads_collected_column_names() {
+        // 收藏歌单接口（fcg_get_profile_order_asset）返回的是 `dissname`/`listennum`
+        // 这种「无下划线」列名；自建歌单接口才是 `diss_name`/`listen_num`。
+        // 两个都要认，否则收藏歌单会因名称为空被去重循环丢掉（issue #9）。
+        let collected = map_qq_playlist(
+            &json!({
+                "dissid": 8403846333u64,
+                "dissname": "遗憾的是，喜欢永远比不上合适",
+                "songnum": 117,
+                "listennum": 17820800u64,
+                "logo": "http://qpic.y.qq.com/music_cover/x/300",
+                "nickname": "志焄在吃香蕉",
+            }),
+            "collect",
+        );
+        assert_eq!(collected["name"], json!("遗憾的是，喜欢永远比不上合适"));
+        assert_eq!(collected["trackCount"], json!(117));
+        assert_eq!(collected["playCount"], json!(17820800u64));
+        assert_eq!(collected["id"], json!("8403846333"));
+    }
+
+    #[test]
+    fn map_qq_playlist_keeps_snake_case_columns() {
+        let created = map_qq_playlist(
+            &json!({
+                "dissid": 8533836024u64,
+                "diss_name": "新建歌单1",
+                "song_cnt": 0,
+                "listen_num": 0,
+                "hostname": "勺子",
+            }),
+            "created",
+        );
+        assert_eq!(created["name"], json!("新建歌单1"));
+        assert_eq!(created["creator"], json!("勺子"));
     }
 
     #[test]
