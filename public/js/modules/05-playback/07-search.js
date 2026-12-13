@@ -753,12 +753,22 @@ async function switchCurrentSongSource(provider) {
     safeRenderQueuePanel('manual-source-switch', { scrollCurrent: miniQueueOpen });
     updateControlTrackInfo(playQueue[currentIdx]);
     showSourceFallbackNotice(searchPanelText('search_switching_source'), (song.name || searchPanelText('track_current_song')) + ' -> ' + controlSourceProviderTitle(provider));
-    await playQueueAt(currentIdx, {
+    var started = await playQueueAt(currentIdx, {
       manual: true,
       resumeAt: currentResumeSeconds(0),
       preserveHomeState: true,
       sourceSwitch: true
     });
+    // playQueueAt 用返回值表示「这一首有没有真的放起来」；手动换源失败时它会弹如实提示并返回 false，
+    // 这里必须把队列项恢复成原歌曲，否则用户会停在切过去但没声的那首上（issue #8）。
+    // playQueueAt reports whether playback actually started; a failed manual switch must restore
+    // the queue item instead of leaving a silent, unplayable track in place.
+    if (started === false && currentIdx >= 0 && currentIdx < playQueue.length) {
+      playQueue[currentIdx] = hydrateCustomCover(previousSong);
+      safeRenderQueuePanel('manual-source-switch-restore', { scrollCurrent: miniQueueOpen });
+      updateControlTrackInfo(playQueue[currentIdx]);
+      showSourceFallbackNotice(searchPanelText('search_switch_failed'), searchPanelText('search_kept_queue'));
+    }
   } catch (err) {
     console.warn('[SourceSwitch]', provider, err);
     if (currentIdx >= 0 && currentIdx < playQueue.length) {

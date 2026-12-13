@@ -723,6 +723,11 @@ function searchAlternatePlatformSongWithinBudget(song, provider, remaining) {
 }
 async function resolvePreferredSourceSong(song, opts) {
   opts = opts || {};
+  // 手动换源：用户已经点名了目标平台，默认源优化不能再把这首歌抢回默认平台 ——
+  // 否则「从网易云切到 QQ」后会被网易云的同名试听版覆盖，表现为切换失败、仍在原平台放十几秒试听（issue #8）。
+  // Manual source switch: the user already named the target platform, so the preferred-source
+  // optimisation must not later pull the track back to the default platform.
+  if (opts.sourceSwitch) return null;
   if (typeof preferredSourceProvider !== 'function') return null;
   var preferred = preferredSourceProvider();
   if (!preferred) return null;
@@ -921,6 +926,10 @@ async function skipFailedQueueItem(idx, token, message, opts) {
 }
 async function tryAutoPlaybackFallback(song, data, idx, token, opts) {
   opts = opts || {};
+  // 手动换源失败时不要静默换回别的平台（尤其默认源）；交由调用方恢复队列并如实提示，
+  // 否则用户会看到「切到 QQ 却还在网易云放试听」（issue #8）。
+  // A failed manual switch must not silently fall back to another platform.
+  if (opts.sourceSwitch) return null;
   // 🔴 Spotify 远程接管：声音在官方客户端里，本地 <audio> 只是等长静音时钟。
   // 这时 data.url 缺失或静音加载失败都**绝不能**换源、跳歌 —— 那会把正在播放的
   // 客户端甩掉，UI 还停在另一首歌上。返回 true 表示"这一首已经由客户端负责"。

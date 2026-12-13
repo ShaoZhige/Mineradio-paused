@@ -58,6 +58,7 @@ function steps() {
     { name: 'notice', cmd: `${NODE} scripts/gen-notice-rust.mjs --check`, summarize: tailSummary },
     { name: 'shim', cmd: `${NODE} scripts/gen-shim.js --check`, summarize: tailSummary },
     { name: 'schema', cmd: `${NODE} scripts/gen-bridge-schema.mjs --check`, summarize: tailSummary },
+    { name: 'js', cmd: `${NODE} scripts/test-js-guards.mjs`, summarize: tailSummary },
   ];
 }
 
