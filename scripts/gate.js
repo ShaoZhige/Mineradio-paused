@@ -1,4 +1,4 @@
-// 本地闸门：fmt / clippy / test / doc / build / notice，输出压缩成每步一行。
+// 本地闸门：fmt / clippy / test / doc / build / version / notice，输出压缩成每步一行。
 //
 // 用法：
 //   node scripts/gate.js              # 全部步骤
@@ -54,6 +54,7 @@ function steps() {
     },
     { name: 'doc', cmd: `"${CARGO}" test --doc --workspace`, summarize: tailSummary },
     { name: 'build', cmd: `"${CARGO}" build -p mineradio-desktop`, summarize: tailSummary },
+    { name: 'version', cmd: `${NODE} scripts/check-versions.mjs`, summarize: tailSummary },
     { name: 'notice', cmd: `${NODE} scripts/gen-notice-rust.mjs --check`, summarize: tailSummary },
   ];
 }

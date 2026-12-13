@@ -1,5 +1,10 @@
 # 洛雪自定义音源兼容 / LX Music custom sources
 
+> **4.0.0 实现说明**：本文的浏览器端协议、播放行为与界面约定在 4.0.0 继续成立；
+> “隔离与安全 / 宿主 / 测试矩阵”等实现章节描述的是 3.x（Electron）版本。4.0.0 的宿主换成
+> Rust 外壳里的 WebView2 隐藏页（`src-tauri/src/p3/custom_source.rs`），不再有 Electron
+> preload / sandbox partition 这套结构；对应测试随 Rust crate 一起跑。
+
 Mineradio 可以直接导入现有洛雪音乐桌面版（LX Music Desktop）的 `.js` 自定义音源脚本。
 脚本不需要为 Mineradio 改写，即可为网易云（`wy`）与 QQ 音乐（`tx`）的搜索结果解析播放地址。
 
@@ -58,8 +63,7 @@ await loadMainWindowWithRetry(win);
 ——内置音源照常播放，只有自定义音源不再返回地址，且不报错，非常难被发现。`startActive()`
 自带幂等判断（同一个脚本已在运行就直接返回），所以重复调用不会重建脚本宿主。
 
-`tests/custom-source-frontend-wiring.test.js` 与 `quick-check.js` 都对这两条路径做了
-去注释后的结构断言，把它钉住了。
+4.0.0 由 `src-tauri/src/p3/custom_source.rs` 负责这两条路径的接线；改动时请同时覆盖“首次启动”和“主界面崩溃恢复”两种情形。
 
 ## 隔离与安全
 
@@ -166,6 +170,6 @@ QQ 的 `meta` 额外含 `strMediaMid`、`id`、`albumMid`。为了兼容仍按�
 
 | 层面 | 入口 |
 | --- | --- |
-| 协议 / 映射 / 仓库 / 脱敏 / 总控 / 运行时代理 | `tests/custom-source-*.test.js`，由 `scripts/run-ci-tests.js` 统一执行 |
-| 真实 Electron 宿主契约（沙箱、crypto、buffer、zlib、HTTP 各形态） | `npm run test:custom-source-host` |
-| 静态接线不变量 | `node scripts/quick-check.js` 的 `LX custom source guard` |
+| 协议 / 映射 / 仓库 / 脱敏 / 总控 / 运行时代理 | `crates/mineradio-core/src/custom_source*.rs`（随 `cargo test` 运行） |
+| 宿主 IPC 与沙箱行为（crypto、buffer、zlib、HTTP 各形态） | `src-tauri/src/p3/custom_source.rs`（随 `cargo test -p mineradio-desktop` 运行） |
+| 前端接线 | `public/js/` 中自定义音源模块的运行时校验 |

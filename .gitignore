@@ -110,6 +110,13 @@ _dryrun-diag.bat
 _env.bat
 wallpaper-diagnosis.txt
 
+# 例外：仓库自带的开发者脚本入库；它们只用 %~dp0 与 PATH，不含本机路径。
+# Exception: the four developer scripts shipped with the repo (no machine-specific paths).
+!1-check.bat
+!2-run.bat
+!3-build.bat
+!4-release.bat
+
 # 外部程序误写到工作区的产物（如手动跑 Wallpaper Engine 时它按 CWD 落下日志）
 # Artifacts external programs drop into the working directory (Wallpaper Engine writes its log
 # relative to the CWD when launched by hand).

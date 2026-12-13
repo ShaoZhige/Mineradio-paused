@@ -1,12 +1,12 @@
 # Mineradio 架构说明
 
-Mineradio 3.3.0 起是 **Tauri 2 + Rust** 实现：一个 Rust 本地 HTTP 服务 + 一个 Tauri 桌面壳 + 一份零构建的前端静态资源。Electron 版源码归档在 `Electron` 分支（tag `v3.3.0-electron-final`）。
+Mineradio 4.0.0 起是 **Tauri 2 + Rust** 实现：一个 Rust 本地 HTTP 服务 + 一个 Tauri 桌面壳 + 一份零构建的前端静态资源。Electron 版源码归档在 `Electron` 分支（tag `v3.3.0-electron-final`）。
 
 ## 目录
 
 | 路径 | 作用 |
 |---|---|
-| `crates/mineradio-core` | 业务逻辑与纯函数：各平台 API 客户端、登录/歌单/歌词/播放数据层、录制回放测试的纯逻辑 |
+| `crates/mineradio-core` | 业务逻辑与纯函数：各平台 API 客户端、登录/歌单/歌词/播放数据层、可单测的纯逻辑 |
 | `crates/mineradio-http` | reqwest 薄封装：超时、重试、Cookie、解码 |
 | `crates/mineradio-log` | 日志初始化（`%APPDATA%\Mineradio\app.log`） |
 | `crates/mineradio-server` | axum 本地服务，复刻 Electron 版 `server.js` 的 125 条 `/api/*` 路由 |
@@ -28,8 +28,11 @@ Mineradio 3.3.0 起是 **Tauri 2 + Rust** 实现：一个 Rust 本地 HTTP 服�
 npm ci --ignore-scripts          :: 只装 @tauri-apps/cli
 npm run dev                      :: tauri dev
 npm run build                    :: 产出 NSIS 安装包
-node scripts/gate.js             :: fmt / clippy / test / doc / build / notice
+node scripts/gate.js             :: fmt / clippy / test / doc / build / version / notice
 npm run notice:check             :: NOTICE-RUST.txt 与 Cargo 元数据一致
 ```
+
+本地一键脚本：`1-check.bat`（检查 + 全量闸门）、`2-run.bat`（编译并运行）、
+`3-build.bat`（打安装包）、`4-release.bat`（校验 → 构建 → tag/推送 → 可选 GitHub Release）。
 
 CI 见 `.github/workflows/tauri.yml`：编译 exe → 冒烟（起 exe、经 WebView2 调试端口反查服务端口、GET `/api/app/version`）→ NOTICE 校验 → 打 NSIS 包。

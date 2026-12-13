@@ -3,7 +3,7 @@
 > 本仓库是 [XxHuberrr/Mineradio](https://github.com/XxHuberrr/Mineradio) 的**维护延续版本**。
 > 上游原作者已宣布项目长期停更（最后正式版 2.2.0），本仓库在沿用其界面与交互的前提下持续修缺陷、补平台接口。
 >
-> 当前架构：**Tauri 2 + Rust**（3.3.0 起）。Electron 时代的源码归档在 `Electron` 分支，tag `v3.3.0-electron-final`。
+> 当前架构：**Tauri 2 + Rust**（4.0.0 起）。Electron 时代的源码归档在 `Electron` 分支，tag `v3.3.0-electron-final`。
 
 **许可证**：整体 **GPL-3.0**；其中「流光」「商籁」两个歌词样式模块源自 **AGPL-3.0** 的 [Folia](https://github.com/chthollyphile/folia-major)，按 GPL-3.0 第 13 条组合分发，详见[版权与授权](#版权与授权)。
 
@@ -41,11 +41,20 @@ npm ci --ignore-scripts
 npm run build          :: 产出 target\release\bundle\nsis\Mineradio_<版本>_x64-setup.exe
 ```
 
-开发与校验：
+本地一键脚本（Windows）：
+
+| 脚本 | 作用 |
+| --- | --- |
+| `1-check.bat` | 环境检查 + 全量闸门（fmt / clippy / test / doc / build / version / notice） |
+| `2-run.bat` | 编译并启动调试壳；`--release` 跑发布版 |
+| `3-build.bat` | 打 NSIS 安装包，产出 `target\release\bundle\nsis\Mineradio_<版本>_x64-setup.exe` |
+| `4-release.bat` | 校验版本一致性 → 构建 → 打 `v<版本>` tag 并推送 → 可选创建 GitHub Release；`--dry-run` 只检查 |
+
+开发命令等价物：
 
 ```bat
 npm run dev            :: tauri dev（调试壳）
-node scripts/gate.js   :: fmt / clippy / test / doc / build / notice
+node scripts/gate.js   :: fmt / clippy / test / doc / build / version / notice
 ```
 
 CI 见 `.github/workflows/tauri.yml`：编译 exe → 冒烟 → NOTICE 校验 → 打 NSIS 包。

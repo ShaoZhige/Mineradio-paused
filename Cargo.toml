@@ -1,4 +1,4 @@
-# Mineradio 的 Rust 工作区（Tauri 重写，见 docs/REWRITE-PLAN.md）
+# Mineradio 的 Rust 工作区（Tauri 重写，见 docs/ARCHITECTURE.md）
 #
 # 约束：业务 crate 一律不依赖 tauri，这样同一份代码能被 axum、cargo test、
 # 以及过渡期的 napi 桥三处复用。
