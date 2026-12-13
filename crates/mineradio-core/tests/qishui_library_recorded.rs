@@ -19,8 +19,8 @@
 use std::sync::Mutex;
 
 use mineradio_core::qishui_library::{
-    handle_playlist_tracks, handle_user_playlists, QishuiIoError, QishuiLibraryCache,
-    QishuiLibraryIo, QishuiRequest,
+    enrich_status, handle_playlist_tracks, handle_user_playlists, QishuiIoError,
+    QishuiLibraryCache, QishuiLibraryIo, QishuiRequest,
 };
 use serde_json::{json, Value};
 
@@ -199,4 +199,40 @@ async fn replay_qishui_library_fixtures() {
     for case in &cases {
         run_case(case).await;
     }
+}
+
+/// `/api/qishui/status` 的 profile 增强：已登录时把 web library 的昵称/头像并进状态，
+/// 且增强不管成功失败都不能把 `loggedIn` 改成 false。
+#[tokio::test]
+async fn enrich_status_merges_profile_from_web_library() {
+    let cases = load_cases();
+    let case = cases
+        .iter()
+        .find(|case| {
+            case["handler"].as_str() == Some("user-playlists")
+                && case["result"]["ok"].as_bool() == Some(true)
+        })
+        .expect("fixture 里至少有一条 user-playlists 成功用例");
+    let io = ScriptedIo::new(case);
+    let cache = QishuiLibraryCache::new();
+    let cookie = case["cookie"].as_str().unwrap_or_default();
+    let status = case["status"].clone();
+    let enriched = enrich_status(&io, cookie, status, &cache, FIXED_NOW).await;
+
+    let profile = &case["result"]["value"]["profile"];
+    assert_eq!(
+        enriched["nickname"], profile["nickname"],
+        "昵称应与 web library 的 profile 一致"
+    );
+    assert_eq!(
+        enriched["avatar"], profile["avatar"],
+        "头像应与 web library 的 profile 一致"
+    );
+    assert_eq!(enriched["profileReady"], json!(true));
+    assert_eq!(enriched["sessionValidated"], json!(true));
+    assert_eq!(
+        enriched["loggedIn"],
+        json!(true),
+        "增强不得把已登录改成未登录"
+    );
 }

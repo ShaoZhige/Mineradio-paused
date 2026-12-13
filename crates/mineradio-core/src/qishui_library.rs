@@ -497,7 +497,9 @@ async fn try_read<I: QishuiLibraryIo + ?Sized>(
 // ---------------------------------------------------------------- 库
 
 /// `fetchQishuiWebLibrary(cookieText)`。
-pub(crate) async fn web_library<I: QishuiLibraryIo + ?Sized>(
+///
+/// 路由层用它取「我的歌单」，状态层用它取 profile（见 [`enrich_status`]）。
+pub async fn web_library<I: QishuiLibraryIo + ?Sized>(
     io: &I,
     cookie_raw: &str,
     cache: &QishuiLibraryCache,
@@ -647,6 +649,96 @@ pub(crate) async fn web_library<I: QishuiLibraryIo + ?Sized>(
     let ttl = if errors.is_empty() { 90_000.0 } else { 0.0 };
     cache.put(&cache_key, body.clone(), now_ms, ttl);
     Ok(body)
+}
+
+/// `handleQishuiStatus` 里的 profile 合并段（纯函数）。
+///
+/// JS 在 `profile.profileReady` 为真时覆盖身份与会员字段；无论 ready 与否，都把这单
+/// 网络增强落成 `sessionValidated` / `stale: false` / `reauthRequired: false`，
+/// 并带上 library 的 `libraryReady` / `libraryErrors`。
+pub fn apply_library_to_status(mut status: Value, library: &Value) -> Value {
+    let profile = get(library, "profile");
+    let profile_ready = js_truthy(get(profile, "profileReady"));
+    if profile_ready {
+        copy_text_field(&mut status, profile, "userId");
+        copy_text_field(&mut status, profile, "nickname");
+        copy_text_field(&mut status, profile, "avatar");
+
+        status["douyinId"] = Value::String(js_string(get(profile, "douyinId")));
+        status["vipType"] = if js_truthy(get(profile, "vipType")) {
+            get(profile, "vipType").clone()
+        } else {
+            json!(0)
+        };
+        let membership_known = js_truthy(get(profile, "membershipKnown"));
+        if membership_known {
+            let level = js_string(get(profile, "vipLevel"));
+            status["vipLevel"] = if level.is_empty() {
+                json!("none")
+            } else {
+                Value::String(level)
+            };
+        } else {
+            status["vipLevel"] = json!("unknown");
+        }
+        status["isVip"] = json!(js_truthy(get(profile, "isVip")));
+        status["isSvip"] = json!(js_truthy(get(profile, "isSvip")));
+        if membership_known {
+            let label = js_string(get(profile, "vipLabel"));
+            let level = js_string(get(&status, "vipLevel"));
+            status["vipLabel"] = if !label.is_empty() {
+                Value::String(label)
+            } else if level == "svip" {
+                json!("SVIP")
+            } else if level == "vip" {
+                json!("VIP")
+            } else {
+                json!("无VIP")
+            };
+        } else {
+            status["vipLabel"] = json!("未知会员状态");
+        }
+        status["membershipKnown"] = json!(membership_known);
+        status["profileReady"] = json!(true);
+    }
+    status["sessionValidated"] = json!(profile_ready);
+    status["stale"] = json!(false);
+    status["reauthRequired"] = json!(false);
+    status["libraryReady"] = json!(js_truthy(get(library, "libraryReady")));
+    if let Some(errors) = library.get("errors") {
+        status["libraryErrors"] = errors.clone();
+    } else if status.get("libraryErrors").is_none() {
+        status["libraryErrors"] = json!([]);
+    }
+    status
+}
+
+/// `String(source[key] || '')` 非空才覆盖 `status[key]`（JS 的 `x || status.x`）。
+fn copy_text_field(status: &mut Value, source: &Value, key: &str) {
+    let value = js_string(get(source, key));
+    if !value.is_empty() {
+        status[key] = Value::String(value);
+    }
+}
+
+/// `handleQishuiStatus` 的网络增强：`webSession` 为真时拉一次 web library，把资料并进状态。
+///
+/// 与 JS 的刻意偏差：JS 在增强失败时走 `qishuiSessionFailure`（把 `loggedIn` 强行改成
+/// false）；这里失败就原样返回本地状态 —— 宁可少几个 profile 字段，也不把已登录误报成未登录。
+pub async fn enrich_status<I: QishuiLibraryIo + ?Sized>(
+    io: &I,
+    cookie_raw: &str,
+    status: Value,
+    cache: &QishuiLibraryCache,
+    now_ms: f64,
+) -> Value {
+    if !js_truthy(get(&status, "webSession")) {
+        return status;
+    }
+    match web_library(io, cookie_raw, cache, now_ms).await {
+        Ok(library) => apply_library_to_status(status, &library),
+        Err(_) => status,
+    }
 }
 
 // ---------------------------------------------------------------- 歌单曲目

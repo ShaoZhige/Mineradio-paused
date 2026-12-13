@@ -1871,19 +1871,27 @@ fn qishui_deps(state: &AppState) -> StatusDeps {
 
 /// `/api/qishui/status` 与 `/api/qishui/login/status`。
 ///
-/// # 与 JS 的一处刻意偏差（没有 profile 增强）
+/// 已登录（`webSession`）时补一层和 JS `handleQishuiStatus` 相同的“网络增强”：
+/// 拉一次 web library 的 `/luna/pc/me`，把昵称 / 头像 / 会员字段并进状态
+/// （[`mineradio_core::qishui_library::enrich_status`]）。**与 JS 的刻意偏差**：JS 在
+/// 增强失败时走 `qishuiSessionFailure`，会把 `loggedIn` 强行改成 `false`；这里失败就
+/// 原样返回本地状态 —— 宁可少几个 profile 字段，也不把已登录误报成未登录。
 ///
-/// JS 的 `handleQishuiStatus` 在 `webSession` 为真时还会去打一组 `/luna/pc/*` 拿真实昵称
-/// 与会员状态；**失败时整单降级成 `qishuiSessionFailure`，那个分支会把 `loggedIn` 强行
-/// 改成 `false`**。Rust 这一版没有那层增强（它连带 `fetchQishuiWebLibrary` 的整套 mapping），
-/// 所以已登录时直接回本地状态：`loggedIn: true`、昵称为占位的「汽水音乐账号」。
-///
-/// 宁可少几个 profile 字段，也不能因为"验证还没实现"就报未登录 —— 浏览、搜索、歌单、
-/// 歌词走的都只是 web 通道（带 cookie），不依赖那层增强。补增强时把它做成**可选**：
-/// 成功才覆盖字段，失败保持本地状态，不要退回到 JS 的"失败即未登录"。
+/// 浏览、搜索、歌单、歌词走的都只是 web 通道（带 cookie），不依赖这层增强，
+/// 所以增强失败不影响可用性。library 结果按 cookie 指纹缓存 90s，轮询不会打爆上游。
 async fn qishui_status_route(state: &AppState) -> Response {
     let cookie = read_qishui_cookie(state);
-    crate::handlers::send_json(qishui_status_value(state, &cookie), StatusCode::OK)
+    let body = qishui_status_enhanced(state, &cookie).await;
+    crate::handlers::send_json(body, StatusCode::OK)
+}
+
+/// 本地状态 + web library 的 profile 增强（失败时退回本地状态）。
+async fn qishui_status_enhanced(state: &AppState, cookie: &str) -> Value {
+    let base = qishui_status_value(state, cookie);
+    let io = ReqwestQishuiLibraryIo {
+        client: state.http.as_deref(),
+    };
+    qishui_library::enrich_status(&io, cookie, base, &state.qishui_library, now_millis()).await
 }
 
 /// 状态体本身。`/check` 确认登录后要把这份状态摊进应答里，所以抽出来共用 ——
@@ -2915,7 +2923,7 @@ async fn qishui_qr_check(state: &AppState, query: &Map<String, Value>) -> Respon
                 StatusCode::INTERNAL_SERVER_ERROR,
             );
         }
-        let status = qishui_status_value(state, &cookie);
+        let status = qishui_status_enhanced(state, &cookie).await;
         let reauth = status.get("reauthRequired") == Some(&Value::Bool(true));
         let logged_in = status.get("loggedIn") == Some(&Value::Bool(true));
         if reauth {
