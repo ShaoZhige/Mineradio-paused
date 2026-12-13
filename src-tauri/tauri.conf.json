@@ -33,7 +33,9 @@
         ],
         "compression": "lzma",
         "installMode": "currentUser",
-        "template": "windows/installer.nsi"
+        "template": "windows/installer.nsi",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
       }
     },
     "resources": {
