@@ -42,7 +42,7 @@
 //! 所有失败都返回 `Result<_, String>` / `bool`，不 panic：合成层只允许「降级成封面图」，
 //! 不能把宿主带崩。
 
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -53,7 +53,9 @@ use windows::Win32::Foundation::{
     GetLastError, COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::DwmIsCompositionEnabled;
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, HBRUSH};
+use windows::Win32::Graphics::Gdi::{
+    CreateRoundRectRgn, CreateSolidBrush, DeleteObject, SetWindowRgn, HBRUSH, HGDIOBJ,
+};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, IsIconic,
@@ -96,6 +98,19 @@ pub const FOLLOW_ACTIVE_INTERVAL: Duration = Duration::from_millis(16);
 /// 每隔多少 tick 重新压一次 z-order（C# `ZORDER_REASSERT_TICKS=3`，这里放宽到 8≈0.5s，
 /// 避免每帧都动 WE 窗口的窗口位置）。
 pub const ZORDER_REASSERT_TICKS: u64 = 8;
+
+/// 圆角半径上限（与 Electron C# helper 的 `Math.Clamp(0, 512)` 对齐，单位是物理像素）。
+pub const MAX_CORNER_RADIUS: u32 = 512;
+
+/// `CreateRoundRectRgn` 的椭圆直径：`radius * 2`，再被窗口短边夹住。
+/// 单独抽出来是为了能单测（Region API 需要真实窗口）。
+pub fn corner_diameter(radius: u32, width: i32, height: i32) -> i32 {
+    (radius.min(MAX_CORNER_RADIUS) as i32)
+        .saturating_mul(2)
+        .min(width.max(1))
+        .min(height.max(1))
+        .max(0)
+}
 
 /// surface 跟随宿主：`hWndInsertAfter = host` → 放到宿主**后面**（不能带 `SWP_NOZORDER`）。
 pub fn surface_move_flags() -> u32 {
@@ -278,6 +293,8 @@ pub struct SurfaceInfo {
     /// `DwmRegisterThumbnail` 的结果，成功时是 `S_OK thumbnail=0x...`。
     pub register_result: String,
     pub last_error: String,
+    /// 当前应用的圆角半径（物理像素，0 = 直角）。
+    pub corner_radius: u32,
 }
 
 struct Inner {
@@ -286,6 +303,7 @@ struct Inner {
     stopped: AtomicBool,
     stop: AtomicBool,
     visible: AtomicBool,
+    corner_radius: AtomicU32,
     visual: Mutex<Visual>,
     info: Mutex<SurfaceInfo>,
 }
@@ -336,6 +354,12 @@ impl Inner {
         self.ready.store(false, Ordering::SeqCst);
     }
 
+    fn set_corner_applied(&self, radius: u32) {
+        if let Ok(mut info) = self.info.lock() {
+            info.corner_radius = radius;
+        }
+    }
+
     fn visual(&self) -> Visual {
         self.visual.lock().map(|visual| *visual).unwrap_or_default()
     }
@@ -377,6 +401,7 @@ impl WpeSurface {
             stopped: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             visible: AtomicBool::new(true),
+            corner_radius: AtomicU32::new(0),
             visual: Mutex::new(Visual::default()),
             info: Mutex::new(SurfaceInfo {
                 host_hwnd: host,
@@ -434,6 +459,19 @@ impl WpeSurface {
 
     pub fn is_visible(&self) -> bool {
         self.inner.visible.load(Ordering::SeqCst)
+    }
+
+    /// 设置圆角半径（物理像素，0 = 直角）。跟随线程在下一 tick 用
+    /// `CreateRoundRectRgn` + `SetWindowRgn` 把 surface 窗口裁成圆角。
+    pub fn set_corner_radius(&self, radius: u32) {
+        self.inner
+            .corner_radius
+            .store(radius.min(MAX_CORNER_RADIUS), Ordering::SeqCst);
+    }
+
+    /// 当前请求的圆角半径（不是「已应用」，已应用的值看 `info().corner_radius`）。
+    pub fn corner_radius(&self) -> u32 {
+        self.inner.corner_radius.load(Ordering::SeqCst)
     }
 
     /// 更新不透明度/缩放/平移。跟随线程会在下一 tick 调 `DwmUpdateThumbnailProperties`。
@@ -727,6 +765,7 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
     let mut last_rect: Option<Rect> = None;
     let mut shown = true;
     let mut ticks: u64 = 0u64;
+    let mut last_radius: u32 = u32::MAX;
     loop {
         pump_messages();
         if inner.stop.load(Ordering::SeqCst) {
@@ -799,6 +838,15 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
                 }
                 shown = true;
             }
+            // 圆角裁切：窗口尺寸变了或者半径变了才重设 region（SetWindowRgn 会触发重绘）。
+            // 顺序放在 SetWindowPos 之后，region 用的是最新窗口尺寸。
+            let radius = inner.corner_radius.load(Ordering::SeqCst);
+            if (size_changed || radius != last_radius)
+                && apply_corner_region(surface, width, height, radius)
+            {
+                last_radius = radius;
+                inner.set_corner_applied(radius);
+            }
             inner.set_frame(rect, destination, opacity, true, ticks + 1);
         } else {
             if shown {
@@ -826,6 +874,32 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
         unsafe {
             let _ = ShowWindow(surface, SW_HIDE);
         }
+    }
+}
+
+/// 把 surface 窗口裁成圆角矩形（单位物理像素，0 = 直角）。`SetWindowRgn` 成功后会接管
+/// region 所有权，失败时自己删掉。返回是否真的应用成功；失败只影响观感，不影响缩略图。
+fn apply_corner_region(hwnd: HWND, width: i32, height: i32, radius: u32) -> bool {
+    unsafe {
+        if radius == 0 {
+            return SetWindowRgn(hwnd, None, true) != 0;
+        }
+        let diameter = corner_diameter(radius, width, height);
+        if diameter <= 0 {
+            return SetWindowRgn(hwnd, None, true) != 0;
+        }
+        let region_width = width.max(1) + 1;
+        let region_height = height.max(1) + 1;
+        let region = CreateRoundRectRgn(0, 0, region_width, region_height, diameter, diameter);
+        if region.is_invalid() {
+            return false;
+        }
+        if SetWindowRgn(hwnd, Some(region), true) == 0 {
+            let _ = DeleteObject(HGDIOBJ(region.0));
+            return false;
+        }
+        // SetWindowRgn 成功后 region 归系统所有，不能再 DeleteObject。
+        true
     }
 }
 
@@ -1063,5 +1137,40 @@ mod tests {
         assert_eq!(surface.hwnd(), 0);
         let _ = stop_tx.send(());
         let _ = ui_thread.join();
+    }
+
+    #[test]
+    fn corner_diameter_doubles_radius_and_clamps_to_window() {
+        assert_eq!(corner_diameter(0, 1280, 800), 0);
+        assert_eq!(corner_diameter(20, 1280, 800), 40);
+        assert_eq!(corner_diameter(999, 1280, 800), 800); // 512 上限 ×2 后再被短边夹住
+        assert_eq!(corner_diameter(40, 30, 800), 30); // 短边夹住
+        assert_eq!(corner_diameter(40, 1280, 10), 10);
+        assert_eq!(corner_diameter(40, -5, 0), 1);
+    }
+
+    #[test]
+    fn corner_radius_setter_clamps_and_reports() {
+        // set_corner_radius 只改原子变量；真实 region 需要窗口，这里只验钳位与回读。
+        let inner = Arc::new(Inner {
+            hwnd: AtomicIsize::new(0),
+            ready: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            visible: AtomicBool::new(true),
+            corner_radius: AtomicU32::new(0),
+            visual: Mutex::new(Visual::default()),
+            info: Mutex::new(SurfaceInfo::default()),
+        });
+        let surface = WpeSurface {
+            inner,
+            thread: Mutex::new(None),
+        };
+        surface.set_corner_radius(34);
+        assert_eq!(surface.corner_radius(), 34);
+        surface.set_corner_radius(999);
+        assert_eq!(surface.corner_radius(), MAX_CORNER_RADIUS);
+        surface.set_corner_radius(0);
+        assert_eq!(surface.corner_radius(), 0);
     }
 }

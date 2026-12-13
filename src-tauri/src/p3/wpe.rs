@@ -26,6 +26,16 @@
 //!    DWM 合成，Tauri 侧没有对应窗口族，状态机返回 `supported:false`；渲染端
 //!    `public/js/modules/07-fx/03-wallpaper-engine-library.js` 会据此置灰开关。
 //!
+//! 默认静音、切场景清场、圆角裁切三条已按 Electron 语义补齐（v4.0.0 后）：
+//!   * 静音走 `-control applyProperties -properties RAW~(...)~END -location <窗口标题>`，
+//!     启动后并发重试（0/120/320/700/1300/2200ms，截止 8s），成功后按
+//!     80/220/650/1500/3200/6500/10000ms 重发覆盖场景重建；`audioMuted` 只在控制进程
+//!     真退出后才置 true。
+//!   * 切场景/停止/退出都走 `close_scene_session_and_wait`：销毁合成层 → closeWallpaper →
+//!     轮询窗口消失（≤6s）→ 对 wallpaper64/32 强杀兜底；不再 fire-and-forget。
+//!   * 圆角裁切在合成层窗口上做 WindowRgn（`CreateRoundRectRgn` + `SetWindowRgn`），
+//!     半径跟随外壳圆角（DIP×DPI 缩放，最大化/全屏/整桌模式归零），尺寸或半径变化时重算。
+//!
 //! 其它与 JS 的偏差都标了「偏差」：
 //!   * Authenticode 签名校验（JS 用 PowerShell 的 `Get-AuthenticodeSignature`）未做；
 //!     找到的 `wallpaper64.exe`/`wallpaper32.exe` 直接视为可用。
@@ -54,7 +64,7 @@ use serde_json::{json, Value};
 use tauri::http::{header, Request, Response, StatusCode, Uri};
 
 use windows::core::HSTRING;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
@@ -63,6 +73,7 @@ use windows::Win32::UI::Shell::{
     FileOpenDialog, IFileDialog, IFileOpenDialog, IModalWindow, IShellItem, FOS_FILEMUSTEXIST,
     FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
+use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
 
 use mineradio_native::wpe_surface::{self, Visual, WpeSurface};
 
@@ -83,6 +94,15 @@ const MAX_TEXT_CHARS: usize = 160;
 const MAX_VALUE_CHARS: usize = 512;
 const SESSION_ID_HEX_CHARS: usize = 24;
 const ENGINE_WINDOW_TIMEOUT: Duration = Duration::from_secs(15);
+/// 关窗等待：先等 WE 自己收窗（closeWallpaper 是异步投递），超时才强杀进程。
+const ENGINE_CLOSE_WAIT: Duration = Duration::from_millis(1400);
+const ENGINE_KILL_WAIT: Duration = Duration::from_millis(800);
+
+/// 启动静音的首次下发重试节奏（与 Electron `INITIAL_MUTE_RETRY_DELAYS_MS` 一致）。
+const MUTE_RETRY_DELAYS_MS: [u64; 6] = [0, 120, 320, 700, 1300, 2200];
+const MUTE_RETRY_DEADLINE: Duration = Duration::from_secs(8);
+/// 场景重建后 WE 会把属性重置回默认，必须定时重发（Electron `MUTE_REASSERT_DELAYS_MS`）。
+const MUTE_REASSERT_DELAYS_MS: [u64; 7] = [80, 220, 650, 1500, 3200, 6500, 10000];
 
 const ERR_CANCELLED_HRESULT: u32 = 0x8007_04C7;
 const RPC_E_CHANGED_MODE: u32 = 0x8001_0106;
@@ -2387,6 +2407,244 @@ fn close_control_args(location_title: &str) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
+// 静音：Electron 用 WE 的 `applyProperties` 接口（`ENGINE_MUTE_VIA_INTERFACE = true`），
+// 把场景属性分析里标成 `autoMuted` 的音频属性（volume → 0）一次性写回去，并在场景重建后
+// 定时重发。这里逐字复刻这条链路；不再走「复制 project.json / 改 scene.pkg」的旧路径。
+// ---------------------------------------------------------------------------
+
+/// 一条静音属性下发命令：`wallpaper64.exe -control applyProperties -properties "RAW~({...})~END" -location <title>`。
+fn apply_properties_args(location_title: &str, properties: &Value) -> Vec<String> {
+    let payload = serde_json::to_string(properties).unwrap_or_else(|_| "{}".to_string());
+    vec![
+        "-control".to_string(),
+        "applyProperties".to_string(),
+        "-properties".to_string(),
+        format!("RAW~({payload})~END"),
+        "-location".to_string(),
+        location_title.to_string(),
+    ]
+}
+
+/// 从项目 manifest 重新分析静音属性：volume 恒为 0，其余取每个 `autoMuted` 属性的
+/// `muteValue`（bool 属性填 true、slider 填最小值、combo 填 off/mute 选项…）。
+fn mute_properties_for_id(id: &str) -> Value {
+    let Some(record) = find_record(id) else {
+        return mute_properties_from_manifest(&json!({}));
+    };
+    let Some(manifest) = read_project_manifest(&record.project_root) else {
+        return mute_properties_from_manifest(&json!({}));
+    };
+    mute_properties_from_manifest(&manifest.value)
+}
+
+/// 从项目 manifest 构建静音属性表（纯函数，方便单测）。
+fn mute_properties_from_manifest(manifest: &Value) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("volume".to_string(), json!(0));
+    let analysis = analyze_scene_properties(manifest);
+    for descriptor in &analysis.properties {
+        let auto_muted = descriptor
+            .get("autoMuted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !auto_muted {
+            continue;
+        }
+        let Some(key) = descriptor.get("key").and_then(Value::as_str) else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case("volume") {
+            continue;
+        }
+        let Some(value) = descriptor.get("muteValue") else {
+            continue;
+        };
+        map.insert(key.to_string(), value.clone());
+    }
+    Value::Object(map)
+}
+
+fn session_is_current(session_id: &str) -> bool {
+    lock_state()
+        .session
+        .as_ref()
+        .map(|session| session.session_id == session_id)
+        .unwrap_or(false)
+}
+
+fn mark_audio_muted(session_id: &str, properties: &Value) -> bool {
+    let mut state = lock_state();
+    let Some(session) = state.session.as_mut() else {
+        return false;
+    };
+    if session.session_id != session_id {
+        return false;
+    }
+    session.audio_muted = true;
+    session.audio_mute_command_count = session.audio_mute_command_count.saturating_add(1);
+    session.mute_payload_key = properties.to_string();
+    true
+}
+
+/// 起一个后台线程下发静音属性：按 Electron 的节奏重试到成功（最多 8 秒），
+/// 成功后再按 `MUTE_REASSERT_DELAYS_MS` 定时重发，直到会话被换掉/关掉。
+fn start_audio_mute_worker(
+    session_id: String,
+    location_title: String,
+    executable: String,
+    properties: Value,
+) {
+    let _ = std::thread::Builder::new()
+        .name("mineradio-wpe-mute".to_string())
+        .spawn(move || {
+            let mut applied = false;
+            let deadline = Instant::now() + MUTE_RETRY_DEADLINE;
+            for delay in MUTE_RETRY_DELAYS_MS {
+                if delay > 0 {
+                    std::thread::sleep(Duration::from_millis(delay));
+                }
+                if !session_is_current(&session_id) || Instant::now() > deadline {
+                    return;
+                }
+                let args = apply_properties_args(&location_title, &properties);
+                if spawn_control_wait(&executable, &args, Duration::from_millis(2500)) {
+                    applied = true;
+                    break;
+                }
+            }
+            if !applied || !mark_audio_muted(&session_id, &properties) {
+                return;
+            }
+            for delay in MUTE_REASSERT_DELAYS_MS {
+                std::thread::sleep(Duration::from_millis(delay));
+                if !session_is_current(&session_id) {
+                    return;
+                }
+                let args = apply_properties_args(&location_title, &properties);
+                let _ = spawn_control_wait(&executable, &args, Duration::from_millis(2500));
+            }
+        });
+}
+
+/// 跑一次 WE 控制命令并等它退出（applyProperties 是独立控制进程，退出即命令结束）。
+/// 超时就杀掉控制进程；返回是否以 0 退出。
+fn spawn_control_wait(executable: &str, args: &[String], timeout: Duration) -> bool {
+    let mut command = hidden_command(executable);
+    let spawn = command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = spawn else {
+        return false;
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {}
+            Err(_) => return false,
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 关窗 / 切换清理：先等 WE 自己收窗，超时才强杀 wallpaper64.exe。
+// ---------------------------------------------------------------------------
+
+fn find_scene_window(title: &str) -> Option<isize> {
+    use windows::Win32::Foundation::LPARAM;
+    use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
+    let mut search = WindowSearch {
+        title: title.to_string(),
+        found: 0,
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_window_proc),
+            LPARAM(&mut search as *mut WindowSearch as isize),
+        );
+    }
+    (search.found != 0).then_some(search.found)
+}
+
+fn wait_for_scene_window_gone(title: &str, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if find_scene_window(title).is_none() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+}
+
+/// 只对 Wallpaper Engine 的进程做兜底终止（按窗口归属判断，绝不误杀其它进程）。
+fn kill_engine_window_process(child_raw: isize) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    if child_raw == 0 {
+        return;
+    }
+    let hwnd = HWND(child_raw as *mut core::ffi::c_void);
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    if pid == 0 {
+        return;
+    }
+    let image = process_image_name(pid).to_ascii_lowercase();
+    if !image.ends_with("wallpaper64.exe") && !image.ends_with("wallpaper32.exe") {
+        return;
+    }
+    unsafe {
+        if let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+            let _ = TerminateProcess(handle, 1);
+            let _ = CloseHandle(handle);
+        }
+    }
+}
+
+/// 完整关闭一个会话：销毁合成层 → 解嵌（仅旧路径）→ closeWallpaper → 等窗消失 →
+/// 还活着就强杀。`start_native_scene` 在开新壁纸前必须调它，否则旧壁纸会留在桌面上。
+fn close_scene_session_and_wait(session: &Session) {
+    if let Some(surface) = session.surface.as_ref() {
+        surface.destroy();
+    }
+    if session.child_hwnd != 0 && session.embedded {
+        unembed_scene_window(session.child_hwnd);
+    }
+    if let Ok(executable) = discover_engine_executable() {
+        let _ = spawn_control(&executable, &close_control_args(&session.location_title));
+    }
+    if session.child_hwnd != 0 {
+        if !wait_for_scene_window_gone(&session.location_title, ENGINE_CLOSE_WAIT) {
+            kill_engine_window_process(session.child_hwnd);
+            let _ = wait_for_scene_window_gone(&session.location_title, ENGINE_KILL_WAIT);
+        }
+    }
+}
+
+/// 开新壁纸前先把当前会话清干净（含旧进程/旧窗口/旧合成层）。
+fn stop_previous_session() {
+    let previous = lock_state().session.take();
+    if let Some(session) = previous {
+        close_scene_session_and_wait(&session);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Win32：找窗 / 嵌入 / 解嵌 / 圆角
 // ---------------------------------------------------------------------------
 
@@ -2565,6 +2823,89 @@ fn unembed_scene_window(child_raw: isize) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 圆角裁切：半径跟应用外壳一致（0..120 DIP × DPI 缩放），在最大化/全屏/整桌模式下归零。
+// ---------------------------------------------------------------------------
+
+fn window_fills_monitor(host: HWND) -> bool {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    unsafe {
+        let mut rect = RECT::default();
+        if GetWindowRect(host, &mut rect).is_err() {
+            return false;
+        }
+        let monitor = MonitorFromWindow(host, MONITOR_DEFAULTTONEAREST);
+        if monitor.is_invalid() {
+            return false;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return false;
+        }
+        let monitor_rect = info.rcMonitor;
+        rect.left <= monitor_rect.left
+            && rect.top <= monitor_rect.top
+            && rect.right >= monitor_rect.right
+            && rect.bottom >= monitor_rect.bottom
+    }
+}
+
+/// 计算宿主窗口此刻该用的壁纸合成层圆角（物理像素）。最大化为全屏/整桌模式时是 0。
+fn host_corner_radius(host_hwnd: isize, wallpaper_mode: bool) -> u32 {
+    let dip = crate::p3::window::current_corner_radius();
+    if dip == 0 || host_hwnd == 0 || wallpaper_mode {
+        return 0;
+    }
+    let host = HWND(host_hwnd as *mut core::ffi::c_void);
+    unsafe {
+        if IsZoomed(host).as_bool() || window_fills_monitor(host) {
+            return 0;
+        }
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(host);
+        let scale = if dpi == 0 { 1.0 } else { f64::from(dpi) / 96.0 };
+        (f64::from(dip) * scale).round().clamp(0.0, 512.0) as u32
+    }
+}
+
+/// 把「当前宿主圆角」推给活着的合成层（窗口在最大化/全屏/整桌模式之间切换、
+/// 或用户拖圆角滑块时调用）。幂等，没有会话时什么都不做。
+pub(crate) fn refresh_host_corner_radius() {
+    let (host_hwnd, wallpaper_mode) = {
+        let state = lock_state();
+        let host_hwnd = state
+            .session
+            .as_ref()
+            .map(|session| session.host_hwnd)
+            .unwrap_or(0);
+        (
+            host_hwnd,
+            state.wallpaper_mode_enabled || state.desktop_mode_pinned,
+        )
+    };
+    if host_hwnd == 0 {
+        return;
+    }
+    let radius = host_corner_radius(host_hwnd, wallpaper_mode);
+    let mut state = lock_state();
+    let Some(session) = state.session.as_mut() else {
+        return;
+    };
+    if session.corner_radius == radius {
+        return;
+    }
+    if let Some(surface) = session.surface.as_ref() {
+        surface.set_corner_radius(radius);
+    }
+    session.corner_radius = radius;
+    session.rounded = radius > 0;
+}
+
 /// 合成层探测：DWM 合成可用即说明 `wpe_surface` 能建分层窗口 + 注册缩略图。
 ///
 /// 保留 `MINERADIO_WPE_NATIVE_EMBED=1` 作为调试强制开关（跳过探测直接走原生路径；
@@ -2607,6 +2948,7 @@ struct Session {
     id: String,
     session_id: String,
     source_id: String,
+    host_hwnd: isize,
     width: i64,
     height: i64,
     fps: i64,
@@ -2619,6 +2961,13 @@ struct Session {
     dwm_active: bool,
     glass_ready: bool,
     glass_active: bool,
+    /// 静音属性是否已被 WE 确认（`applyProperties` 成功返回）。
+    audio_muted: bool,
+    audio_mute_command_count: u32,
+    /// 最近一次成功下发的静音属性 JSON（用于去重/日志）。
+    mute_payload_key: String,
+    /// 当前应用在合成层上的圆角半径（物理像素，0 = 直角）。
+    corner_radius: u32,
     visual: VisualState,
     pointer: Option<(u32, u32)>,
     /// DWM 缩略图合成层（窗口模式）。`None` = 没有合成层（走 SetParent 调试路径或已销毁）。
@@ -2733,13 +3082,14 @@ fn session_json(session: &Session) -> Value {
     value["dwmGlassSurfaceWindowId"] = json!(0);
     value["dwmGlassSurfaceSampleMode"] = json!("single-dwm-svg-sampler");
     value["dwmGlassSurfaceGeometry"] = Value::Null;
-    value["audioMuted"] = json!(false);
-    value["audioPropertySuppressed"] = json!(false);
-    value["audioMuteCommandCount"] = json!(0);
+    value["audioMuted"] = json!(session.audio_muted);
+    value["audioPropertySuppressed"] = json!(session.audio_muted);
+    value["audioMuteCommandCount"] = json!(session.audio_mute_command_count);
     value["silentStageApplied"] = json!(false);
     value["stagedAudioPropertyCount"] = json!(0);
     value["sceneAudioPatched"] = json!(false);
     value["patchedSceneAudioObjectCount"] = json!(0);
+    value["cornerRadius"] = json!(session.corner_radius);
     value
 }
 
@@ -2827,17 +3177,8 @@ fn clear_session(session_id: &str) -> Option<Session> {
 }
 
 fn close_scene_session(session: &Session) {
-    // 先拆合成层（注销缩略图 + 销毁 surface），再让 WE 自己收窗，最后兜底解嵌。
-    if let Some(surface) = session.surface.as_ref() {
-        surface.destroy();
-    }
-    if let Ok(executable) = discover_engine_executable() {
-        let _ = spawn_control(&executable, &close_control_args(&session.location_title));
-    }
-    // 只有旧 SetParent 调试路径才需要解嵌；DWM 合成层的 WE 窗口始终保持顶层。
-    if session.child_hwnd != 0 && session.embedded {
-        unembed_scene_window(session.child_hwnd);
-    }
+    // 先拆合成层（注销缩略图 + 销毁 surface），再让 WE 自己收窗，等不到就强杀。
+    close_scene_session_and_wait(session);
 }
 
 /// 进程退出兜底：销毁合成层并解嵌（不拉起 `wallpaper64.exe -control closeWallpaper`，
@@ -2845,18 +3186,9 @@ fn close_scene_session(session: &Session) {
 pub fn shutdown_surface() {
     let session = lock_state().session.take();
     if let Some(session) = session {
-        if let Some(surface) = session.surface.as_ref() {
-            surface.destroy();
-        }
-        if session.child_hwnd != 0 && session.embedded {
-            unembed_scene_window(session.child_hwnd);
-        }
-        // WE 的窗口是独立进程的顶层窗口：进程退出前不投递 closeWallpaper，它会留在桌面上。
-        // 退出路径不能阻塞，所以只投递（fire-and-forget），不等确认；WE 自己异步收窗口。
-        // 合成层已经先销毁，缩略图不会在被销毁的源窗口上重试。
-        if let Ok(executable) = discover_engine_executable() {
-            let _ = spawn_control(&executable, &close_control_args(&session.location_title));
-        }
+        // 退出路径同样要走完整关窗（有界等待 + 强杀兜底）：只投递 closeWallpaper 就退出进程
+        // 会让 WE 窗口留在桌面上（用户可复现「点了关闭，壁纸还挂在屏幕上」）。
+        close_scene_session_and_wait(&session);
     }
 }
 
@@ -2915,10 +3247,14 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
             "sessionId": "",
         });
     }
+    // 开新壁纸前先把旧会话清干净：旧 WE 进程/旧场景窗口/旧 DWM 合成层都必须回收，
+    // 否则切壁纸会留下一张「软件窗口后面的旧壁纸」（用户可复现的老问题）。
+    stop_previous_session();
     let session = Session {
         id: id.clone(),
         session_id: session_id.clone(),
         source_id: id.clone(),
+        host_hwnd,
         width,
         height,
         fps,
@@ -2931,6 +3267,10 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
         dwm_active: false,
         glass_ready: false,
         glass_active: false,
+        audio_muted: false,
+        audio_mute_command_count: 0,
+        mute_payload_key: String::new(),
+        corner_radius: 0,
         visual: VisualState::default(),
         pointer: None,
         surface: None,
@@ -2960,11 +3300,19 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
     // 层级（自底向上）：WE 场景窗口 → surface（缩略图 + 绿色色键透明）→ Tauri 主窗口。
     match WpeSurface::create(host_hwnd, child_hwnd) {
         Ok(surface) => {
+            // 圆角裁切：半径跟应用外壳一致（窗口最大化/全屏/整桌模式时归零）。
+            let wallpaper_mode = {
+                let state = lock_state();
+                state.wallpaper_mode_enabled || state.desktop_mode_pinned
+            };
+            let radius = host_corner_radius(host_hwnd, wallpaper_mode);
+            surface.set_corner_radius(radius);
             let mut ready_session = session;
             ready_session.child_hwnd = child_hwnd;
             ready_session.embedded = false;
             ready_session.aligned = true;
-            ready_session.rounded = false;
+            ready_session.rounded = radius > 0;
+            ready_session.corner_radius = radius;
             ready_session.capture_ready = true;
             ready_session.dwm_active = true;
             ready_session.surface = Some(Arc::new(surface));
@@ -2972,6 +3320,13 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
                 let mut state = lock_state();
                 state.session = Some(ready_session.clone());
             }
+            // 默认静音：所有引擎壁纸启动后立刻把音频属性压成静音（Electron 的默认行为）。
+            start_audio_mute_worker(
+                session_id.clone(),
+                location_title.clone(),
+                executable.clone(),
+                mute_properties_for_id(&id),
+            );
             let mut result = session_json(&ready_session);
             result["capturePrepared"] = json!(true);
             result["embedded"] = json!(false);
@@ -3715,6 +4070,9 @@ pub async fn wpe_stop_scene(payload: Option<Value>) -> Value {
 /// 轮询命令；JS 侧首帧只建基线，之后按 revision/窗口状态 diff 出 prepare/hold/resident/restart）
 #[tauri::command]
 pub fn wpe_host_bounds(window: tauri::WebviewWindow) -> Value {
+    // 顺便把「宿主圆角是否还成立」推给合成层：最大化/全屏/整桌模式切换、用户拖滑块
+    // 都会改变它，而这条轮询本来就是前端检测窗口几何变化的既有通道。
+    refresh_host_corner_radius();
     let position = window.outer_position().ok();
     let size = window.inner_size().ok();
     let minimized = window.is_minimized().unwrap_or(false);
@@ -4121,6 +4479,52 @@ mod tests {
     }
 
     #[test]
+    fn mute_properties_follow_scene_audio_analysis() {
+        let manifest = json!({
+            "type": "scene",
+            "title": "Test",
+            "general": {
+                "properties": {
+                    "volume": { "type": "slider", "value": 50, "min": 0, "max": 100, "text": "Volume" },
+                    "muteaudio": { "type": "bool", "value": true, "text": "Mute audio" },
+                    "dbvolume": { "type": "slider", "value": -10, "min": -60, "max": 0, "text": "Music volume (dB)" },
+                    "music": { "type": "combo", "value": "auto", "text": "Music",
+                        "options": [ { "label": "Off", "value": "off" }, { "label": "Auto", "value": "auto" } ] },
+                    "bars": { "type": "slider", "value": 3, "min": 1, "max": 10, "text": "Audio bars" },
+                    "schemecolor": { "type": "color", "value": "0 0 0", "text": "Color" }
+                }
+            }
+        });
+        let mute = mute_properties_from_manifest(&manifest);
+        assert_eq!(mute["volume"], json!(0));
+        assert_eq!(mute["muteaudio"], json!(true));
+        assert_eq!(mute["dbvolume"], json!(-60.0));
+        assert_eq!(mute["music"], json!("off"));
+        // 非音频属性不能出现在静音表里（否则 applyProperties 可能整条被拒）。
+        assert!(mute.get("bars").is_none());
+        assert!(mute.get("schemecolor").is_none());
+
+        // 空/坏 manifest 也至少下发 volume=0，保证「默认静音」不会因为解析失败放弃。
+        let empty = mute_properties_from_manifest(&json!({}));
+        assert_eq!(empty["volume"], json!(0));
+        assert_eq!(empty.as_object().map(|map| map.len()), Some(1));
+    }
+
+    #[test]
+    fn apply_properties_command_line_matches_electron_shape() {
+        let args = apply_properties_args(
+            "Mineradio Wallpaper abc",
+            &json!({ "volume": 0, "muteaudio": true }),
+        );
+        assert_eq!(args[0], "-control");
+        assert_eq!(args[1], "applyProperties");
+        assert_eq!(args[2], "-properties");
+        assert_eq!(args[3], "RAW~({\"volume\":0,\"muteaudio\":true})~END");
+        assert_eq!(args[4], "-location");
+        assert_eq!(args[5], "Mineradio Wallpaper abc");
+    }
+
+    #[test]
     fn pointer_and_visual_clamps_match_renderer_limits() {
         assert_eq!(pointer_units(-10.0, 70000.0), (0, 65535));
         assert_eq!(pointer_units(12.6, 0.4), (13, 0));
@@ -4140,6 +4544,7 @@ mod tests {
             id: "0123456789abcdef01234567".to_string(),
             session_id: "abcdef0123456789abcdef01".to_string(),
             source_id: "0123456789abcdef01234567".to_string(),
+            host_hwnd: 0,
             width: 1280,
             height: 720,
             fps: 60,
@@ -4152,6 +4557,10 @@ mod tests {
             dwm_active: false,
             glass_ready: false,
             glass_active: false,
+            audio_muted: false,
+            audio_mute_command_count: 0,
+            mute_payload_key: String::new(),
+            corner_radius: 0,
             visual: VisualState::default(),
             pointer: None,
             surface: None,

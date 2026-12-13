@@ -197,6 +197,12 @@ fn normalize_corner_radius(value: f64) -> Option<u32> {
     Some(value.round().clamp(0.0, MAX_CORNER_RADIUS) as u32)
 }
 
+/// 当前应用外壳圆角（0..120 DIP）。WPE 壁纸合成层按它裁圆角，保证原生壁纸和
+/// 前端 `clip-path` 的外壳圆角一致（Electron `wallpaperEngineHostCornerRadius`）。
+pub(crate) fn current_corner_radius() -> u32 {
+    with_state(|state| state.corner_radius)
+}
+
 /// 拖动步长：`desktop/desktop-lyrics.js` 的 `moveBy()` 把 dx/dy 钳在 ±160 再取整。
 fn clamp_drag_step(value: f64) -> f64 {
     if !value.is_finite() {
@@ -371,6 +377,8 @@ pub fn set_window_corner_radius(radius: Option<f64>) -> Value {
     });
     apply_native_corner(effective > 0);
     crate::p3::desktop::strip_now("corner-radius");
+    // 把新半径同步给活着的 WPE 合成层（Electron 的 updateDwmCornerRadius 语义）。
+    crate::p3::wpe::refresh_host_corner_radius();
     json!({ "ok": true, "radius": effective })
 }
 

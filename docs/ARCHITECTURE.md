@@ -37,6 +37,14 @@ Cinzel Decorative / UnifrakturCook），`lyricFontStackForKey()` 按 family 名
   - `current-fx-autosave.json`：视觉存档（背景、歌词样式、桌面歌词、整桌模式开关等），渲染进程经回环 `/p3/fx-autosave/*` 同步读写。
   - `user-prefs.json`：`localStorage` 里 `mineradio-*` 键的镜像（关闭行为、音源偏好、VIP 审计、用户视觉预设列表等）。渲染进程在模块加载最前面同步读回填缺失键，之后写键时防抖 400ms 回写。这样即使 WebView2 数据目录被重建，偏好也能从磁盘恢复。
 
+## 壁纸引擎（WPE）
+
+- 场景合成：`src-tauri/src/p3/wpe.rs` 启动 `wallpaper64/32.exe` 后用 `DwmRegisterThumbnail` 把场景窗口缩略到主窗后面的 `WpeSurface`（`crates/mineradio-native/src/wpe_surface.rs`），宿主页面壁纸区域整页透明，UI 照常画在宿主上；`captureMode` 对外是 `dwm-thumbnail`。
+- 默认静音：启动后对 `-control applyProperties -properties RAW~(...)~END -location <窗口标题>` 并发重试（0/120/320/700/1300/2200ms，截止 8s），成功后按 80/220/650/1500/3200/6500/10000ms 重发覆盖场景重建；`audioMuted` 只有在控制进程真退出后才置 true。
+- 生命周期：切换/停止/退出统一走 `close_scene_session_and_wait`（销毁合成层 → `closeWallpaper` → 轮询窗口消失 ≤6s → 对 `wallpaper64/32.exe` 强杀兜底），不再 fire-and-forget，避免旧壁纸窗残留在桌面上。
+- 圆角：合成层窗口用 `CreateRoundRectRgn` + `SetWindowRgn` 裁切，半径跟随外壳圆角（DIP×DPI，最大化/全屏/整桌模式归零），窗口尺寸或圆角变化时重算。
+- 仍与 Electron 有差异：Authenticode 签名校验未做（找到的引擎直接视为可用）、静音不再复制工程改 `project.json`（改为接口静音）、场景标题排序用大小写不敏感比较代替 `localeCompare('zh-CN')`、文件选择框不设扩展名过滤（选完再校验）；玻璃表面采样仅影响玻璃 GUI，不在壁纸主路径。
+
 ## 数据目录
 
 所有运行数据（登录 cookie、配置/自动保存、用户偏好、日志、歌词缓存、WebView2 用户数据与缓存）都在**安装目录下的固定文件夹 `data\`** 里。规则由 `src-tauri/src/data_dir.rs` 统一实现，其它模块只通过 `locate_user_data_dir()` / `MINERADIO_DATA_DIR` 拿根，不再自己拼 `%APPDATA%`。

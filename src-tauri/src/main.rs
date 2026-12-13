@@ -481,6 +481,10 @@ fn main() {
                         return;
                     };
                     let applied = mineradio_native::dwm::strip_caption(raw);
+                    // 最大化/全屏/退出全屏会改窗口尺寸：壁纸合成层的圆角要跟着归零/恢复。
+                    if tag == "resized" {
+                        p3::wpe::refresh_host_corner_radius();
+                    }
                     log_app(
                         "desktop-mode-strip",
                         Fields::new()
