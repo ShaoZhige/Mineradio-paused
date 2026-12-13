@@ -36,11 +36,12 @@ use crate::js::{is_js_whitespace, js_number, js_round, js_string, js_truthy, num
 
 // ── 常量：全部照抄 JS，改之前先确认那边没动 ──────────────────────────────────
 
-/// 歌单曲目数接口的总预算。到点就不再发新的请求。
+/// 歌单曲目数接口的默认总预算（JS 原值是 2000；生产装配会放宽，见
+/// `with_count_budgets`）。到点就不再发新的请求。
 const COUNT_BUDGET_MS: i64 = 2000;
 /// 一次最多问几个歌单。
 const COUNT_MAX: usize = 4;
-/// 单个歌单的尝试超时上限。
+/// 单个歌单的尝试超时上限（JS 原值 700 ms）。
 const COUNT_ATTEMPT_MS: i64 = 700;
 /// 单个歌单的尝试超时下限 —— 预算见底时也要给到 400 ms。
 const COUNT_ATTEMPT_FLOOR_MS: i64 = 400;
@@ -210,6 +211,10 @@ pub struct AppleMusicApi<R: Requester, C: Clock = SystemClock> {
     clock: C,
     playlists: Mutex<PlaylistsCache>,
     lyrics: Arc<Mutex<LyricCache>>,
+    /// 曲目数接口的总预算；JS 原值 2000 ms，生产装配用更宽的值。
+    count_budget_ms: i64,
+    /// 单个歌单计数的尝试上限；JS 原值 700 ms。
+    count_attempt_ms: i64,
 }
 
 impl<R: Requester, C: Clock> AppleMusicApi<R, C> {
@@ -219,7 +224,21 @@ impl<R: Requester, C: Clock> AppleMusicApi<R, C> {
             clock,
             playlists: Mutex::new(PlaylistsCache::default()),
             lyrics: Arc::new(Mutex::new(LyricCache::default())),
+            count_budget_ms: COUNT_BUDGET_MS,
+            count_attempt_ms: COUNT_ATTEMPT_MS,
         }
+    }
+
+    /// 放宽曲目数接口的预算。**必须**在 Tauri 壳里调用：计数走的是
+    /// 「Rust → host 通道 → WebView2 evaluate → 页面 fetch」，比 Electron 的直连 IPC
+    /// 多一次往返，实测 700 ms 单次预算几乎每次都超时（卡片一直 0 首）。
+    /// Widen the count budgets. Required in the Tauri shell: the count path adds a WebView2
+    /// evaluate round-trip on top of the host channel, and the JS-shaped 700 ms attempt
+    /// budget timed out on every real call.
+    pub fn with_count_budgets(mut self, budget_ms: i64, attempt_ms: i64) -> Self {
+        self.count_budget_ms = budget_ms;
+        self.count_attempt_ms = attempt_ms;
+        self
     }
 
     /// 共享另一份歌词缓存。JS 的歌词缓存不绑 requester，换实例仍然命中；
@@ -489,18 +508,33 @@ impl<R: Requester, C: Clock> AppleMusicApi<R, C> {
             .filter_map(|(index, item)| map_song(item, index, ""))
             .collect();
 
+        // `playlistTracks` 现在把上游 `meta.total` 带回来（见 `apple_music_page.rs`），
+        // 这里转成 `total` / `playlist.trackCount`。前端用 `r.total || r.playlist.trackCount`
+        // 补分页总数并把「N 首」写回目录卡片；两个字段都没有时保持 null，前端退回 `tracks.length`。
+        // The page op now returns the upstream `meta.total`; expose it as `total` (+ the
+        // catalogue's `trackCount`) so the frontend can fill the pager total and the card count.
+        let total = safe_integer(data.get("total")).filter(|value| *value >= 0);
+        let mut playlist = json!({
+            "id": playlist_id,
+            "provider": "applemusic",
+            "source": "applemusic",
+            "type": "applemusic",
+        });
+        if let Some(total) = total {
+            playlist["trackCount"] = json!(total);
+        }
+
         Ok(json!({
             "provider": "applemusic",
             "configured": true,
-            "playlist": {
-                "id": playlist_id,
-                "provider": "applemusic",
-                "source": "applemusic",
-                "type": "applemusic",
-            },
+            "playlist": playlist,
             "tracks": tracks,
             "offset": num(offset),
             "limit": num(limit),
+            "total": match total {
+                Some(total) => json!(total),
+                None => Value::Null,
+            },
             "nextOffset": num(next_offset(&data, offset + items.len() as f64)),
             "hasMore": strict_true(&data, "hasMore"),
         }))
@@ -532,14 +566,15 @@ impl<R: Requester, C: Clock> AppleMusicApi<R, C> {
         }
 
         let mut counts = Map::new();
-        let deadline = self.clock.now_ms() + COUNT_BUDGET_MS;
+        let deadline = self.clock.now_ms() + self.count_budget_ms;
         for id in &wanted {
             // 这两次读时钟的顺序就是 JS 里 `if (Date.now() >= deadline)` 与
             // `deadline - Date.now()` 的顺序，别合并成一次。
             if self.clock.now_ms() >= deadline {
                 break;
             }
-            let budget = count_attempt_budget(deadline - self.clock.now_ms());
+            let budget =
+                count_attempt_budget_with(deadline - self.clock.now_ms(), self.count_attempt_ms);
             let args = json!({ "playlistId": id, "limit": 1, "offset": 0 });
             let answer = self
                 .requester
@@ -915,7 +950,15 @@ pub fn apple_music_artwork(url: &str) -> String {
 /// `clamp(400, 700)` 与「先 min 再 max」在 `400 <= 700` 时完全等价，这里用前者。
 /// 公开是为了单测 —— 这个下限在回放里观测不到（budget 不经过 requester）。
 pub fn count_attempt_budget(remaining_ms: i64) -> i64 {
-    remaining_ms.clamp(COUNT_ATTEMPT_FLOOR_MS, COUNT_ATTEMPT_MS)
+    count_attempt_budget_with(remaining_ms, COUNT_ATTEMPT_MS)
+}
+
+/// 同上，但尝试上限可配（生产装配把上限放宽到和 Tauri 链路相称的值）。
+pub fn count_attempt_budget_with(remaining_ms: i64, attempt_ms: i64) -> i64 {
+    remaining_ms.clamp(
+        COUNT_ATTEMPT_FLOOR_MS,
+        attempt_ms.max(COUNT_ATTEMPT_FLOOR_MS),
+    )
 }
 
 // ── 内部工具 ──────────────────────────────────────────────────────────────
@@ -1109,6 +1152,16 @@ mod tests {
         assert_eq!(count_attempt_budget(100), 400);
         assert_eq!(count_attempt_budget(0), 400);
         assert_eq!(count_attempt_budget(-50), 400);
+    }
+
+    #[test]
+    fn budget_ceiling_is_configurable_for_the_tauri_path() {
+        // 生产装配：单次上限 1500 ms、下限仍然是 400 ms。
+        assert_eq!(count_attempt_budget_with(3500, 1500), 1500);
+        assert_eq!(count_attempt_budget_with(1200, 1500), 1200);
+        assert_eq!(count_attempt_budget_with(100, 1500), 400);
+        // 上限比下限还小时退回下限，不会产出倒挂的区间。
+        assert_eq!(count_attempt_budget_with(1000, 0), 400);
     }
 
     #[test]

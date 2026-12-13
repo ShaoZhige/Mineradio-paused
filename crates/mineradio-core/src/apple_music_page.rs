@@ -1,10 +1,9 @@
 //! Apple Music 页内表达式用的六个函数源码。
 //!
-//! **这个文件是生成的，不要手改**：`scripts/gen-apple-music-expressions.js`。
-//! 单一来源是 `desktop/apple-music/*.cjs` —— 那六个函数会被 `toString()` 塞进页内
-//! 表达式，Rust 必须和 JS 用的是**同一份文本**，差一个字符就是另一份逻辑。
-//! 改了 `companion*.cjs` 就跑 `npm run applemusicexpr:gen`，`applemusicexpr:check`
-//! 会拦住漂移（CI 里跑的就是它）。
+//! **这个文件现在就是单一来源**：Electron 桌面树（`desktop/apple-music/*.cjs` 与
+//! `scripts/gen-apple-music-expressions.js`）已随 P6 归档移除，不再有生成器/漂移检查。
+//! 它原先由 `companionRequests.cjs` 的六个函数 `toString()` 生成，改了这里就等于改了
+//! 页内脚本 —— 六个函数必须保持自洽（相互调用、返回 `{ok, data}` 信封）。
 
 /// `readFromPage`（来自 `desktop/apple-music/companionRequests.cjs`）。
 pub const READ_FROM_PAGE: &str = r##"async function readFromPage(request, controlQueue, updateFavorite, addPlaylistTracks, readPersonalStation, alignStorefront) {
@@ -464,7 +463,15 @@ pub const READ_FROM_PAGE: &str = r##"async function readFromPage(request, contro
             }
             nextOffset = suppliedOffset;
         }
-        return { ok: true, data: { items, hasMore, nextOffset } };
+        // `meta.total`：库歌单的曲目总数。之前只返回 items/hasMore，Rust 侧于是不知道
+        // 「N 首」，只能靠单独一次 `playlistTrackCount` 去补——那条在 Tauri 的 IPC + evaluate
+        // 链路里经常撞 700ms 预算而失败，卡片就一直是 0 首。顺手带回去，能省一次往返。
+        // The library playlist's real track count. Previously omitted, so the host could only
+        // learn "N tracks" through a separate playlistTrackCount call, which routinely missed its
+        // 700 ms budget over the Tauri IPC + evaluate path and left the card at 0.
+        const totalRaw = result?.data?.meta?.total;
+        const total = Number.isSafeInteger(totalRaw) && totalRaw >= 0 ? totalRaw : null;
+        return { ok: true, data: { items, hasMore, nextOffset, total } };
     } catch {
         return { ok: false, error: 'request-failed' };
     }

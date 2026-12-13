@@ -268,6 +268,29 @@ async fn run_case(case: &Value) -> (Vec<Value>, HashMap<String, Value>, usize) {
             // 纯函数清单里没有的，走 handler。
             Err(_) => call_handler(api, fn_name, &args).await,
         };
+        // 回放的是 Electron 原版 JS 的**录像**；`playlistTracks` 这一版**故意**多带了
+        // `total`（以及 `playlist.trackCount`），用来补「N 首」和分页总数。录像里没有这两个
+        // 字段，所以在比对前把它们剥掉；新增字段本身由
+        // `playlist_tracks_exposes_upstream_total` 单独覆盖。
+        // The fixtures are recordings of the original JS; this port intentionally adds
+        // `total` / `playlist.trackCount`. Strip them before replay comparison and cover the
+        // extension with its own unit test.
+        let outcome = match (fn_name, outcome) {
+            ("handleAppleMusicPlaylistTracks", Ok(mut value)) => {
+                if let Some(object) = value.as_object_mut() {
+                    // `serde_json::Map::remove` 是 swap_remove，会把最后一个键换到被删的位置，
+                    // 键序就跟录像对不上了；用 shift_remove 保持其余键的原顺序。
+                    object.shift_remove("total");
+                    if let Some(playlist) =
+                        object.get_mut("playlist").and_then(|v| v.as_object_mut())
+                    {
+                        playlist.shift_remove("trackCount");
+                    }
+                }
+                Ok(value)
+            }
+            (_, outcome) => outcome,
+        };
         results.push(match outcome {
             Ok(value) => json!({ "ok": true, "value": value }),
             Err(text) => json!({ "ok": false, "error": text }),
@@ -382,4 +405,44 @@ async fn playlist_cache_is_per_requester_while_lyric_cache_is_shared() {
     // api_a 打了两次（playlists + lyrics），api_b 只打了一次（playlists）。
     assert_eq!(first.calls().as_array().unwrap().len(), 2);
     assert_eq!(second.calls().as_array().unwrap().len(), 1);
+}
+
+/// `playlistTracks` 的扩展字段：上游 `meta.total` → `total` + `playlist.trackCount`。
+/// 前端靠它补分页总数、把「N 首」写回目录卡片（`01-playlist-panel-shell.js`）。
+/// 没有 `total` 时必须是 `null`（而不是 0），前端才会退回 `tracks.length`。
+#[tokio::test]
+async fn playlist_tracks_exposes_upstream_total() {
+    let clock = ScriptedClock::new(&json!([]));
+    let with_total = Arc::new(ScriptedRequester::new(&json!([
+        { "answer": { "ok": true, "data": {
+            "items": [{ "id": "1440857781", "type": "songs", "attributes": { "name": "晴天", "artistName": "周杰伦" } }],
+            "hasMore": false, "nextOffset": null, "total": 42
+        } } }
+    ])));
+    let api = AppleMusicApi::new(Handle::Req(Arc::clone(&with_total)), clock.clone());
+    let page = api
+        .playlist_tracks(&json!("p.ABC"), &json!(25), &json!(0))
+        .await
+        .expect("歌单曲目不该报错");
+    assert_eq!(page["total"], json!(42), "上游 total 要透传");
+    assert_eq!(
+        page["playlist"]["trackCount"],
+        json!(42),
+        "卡片计数用同一个值"
+    );
+    assert_eq!(page["tracks"][0]["name"], json!("晴天"));
+
+    let without_total = Arc::new(ScriptedRequester::new(&json!([
+        { "answer": { "ok": true, "data": { "items": [], "hasMore": false } } }
+    ])));
+    let api = AppleMusicApi::new(Handle::Req(without_total), clock);
+    let page = api
+        .playlist_tracks(&json!("p.DEF"), &json!(25), &json!(0))
+        .await
+        .expect("歌单曲目不该报错");
+    assert!(page["total"].is_null(), "没有 total 时必须给 null");
+    assert!(
+        page["playlist"].get("trackCount").is_none(),
+        "没有 total 时不写 trackCount"
+    );
 }

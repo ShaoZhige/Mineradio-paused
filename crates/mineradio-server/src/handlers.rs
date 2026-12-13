@@ -3024,6 +3024,11 @@ fn apple_music_api(
         mineradio_core::apple_music_api::SystemClock,
     )
     .with_lyric_cache(std::sync::Arc::clone(&state.apple_music_lyrics))
+    // Tauri 链路比 Electron 多一次 WebView2 evaluate 往返：JS 原版的 700 ms 单次预算实测
+    // 每次都超时（710/758/766 ms），「N 首」于是永远是 0。放宽到 1500 ms 单次 / 3500 ms 总预算。
+    // The Tauri path adds a WebView2 evaluate round-trip; the JS 700 ms attempt budget timed
+    // out on every measured call, so widen it here (not in the recorded-parity defaults).
+    .with_count_budgets(3500, 1500)
 }
 
 /// `Math.max(min, Math.min(max, parseInt(v || default, 10) || default))`。
