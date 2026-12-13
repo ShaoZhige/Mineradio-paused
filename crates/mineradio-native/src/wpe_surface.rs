@@ -58,12 +58,13 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, IsIconic,
-    IsWindow, IsWindowVisible, PeekMessageW, PostQuitMessage, RegisterClassW,
-    SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TranslateMessage, HCURSOR, HICON,
-    HTTRANSPARENT, LWA_COLORKEY, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-    SWP_NOSENDCHANGING, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_DESTROY, WM_NCHITTEST,
-    WNDCLASSW, WNDCLASS_STYLES, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetSystemMetrics,
+    GetWindowRect, IsIconic, IsWindow, IsWindowVisible, PeekMessageW, PostQuitMessage,
+    RegisterClassW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TranslateMessage,
+    HCURSOR, HICON, HTTRANSPARENT, HWND_BOTTOM, LWA_COLORKEY, MSG, PM_REMOVE, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_DESTROY,
+    WM_NCHITTEST, WNDCLASSW, WNDCLASS_STYLES, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -125,6 +126,68 @@ pub fn surface_zorder_flags() -> u32 {
 /// 把 WE 源窗口压到 surface 后面。
 pub fn source_move_flags() -> u32 {
     (SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_NOOWNERZORDER).0
+}
+
+/// 停泊 WE 源窗口的 `SetWindowPos` 标志：只改位置（尺寸不动），不改 z-order。
+pub fn park_move_flags() -> u32 {
+    (SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOSENDCHANGING | SWP_NOOWNERZORDER).0
+}
+
+/// 停泊位置：虚拟桌面右下角再往外 1px（对齐 Electron `parkWindow` 的
+/// `virtualRight - 1 / virtualBottom - 1`），窗口本体落在屏幕外，只留最后一列像素。
+pub fn parked_position(
+    virtual_left: i32,
+    virtual_top: i32,
+    virtual_width: i32,
+    virtual_height: i32,
+) -> (i32, i32) {
+    (
+        virtual_left
+            .saturating_add(virtual_width.max(1))
+            .saturating_sub(1),
+        virtual_top
+            .saturating_add(virtual_height.max(1))
+            .saturating_sub(1),
+    )
+}
+
+/// 是否默认停泊源窗口。`MINERADIO_WPE_PARK_SOURCE=0|false|off` 可关闭（调试对比用），
+/// 其它值/未设置时默认开启。
+pub fn park_source_default() -> bool {
+    match std::env::var("MINERADIO_WPE_PARK_SOURCE") {
+        Ok(value) => !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        ),
+        Err(_) => true,
+    }
+}
+
+/// 把 WE 源窗口挪到虚拟桌面右下角外 1px。失败返回 false（调用方只记日志，不中断合成）。
+pub fn park_source_window(source: isize) -> bool {
+    if source == 0 {
+        return false;
+    }
+    let (x, y) = unsafe {
+        parked_position(
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    };
+    unsafe {
+        SetWindowPos(
+            HWND(source as *mut core::ffi::c_void),
+            Some(HWND_BOTTOM),
+            x,
+            y,
+            0,
+            0,
+            windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(park_move_flags()),
+        )
+        .is_ok()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -295,6 +358,8 @@ pub struct SurfaceInfo {
     pub last_error: String,
     /// 当前应用的圆角半径（物理像素，0 = 直角）。
     pub corner_radius: u32,
+    /// 合成线程是否正在停泊源窗口（把 WE 窗口挪到屏幕外，避免与缩略图重复绘制）。
+    pub source_parked: bool,
 }
 
 struct Inner {
@@ -304,6 +369,7 @@ struct Inner {
     stop: AtomicBool,
     visible: AtomicBool,
     corner_radius: AtomicU32,
+    park_source: AtomicBool,
     visual: Mutex<Visual>,
     info: Mutex<SurfaceInfo>,
 }
@@ -360,6 +426,12 @@ impl Inner {
         }
     }
 
+    fn set_source_parked(&self, parked: bool) {
+        if let Ok(mut info) = self.info.lock() {
+            info.source_parked = parked;
+        }
+    }
+
     fn visual(&self) -> Visual {
         self.visual.lock().map(|visual| *visual).unwrap_or_default()
     }
@@ -402,6 +474,7 @@ impl WpeSurface {
             stop: AtomicBool::new(false),
             visible: AtomicBool::new(true),
             corner_radius: AtomicU32::new(0),
+            park_source: AtomicBool::new(park_source_default()),
             visual: Mutex::new(Visual::default()),
             info: Mutex::new(SurfaceInfo {
                 host_hwnd: host,
@@ -762,8 +835,10 @@ fn pump_messages() {
 fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbnail: Thumbnail) {
     let host_hwnd = raw_hwnd(host);
     let source_hwnd = raw_hwnd(source);
+    let park_source = inner.park_source.load(Ordering::SeqCst);
     let mut last_rect: Option<Rect> = None;
     let mut shown = true;
+    let mut parked = false;
     let mut ticks: u64 = 0u64;
     let mut last_radius: u32 = u32::MAX;
     loop {
@@ -819,7 +894,13 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
             }
             let updated_now = thumbnail.update(Some(destination), None, Some(opacity), Some(true));
             updated = updated_now;
-            if size_changed || ticks.is_multiple_of(ZORDER_REASSERT_TICKS) {
+            if park_source {
+                // 源窗口挪到屏幕外：只留 DWM 缩略图在屏幕上，避免 WE 窗口本体
+                // 和缩略图重复绘制（用户看到的“壁纸浮在软件前面”）。
+                if size_changed || ticks.is_multiple_of(ZORDER_REASSERT_TICKS) {
+                    let _ = park_source_window(source);
+                }
+            } else if size_changed || ticks.is_multiple_of(ZORDER_REASSERT_TICKS) {
                 unsafe {
                     let _ = SetWindowPos(
                         source_hwnd,
@@ -831,6 +912,10 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
                         flags(source_move_flags()),
                     );
                 }
+            }
+            if parked != park_source {
+                inner.set_source_parked(park_source);
+                parked = park_source;
             }
             if !shown {
                 unsafe {
@@ -855,6 +940,14 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
                     let _ = ShowWindow(surface, SW_HIDE);
                 }
                 shown = false;
+            }
+            if park_source && (!parked || ticks.is_multiple_of(ZORDER_REASSERT_TICKS)) {
+                // 隐藏时也停泊，防止 WE 窗口本体留在桌面上。
+                let _ = park_source_window(source);
+                if !parked {
+                    inner.set_source_parked(true);
+                    parked = true;
+                }
             }
             inner.set_frame(rect, destination, opacity, false, ticks + 1);
         }
@@ -1159,6 +1252,7 @@ mod tests {
             stop: AtomicBool::new(false),
             visible: AtomicBool::new(true),
             corner_radius: AtomicU32::new(0),
+            park_source: AtomicBool::new(true),
             visual: Mutex::new(Visual::default()),
             info: Mutex::new(SurfaceInfo::default()),
         });
@@ -1172,5 +1266,20 @@ mod tests {
         assert_eq!(surface.corner_radius(), MAX_CORNER_RADIUS);
         surface.set_corner_radius(0);
         assert_eq!(surface.corner_radius(), 0);
+    }
+
+    #[test]
+    fn parked_position_sits_outside_virtual_desktop() {
+        assert_eq!(parked_position(0, 0, 1920, 1080), (1919, 1079));
+        assert_eq!(parked_position(-1920, 0, 3840, 1080), (1919, 1079));
+        assert_eq!(parked_position(0, 0, 0, 0), (0, 0));
+    }
+
+    #[test]
+    fn park_move_flags_keep_size_and_zorder() {
+        use windows::Win32::UI::WindowsAndMessaging::{SWP_NOSIZE as WANT_NOSIZE, SWP_NOZORDER};
+        let flags = park_move_flags();
+        assert_ne!(flags & WANT_NOSIZE.0, 0);
+        assert_eq!(flags & SWP_NOZORDER.0, 0);
     }
 }

@@ -40,6 +40,8 @@ Cinzel Decorative / UnifrakturCook），`lyricFontStackForKey()` 按 family 名
 ## 壁纸引擎（WPE）
 
 - 场景合成：`src-tauri/src/p3/wpe.rs` 启动 `wallpaper64/32.exe` 后用 `DwmRegisterThumbnail` 把场景窗口缩略到主窗后面的 `WpeSurface`（`crates/mineradio-native/src/wpe_surface.rs`），宿主页面壁纸区域整页透明，UI 照常画在宿主上；`captureMode` 对外是 `dwm-thumbnail`。
+- 合成正确性（源窗口停泊）：场景窗口渲染期间由合成层 `follow_loop` 调 `park_source_window()` 挪到虚拟桌面右下角外 1px（`SetWindowPos(HWND_BOTTOM)`），避免源窗口和缩略图在同一屏幕上重复绘制；DWM 缩略图在源窗口离屏后仍实时刷新。调试可用 `MINERADIO_WPE_PARK_SOURCE=0` 关闭停车做对比。
+- 启动清扫：`sweep_stale_scenes()` 在 setup 后后台枚举标题以 `Mineradio Wallpaper ` 开头的旧窗口逐个发 `closeWallpaper`，再对没有当前会话的引擎进程兜底强杀，清理上次崩溃/强杀遗留的壁纸窗口。
 - 默认静音：启动后对 `-control applyProperties -properties RAW~(...)~END -location <窗口标题>` 并发重试（0/120/320/700/1300/2200ms，截止 8s），成功后按 80/220/650/1500/3200/6500/10000ms 重发覆盖场景重建；`audioMuted` 只有在控制进程真退出后才置 true。
 - 生命周期：切换/停止/退出统一走 `close_scene_session_and_wait`（销毁合成层 → `closeWallpaper` → 轮询窗口消失 ≤6s → 对 `wallpaper64/32.exe` 强杀兜底），不再 fire-and-forget，避免旧壁纸窗残留在桌面上。
 - 圆角：合成层窗口用 `CreateRoundRectRgn` + `SetWindowRgn` 裁切，半径跟随外壳圆角（DIP×DPI，最大化/全屏/整桌模式归零），窗口尺寸或圆角变化时重算。

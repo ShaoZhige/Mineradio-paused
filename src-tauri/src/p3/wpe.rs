@@ -2645,6 +2645,118 @@ fn stop_previous_session() {
 }
 
 // ---------------------------------------------------------------------------
+// 启动清扫：上次进程崩溃/被强杀时，WE 场景窗口可能还留在桌面上。
+// ---------------------------------------------------------------------------
+
+/// WE 场景窗口标题前缀（`start_native_scene` 里用 `Mineradio Wallpaper <sessionId>`）。
+pub const SCENE_TITLE_PREFIX: &str = "Mineradio Wallpaper ";
+
+/// 一次启动最多清扫的旧窗口数（防止异常场景下无限循环）。
+const STALE_SWEEP_MAX: usize = 8;
+
+/// 单个旧窗口的 `closeWallpaper` 等待上限。
+const STALE_SWEEP_WAIT: Duration = Duration::from_millis(1500);
+
+/// 标题是否是本应用的 WE 场景窗口。
+pub fn is_scene_window_title(text: &str) -> bool {
+    text.starts_with(SCENE_TITLE_PREFIX)
+        && text[SCENE_TITLE_PREFIX.len()..]
+            .chars()
+            .any(|ch| ch.is_ascii_hexdigit())
+}
+
+struct StaleSweep {
+    titles: Vec<String>,
+}
+
+unsafe extern "system" fn enum_stale_scene_proc(
+    hwnd: HWND,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::core::BOOL {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+    let sweep = &mut *(lparam.0 as *mut StaleSweep);
+    if sweep.titles.len() >= STALE_SWEEP_MAX {
+        return windows::core::BOOL(0);
+    }
+    if !IsWindowVisible(hwnd).as_bool() {
+        return windows::core::BOOL(1);
+    }
+    let mut buffer = [0u16; 512];
+    let length = GetWindowTextW(hwnd, &mut buffer);
+    if length <= 0 {
+        return windows::core::BOOL(1);
+    }
+    let text = String::from_utf16_lossy(&buffer[..length as usize]);
+    if !is_scene_window_title(&text) {
+        return windows::core::BOOL(1);
+    }
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    let image = process_image_name(pid).to_ascii_lowercase();
+    if !image.ends_with("wallpaper64.exe") && !image.ends_with("wallpaper32.exe") {
+        return windows::core::BOOL(1);
+    }
+    if sweep.titles.iter().all(|title| title != &text) {
+        sweep.titles.push(text);
+    }
+    windows::core::BOOL(1)
+}
+
+/// 当前仍存在的旧场景窗口标题（去重）。
+fn stale_scene_titles() -> Vec<String> {
+    use windows::Win32::Foundation::LPARAM;
+    use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
+    let mut sweep = StaleSweep { titles: Vec::new() };
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_stale_scene_proc),
+            LPARAM(&mut sweep as *mut StaleSweep as isize),
+        );
+    }
+    sweep.titles
+}
+
+/// 启动时清理上一次没关干净的壁纸会话：逐个 `closeWallpaper`，仍残留的按窗口归属强杀。
+/// 幂等、可重复调用；找不到引擎或没有旧窗口时直接返回。
+pub fn sweep_stale_scenes() {
+    let titles = stale_scene_titles();
+    if titles.is_empty() {
+        return;
+    }
+    crate::log_app(
+        "wpe-sweep-start",
+        mineradio_log::Fields::new().str("titles", &titles.join("|")),
+    );
+    if let Ok(executable) = discover_engine_executable() {
+        for title in &titles {
+            let closed =
+                spawn_control_wait(&executable, &close_control_args(title), STALE_SWEEP_WAIT);
+            crate::log_app(
+                "wpe-sweep-close",
+                mineradio_log::Fields::new()
+                    .str("title", title)
+                    .bool("closed", closed),
+            );
+        }
+    }
+    for title in stale_scene_titles() {
+        if let Some(hwnd) = find_scene_window(&title) {
+            kill_engine_window_process(hwnd);
+            crate::log_app(
+                "wpe-sweep-kill",
+                mineradio_log::Fields::new().str("title", &title),
+            );
+        }
+    }
+    crate::log_app(
+        "wpe-sweep-done",
+        mineradio_log::Fields::new().num("remaining", stale_scene_titles().len() as i64),
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Win32：找窗 / 嵌入 / 解嵌 / 圆角
 // ---------------------------------------------------------------------------
 
@@ -4522,6 +4634,18 @@ mod tests {
         assert_eq!(args[3], "RAW~({\"volume\":0,\"muteaudio\":true})~END");
         assert_eq!(args[4], "-location");
         assert_eq!(args[5], "Mineradio Wallpaper abc");
+    }
+
+    #[test]
+    fn stale_sweep_matches_only_our_scene_titles() {
+        assert!(is_scene_window_title(
+            "Mineradio Wallpaper 0123456789abcdef01234567"
+        ));
+        assert!(is_scene_window_title("Mineradio Wallpaper abc"));
+        assert!(!is_scene_window_title("Mineradio"));
+        assert!(!is_scene_window_title("Mineradio Wallpaper "));
+        assert!(!is_scene_window_title("Wallpaper Engine"));
+        assert!(!is_scene_window_title("Mineradio Wallpaper 其它应用"));
     }
 
     #[test]
