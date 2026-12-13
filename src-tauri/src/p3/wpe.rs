@@ -2664,6 +2664,11 @@ fn kill_engine_window_process(child_raw: isize) {
 /// 完整关闭一个会话：销毁合成层 → 解嵌（仅旧路径）→ closeWallpaper → 等窗消失 →
 /// 还活着就强杀。`start_native_scene` 在开新壁纸前必须调它，否则旧壁纸会留在桌面上。
 fn close_scene_session_and_wait(session: &Session) {
+    // 本会话壁纸进程树的 WASAPI mute 要还回去：WE 核心进程常驻，用户可能在同一个进程里
+    // 继续用其它壁纸/音频；新会话默认不继承 mute，这里只清理当前残留状态。
+    if let Some(pid) = scene_window_pid(&session.location_title) {
+        let _ = mineradio_native::audio_mute::unmute_process_tree(pid);
+    }
     if let Some(surface) = session.surface.as_ref() {
         surface.destroy();
     }

@@ -59,6 +59,18 @@ pub fn mute_process_tree(root_pid: u32) -> Result<usize, String> {
     mute_pids(&pids)
 }
 
+/// 恢复 `root_pid` 整棵进程树的会话静音状态；返回被解除静音的会话数。
+///
+/// 停壁纸时用：WE 的核心进程常驻，若它同时承载用户自己的壁纸/其它音频，mute 要还回去；
+/// 新会话本来默认不继承 mute，这里只是把当前残留状态清掉。
+pub fn unmute_process_tree(root_pid: u32) -> Result<usize, String> {
+    if root_pid == 0 {
+        return Ok(0);
+    }
+    let pids: HashSet<u32> = process_tree(root_pid).into_iter().collect();
+    set_mute(&pids, false)
+}
+
 /// Toolhelp 快照 → 目标进程树 PID 列表。
 pub fn process_tree(root_pid: u32) -> Vec<u32> {
     use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -204,11 +216,15 @@ fn count_muted_impl(pids: &HashSet<u32>) -> Result<usize, String> {
 }
 
 fn mute_pids(pids: &HashSet<u32>) -> Result<usize, String> {
+    set_mute(pids, true)
+}
+
+fn set_mute(pids: &HashSet<u32>, mute: bool) -> Result<usize, String> {
     if pids.is_empty() {
         return Ok(0);
     }
     let initialized = com_initialize();
-    let result = mute_pids_impl(pids);
+    let result = set_mute_impl(pids, mute);
     if initialized {
         unsafe {
             windows::Win32::System::Com::CoUninitialize();
@@ -225,7 +241,7 @@ fn com_initialize() -> bool {
     !hr.is_err()
 }
 
-fn mute_pids_impl(pids: &HashSet<u32>) -> Result<usize, String> {
+fn set_mute_impl(pids: &HashSet<u32>, mute: bool) -> Result<usize, String> {
     use windows::Win32::Media::Audio::{
         eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
         ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
@@ -274,7 +290,15 @@ fn mute_pids_impl(pids: &HashSet<u32>) -> Result<usize, String> {
             let Ok(volume) = control.cast::<ISimpleAudioVolume>() else {
                 continue;
             };
-            if unsafe { volume.SetMute(true, std::ptr::null()) }.is_ok() {
+            // 解除静音时只碰「当前确实被 mute 的会话」，避免把用户自己手动的静音也改掉。
+            if !mute
+                && !unsafe { volume.GetMute() }
+                    .map(|value| value.as_bool())
+                    .unwrap_or(false)
+            {
+                continue;
+            }
+            if unsafe { volume.SetMute(mute, std::ptr::null()) }.is_ok() {
                 muted += 1;
             }
         }
@@ -327,5 +351,16 @@ mod tests {
             return;
         }
         assert!(after_total >= 1, "进程树内没有会话处于 mute");
+    }
+
+    /// 只读探针：打印当前 wallpaper64 进程树的会话静音数（不改变状态）。
+    /// `cargo test -p mineradio-native real_machine_reports -- --ignored --nocapture`
+    #[test]
+    #[ignore = "真机：需要 wallpaper64.exe 正在运行"]
+    fn real_machine_reports_wallpaper_mute_state() {
+        for pid in super::processes_named("wallpaper64.exe") {
+            let muted = super::muted_session_count(pid).unwrap_or(usize::MAX);
+            eprintln!("wallpaper64 pid={pid} muted_sessions={muted}");
+        }
     }
 }
