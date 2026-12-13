@@ -2486,6 +2486,16 @@ fn mark_audio_muted(session_id: &str, properties: &Value) -> bool {
     true
 }
 
+/// 原生（WASAPI 进程级）静音成功后只更新状态位，不计入 WE 属性命令次数。
+fn mark_audio_muted_native(session_id: &str) {
+    let mut state = lock_state();
+    if let Some(session) = state.session.as_mut() {
+        if session.session_id == session_id {
+            session.audio_muted = true;
+        }
+    }
+}
+
 /// 起一个后台线程下发静音属性：按 Electron 的节奏重试到成功（最多 8 秒），
 /// 成功后再按 `MUTE_REASSERT_DELAYS_MS` 定时重发，直到会话被换掉/关掉。
 fn start_audio_mute_worker(
@@ -2494,6 +2504,28 @@ fn start_audio_mute_worker(
     executable: String,
     properties: Value,
 ) {
+    // 兜底静音：WE 的 `applyProperties`（volume=0）对三类壁纸并不都可靠（scene 包的音频对象
+    // 在 Electron 里也是靠改包内 scene.json 才压住），所以这里直接在音频会话层把壁纸进程树的
+    // 会话 mute 掉，覆盖 scene/web/video 全部类型；按 500ms 重申到会话结束（新起的音频会话
+    // 不会继承旧 mute）。属性静音路径仍然保留，两者互不依赖。
+    let guard_session = session_id.clone();
+    let guard_title = location_title.clone();
+    let _ = std::thread::Builder::new()
+        .name("mineradio-wpe-mute-wasapi".to_string())
+        .spawn(move || loop {
+            if !session_is_current(&guard_session) {
+                return;
+            }
+            if let Some(pid) = scene_window_pid(&guard_title) {
+                if mineradio_native::audio_mute::mute_process_tree(pid)
+                    .map(|muted| muted > 0)
+                    .unwrap_or(false)
+                {
+                    mark_audio_muted_native(&guard_session);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        });
     let _ = std::thread::Builder::new()
         .name("mineradio-wpe-mute".to_string())
         .spawn(move || {
@@ -2573,6 +2605,19 @@ fn find_scene_window(title: &str) -> Option<isize> {
         );
     }
     (search.found != 0).then_some(search.found)
+}
+
+/// 找壁纸窗口所属的进程 PID（`wallpaper64.exe` 或其子进程），给 WASAPI 静音用。
+fn scene_window_pid(title: &str) -> Option<u32> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let raw = find_scene_window(title)?;
+    let hwnd = HWND(raw as *mut core::ffi::c_void);
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    (pid != 0).then_some(pid)
 }
 
 fn wait_for_scene_window_gone(title: &str, timeout: Duration) -> bool {
