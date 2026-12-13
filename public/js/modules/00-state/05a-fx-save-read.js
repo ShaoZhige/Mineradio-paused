@@ -391,7 +391,9 @@ function readSavedLyricLayout() {
       sonicWorkshopRippleColor: normalizeHexColor(raw.sonicWorkshopRippleColor || fxDefaults.sonicWorkshopRippleColor || '#f8d8ff', fxDefaults.sonicWorkshopRippleColor || '#f8d8ff'),
       sonicWorkshopPeakColorMode: raw.sonicWorkshopPeakColorMode === 'custom' ? 'custom' : 'cover',
       sonicWorkshopPeakColor: normalizeHexColor(raw.sonicWorkshopPeakColor || fxDefaults.sonicWorkshopPeakColor || '#99c4ff', fxDefaults.sonicWorkshopPeakColor || '#99c4ff'),
-      wallpaperMode: false,
+      // 整桌模式要跟着存档回来（启动时 applyWallpaperModeState 会按这个值重新挂上）。
+      // Desktop mode is restored from the archive on startup.
+      wallpaperMode: raw.wallpaperMode === true,
       desktopWallpaperBackdrop: raw.desktopWallpaperBackdrop !== false,
       wallpaperOpacity: clampRange(raw.wallpaperOpacity == null ? fxDefaults.wallpaperOpacity : Number(raw.wallpaperOpacity), 0.35, 1),
       wallpaperFps: normalizeWallpaperFps(raw.wallpaperFps),

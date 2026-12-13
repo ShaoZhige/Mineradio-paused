@@ -368,6 +368,19 @@
     }
     return loopbackSync('/p3/fx-autosave/save', text);
   };
+  // 用户配置镜像（localStorage 里 `mineradio-` 前缀的键 → user-prefs.json）。
+  api.readUserPrefsSync = function () {
+    return loopbackSync('/p3/user-prefs/read');
+  };
+  api.saveUserPrefsSync = function (prefs) {
+    var text;
+    try {
+      text = JSON.stringify(prefs && typeof prefs === 'object' ? prefs : {});
+    } catch (error) {
+      return fail(error);
+    }
+    return loopbackSync('/p3/user-prefs/save', text);
+  };
   api.saveCurrentFxAutosave = function (payload) {
     return call('save_current_fx_autosave', { payload: fxAutosavePayload(payload) });
   };

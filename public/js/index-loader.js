@@ -55,6 +55,9 @@
     'js/modules/00-state/14-i18n-switcher.js',
     'js/modules/00-state/15-backend-text.js',
     'js/modules/00-state/00a-shared-utils.js',
+    // 用户配置镜像必须比所有读 localStorage 的模块更早：它先用磁盘备份回填缺失键，
+    // 再挂 setItem 钩子做持续备份。
+    'js/modules/00-state/00d-user-prefs-mirror.js',
     // 偏好读取要在 00-core-stores 之前：00-core 在顶层就调用 readAudioFadePreference() 等，
     // 靠拼接期的函数提升本来能跑，拆成分文件后会变成 ReferenceError。
     // Preference readers come before the core stores: the stores call them during evaluation.

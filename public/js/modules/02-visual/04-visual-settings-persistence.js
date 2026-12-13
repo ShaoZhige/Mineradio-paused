@@ -448,7 +448,10 @@ function saveLyricLayout(opts) {
       sonicWorkshopRippleColor: normalizeHexColor(fx.sonicWorkshopRippleColor || fxDefaults.sonicWorkshopRippleColor || '#f8d8ff', fxDefaults.sonicWorkshopRippleColor || '#f8d8ff'),
       sonicWorkshopPeakColorMode: fx.sonicWorkshopPeakColorMode === 'custom' ? 'custom' : 'cover',
       sonicWorkshopPeakColor: normalizeHexColor(fx.sonicWorkshopPeakColor || fxDefaults.sonicWorkshopPeakColor || '#99c4ff', fxDefaults.sonicWorkshopPeakColor || '#99c4ff'),
-      wallpaperMode: false,
+      // 整桌模式属于用户配置：开着的用户在下次启动时要自动回到整桌模式（以前这里硬编码
+      // false，等于每次重启都把用户的桌面模式关掉）。
+      // Desktop mode is user configuration: a user who left it on should come back into it.
+      wallpaperMode: fx.wallpaperMode === true,
       desktopWallpaperBackdrop: fx.desktopWallpaperBackdrop !== false,
       wallpaperOpacity: clampRange(fx.wallpaperOpacity == null ? fxDefaults.wallpaperOpacity : Number(fx.wallpaperOpacity), 0.35, 1),
       wallpaperFps: normalizeWallpaperFps(fx.wallpaperFps),

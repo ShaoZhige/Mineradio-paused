@@ -73,6 +73,11 @@ const LOCAL_LIBRARY_WATCH_MAX_DEPTH: usize = 6;
 const LOCAL_LIBRARY_WATCH_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const FX_AUTOSAVE_FILE: &str = "current-fx-autosave.json";
 const FX_AUTOSAVE_MAX_BYTES: usize = 12 * 1024 * 1024;
+/// 用户配置汇总文件。渲染进程的 `localStorage` 里散着 close-behavior / provider-vip-audit /
+/// user-fx-archives 等偏好；WebView2 的存储目录被清、或换了数据目录时这些会一起丢。这里把
+/// `mineradio-` 前缀的键镜像成一份 JSON（用户配置收拢到一处），启动时再回填缺失键。
+const USER_PREFS_FILE: &str = "user-prefs.json";
+const USER_PREFS_MAX_BYTES: usize = 4 * 1024 * 1024;
 const PLAYLIST_TRANSFER_FORMAT: &str = "mineradio-playlist";
 const PLAYLIST_TRANSFER_VERSION: u64 = 1;
 const PLAYLIST_TRANSFER_EXTENSION: &str = ".mineradio.json";
@@ -2913,6 +2918,63 @@ fn write_fx_autosave_at(base: &Path, payload: &Value) -> Value {
     json!({ "ok": true })
 }
 
+fn user_prefs_path(base: &Path) -> PathBuf {
+    base.join(USER_PREFS_FILE)
+}
+
+/// 读回用户配置镜像。文件不存在 / 损坏都只返回 `{}`，绝不阻塞启动。
+fn read_user_prefs_at(base: &Path) -> Value {
+    let path = user_prefs_path(base);
+    let Ok(metadata) = fs::metadata(&path) else {
+        return json!({ "ok": true, "prefs": {} });
+    };
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > USER_PREFS_MAX_BYTES as u64 {
+        return json!({ "ok": true, "prefs": {} });
+    }
+    match fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    {
+        Some(Value::Object(map)) => json!({ "ok": true, "prefs": map }),
+        _ => json!({ "ok": true, "prefs": {} }),
+    }
+}
+
+fn write_user_prefs_at(base: &Path, prefs: &Value) -> Value {
+    let Some(object) = prefs.as_object() else {
+        return json!({ "ok": false, "error": "INVALID_USER_PREFS_PAYLOAD" });
+    };
+    // 只接受 `mineradio-` 前缀、字符串值的条目，避免把这文件当成任意 KV 存储。
+    let mut clean = serde_json::Map::new();
+    for (key, value) in object {
+        if !key.starts_with("mineradio-") {
+            continue;
+        }
+        let Some(text) = value.as_str() else {
+            continue;
+        };
+        clean.insert(key.clone(), Value::String(text.to_string()));
+    }
+    let payload = Value::Object(clean);
+    let text = payload.to_string();
+    if text.len() > USER_PREFS_MAX_BYTES {
+        return json!({ "ok": false, "error": "USER_PREFS_PAYLOAD_TOO_LARGE" });
+    }
+    if let Err(error) = fs::create_dir_all(base) {
+        return json!({ "ok": false, "error": error.to_string() });
+    }
+    let path = user_prefs_path(base);
+    let temporary = base.join(format!("{USER_PREFS_FILE}.tmp"));
+    if let Err(error) = fs::write(&temporary, text.as_bytes()) {
+        return json!({ "ok": false, "error": error.to_string() });
+    }
+    if let Err(error) = fs::rename(&temporary, &path) {
+        let _ = fs::remove_file(&temporary);
+        return json!({ "ok": false, "error": error.to_string() });
+    }
+    json!({ "ok": true, "count": payload.as_object().map(|map| map.len()).unwrap_or(0) })
+}
+
 fn handle_request(request: &HttpRequest, base: &Path) -> HttpResponse {
     let origin = request.header("origin").unwrap_or("");
     let cors = cors_headers(origin);
@@ -2942,6 +3004,22 @@ fn handle_request(request: &HttpRequest, base: &Path) -> HttpResponse {
             }
         };
         return HttpResponse::json(200, &write_fx_autosave_at(base, &payload), cors);
+    }
+    if method == "GET" && request.path == "/p3/user-prefs/read" {
+        return HttpResponse::json(200, &read_user_prefs_at(base), cors);
+    }
+    if method == "POST" && request.path == "/p3/user-prefs/save" {
+        let payload: Value = match serde_json::from_slice(&request.body) {
+            Ok(value) => value,
+            Err(_) => {
+                return HttpResponse::json(
+                    200,
+                    &json!({ "ok": false, "error": "INVALID_USER_PREFS_PAYLOAD" }),
+                    cors,
+                )
+            }
+        };
+        return HttpResponse::json(200, &write_user_prefs_at(base, &payload), cors);
     }
     if let Some(rest) = request.path.strip_prefix("/p3/media/") {
         let mut segments = rest.splitn(2, '/');

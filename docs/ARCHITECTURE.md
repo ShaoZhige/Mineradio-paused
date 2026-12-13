@@ -21,6 +21,9 @@ Mineradio 4.0.0 起是 **Tauri 2 + Rust** 实现：一个 Rust 本地 HTTP 服�
 - 启动时 `src-tauri/src/main.rs` 先在 `127.0.0.1` 起 axum 服务，再把服务地址注入 `window.desktopWindow` 的 shim，主窗加载 `public/index.html`。
 - `window.desktopWindow` 的契约由 `src-tauri/src/bridge/shim.js`（生成）与 `bridge/commands.js`（覆写）拼接；每个命令都要在 `main.rs` 的 `generate_handler!` 和 `src-tauri/capabilities/default.json` 的 `allow-<kebab>` 里登记。
 - 用户数据：配置/cookie/日志在 `%APPDATA%\Mineradio`；WebView2 配置与缓存（登录态）在 `%LOCALAPPDATA%\com.shaozhige.mineradio.dev`。
+- 用户配置落盘（统一入口，均在 `%APPDATA%\Mineradio`）：
+  - `current-fx-autosave.json`：视觉存档（背景、歌词样式、桌面歌词、整桌模式开关等），渲染进程经回环 `/p3/fx-autosave/*` 同步读写。
+  - `user-prefs.json`：`localStorage` 里 `mineradio-*` 键的镜像（关闭行为、音源偏好、VIP 审计、用户视觉预设列表等）。渲染进程在模块加载最前面同步读回填缺失键，之后写键时防抖 400ms 回写。这样即使 WebView2 数据目录被重建，偏好也能从磁盘恢复。
 
 ## 构建与校验
 
