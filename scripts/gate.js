@@ -1,4 +1,4 @@
-// 本地闸门：fmt / clippy / test / doc / build / version / notice，输出压缩成每步一行。
+// 本地闸门：fmt / clippy / test / doc / build / version / notice / shim / schema，输出压缩成每步一行。
 //
 // 用法：
 //   node scripts/gate.js              # 全部步骤
@@ -53,9 +53,11 @@ function steps() {
           .slice(0, 80),
     },
     { name: 'doc', cmd: `"${CARGO}" test --doc --workspace`, summarize: tailSummary },
-    { name: 'build', cmd: `"${CARGO}" build -p mineradio-desktop`, summarize: tailSummary },
+    { name: 'build', cmd: `"${CARGO}" build -p mineradio-desktop`, summarize: buildSummary },
     { name: 'version', cmd: `${NODE} scripts/check-versions.mjs`, summarize: tailSummary },
     { name: 'notice', cmd: `${NODE} scripts/gen-notice-rust.mjs --check`, summarize: tailSummary },
+    { name: 'shim', cmd: `${NODE} scripts/gen-shim.js --check`, summarize: tailSummary },
+    { name: 'schema', cmd: `${NODE} scripts/gen-bridge-schema.mjs --check`, summarize: tailSummary },
   ];
 }
 
@@ -66,6 +68,14 @@ function firstLines(n) {
 function tailSummary(text) {
   const lines = text.trim().split(/\r?\n/).filter(Boolean);
   return lines.length ? lines[lines.length - 1].slice(0, 200) : '(无输出)';
+}
+
+function buildSummary(text) {
+  const summary = tailSummary(text);
+  if (/拒绝访问|os error 5|Access is denied/i.test(text)) {
+    return `${summary}（正在运行的 Mineradio 占用了 exe，先退出应用再跑闸门）`;
+  }
+  return summary;
 }
 
 function summarizeTests(text) {

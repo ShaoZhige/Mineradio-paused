@@ -21,6 +21,8 @@
 
 ## v4.0.0
 
+- 内部整理：补回桥接契约 `docs/API-CONTRACT.json`，由它生成 `shim.js` 与命令索引/类型（`generated/commands.ts`、`docs/schemas/bridge-commands.md`），并把 `shim`、`schema` 两项一致性与 NOTICE、版本一起纳入检查。
+
 - 同 v3.2.3 全部修复，并更换为 Rust + Tauri 外壳，界面与功能不变。
 - 修复 Windows 11 上播放 Spotify 时屏幕上出现黑色窗口的问题。
 - 修复开启壁纸捕获渲染后，屏幕上会多出白色或黑色窗口的问题。
