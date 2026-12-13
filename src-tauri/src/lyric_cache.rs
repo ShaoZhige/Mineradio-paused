@@ -2,8 +2,10 @@
 //! `mineradio-cache-read-lyric` / `mineradio-cache-write-lyric` 对等）。
 //!
 //! 布局规则照抄 `desktop/cache-settings.js`：
-//! - 设置文件 `%APPDATA%\Mineradio\cache-settings.json`（`rootPath` 可自定义缓存根）；
-//! - 缓存根默认 `%APPDATA%\Mineradio\cache`，歌词落在 `<rootPath>/lyrics`；
+//! - 设置文件 `<data>\cache-settings.json`（`rootPath` 可自定义缓存根）；
+//! - 缓存根默认 `<data>\cache`，歌词落在 `<rootPath>/lyrics`；
+//!   （`<data>` = 安装目录下的 `data\`，见 `crate::data_dir`；旧版是 `%APPDATA%\Mineradio`，
+//!   首次启动会迁移过来。）
 //! - 文件名是 `sha256(key)` 的小写 hex + `.json`（与 JS 的
 //!   `crypto.createHash('sha256').update(...).digest('hex')` 逐字节一致）；
 //! - 记录形如 `{version:1, cachedAt, payload}`，单条上限 1 MiB，整目录上限 96 MiB
@@ -50,7 +52,7 @@ fn normalize_root_path(candidate: &str) -> Option<PathBuf> {
     }
 }
 
-/// 歌词目录：`<rootPath>/lyrics`。`user_data` 只给测试用，生产传 `%APPDATA%\Mineradio`。
+/// 歌词目录：`<rootPath>/lyrics`。`user_data` 只给测试用，生产传 data 根。
 fn lyrics_dir_in(user_data: &Path) -> PathBuf {
     let default_root = user_data.join("cache");
     let root = std::fs::read_to_string(user_data.join(CACHE_SETTINGS_FILE))
@@ -213,7 +215,7 @@ fn prune_lyric_cache(lyrics: &Path) {
     }
 }
 
-/// 生产入口：用真实的 `%APPDATA%\Mineradio`。
+/// 生产入口：用真实的 data 根（安装目录 `data/`，不可写时回退 `%APPDATA%\Mineradio`）。
 pub fn read_lyric_cache(key: &Value) -> Value {
     read_lyric_cache_in(
         &crate::locate_user_data_dir().unwrap_or_else(std::env::temp_dir),

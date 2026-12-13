@@ -127,16 +127,17 @@ pub async fn open_provider_login_window(app: AppHandle, provider: String) -> Res
     // QQ 的登录凭据；反而顺手得到"系统里已登录就直接复用"的效果。
     let env = app.state::<crate::WebviewEnv>();
     let browser_args = env.args.clone();
-    let data_directory = env.data_dir.clone();
+    let login_base = env.login_base.clone();
     // 每个 provider 一份独立的 WebView2 user data 目录（= Electron 的 session partition）。
     // 共用一个 jar 会导致：QQ 登录窗口一打开就读到旧的 `qqmusic_key` 立刻关窗（用户看到的
     // “闪退”）、网易云扫码后还是上一个账号。目录按 provider 命名，登录态跨启动保留。
+    //
+    // 正常启动时 base 是 `<data>\webview\login`（安装目录内，不写 C 盘）；
+    // 兜底再解析一次 data root（结果缓存，不会重复建目录），只有连 data root 都拿不到
+    // （极端环境：既没有安装目录可写、也没有 %APPDATA%）时，才交给 WebView2 默认目录。
     let login_data_dir = {
-        let base = data_directory.clone().or_else(|| {
-            app.path()
-                .app_local_data_dir()
-                .ok()
-                .map(|dir| dir.join("EBWebView"))
+        let base = login_base.clone().or_else(|| {
+            crate::locate_user_data_dir().map(|root| crate::data_dir::login_webview_dir(&root))
         });
         base.map(|dir| dir.join(provider.data_dir_name()))
     };

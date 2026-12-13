@@ -69,23 +69,105 @@ function registerSavedCustomLyricFonts() {
   customLyricFonts.forEach(function (record) { registerCustomLyricFont(record); });
 }
 
-function lyricFontStackForKey(key) {
-  key = normalizeLyricFontKey(key);
+// 内置歌词字体目录（随安装包分发，文件在 public/fonts/，@font-face 在 public/css/fonts.css）。
+// 这里的 family 名必须与 fonts.css 逐字一致；它们排在每个字体栈最前，让歌词不依赖
+// 用户系统里装没装这些字体。
+// Bundled lyric font families shipped inside the app (public/fonts/, declared in
+// public/css/fonts.css). These names must match the @font-face declarations exactly;
+// they lead every stack so lyrics no longer depend on installed system fonts.
+var BUNDLED_LYRIC_FONT_FAMILIES = {
+  'HarmonyOS Sans SC': 1,
+  'Noto Sans SC': 1,
+  'Noto Serif SC': 1,
+  'LXGW WenKai': 1,
+  'Smiley Sans': 1,
+  'Inter': 1,
+  'JetBrains Mono': 1,
+  'Cinzel Decorative': 1,
+  'UnifrakturCook': 1
+};
+// 只覆盖拉丁（或只覆盖常用汉字）的内置字体：生僻字/中文还要靠 Noto Sans SC 兜底，
+// 所以预载这些字体时把兜底字体一起请求下来。
+// Latin-only (or common-Hanzi-only) bundled faces: rare Hanzi falls back to Noto Sans SC,
+// so preloading them has to request that fallback too.
+var BUNDLED_LYRIC_FONT_PARTIAL_CJK = { 'Inter': 1, 'JetBrains Mono': 1, 'Smiley Sans': 1, 'Cinzel Decorative': 1, 'UnifrakturCook': 1 };
+var bundledLyricFontLoads = Object.create(null);
+var bundledLyricFontRequestSignature = '';
+function bundledLyricFontFamiliesForStack(stack) {
+  var families = [];
+  String(stack || '').split(',').forEach(function (part) {
+    var family = String(part || '').trim().replace(/^["']+|["']+$/g, '');
+    if (BUNDLED_LYRIC_FONT_FAMILIES[family] && families.indexOf(family) < 0) families.push(family);
+  });
+  var picks = [];
+  for (var i = 0; i < families.length; i++) {
+    if (i === 0) picks.push(families[i]);
+    else if (BUNDLED_LYRIC_FONT_PARTIAL_CJK[families[0]]) picks.push(families[i]);
+  }
+  return picks;
+}
+function requestBundledLyricFontLoad(stack, weight) {
+  if (typeof document === 'undefined' || !document.fonts || typeof document.fonts.load !== 'function') return;
+  var cssWeight = Math.round(clampRange(Number(weight) || 900, 100, 900));
+  bundledLyricFontFamiliesForStack(stack).forEach(function (family) {
+    var requestKey = family + '@' + cssWeight;
+    if (bundledLyricFontLoads[requestKey]) return;
+    bundledLyricFontLoads[requestKey] = 1;
+    try {
+      var loading = document.fonts.load(cssWeight + ' 32px "' + family + '"', '歌词样例 Lyrics 0123');
+      if (loading && typeof loading.then === 'function') {
+        loading.then(function () {}, function () { delete bundledLyricFontLoads[requestKey]; });
+      }
+    } catch (e) {
+      delete bundledLyricFontLoads[requestKey];
+    }
+  });
+}
+function warmBundledLyricFonts() {
+  try {
+    var fontKey = typeof fx !== 'undefined' && fx ? fx.lyricFont : '';
+    requestBundledLyricFontLoad(lyricFontStackForKey(fontKey), lyricFontWeightValue());
+  } catch (e) {}
+}
+
+// 字体栈唯一来源。每个 key 的栈顶都放内置 family（同名字体名必须与 fonts.css 一致），
+// 后面才是系统字体兜底：这样用户没装字体也能用，装了系统字体也不会顶掉内置效果。
+// The single source of truth for the lyric font stacks. Bundled families lead every
+// stack (names must match fonts.css); system faces follow only as fallbacks.
+function lyricFontStackForNormalizedKey(key) {
   var customFont = customLyricFontRecordForKey(key);
   if (customFont) return quotedCssFontFamily(customFont.family) + ',"Noto Sans SC","Microsoft YaHei","PingFang SC",sans-serif';
-  if (key === 'hei') return '"Noto Sans SC","Microsoft YaHei",SimHei,"PingFang SC",sans-serif';
+  if (key === 'hei') return '"Noto Sans SC","HarmonyOS Sans SC","Microsoft YaHei",SimHei,"PingFang SC",sans-serif';
   if (key === 'song') return '"Noto Serif SC","Source Han Serif SC",SimSun,"Songti SC",serif';
-  if (key === 'bold-song') return '"Source Han Serif SC Heavy","Source Han Serif SC","Noto Serif SC Black","Noto Serif SC","STZhongsong","SimSun",serif';
-  if (key === 'stone-song') return '"FZYaSongS-B-GB","FZCuSong-B09S","Source Han Serif SC Heavy","Noto Serif SC Black","STZhongsong","SimSun",serif';
-  if (key === 'kai-song') return '"Kaiti SC","STKaiti","KaiTi","Source Han Serif SC","Noto Serif SC",serif';
-  if (key === 'serif-en') return 'Georgia,"Times New Roman","Noto Serif SC","Source Han Serif SC",serif';
+  if (key === 'bold-song') return '"Noto Serif SC","Source Han Serif SC Heavy","Source Han Serif SC","Noto Serif SC Black","STZhongsong","SimSun",serif';
+  if (key === 'stone-song') return '"Noto Serif SC","FZYaSongS-B-GB","FZCuSong-B09S","Source Han Serif SC Heavy","Noto Serif SC Black","STZhongsong","SimSun",serif';
+  if (key === 'kai-song') return '"LXGW WenKai","Kaiti SC","STKaiti","KaiTi","Source Han Serif SC","Noto Serif SC",serif';
+  if (key === 'serif-en') return '"Noto Serif SC",Georgia,"Times New Roman","Source Han Serif SC",serif';
   if (key === 'gothic') return '"UnifrakturCook","UnifrakturMaguntia","Old English Text MT","Blackletter","Cinzel Decorative","Noto Serif SC",serif';
   if (key === 'editorial') return '"Didot","Bodoni 72","Libre Baskerville",Georgia,"Noto Serif SC",serif';
-  if (key === 'humanist') return '"Avenir Next","Segoe UI","Inter","Noto Sans SC","PingFang SC",sans-serif';
+  if (key === 'humanist') return 'Inter,"Avenir Next","Segoe UI","Noto Sans SC","PingFang SC",sans-serif';
   if (key === 'round') return '"HarmonyOS Sans SC","Microsoft YaHei UI","PingFang SC","Noto Sans SC",sans-serif';
   if (key === 'mono') return '"JetBrains Mono",Consolas,"Noto Sans SC","Microsoft YaHei",monospace';
-  if (key === 'display') return '"Alibaba PuHuiTi","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif';
-  return 'Inter,"Noto Sans SC","PingFang SC","Microsoft YaHei",Arial,sans-serif';
+  if (key === 'display') return '"Smiley Sans","Alibaba PuHuiTi","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif';
+  if (key === 'harmony') return '"HarmonyOS Sans SC","Noto Sans SC","Microsoft YaHei UI","PingFang SC",sans-serif';
+  if (key === 'wenkai') return '"LXGW WenKai","Kaiti SC","STKaiti","KaiTi","Noto Serif SC",serif';
+  if (key === 'smiley') return '"Smiley Sans","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif';
+  return 'Inter,"Noto Sans SC","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",Arial,sans-serif';
+}
+function lyricFontStackForKey(key) {
+  key = normalizeLyricFontKey(key);
+  var stack = lyricFontStackForNormalizedKey(key);
+  // canvas 的 ctx.font 不像 DOM 文本那样必然触发 web font 下载；拿到字体栈就主动请求
+  // 内置字形，避免第一帧歌词先用系统字排完再跳字。同一 family+字重只请求一次。
+  // Canvas text does not reliably trigger web-font downloads, so ask for the bundled
+  // faces as soon as a stack is resolved (once per family + weight).
+  var weight = lyricFontWeightValue();
+  var signature = key + '|' + weight;
+  if (signature !== bundledLyricFontRequestSignature) {
+    bundledLyricFontRequestSignature = signature;
+    requestBundledLyricFontLoad(stack, weight);
+  }
+  return stack;
 }
 function lyricFontWeightValue() {
   if (normalizeLyricFontKey(fx && fx.lyricFont) === 'stone-song') return 900;
@@ -168,6 +250,9 @@ if (typeof document !== 'undefined' && document.fonts && document.fonts.addEvent
   });
 }
 scheduleLyricTextMeasureWarmup(120);
+// 启动时就把当前字体栈的内置字体请求下来，不要等第一帧歌词画完再换字。
+// Preload the active stack's bundled faces at startup instead of after a first frame.
+setTimeout(warmBundledLyricFonts, 0);
 function measureTextWithLetterSpacing(ctx, text, spacing) {
   text = String(text || '');
   spacing = Number(spacing) || 0;

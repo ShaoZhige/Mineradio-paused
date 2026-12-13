@@ -221,6 +221,22 @@ pub trait QishuiQrBackend: Send + Sync {
 /// [`QishuiQrBackend`] 的返回类型别名。
 pub type QrFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
+/// 宿主（Tauri 侧）通过 `MINERADIO_DATA_DIR` 指定的用户数据根 —— 安装目录下的 `data/`。
+///
+/// 返回 `None` 表示没设置：裸跑服务/测试沿用历史布局（cookie 与 Spotify 凭据在
+/// `<项目根>`、Apple Music profile 在 `%APPDATA%\Mineradio`），保证 `cargo test`
+/// 与 JS 版回放都不受影响。桌面壳在启动服务**之前**一定设好这个变量，所以生产路径
+/// 永远不会落到 C 盘。
+pub(crate) fn configured_data_root() -> Option<PathBuf> {
+    let value = std::env::var_os("MINERADIO_DATA_DIR")?;
+    let path = PathBuf::from(value);
+    if path.as_os_str().is_empty() {
+        None
+    } else {
+        Some(path)
+    }
+}
+
 /// 绑定 `127.0.0.1:0`（系统分配端口）并开始服务。
 ///
 /// 只绑回环地址是刻意的：Electron 时代的服务也是本地私有的，Tauri 侧不能因为"反正本机"
@@ -413,18 +429,21 @@ async fn start_inner(
     // `public/` 的上一级就是仓库根，`package.json` 在那里。
     let app_package = Arc::new(read_package_json(&public_dir));
     // 宿主的 exe 在 `<仓库根>/build/apple-music-native/windows/` 下（开发树）或
-    // `<exe 同级>/resources/apple-music/windows/`（打包后）；profile 默认在
-    // `%APPDATA%\Mineradio\apple-music-companion`，与 Electron 版同一个目录。
+    // `<exe 同级>/resources/apple-music/windows/`（打包后）；profile 在宿主指定的
+    // data root 下（`<data>/apple-music-companion`）；裸跑/测试没设 data root 时
+    // 退回 `%APPDATA%\Mineradio\apple-music-companion`，与 Electron 版同一个目录。
     // `public_dir` 在这里还没被 move 走，所以先算好。
     let apple_music_paths = {
         let root = public_dir
             .parent()
             .unwrap_or(public_dir.as_path())
             .to_path_buf();
-        let user_data = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .map(|base| base.join("Mineradio"))
-            .unwrap_or_else(|| root.join("userdata"));
+        let user_data = configured_data_root().unwrap_or_else(|| {
+            std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .map(|base| base.join("Mineradio"))
+                .unwrap_or_else(|| root.join("userdata"))
+        });
         mineradio_core::apple_music_host::HostPaths::resolve(&root, &user_data)
     };
     let listen_journal = Arc::new(std::sync::Mutex::new(

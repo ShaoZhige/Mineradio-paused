@@ -29,8 +29,9 @@ fn now_ms() -> i64 {
 
 /// 彩蛋状态文件的绝对路径。
 ///
-/// `%APPDATA%\Mineradio` 必须与 Electron 时代的 `app.getPath('userData')` 一致 ——
-/// 两个版本共用同一份状态，谁先解锁谁想让对方重做一遍都靠这个文件沟通。
+/// 放在 data 根（`<安装目录>\data`，不可写时回退 `%APPDATA%\Mineradio`）下，文件名沿用
+/// Electron 时代的 `login-easter-egg.json`；旧版 `%APPDATA%\Mineradio` 里的同名文件会在
+/// 首次启动时被迁移进来，所以升级不会让人重新解一遍锁。
 pub fn easter_egg_state_file() -> Option<PathBuf> {
     crate::locate_user_data_dir().map(|dir| dir.join(gate::LOGIN_EASTER_EGG_DEV_STATE_FILE))
 }
@@ -68,8 +69,8 @@ fn write_failure(error: std::io::Error) -> Value {
 /// 就补一份可解锁的基线。
 ///
 /// **刻意不删任何凭据文件。** JS 版 `initialize()` 会在这个位置把 `.cookie`、
-/// `.spotify-token.json` 等一并清掉；Tauri 外壳和 Electron 正式版共用同一个
-/// `%APPDATA%\Mineradio`，让开发版动手删生产凭据是红线。少清一次凭据的代价是
+/// `.spotify-token.json` 等一并清掉；这些凭据现在住在安装目录的 `data/` 里，是用户
+/// 唯一的登录态，让开发版动手删生产凭据是红线。少清一次凭据的代价是
 /// 「解锁动作本身不再具有清空登录态的效果」，这个偏差记在 `docs/STATUS.md`。
 ///
 /// 已经 `unlocked: true` 且版本匹配的文件一律不动 —— 用户在正式版里解过锁，
@@ -120,7 +121,7 @@ pub fn login_easter_egg_unlock(value: String) -> Value {
             );
             out.insert(
                 "message".to_string(),
-                Value::String("找不到 %APPDATA%，状态无处可写".to_string()),
+                Value::String("找不到可写的数据目录（安装目录 data/），状态无处可写".to_string()),
             );
             out
         });
@@ -228,8 +229,8 @@ pub fn window_get_state(window: tauri::WebviewWindow) -> Value {
 
 // ---- 内置歌单库（P3：契约里 `listBuiltInPlaylists` 等 9 个方法） ----
 //
-// 逻辑在 `crate::playlists`，读写与 Electron 共用的
-// `%APPDATA%\Mineradio\built-in-playlists.json`。前端调用点是
+// 逻辑在 `crate::playlists`，读写 data 根下的 `built-in-playlists.json`
+// （旧版在 `%APPDATA%\Mineradio`，首次启动会迁移过来）。前端调用点是
 // `public/js/modules/06-lyrics/00-built-in-playlists.js` 等处的
 // `window.desktopWindow.*`，覆写在 `bridge/commands.js`。
 
@@ -374,7 +375,8 @@ fn normalize_locale(value: &Value) -> String {
 
 /// 读掉 `.installer-language` 并删文件；值不在白名单里就归空。
 ///
-/// 目录参数只给测试用；生产路径是 `%APPDATA%\Mineradio`，与 Electron 共用同一个文件。
+/// 目录参数只给测试用；生产路径是 data 根（安装目录 `data/`，不可写时回退
+/// `%APPDATA%\Mineradio`）。安装器会同时写 data 根和 `%APPDATA%\Mineradio` 两份。
 fn take_installer_language_from(dir: &Path) -> String {
     let file = dir.join(INSTALLER_LANGUAGE_FILE);
     let Ok(raw) = std::fs::read_to_string(&file) else {

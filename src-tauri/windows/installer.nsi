@@ -134,10 +134,22 @@ ${StrLoc}
 !ifndef MINERADIO_INSTALL_MARKER
   !define MINERADIO_INSTALL_MARKER ".mineradio-install-root"
 !endif
-; 界面语言标记，安装完成后写到 %APPDATA%\Mineradio 与 <安装目录>\userdata 两处：
-; 前者给 Tauri 版 Rust 读（src-tauri/src/commands.rs:375-397），后者兼容旧 Electron 版。
-; The UI language marker is written to two places after install: %APPDATA%\Mineradio is read by
-; the Tauri Rust side, <install dir>\userdata keeps the old Electron layout working.
+; 用户数据目录：固定放在安装目录下的 data 里（登录 cookie、配置、日志、WebView2 profile 全在这）。
+; 升级安装不碰它；卸载时只有勾选「删除用户数据」才删。卸载保留数据后安装目录里只剩 data，
+; 此时 .mineradio-install-root 已经不在了，所以 data 里另有一个归属标记，让重装还能认领目录。
+; The user data root: `<install dir>\data`. Upgrades never touch it, uninstalls delete it only
+; when the checkbox is checked. After a keep-data uninstall the install marker is gone, so `data`
+; carries its own ownership marker and reinstall still recognises the directory.
+!ifndef MINERADIO_DATA_DIR_NAME
+  !define MINERADIO_DATA_DIR_NAME "data"
+!endif
+!ifndef MINERADIO_DATA_MARKER
+  !define MINERADIO_DATA_MARKER ".mineradio-data-root"
+!endif
+; 界面语言标记，安装完成后写到 <安装目录>\data 与 %APPDATA%\Mineradio 两处：
+; 前者是应用真正读取的 data 根，后者只是旧路径兼容（应用 data 根回退到 AppData 时也读得到）。
+; The UI language marker is written to <install dir>\data (the app's data root) and to
+; %APPDATA%\Mineradio as a compatibility copy for the fallback layout.
 !ifndef MINERADIO_LANG_MARKER
   !define MINERADIO_LANG_MARKER ".installer-language"
 !endif
@@ -860,12 +872,20 @@ Function MineradioUsePreferredInstallDir
 FunctionEnd
 
 Function MineradioInstallDirLooksOwned
+  ; 两个 marker 任一存在就算我们的目录：安装器写的 .mineradio-install-root，
+  ; 或「卸载时保留了 data」留下的 $INSTDIR\data\.mineradio-data-root。
+  ; Either marker counts: the installer's .mineradio-install-root, or the data-root marker that
+  ; survives an uninstall that kept user data.
   Exch $0
   StrCpy $1 "0"
 
-  IfFileExists "$0\${MINERADIO_INSTALL_MARKER}" 0 +2
+  IfFileExists "$0\${MINERADIO_INSTALL_MARKER}" 0 +3
+    StrCpy $1 "1"
+    Goto done
+  IfFileExists "$0\${MINERADIO_DATA_DIR_NAME}\${MINERADIO_DATA_MARKER}" 0 +2
     StrCpy $1 "1"
 
+  done:
   StrCpy $0 "$1"
   Exch $0
 FunctionEnd
@@ -901,6 +921,7 @@ Function MineradioExistingInstallPathCanBeAdopted
 
   IfFileExists "$MRAdoptDir\*.*" 0 done
   IfFileExists "$MRAdoptDir\${MINERADIO_INSTALL_MARKER}" adopt 0
+  IfFileExists "$MRAdoptDir\${MINERADIO_DATA_DIR_NAME}\${MINERADIO_DATA_MARKER}" adopt 0
   IfFileExists "$MRAdoptDir\${MAINBINARYNAME}.exe" adopt 0
   IfFileExists "$MRAdoptDir\Mineradio.exe" adopt 0
   IfFileExists "$MRAdoptDir\resources\app.asar" adopt 0
@@ -1380,10 +1401,21 @@ Function MineradioWriteInstallMarkers
     FileClose $0
   ${EndIf}
 
-  ; 语言标记两处都写：%APPDATA%\Mineradio 给 Tauri Rust 读，<安装目录>\userdata 兼容 Electron。
-  ; 空串表示这次静默安装没显式选语言，一律不写，避免覆盖用户上次的选择。
-  ; Both marker locations: %APPDATA%\Mineradio for the Tauri Rust side, <install>\userdata for
-  ; Electron compatibility. An empty code means "no explicit choice": write nothing.
+  ; 数据根：安装完就建出来并写归属标记（应用启动后也会补写，这里先建好重装/认领要用）。
+  ; 只 CreateDirectory，绝不删除已有内容——升级时这里的登录/配置必须原样保留。
+  ; Create the data root (never delete its contents): upgrades must keep logins/config intact.
+  CreateDirectory "$INSTDIR\${MINERADIO_DATA_DIR_NAME}"
+  FileOpen $0 "$INSTDIR\${MINERADIO_DATA_DIR_NAME}\${MINERADIO_DATA_MARKER}" w
+  ${IfNot} ${Errors}
+    FileWrite $0 "Mineradio data root$\r$\n"
+    FileWrite $0 "appId=${BUNDLEID}$\r$\n"
+    FileClose $0
+  ${EndIf}
+
+  ; 语言标记两处都写：<安装目录>\data 给 Tauri Rust 读（data 根优先），%APPDATA%\Mineradio
+  ; 只是旧路径兼容（应用把 data 写到别处时仍能读到上次安装选的语言）。
+  ; The language marker goes into the data root first (that is what the app reads) with the old
+  ; %APPDATA%\Mineradio copy kept as a compatibility fallback.
   ${If} $MineradioLanguage != ""
     CreateDirectory "$APPDATA\Mineradio"
     FileOpen $0 "$APPDATA\Mineradio\${MINERADIO_LANG_MARKER}" w
@@ -1392,8 +1424,7 @@ Function MineradioWriteInstallMarkers
       FileClose $0
     ${EndIf}
 
-    CreateDirectory "$INSTDIR\userdata"
-    FileOpen $0 "$INSTDIR\userdata\${MINERADIO_LANG_MARKER}" w
+    FileOpen $0 "$INSTDIR\${MINERADIO_DATA_DIR_NAME}\${MINERADIO_LANG_MARKER}" w
     ${IfNot} ${Errors}
       FileWrite $0 "$MineradioLanguage$\r$\n"
       FileClose $0
@@ -1636,12 +1667,19 @@ FunctionEnd
 ; from the installer, so the normalisation/ownership helpers are duplicated for each side.
 ; ---------------------------------------------------------------------------
 Function un.MineradioInstallDirLooksOwned
+  ; 同安装器：安装标记或 data 归属标记任一存在就算我们的目录（卸载保留数据后只剩后者）。
+  ; Same as the installer: either marker proves ownership (keep-data uninstall leaves only the
+  ; data marker behind).
   Exch $0
   StrCpy $1 "0"
 
-  IfFileExists "$0\${MINERADIO_INSTALL_MARKER}" 0 +2
+  IfFileExists "$0\${MINERADIO_INSTALL_MARKER}" 0 +3
+    StrCpy $1 "1"
+    Goto done
+  IfFileExists "$0\${MINERADIO_DATA_DIR_NAME}\${MINERADIO_DATA_MARKER}" 0 +2
     StrCpy $1 "1"
 
+  done:
   StrCpy $0 "$1"
   Exch $0
 FunctionEnd
@@ -2079,6 +2117,12 @@ Section Uninstall
   {{#each resources_ancestors}}
   RMDir /REBOOTOK "$INSTDIR\\{{this}}"
   {{/each}}
+  ; data 目录（用户数据）不在这里删：只有用户勾选「删除用户数据」时才在下面一起删。
+  ; 保留数据时这一步 RMDir 会因目录非空而失败，正好让 $INSTDIR 里只剩 data，
+  ; 重新安装到同一位置时 Rust 会继续读这份数据。
+  ; `data` intentionally survives this RMDir; it is only removed when the user checked
+  ; "delete user data". When kept, the non-empty directory makes this RMDir fail, leaving only
+  ; `data` — which the app picks up again when reinstalled to the same location.
   RMDir "$INSTDIR"
 
   ; Remove shortcuts if not updating
@@ -2131,6 +2175,13 @@ Section Uninstall
   ; and if not updating
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
+    ; 用户数据（data 根）在安装目录里，勾选「删除用户数据」才连它一起删：
+    ; 登录 cookie、配置、日志、WebView2 profile 全在这次删除里。
+    ; The data root lives inside the install directory; remove it only when the checkbox is set.
+    IfFileExists "$INSTDIR\${MINERADIO_DATA_DIR_NAME}\*.*" 0 +2
+      RMDir /r "$INSTDIR\${MINERADIO_DATA_DIR_NAME}"
+    RMDir "$INSTDIR"
+
     ; Clear the install location $INSTDIR from registry
     DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty SHCTX "${MANUKEY}"

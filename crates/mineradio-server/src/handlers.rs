@@ -483,17 +483,29 @@ fn query_str<'a>(query: &'a Map<String, Value>, key: &str) -> &'a str {
 /// 🔴 文件名不是随手起的：JS 侧的 `DEFAULT_QISHUI_COOKIE_FILE` 就是 `<项目根>/.qishui-cookie`，
 /// 且支持 `QISHUI_COOKIE_FILE` 环境变量覆盖（`getQishuiCookieFile()`）——
 /// 这里两样都照抄，否则两版会读到不同的文件。
+/// 用户数据文件的实际路径。
+///
+/// 宿主指定的 data root（`MINERADIO_DATA_DIR`，= 安装目录下的 `data/`）优先；
+/// 没设置时退回历史布局 `<项目根>/<文件名>`（`public_dir` 的父目录），
+/// 这样裸跑服务与回放测试的路径语义完全不变。
+fn user_data_file(state: &AppState, name: &str) -> std::path::PathBuf {
+    if let Some(root) = crate::configured_data_root() {
+        return root.join(name);
+    }
+    state
+        .public_dir
+        .parent()
+        .map(|root| root.join(name))
+        .unwrap_or_else(|| std::path::PathBuf::from(name))
+}
+
 fn qishui_cookie_path(state: &AppState) -> std::path::PathBuf {
     if let Ok(custom) = std::env::var("QISHUI_COOKIE_FILE") {
         if !custom.is_empty() {
             return std::path::PathBuf::from(custom);
         }
     }
-    state
-        .public_dir
-        .parent()
-        .map(|root| root.join(".qishui-cookie"))
-        .unwrap_or_else(|| std::path::PathBuf::from(".qishui-cookie"))
+    user_data_file(state, ".qishui-cookie")
 }
 
 /// `/api/platform/capabilities`：六家平台的能力位表。
@@ -563,11 +575,7 @@ fn qq_cookie_path(state: &AppState) -> std::path::PathBuf {
             return std::path::PathBuf::from(custom);
         }
     }
-    state
-        .public_dir
-        .parent()
-        .map(|root| root.join(".qq-cookie"))
-        .unwrap_or_else(|| std::path::PathBuf::from(".qq-cookie"))
+    user_data_file(state, ".qq-cookie")
 }
 
 fn read_qq_cookie(state: &AppState) -> String {
@@ -1171,11 +1179,7 @@ fn kugou_cookie_path(state: &AppState) -> std::path::PathBuf {
             return std::path::PathBuf::from(custom);
         }
     }
-    state
-        .public_dir
-        .parent()
-        .map(|root| root.join(".kugou-cookie"))
-        .unwrap_or_else(|| std::path::PathBuf::from(".kugou-cookie"))
+    user_data_file(state, ".kugou-cookie")
 }
 
 fn read_kugou_cookie(state: &AppState) -> String {
@@ -1748,11 +1752,7 @@ fn qishui_token_path(state: &AppState) -> std::path::PathBuf {
             return std::path::PathBuf::from(custom);
         }
     }
-    state
-        .public_dir
-        .parent()
-        .map(|root| root.join(".qishui-token"))
-        .unwrap_or_else(|| std::path::PathBuf::from(".qishui-token"))
+    user_data_file(state, ".qishui-token")
 }
 
 fn read_qishui_cookie(state: &AppState) -> String {
@@ -2101,9 +2101,12 @@ async fn qishui_playlist_tracks(state: &AppState, query: &Map<String, Value>) ->
     }
 }
 
-/// 凭据文件落在**项目根**（`public/` 的上一级），与 JS 的 `path.join(__dirname, '..')`
-/// 同一个位置。两版必须指向同一份文件，否则用户换版本后要重新授权。
+/// 凭据文件的目录：宿主指定的 data root 优先；没设置时退回**项目根**
+/// （`public/` 的上一级，与 JS 的 `path.join(__dirname, '..')` 同一个位置）。
 fn spotify_root(state: &AppState) -> std::path::PathBuf {
+    if let Some(root) = crate::configured_data_root() {
+        return root;
+    }
     state
         .public_dir
         .parent()
@@ -4453,16 +4456,12 @@ async fn netease_lyric(state: &AppState, query: &Map<String, Value>) -> Response
     send_json(bundle.payload, StatusCode::OK)
 }
 
-/// `<project_root>/.cookie` 的路径。`public_dir` 是 `<root>/public`，所以父目录就是根。
+/// `.cookie` 的路径：宿主指定的 data root 下；没设置时退回 `<项目根>/.cookie`。
 fn cookie_path(state: &AppState) -> std::path::PathBuf {
-    state
-        .public_dir
-        .parent()
-        .map(|root| root.join(".cookie"))
-        .unwrap_or_else(|| std::path::PathBuf::from(".cookie"))
+    user_data_file(state, ".cookie")
 }
 
-/// 读 `<project_root>/.cookie`（只读）。缺文件 / 空文件都返回空串。
+/// 读 `.cookie`（只读）。缺文件 / 空文件都返回空串。
 fn read_cookie(state: &AppState) -> String {
     std::fs::read_to_string(cookie_path(state))
         .map(|text| text.trim().to_string())
@@ -4630,12 +4629,8 @@ async fn netease_search(state: &AppState, query: &Map<String, Value>) -> Respons
     };
 
     let mut params = SearchParams::from_query(query, DESKTOP_CHROME_UA.to_string());
-    // `handleSearch` 的 cookie 来自 `userCookie`：读 `<project_root>/.cookie`（只读）。
-    let cookie_file = state
-        .public_dir
-        .parent()
-        .map(|root| root.join(".cookie"))
-        .unwrap_or_else(|| std::path::PathBuf::from(".cookie"));
+    // `handleSearch` 的 cookie 来自 `userCookie`：读 `.cookie`（只读）。
+    let cookie_file = cookie_path(state);
     if let Ok(text) = std::fs::read_to_string(&cookie_file) {
         let trimmed = text.trim();
         if !trimmed.is_empty() {
@@ -5095,12 +5090,17 @@ fn cuefield_feedback_file(state: &AppState) -> std::path::PathBuf {
             return std::path::PathBuf::from(configured);
         }
     }
-    let project_root = state
-        .public_dir
-        .parent()
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_default();
-    project_root.join("data").join("cuefield-feedback.jsonl")
+    match crate::configured_data_root() {
+        Some(root) => root.join("cuefield-feedback.jsonl"),
+        None => {
+            let project_root = state
+                .public_dir
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_default();
+            project_root.join("data").join("cuefield-feedback.jsonl")
+        }
+    }
 }
 
 /// `/api/custom-source/resolve`：只做转发。
@@ -5512,7 +5512,12 @@ fn ensure_beat_cache_dir(info: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// 缓存目录：测试注入 > `MINERADIO_BEAT_CACHE_DIR` > `<项目根>/userdata/cache/beatmaps`。
+/// 缓存目录：测试注入 > `MINERADIO_BEAT_CACHE_DIR` > `<data>/cache/beatmaps` >
+/// `<项目根>/userdata/cache/beatmaps`（裸跑/测试的历史布局）。
+///
+/// 宿主没设 data root 时行为与老版本逐字节一致。注意"C 盘不缓存"的判定不在这里：
+/// data root 装在 C: 时默认目录也在 C:，前端仍会按 `BEAT_CACHE_ON_C_DRIVE_DISABLED`
+/// 拒绝使用（与 Electron 版装 C: 时一致），用户可另选 D-Z 盘目录。
 fn beat_cache_dir(state: &AppState, platform: &str) -> String {
     let cwd = std::env::current_dir()
         .map(|path| path.to_string_lossy().into_owned())
@@ -5520,13 +5525,21 @@ fn beat_cache_dir(state: &AppState, platform: &str) -> String {
     if let Some(dir) = &state.beat_cache_dir {
         return resolve_beat_cache_dir(Some(&dir.to_string_lossy()), "", &cwd, platform);
     }
+    if let Ok(configured) = std::env::var("MINERADIO_BEAT_CACHE_DIR") {
+        if !configured.trim().is_empty() {
+            return resolve_beat_cache_dir(Some(&configured), "", &cwd, platform);
+        }
+    }
+    if let Some(root) = crate::configured_data_root() {
+        let dir = root.join("cache").join("beatmaps");
+        return resolve_beat_cache_dir(Some(&dir.to_string_lossy()), "", &cwd, platform);
+    }
     let project_root = state
         .public_dir
         .parent()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let configured = std::env::var("MINERADIO_BEAT_CACHE_DIR").ok();
-    resolve_beat_cache_dir(configured.as_deref(), &project_root, &cwd, platform)
+    resolve_beat_cache_dir(None, &project_root, &cwd, platform)
 }
 
 /// Node 的 `path` 语义按运行平台选；fixture 里 platform 是显式字段，这里才需要判断。

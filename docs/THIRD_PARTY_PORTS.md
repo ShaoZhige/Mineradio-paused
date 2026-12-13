@@ -235,3 +235,71 @@ Electron build, observed locally:
   (`src-tauri/windows/installer.nsi`).
 
 No third-party source file, shader or binary asset from those projects is embedded.
+
+## Bundled lyric fonts (redistributed font binaries)
+
+Mineradio ships its own copy of the fonts used by the lyric renderers, so lyric
+rendering does not depend on what is installed on the user's Windows machine.
+The faces are declared in `public/css/fonts.css`; the only place that builds
+lyric font stacks is `lyricFontStackForKey()` in
+`public/js/modules/02-visual/05-lyrics-fonts-texture.js`, and the family names in
+both files must stay identical (the JS stack order is also the preload order).
+Full font coverage is kept — no subsetting — so rare Hanzi that show up in
+lyrics still render. `font-display: swap` keeps startup non-blocking; the JS
+layer calls `document.fonts.load()` for the active stack and re-measures lyrics
+when a face finishes loading. `public/index.html` used to pull Cinzel
+Decorative/Inter/Noto Sans SC from `fonts.googleapis.com`; that render-blocking
+remote stylesheet was removed (it is unreachable on some networks), and every
+face it provided is now bundled locally.
+
+All binaries below were converted from the upstream TTF (or the fontsource
+WOFF2, for the small Latin faces) with `fontTools` + Brotli. The conversion is a
+lossless format wrapping only: no glyph, cmap, hinting or layout-table change,
+and the upstream name tables are preserved. License texts ship next to the
+binaries as `public/fonts/LICENSE-<font>.txt`; keep them when redistributing.
+
+| Family (CSS name) | Files in `public/fonts/` | License | Upstream / source | Size |
+|---|---|---|---|---|
+| HarmonyOS Sans SC | `HarmonyOS-Sans-SC-Regular.woff2`, `HarmonyOS-Sans-SC-Bold.woff2` | Huawei HarmonyOS Sans font license (free for commercial use; the font itself may not be sold) | Huawei developer site <https://developer.harmonyos.com/cn/docs/design/des-guides/font-0000001157868583>, fetched via npm `harmonyos-sans@1.0.0` (byte-identical to the official ZIP) | 8.28 MB |
+| Noto Sans SC | `NotoSansSC-Regular.woff2`, `NotoSansSC-Bold.woff2` | SIL OFL 1.1 | Google Fonts, fetched via npm `@expo-google-fonts/noto-sans-sc@0.4.4` | 8.09 MB |
+| Noto Serif SC | `NotoSerifSC-Regular.woff2` | SIL OFL 1.1 | Google Fonts, fetched via npm `@expo-google-fonts/noto-serif-sc@0.4.4` | 5.46 MB |
+| LXGW WenKai | `LXGWWenKai-Regular.woff2` | SIL OFL 1.1 | <https://github.com/lxgw/LxgwWenKai>, fetched via npm `@fontsource/lxgw-wenkai@5.3.1` | 7.90 MB |
+| Smiley Sans | `SmileySans-Oblique.woff2` | SIL OFL 1.1 | <https://github.com/atelier-anchor/smiley-sans>, fetched via npm `@fontsource/smiley-sans@5.2.2` | 1.10 MB |
+| Inter | `Inter-Regular.woff2`, `Inter-Bold.woff2` | SIL OFL 1.1 | Google Fonts, fetched via npm `@expo-google-fonts/inter@0.4.3` | 0.22 MB |
+| JetBrains Mono | `JetBrainsMono-Regular.woff2`, `JetBrainsMono-Bold.woff2` | SIL OFL 1.1 | Google Fonts, fetched via npm `@expo-google-fonts/jetbrains-mono@0.4.1` | 0.08 MB |
+| Cinzel Decorative | `CinzelDecorative-Regular.woff2`, `-Bold`, `-Black` | SIL OFL 1.1 | Google Fonts, fetched via npm `@fontsource/cinzel-decorative@5.3.1` | 0.04 MB |
+| UnifrakturCook | `UnifrakturCook-Bold.woff2` | SIL OFL 1.1 | Google Fonts, fetched via npm `@fontsource/unifrakturcook@5.3.1` | 0.02 MB |
+
+Total bundled payload: **31.24 MB / 32,759,250 bytes** of which **31.18 MB /
+32,690,852 bytes** are the WOFF2 binaries and 68,398 bytes are the license
+texts. That is the expected installer growth from this change (WOFF2 is already
+compressed, so NSIS LZMA will barely shrink it).
+
+License files shipped next to the binaries: `LICENSE-HarmonyOS-Sans.txt`,
+`LICENSE-NotoSansSC.txt`, `LICENSE-NotoSerifSC.txt`, `LICENSE-LXGWWenKai.txt`,
+`LICENSE-SmileySans.txt`, `LICENSE-Inter.txt`, `LICENSE-JetBrainsMono.txt`,
+`LICENSE-CinzelDecorative.txt`, `LICENSE-UnifrakturCook.txt`.
+
+Notes on coverage choices:
+
+- HarmonyOS Sans SC and Noto Sans SC ship Regular + Bold; Noto Serif SC ships
+  Regular only. The serif stacks request weights 500–900, so the renderer
+  synthesises bold from that single face — a family listed earlier in the stack
+  still wins over the system-serif fallbacks even when its weight is synthetic.
+  Dropping the serif Bold saved 5.6 MB and keeps the bundle under the 35 MB
+  budget.
+- HarmonyOS Sans SC upstream ships Thin/Light/Regular/Medium/Bold/Black; the
+  bundle keeps Regular + Bold (the "at least Regular + a bold tier"
+  requirement) and drops Medium for size. `round` prefers HarmonyOS Sans SC,
+  `display` prefers Smiley Sans, `mono` prefers JetBrains Mono, `humanist`
+  prefers Inter.
+- `SmileySans-Oblique.woff2` is an oblique-designed display face, but canvas
+  `ctx.font` never requests italic, so `@font-face` registers it with
+  `font-style: normal` (otherwise it would never be selected).
+- Lyric weights are 100–900 and the UI can request 900; the bundled faces are
+  400/700 and heavier weights are synthesised by the renderer.
+
+`public/desktop-lyrics.html` is a separate standalone document with its own
+inline stylesheet; it needs its own `<link rel="stylesheet" href="css/fonts.css">`
+(relative to the document) to resolve the same families. That file is outside
+the scope of this change and is tracked as a follow-up.

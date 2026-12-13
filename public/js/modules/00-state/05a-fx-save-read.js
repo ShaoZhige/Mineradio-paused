@@ -484,7 +484,7 @@ function normalizeShelfPresence(value) {
 
 // Lyric font key normalisation (from 02-visual/05); customLyricFonts is already populated by 00-core-stores.
 function builtinLyricFontKeyPattern() {
-  return /^(sans|hei|song|bold-song|stone-song|kai-song|serif-en|gothic|editorial|humanist|round|mono|display)$/;
+  return /^(sans|hei|harmony|song|bold-song|stone-song|kai-song|wenkai|serif-en|gothic|editorial|humanist|round|mono|display|smiley)$/;
 }
 
 function customLyricFontIdFromKey(key) {

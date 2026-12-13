@@ -6,14 +6,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Mineradio</title>
   <meta name="referrer" content="no-referrer">
-  <link
-    href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=Inter:wght@200;300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700;900&family=UnifrakturCook:wght@700&display=swap"
-    rel="stylesheet">
   <script src="vendor/three.r128.min.js"></script>
   <script src="vendor/music-tempo.min.js"></script>
   <script src="vendor/gsap.min.js"></script>
   <script src="js/preload-mode.js"></script>
   <link rel="stylesheet" href="css/core.css?v=20260716-we-continuity-vsync">
+  <link rel="stylesheet" href="css/fonts.css?v=20260716-we-continuity-vsync">
   <link rel="stylesheet" href="css/background.css?v=20260716-we-continuity-vsync">
   <link rel="stylesheet" href="css/startup.css?v=20260716-we-continuity-vsync">
   <link rel="stylesheet" href="css/search.css?v=20260716-we-continuity-vsync">
@@ -839,16 +837,19 @@
           <div class="fx-font-grid expanded" id="lyric-font-grid">
             <button type="button" data-font="sans" onclick="setLyricFont('sans')" data-i18n="font_default">默认</button>
             <button type="button" data-font="hei" onclick="setLyricFont('hei')" data-i18n="font_hei">黑体</button>
+            <button type="button" data-font="harmony" onclick="setLyricFont('harmony')" data-i18n="font_harmony">鸿蒙黑体</button>
             <button type="button" data-font="song" onclick="setLyricFont('song')" data-i18n="font_song">宋体</button>
             <button type="button" data-font="bold-song" onclick="setLyricFont('bold-song')" data-i18n="font_bold_song">粗宋</button>
             <button type="button" data-font="stone-song" onclick="setLyricFont('stone-song')" data-i18n="font_stone_song">石印宋</button>
             <button type="button" data-font="kai-song" onclick="setLyricFont('kai-song')" data-i18n="font_kai_song">楷宋</button>
+            <button type="button" data-font="wenkai" onclick="setLyricFont('wenkai')" data-i18n="font_wenkai">霞鹜文楷</button>
             <button type="button" data-font="serif-en" onclick="setLyricFont('serif-en')">Serif</button>
             <button type="button" data-font="gothic" onclick="setLyricFont('gothic')">Gothic</button>
             <button type="button" data-font="editorial" onclick="setLyricFont('editorial')">Editorial</button>
             <button type="button" data-font="humanist" onclick="setLyricFont('humanist')">Humanist</button>
             <button type="button" data-font="mono" onclick="setLyricFont('mono')" data-i18n="font_mono">等宽</button>
             <button type="button" data-font="display" onclick="setLyricFont('display')" data-i18n="font_display">标题</button>
+            <button type="button" data-font="smiley" onclick="setLyricFont('smiley')" data-i18n="font_smiley">得意黑</button>
             <button type="button" class="font-upload-btn" onclick="triggerLyricFontUpload()" data-i18n="fx_upload_font">上传字体</button>
           </div>
           <div class="fx-slider"><label data-i18n="lyric_spacing">字间距</label><input id="fx-lyricspacing" type="range" min="-0.04" max="0.18"

@@ -156,7 +156,7 @@ function fxConsoleLayout() {
       ] },
       { key: 'type', title: consoleWorkspaceText('fx_cat_typography'), hint: consoleWorkspaceText('fx_typography_hint'), items: [
         fxConsoleItem('lyric-texture-quality-seg', consoleWorkspaceText('fx_lyric_resolution'), '分辨率 纹理 1x 2x 3x 4x 标清 高清 超清 极致 低配 显存 放大 清楚'),
-        fxConsoleItem('lyric-font-grid', '歌词字体', '黑体 宋体 楷宋 Serif Gothic 等宽 上传字体'),
+        fxConsoleItem('lyric-font-grid', '歌词字体', '黑体 鸿蒙黑体 宋体 楷宋 霞鹜文楷 标题 得意黑 Serif Gothic 等宽 上传字体'),
         fxConsoleItem('fx-lyricspacing', '字间距', '文字间距'),
         fxConsoleItem('fx-lyriclineheight', '行距', '歌词行间距'),
         fxConsoleItem('fx-lyricweight', '字重', '粗细'),

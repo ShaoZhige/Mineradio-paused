@@ -269,6 +269,9 @@ fn is_path_inside(parent: &Path, child: &Path) -> bool {
     child_text.starts_with(&prefix)
 }
 
+/// 用户数据根（安装目录下的 `data/`；不可写时回退 `%APPDATA%\Mineradio`）。
+///
+/// 登录凭据、偏好、缓存、日志都按原有文件名直接放在这个根下。
 fn user_data_dir() -> PathBuf {
     crate::locate_user_data_dir().unwrap_or_else(std::env::temp_dir)
 }
@@ -632,6 +635,16 @@ fn clear_provider_cookies(window: &tauri::WebviewWindow, provider: &str) -> Valu
     // 主窗口的 jar 清不到那里：把目录整个删掉，下次开窗就是干净状态。窗口当前没开时
     // 才删得掉；删不掉（目录被占用）不算失败，JS 那边的语义本来也是 best-effort。
     if let Some(login_provider) = mineradio_core::login_window::LoginProvider::from_key(provider) {
+        // 新位置：`<data>\webview\login\<provider>`。
+        if let Some(base) = window
+            .app_handle()
+            .try_state::<crate::WebviewEnv>()
+            .and_then(|env| env.login_base.clone())
+        {
+            let _ = fs::remove_dir_all(base.join(login_provider.data_dir_name()));
+        }
+        // 旧位置（data 目录启用之前）：`%LOCALAPPDATA%\<identifier>\EBWebView\<provider>`。
+        // 顺手清掉残留，免得旧登录态在切换版本时阴魂不散。
         if let Ok(local) = window.app_handle().path().app_local_data_dir() {
             let dir = local.join("EBWebView").join(login_provider.data_dir_name());
             let _ = fs::remove_dir_all(&dir);

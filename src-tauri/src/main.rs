@@ -15,6 +15,7 @@
 
 mod bridge;
 mod commands;
+mod data_dir;
 mod login_window;
 mod lyric_cache;
 mod p3;
@@ -48,37 +49,44 @@ fn locate_public_dir() -> PathBuf {
         .join("public")
 }
 
-/// `userdata/` 的位置。必须与 Electron 时代的 `app.getPath('userData')` **完全相同**：
-/// Windows 上是 `%APPDATA%\Mineradio`（Electron 取 package.json 的 productName）。
+/// 桌面端所有用户数据的根目录。
 ///
-/// 刻意不改成 Tauri 默认的 `<appdata>/<identifier>`：方案 §5.6 的红线是
-/// "userdata 布局一字不改"，改了等于所有用户都要重新登录。
+/// 默认是**安装目录下的 `data/`**（`<exe 目录>\data`），这样：
+///
+/// - 用户数据不进 C 盘（`%APPDATA%` / `%LOCALAPPDATA%` 都不再落东西）；
+/// - 安装覆盖/升级不会动它，卸载时由用户勾选是否一起删；
+/// - 重装到同一个安装目录能直接读到原来的 data。
+///
+/// 解析规则、布局与迁移见 [`data_dir`] 模块的文档。`MINERADIO_DATA_DIR` 可覆盖
+/// （测试/开发隔离用）；安装目录不可写时回退 `%APPDATA%\Mineradio`。
 pub(crate) fn locate_user_data_dir() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("Mineradio"))
+    data_dir::resolve_data_root()
 }
 
-/// Spotify 的凭据文件落在**项目根**（`public/` 的上一级）。
+/// Spotify 的凭据目录：data root（`.spotify-credentials.json` / `.spotify-token.json`）。
 ///
-/// 与 `server/spotify-api.js` 的 `path.join(__dirname, '..')` 同一个位置 ——
-/// 两版必须共享 `.spotify-credentials.json` 与 `.spotify-token.json`，
-/// 否则用户换版本就得重新授权。
+/// 旧版放在项目根（`public/` 的上一级）；data root 不可用时退回那里，保证还能用。
 fn spotify_root(public_dir: &std::path::Path) -> PathBuf {
-    public_dir
-        .parent()
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_else(|| public_dir.to_path_buf())
+    data_dir::resolve_data_root().unwrap_or_else(|| {
+        public_dir
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| public_dir.to_path_buf())
+    })
 }
 
 /// 汽水扫码登录的会话卡（`.qishui-qr-login.json`）。
 ///
-/// 与 `server/qishui-qr-login.js` 的 `DEFAULT_CONFIG_FILE` 同一个文件：`<项目根>/.qishui-qr-login.json`
-/// （`public/` 的上一级），并支持 `QISHUI_QR_CONFIG_FILE` 覆盖。**位置必须一致** ——
-/// 这是两版共享 `deviceId` / `cookie` 的唯一通道。
+/// 文件在 data root 下（`<data>/.qishui-qr-login.json`），支持 `QISHUI_QR_CONFIG_FILE`
+/// 覆盖；data root 不可用时退回旧位置 `<项目根>/.qishui-qr-login.json`（`public/` 的上一级）。
 fn locate_qishui_config(public_dir: &std::path::Path) -> PathBuf {
     if let Ok(custom) = std::env::var("QISHUI_QR_CONFIG_FILE") {
         if !custom.trim().is_empty() {
             return PathBuf::from(custom);
         }
+    }
+    if let Some(root) = data_dir::resolve_data_root() {
+        return root.join(".qishui-qr-login.json");
     }
     public_dir
         .parent()
@@ -90,9 +98,10 @@ fn locate_qishui_config(public_dir: &std::path::Path) -> PathBuf {
 ///
 /// 目录名必须是 `qishui-auth-v6`：`QishuiAuthHost::clear_storage` 会按这个名字做一层
 /// 校验才肯递归删除（防止以后有人改路径时把整个 `userdata/` 交出去）。
+/// 位置是 `<data>\webview\qishui-auth-v6`，随其它 WebView2 profile 一起留在安装目录内。
 fn locate_qishui_profile() -> PathBuf {
-    locate_user_data_dir()
-        .map(|dir| dir.join("qishui-auth-v6"))
+    data_dir::resolve_data_root()
+        .map(|root| data_dir::qishui_webview_dir(&root))
         .unwrap_or_else(|| {
             std::env::temp_dir()
                 .join("mineradio")
@@ -111,7 +120,10 @@ fn locate_qishui_profile() -> PathBuf {
 /// - 本机还额外依赖参数里的 `--no-sandbox`（Chromium 沙箱坏过），漏掉就卡在创建阶段。
 pub(crate) struct WebviewEnv {
     pub args: Option<String>,
+    /// 主窗口的 WebView2 user data 目录。
     pub data_dir: Option<PathBuf>,
+    /// 登录窗口 profile 的父目录（每个 provider 再拼一层子目录）。
+    pub login_base: Option<PathBuf>,
 }
 
 /// wry 给 WebView2 的默认浏览器参数（去掉 mini menu 与 SmartScreen 拦截）。
@@ -196,7 +208,7 @@ fn startup_qa_settings() -> StartupQa {
 /// 所以放在 static 里而不是 managed state。
 static APP_LOGGER: std::sync::OnceLock<Option<Arc<Logger>>> = std::sync::OnceLock::new();
 
-/// 往 `%APPDATA%\Mineradio\app.log` 写一条 JSON 事件（和 Electron 版同一份文件/格式）。
+/// 往 `<data>\app.log` 写一条 JSON 事件（和 Electron 版同一份格式）。
 pub(crate) fn log_app(event: &str, fields: Fields) {
     if let Some(Some(logger)) = APP_LOGGER.get() {
         logger.info(event, fields);
@@ -220,19 +232,58 @@ fn main() {
         });
     }
 
-    // 日志先于服务就位，这样服务启动失败也能留痕（否则只剩一个控制台 panic）。
-    let logger = locate_user_data_dir().map(|dir| Arc::new(Logger::for_scope(Scope::App, dir)));
-    if logger.is_none() {
-        eprintln!("[mineradio] 找不到 %APPDATA%，本次运行不落日志");
+    // 数据目录先于日志就位：`app.log` 本身要写进 data root，首次启动还要先把
+    // 旧 `%APPDATA%\Mineradio` 的数据搬进安装目录下的 `data/`。
+    let data = data_dir::bootstrap();
+    match &data.root {
+        Some(root) => println!(
+            "[mineradio] 数据目录 {}（迁移={}）",
+            root.display(),
+            data.migrated
+        ),
+        None => eprintln!("[mineradio] 找不到可用的数据目录，本次运行不落盘"),
     }
+    let logger = data
+        .root
+        .clone()
+        .map(|dir| Arc::new(Logger::for_scope(Scope::App, dir)));
     let _ = APP_LOGGER.set(logger.clone());
+    for warning in &data.warnings {
+        eprintln!("[mineradio] 数据目录：{warning}");
+        if let Some(logger) = &logger {
+            logger.warn(
+                "data-dir-warning",
+                Fields::new().str("message", warning.clone()),
+            );
+        }
+    }
+    if data.migrated {
+        log_app(
+            "data-dir-migrated",
+            Fields::new().str(
+                "root",
+                data.root
+                    .as_ref()
+                    .map(|root| root.display().to_string())
+                    .unwrap_or_default(),
+            ),
+        );
+    }
+    // 监听上报账本也放 data root 下：服务端默认是「public 父目录/data」，装了 NSIS 后
+    // 那个父目录是安装目录，账本就得落到安装目录而不是 data 里。
+    if let Some(root) = &data.root {
+        std::env::set_var(
+            "MINERADIO_LISTEN_SYNC_FILE",
+            root.join("listen-sync-journal.json"),
+        );
+    }
 
     // 登录彩蛋门：服务端在**启动时**读一次这个环境变量，为空就恒放行
     // （见 `mineradio-server` 的 `gate_file_from_env`）。必须在起服务之前设好，
     // 运行中改环境变量不会生效 —— 与 JS 版把路径放在模块级 `const` 里同一个道理。
     //
     // 指向的是 `login-easter-egg.dev.json`，**不是**正式版那个 `login-easter-egg.json`：
-    // 都放在 `%APPDATA%\Mineradio`，但生产版的 `initialize()` 会按状态文件决定要不要
+    // 都放在 data root，但生产版的 `initialize()` 会按状态文件决定要不要
     // 清空全部登录凭据 —— 让开发版写坏那份状态等于删用户凭据，绝不能共用。
     if let Some(dir) = locate_user_data_dir() {
         let gate_file = dir.join(mineradio_core::login_easter_egg::LOGIN_EASTER_EGG_DEV_STATE_FILE);
@@ -292,6 +343,8 @@ fn main() {
     if let Some(extra) = &webview_extra {
         println!("[mineradio] WebView2 额外参数：{extra}");
     }
+    // setup 闭包是 move 的，先留一份 data root 的克隆。
+    let data_root = data.root.clone();
     // 只在确实要加东西时才碰 `additional_browser_args` —— 一旦调用就是整体替换默认串。
     let browser_args = if webview_debug.is_some() || webview_extra.is_some() {
         let mut args = String::from(WEBVIEW2_DEFAULT_ARGS);
@@ -338,13 +391,26 @@ fn main() {
             if let Some(args) = &browser_args {
                 builder = builder.additional_browser_args(args);
             }
-            // WebView2 的 user data folder：QA 隔离目录优先于调试模式目录。
-            // 两者都是「和正常启动不同的 args 配一个专属目录」；同时设置时以 QA 为准，
+            // WebView2 的 user data folder：QA 隔离目录优先于调试模式目录，最后才落到
+            // 安装目录 data root 下的固定目录 `<data>\webview\main`（正常启动路径）。
+            // QA/调试目录都是「和正常启动不同的 args 配一个专属目录」；同时设置时以 QA 为准，
             // 这样 QA 结束后整个目录可以整份删掉，不污染用户的 WebView2 配置。
-            let effective_data_dir = startup_qa
+            let isolated_data_dir = startup_qa
                 .user_data
                 .clone()
                 .or_else(|| webview_debug.as_ref().map(|(_, dir)| dir.clone()));
+            let effective_data_dir = isolated_data_dir.clone().or_else(|| {
+                data_root
+                    .clone()
+                    .map(|root| data_dir::main_webview_dir(&root))
+            });
+            // 登录窗口的 profile 根：隔离目录整份隔离；正常启动在 `<data>\webview\login`，
+            // 各 provider 再拼一层子目录（cookie jar 天然分开）。
+            let login_base = isolated_data_dir.or_else(|| {
+                data_root
+                    .clone()
+                    .map(|root| data_dir::login_webview_dir(&root))
+            });
             if let Some(data_dir) = &effective_data_dir {
                 if !data_dir.is_dir() {
                     if let Err(error) = std::fs::create_dir_all(data_dir) {
@@ -359,6 +425,7 @@ fn main() {
             app.manage(WebviewEnv {
                 args: browser_args.clone(),
                 data_dir: effective_data_dir.clone(),
+                login_base,
             });
             if let Some(data_dir) = &effective_data_dir {
                 // 调试模式的额外参数和正常启动不同，必须分家：WebView2 要求同一个

@@ -1,0 +1,144 @@
+/* 内置歌词字体声明（随安装包分发，用户不需要在系统里装字体）。
+   本文件只把 public/fonts/ 里的 woff2 登记成 family，不写任何字体栈；
+   字体栈的唯一来源是 public/js/modules/02-visual/05-lyrics-fonts-texture.js 里的
+   lyricFontStackForKey()，两边的 family 名必须逐字一致。
+   Bundled lyric font faces shipped inside the app. This file only registers the
+   woff2 files under public/fonts/ as families; the one source of truth for the
+   font stacks is lyricFontStackForKey() in 05-lyrics-fonts-texture.js, and the
+   family names here must match it character for character.
+   全部 font-display: swap：字体没就绪时先用系统兜底字排一帧（不阻塞首屏），
+   同时 JS 在解析字体栈时用 document.fonts.load() 主动预载内置字体，
+   下载完成后后续帧自动用上内置字形。
+   授权文本见 public/fonts/LICENSE-*.txt 与 docs/THIRD_PARTY_PORTS.md。 */
+
+/* HarmonyOS Sans SC — 华为开源字体，免费商用；
+   覆盖 29063 字形，Regular/Bold 两档，见 fonts/LICENSE-HarmonyOS-Sans.txt */
+@font-face {
+  font-family: 'HarmonyOS Sans SC';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/HarmonyOS-Sans-SC-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'HarmonyOS Sans SC';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../fonts/HarmonyOS-Sans-SC-Bold.woff2') format('woff2');
+}
+
+/* Noto Sans SC — SIL Open Font License 1.1；覆盖 30890 个字符（cmap） */
+@font-face {
+  font-family: 'Noto Sans SC';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/NotoSansSC-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Noto Sans SC';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../fonts/NotoSansSC-Bold.woff2') format('woff2');
+}
+
+/* Noto Serif SC — SIL Open Font License 1.1；覆盖 30928 个字符（cmap）。
+   只带 Regular 一档控制体积：粗宋/石印宋在 500-900 字重下由浏览器合成加粗
+   （字体栈里排在前面的 family 命中后不会再落到系统重宋体）。
+   Only the Regular cut is bundled to keep the installer small; the bolder 宋体
+   looks are synthesized from it unless a system heavy serif is installed. */
+@font-face {
+  font-family: 'Noto Serif SC';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/NotoSerifSC-Regular.woff2') format('woff2');
+}
+
+/* LXGW WenKai 霞鹜文楷 — SIL Open Font License 1.1；覆盖 45505 个字符（cmap） */
+@font-face {
+  font-family: 'LXGW WenKai';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/LXGWWenKai-Regular.woff2') format('woff2');
+}
+
+/* Smiley Sans 得意黑 — SIL Open Font License 1.1；覆盖 9440 个字符（常用字 + 拉丁），
+   生僻字回退到 Noto Sans SC。字体设计本身就是 -8° 斜体，但 canvas 的
+   ctx.font 不会带 italic，所以这里按 normal 登记，否则歌词永远选不中它。
+   The face is oblique by design, but canvas ctx.font never asks for italic, so
+   it is registered as normal on purpose. */
+@font-face {
+  font-family: 'Smiley Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/SmileySans-Oblique.woff2') format('woff2');
+}
+
+/* Inter — SIL Open Font License 1.1；拉丁默认字体，覆盖 2849 个字符（cmap） */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/Inter-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../fonts/Inter-Bold.woff2') format('woff2');
+}
+
+/* JetBrains Mono — SIL Open Font License 1.1；等宽/英文，覆盖 976 个字符（cmap） */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/JetBrainsMono-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../fonts/JetBrainsMono-Bold.woff2') format('woff2');
+}
+
+/* UnifrakturCook — SIL Open Font License 1.1；gothic 歌词与控制台装饰标题用的花体 */
+@font-face {
+  font-family: 'UnifrakturCook';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../fonts/UnifrakturCook-Bold.woff2') format('woff2');
+}
+
+/* Cinzel Decorative — SIL Open Font License 1.1；gothic 歌词栈的拉丁装饰字体 */
+@font-face {
+  font-family: 'Cinzel Decorative';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/CinzelDecorative-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Cinzel Decorative';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../fonts/CinzelDecorative-Bold.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Cinzel Decorative';
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+  src: url('../fonts/CinzelDecorative-Black.woff2') format('woff2');
+}

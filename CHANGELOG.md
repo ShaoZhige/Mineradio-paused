@@ -21,6 +21,8 @@
 
 ## v4.0.0
 
+- 歌词字体内置 9 套开源字体（HarmonyOS Sans SC、思源黑体/宋体、霞鹜文楷、得意黑、Inter、JetBrains Mono、Cinzel Decorative、UnifrakturCook），不再依赖联网字体服务；歌词字体选择器新增「鸿蒙黑体 / 霞鹜文楷 / 得意黑」，原 Google Fonts 外链已移除。
+- 用户数据（登录 cookie、配置、日志、WebView2 缓存与登录/桌面歌词 profile）全部收拢到安装目录的 data 文件夹：覆盖安装不丢数据，重装到同一位置自动读回；卸载时只有勾选「删除用户数据」才会清理，保留数据时安装目录里只剩 data。安装目录不可写时回退到 %APPDATA%\Mineradio。
 - 内部整理：补回桥接契约 `docs/API-CONTRACT.json`，由它生成 `shim.js` 与命令索引/类型（`generated/commands.ts`、`docs/schemas/bridge-commands.md`），并把 `shim`、`schema` 两项一致性与 NOTICE、版本一起纳入检查。
 
 - 同 v3.2.3 全部修复，并更换为 Rust + Tauri 外壳，界面与功能不变。

@@ -3,9 +3,10 @@
 //! `addBuiltInPlaylistTrack` / `addBuiltInPlaylistTracks` /
 //! `removeBuiltInPlaylistTrack` / `reorderBuiltInPlaylistTrack`）。
 //!
-//! 逻辑照抄 `desktop/built-in-playlist-library.js`（348 行）：读写同一份
-//! `%APPDATA%\Mineradio\built-in-playlists.json`，同一套清洗规则、去重身份、上限和
-//! 错误码 —— 两个版本必须能互相读对方的歌单，否则用户换版本就丢"我的歌单"。
+//! 逻辑照抄 `desktop/built-in-playlist-library.js`（348 行）：读写 data 根下的
+//! `built-in-playlists.json`（旧版在 `%APPDATA%\Mineradio`，首次启动会迁移），同一套
+//! 清洗规则、去重身份、上限和错误码 —— 两个版本必须能互相读对方的歌单，否则用户换版本
+//! 就丢"我的歌单"。
 //!
 //! 刻意的取舍与偏差（同步记在 `docs/STATUS.md`）：
 //!
@@ -509,7 +510,7 @@ fn playlist_summary(playlist: &Map<String, Value>) -> Value {
     Value::Object(summary)
 }
 
-/// 内置歌单库；一个进程一份，目录取 `%APPDATA%\Mineradio`。
+/// 内置歌单库；一个进程一份，目录取 data 根（安装目录 `data/`）。
 pub struct BuiltInPlaylistLibrary {
     index_path: PathBuf,
     playlists: Mutex<Vec<Map<String, Value>>>,
