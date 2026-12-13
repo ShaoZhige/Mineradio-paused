@@ -439,6 +439,17 @@ pub(crate) fn strip_now(tag: &str) {
         return;
     };
     let applied = mineradio_native::dwm::strip_caption(raw);
+    // 这条日志是排查「灰条复现」用的证据，但 pointer-route / controller-zone 这类
+    // 高频路径每帧都会调，直接打会把 app.log 刷满、把真正的事件淹掉 —— 限流到 2s 一条。
+    static LAST_LOG_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or_default();
+    let last_ms = LAST_LOG_MS.swap(now_ms, std::sync::atomic::Ordering::Relaxed);
+    if now_ms.saturating_sub(last_ms) < 2000 {
+        return;
+    }
     crate::log_app(
         "desktop-mode-strip",
         mineradio_log::Fields::new()
