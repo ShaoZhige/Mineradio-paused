@@ -323,16 +323,30 @@
     return Math.max(0.6, em) * 1.02;
   }
 
+  // 竖排（`.fs-word.is-vertical` + `text-orientation: upright`）里每个字占满 1em
+  // 字身，再加 CSS 的 `letter-spacing: .08em`。横排的「拉丁 0.56em/字」在竖排不成立：
+  // 按横排口径量一个 7 字母的英文词只有 ~3.9em，实际渲染 ~7.6em，同一列里的相邻词
+  // 就会互相压字 —— 外语歌「单词叠在一起」的根因。
+  function verticalEmAdvance(text) {
+    var n = Array.from(String(text || '')).length;
+    return Math.max(1, n) * 1.08;
+  }
+
   // 词盒：字号 × 字宽，竖排时交换长宽；再按静止旋转取轴对齐包围盒。
   // 打包用的是「旋转后的外框」，所以轻微倾斜也不会压到邻居。
   function measureUnit(unit, width) {
     var size = unitFontSize(unit, width);
-    var w = textEmAdvance(String(unit.text || '')) * size;
-    var h = size * LAYOUT_LINE_HEIGHT;
-    if (unit.vertical) { var t = w; w = h; h = t; }
+    var boxW, boxH;
+    if (unit.vertical) {
+      boxW = size * LAYOUT_LINE_HEIGHT;
+      boxH = verticalEmAdvance(unit.text) * size;
+    } else {
+      boxW = textEmAdvance(String(unit.text || '')) * size;
+      boxH = size * LAYOUT_LINE_HEIGHT;
+    }
     var rad = Math.abs(unit.rotate || 0) * Math.PI / 180;
     var c = Math.cos(rad), s = Math.sin(rad);
-    return { w: w * c + h * s, h: w * s + h * c, size: size };
+    return { w: boxW * c + boxH * s, h: boxW * s + boxH * c, size: size };
   }
 
   function wordGap(a, b, floor) {
@@ -1316,6 +1330,7 @@
       buildUnits: buildUnits, compileProgram: compileProgram, findShotIndex: findShotIndex,
       assignRoles: assignRoles, layoutUnits: layoutUnits,
       measureUnit: measureUnit, textEmAdvance: textEmAdvance,
+      verticalEmAdvance: verticalEmAdvance,
       unitFontSize: unitFontSize, buildTracking: buildTracking, layoutFrame: layoutFrame,
       segmentFocusAt: segmentFocusAt, focusAtTime: focusAtTime,
       resolveCameraFocus: resolveCameraFocus,
