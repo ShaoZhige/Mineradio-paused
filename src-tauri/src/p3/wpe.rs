@@ -3019,14 +3019,16 @@ fn window_fills_monitor(host: HWND) -> bool {
 }
 
 /// 计算宿主窗口此刻该用的壁纸合成层圆角（物理像素）。最大化为全屏/整桌模式时是 0。
-fn host_corner_radius(host_hwnd: isize, wallpaper_mode: bool) -> u32 {
+fn host_corner_radius(host_hwnd: isize, wallpaper_mode: bool, desktop_mode_pinned: bool) -> u32 {
     let dip = crate::p3::window::current_corner_radius();
-    if dip == 0 || host_hwnd == 0 || wallpaper_mode {
+    // 整桌模式窗口铺满桌面，没有「窗口圆角」可言；壁纸模式窗口仍是普通浮窗，
+    // 必须保留圆角——否则合成层退化成方角，页面透明时壁纸方角会露在圆角外面。
+    if dip == 0 || host_hwnd == 0 || desktop_mode_pinned {
         return 0;
     }
     let host = HWND(host_hwnd as *mut core::ffi::c_void);
     unsafe {
-        if IsZoomed(host).as_bool() || window_fills_monitor(host) {
+        if !wallpaper_mode && (IsZoomed(host).as_bool() || window_fills_monitor(host)) {
             return 0;
         }
         let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(host);
@@ -3038,7 +3040,7 @@ fn host_corner_radius(host_hwnd: isize, wallpaper_mode: bool) -> u32 {
 /// 把「当前宿主圆角」推给活着的合成层（窗口在最大化/全屏/整桌模式之间切换、
 /// 或用户拖圆角滑块时调用）。幂等，没有会话时什么都不做。
 pub(crate) fn refresh_host_corner_radius() {
-    let (host_hwnd, wallpaper_mode) = {
+    let (host_hwnd, wallpaper_mode, desktop_mode_pinned) = {
         let state = lock_state();
         let host_hwnd = state
             .session
@@ -3047,13 +3049,14 @@ pub(crate) fn refresh_host_corner_radius() {
             .unwrap_or(0);
         (
             host_hwnd,
-            state.wallpaper_mode_enabled || state.desktop_mode_pinned,
+            state.wallpaper_mode_enabled,
+            state.desktop_mode_pinned,
         )
     };
     if host_hwnd == 0 {
         return;
     }
-    let radius = host_corner_radius(host_hwnd, wallpaper_mode);
+    let radius = host_corner_radius(host_hwnd, wallpaper_mode, desktop_mode_pinned);
     let mut state = lock_state();
     let Some(session) = state.session.as_mut() else {
         return;
@@ -3463,11 +3466,11 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
     match WpeSurface::create(host_hwnd, child_hwnd) {
         Ok(surface) => {
             // 圆角裁切：半径跟应用外壳一致（窗口最大化/全屏/整桌模式时归零）。
-            let wallpaper_mode = {
+            let (wallpaper_mode, desktop_mode_pinned) = {
                 let state = lock_state();
-                state.wallpaper_mode_enabled || state.desktop_mode_pinned
+                (state.wallpaper_mode_enabled, state.desktop_mode_pinned)
             };
-            let radius = host_corner_radius(host_hwnd, wallpaper_mode);
+            let radius = host_corner_radius(host_hwnd, wallpaper_mode, desktop_mode_pinned);
             surface.set_corner_radius(radius);
             let mut ready_session = session;
             ready_session.child_hwnd = child_hwnd;
