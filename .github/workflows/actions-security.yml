@@ -5,14 +5,12 @@ on:
     branches: [Tauri]
     paths:
       - '.github/workflows/**'
-      - 'scripts/*.sh'
-      - 'scripts/*.ps1'
+      - 'scripts/**'
   pull_request:
     branches: [Tauri]
     paths:
       - '.github/workflows/**'
-      - 'scripts/*.sh'
-      - 'scripts/*.ps1'
+      - 'scripts/**'
   workflow_dispatch:
 
 permissions:
@@ -25,7 +23,7 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     # zizmor uploads its findings to Code Scanning as SARIF, which needs
     # security-events: write. The workflow-level permissions only grant
     # contents: read, so grant the extra scope at job level.
@@ -34,20 +32,13 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # actionlint 保持 advisory（continue-on-error）是**刻意的**，不是忘了摘：
-      # 它除了校验 YAML 结构，还会对 `run:` 块跑 shellcheck，而本机没有可复现的运行方式
-      # （无 docker、无 actionlint 二进制），因此无法证明"摘掉之后它一定绿"。
-      # 按本仓库的惯例，**证明不了能红的检查就不当门禁**，只标注为参考。
-      # 真正提供安全信号的是下面的 zizmor 步骤（结果以 SARIF 进 Security 标签页）。
-      # actionlint stays advisory ON PURPOSE, not by neglect: besides YAML structure it shellchecks
-      # every `run:` block, and there is no reproducible way to run it here (no docker, no actionlint
-      # binary), so "it would pass if we removed continue-on-error" cannot be proven. This repo's rule
-      # is that a check which cannot be proven able to fail does not get to gate. The real security
-      # signal comes from the zizmor step below, whose findings land in the Security tab via SARIF.
+
+      # actionlint 查 YAML 结构与 `run:` 里的 shell 问题。这里用官方 Docker 镜像跑，
+      # 不用第三方 action；advisory 是有意为之：它在本机无法复现运行，证明不了能红就不当门禁。
       - name: Run actionlint (advisory)
-        uses: docker://rhysd/actionlint:latest
-        with:
-          args: -color
         continue-on-error: true
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+      # 真正提供安全信号的是 zizmor：结果以 SARIF 进 Security 标签页。
       - name: Zizmor security scan
         uses: zizmorcore/zizmor-action@cc914d7f3750a2d13d75c7f184a1060aa0e9d482 # v0.6.4

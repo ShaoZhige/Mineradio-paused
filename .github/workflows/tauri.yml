@@ -1,6 +1,7 @@
 name: Tauri Windows
 
-# Windows 产物链：编译 → 冒烟 → NOTICE 校验 → NSIS 安装包。
+# Windows 产物链：静态检查与测试 → 编译 → 冒烟 → NOTICE 校验 → NSIS 安装包。
+# 本地闸门（node scripts/gate.js）的十步在这里全部跑一遍，CI 与本地口径一致。
 
 on:
   push:
@@ -16,10 +17,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,11 +33,14 @@ jobs:
           node-version: '22.x'
           cache: 'npm'
 
-      - uses: dtolnay/rust-toolchain@3c5a7d93b3fb8cb8e8ac1e6b4c8f0a5a7f6b0d33 # stable
+      # dtolnay/rust-toolchain 用分支名做工具链选择，这里钉到 stable 分支当前提交；
+      # 与 Swatinem/rust-cache 一样必须是仓库里真实存在的提交，否则 job 在 setup 阶段就失败。
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
+          components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c92bb4a613b4f6b7b9 # v2.7.5
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
         with:
           workspaces: '. -> target'
 
@@ -41,6 +48,22 @@ jobs:
       # （CLI 的平台二进制是 optionalDependencies，不是 install script）。
       - name: Install node dependencies (CLI only)
         run: npm ci --ignore-scripts
+
+      # 版本号、桥接契约（shim 与命令索引）必须与源码一致，防止「版本号看起来对、实际不对」。
+      - name: Version and bridge contract consistency
+        run: |
+          node scripts/check-versions.mjs
+          node scripts/gen-shim.js --check
+          node scripts/gen-bridge-schema.mjs --check
+
+      - name: Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (workspace, deny warnings)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --workspace --locked
 
       - name: Build desktop shell
         run: cargo build --release -p mineradio-desktop --locked
@@ -54,8 +77,10 @@ jobs:
       - name: Rust dependency notice is up to date
         run: node scripts/gen-notice-rust.mjs --check
 
+      # 本地安装包用同一入口（package.json 的 build 脚本）；直接调 CLI 的入口文件，
+      # 不走 npx 的 PowerShell shim（Windows runner 上 .ps1 shim 可能被执行策略拦）。
       - name: Build NSIS installer
-        run: npx tauri build --bundles nsis --config src-tauri/tauri.conf.json
+        run: node node_modules/@tauri-apps/cli/tauri.js build --bundles nsis
 
       - name: Upload installer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
