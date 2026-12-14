@@ -3,8 +3,7 @@
 //!
 //! 一致性的判定依据是 `tests/fixtures/qishui-decrypt-cases.jsonl`
 //! （41 条，由 `scripts/record-qishui-decrypt.js` 直接 require 原模块录下来的真实输出）。
-//! 那个录制器是手写的，不是 `rust-anything bridge` —— 原因见 `docs/REWRITE-PLAN.md` §7.2：
-//! 这个单元只导出 `TrackDecryptor` 类，`bridge` 只认「导出函数」的模块。
+//! 这个单元只导出 `TrackDecryptor` 类，录制器因此是手写的。
 //!
 //! # 与 JS 版的逐点对齐
 //!

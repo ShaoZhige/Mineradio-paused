@@ -73,7 +73,7 @@ const HOURLY_FIELDS: &str = "precipitation_probability,weather_code,temperature_
 ///
 /// 显式写 `impl Future + Send`：这条编排最终在 axum handler 里 await，而
 /// `AsyncFnInTrait` 的 RPITIT 推不出 `Send` —— 与 [`crate::dj_pipeline::AudioIo`]
-/// 踩的是同一个坑（见 `docs/STATUS.md` §0.21）。
+/// 踩的是同一个坑。
 pub trait OpenMeteoIo {
     /// 发一次 GET 并解析 JSON。对应 `requestJson(url, { headers: { 'User-Agent': UA } })`。
     ///

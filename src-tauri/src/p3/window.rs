@@ -11,7 +11,7 @@
 //!    一个透明/无边框/置顶的小窗，URL 取主窗 origin + `/desktop-lyrics.html`（与
 //!    `desktop/main.js` 的 `overlayUrl('desktop-lyrics.html')` 同一个页面）。
 //!
-//! 与 Electron 的已知差异都写在对应函数注释里，汇总见 `docs/STATUS.md` 那一批的 P3 说明。
+//! 与 Electron 的已知差异都写在对应函数注释里。
 //!
 //! ## 为什么状态放在 Rust
 //!

@@ -13,7 +13,7 @@
 //!    没有就取第一个 page；拿不到 `webSocketDebuggerUrl` 回 `SPOTIFY_CDP_NO_TARGET`。
 //! 3. **`send` 按 id 配对**：帧里没有 `id` 的是事件，直接丢；`error` 帧转成
 //!    `SPOTIFY_CDP_ERROR: <message 前 160 字符>`；关闭/断开回 `SPOTIFY_CDP_WS_CLOSED`。
-//! 4. **`evaluate` 的两处差异**（都是有意的偏差，见 `docs/REWRITE-PLAN.md` 附录 N）：
+//! 4. **`evaluate` 的两处差异**（都是有意的）：
 //!    - JS 要求 `result.value` 是字符串，否则 `SPOTIFY_CDP_BAD_RESULT`；这里不要求，
 //!      非字符串原样返回（`play_track` 搜结果时要拿到对象）。
 //!    - JS 无条件 `JSON.parse`，失败即 `SPOTIFY_CDP_BAD_JSON`；这里「看着像 JSON 才解析」，

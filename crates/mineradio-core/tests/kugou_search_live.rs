@@ -55,7 +55,7 @@ async fn live_search_returns_songs_for_a_guest() {
     };
     println!("[live] tls={}", io.client.tls().describe());
     // 最多试 3 次。上游**部分边缘节点会返回空结果**（`status:1` + `total:0`），
-    // 同一台机器同一个后端也会时好时坏 —— 见 `docs/STATUS.md` §0.15 的复核表。
+    // 同一台机器同一个后端也会时好时坏。
     // 所以单次空不代表实现错了，也不代表 TLS 栈选错了。
     //
     // 每次换一个新 `KugouSearchCache`：空结果会被缓存 2 分钟，复用会让重试变成
@@ -103,7 +103,7 @@ async fn live_search_returns_songs_for_a_guest() {
     // 控制变量后证伪：schannel 与 rustls 的命中率一样（都是 1/5 左右），固定到
     // `120.233.110.105` 才稳定拿到 480，其余三个解析地址 0/3。
     // 也就是说：**上游部分边缘节点/实例返回空结果**，客户端改什么都一样。
-    // 详见 `docs/STATUS.md` §0.15 的复核表。连试 3 次全空才红。
+    // 连试 3 次全空才红。
     assert!(
         !songs.is_empty(),
         "三次都没搜到「七里香」。已知两种原因：(a) 上游边缘节点返回空（随机，重跑即可）；\

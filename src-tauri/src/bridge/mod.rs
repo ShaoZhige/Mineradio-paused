@@ -1,7 +1,8 @@
-//! shim 的注入。`shim.js` 由 `scripts/gen-shim.js` 从 `docs/API-CONTRACT.json` 生成；
-//! `commands.js` 是手写的 P3 补丁，拼在生成脚本后面，把已经搬进 Rust 的方法接上真通道。
+//! 桥接脚本的拼装：`shim.js` 是 `window.desktopWindow` 的基础实现（未接的方法返回
+//! `NOT_IMPLEMENTED`），`commands.js` 与 `commands_p3_*` 是手写补丁，拼在后面把已实现的
+//! 方法接到真通道。
 
-/// 生成的占位桥：116 个顶层键、130 个桥项，未接的一律返回 `NOT_IMPLEMENTED`。
+/// 基础桥：116 个顶层键、130 个桥项，未接的一律返回 `NOT_IMPLEMENTED`。
 pub const SHIM_JS: &str = include_str!("shim.js");
 
 /// 手写补丁：覆写已注册 `#[tauri::command]` 的那几条（窗口控制 + 登录彩蛋门）+ 拖拽区标记。

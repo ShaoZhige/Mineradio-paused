@@ -38,26 +38,18 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器：搜索播放、歌�
 
 ```bat
 npm ci --ignore-scripts
+npm run dev            :: 调试壳
 npm run build          :: 产出 target\release\bundle\nsis\Mineradio_<版本>_x64-setup.exe
 ```
 
-本地一键脚本（Windows）：
+CI 见 `.github/workflows/tauri.yml`：版本一致性 → fmt / clippy / 测试 → 编译 exe → 冒烟 → NOTICE 校验 → 打 NSIS 包 → 上传安装包产物。
 
-| 脚本 | 作用 |
-| --- | --- |
-| `1-check.bat` | 环境检查 + 全量闸门（fmt / clippy / test / doc / build / version / notice） |
-| `2-run.bat` | 编译并启动调试壳；`--release` 跑发布版 |
-| `3-build.bat` | 打 NSIS 安装包，产出 `target\release\bundle\nsis\Mineradio_<版本>_x64-setup.exe` |
-| `4-release.bat` | 校验版本一致性 → 构建 → 打 `v<版本>` tag 并推送 → 可选创建 GitHub Release；`--dry-run` 只检查 |
-
-开发命令等价物：
+常用校验命令：
 
 ```bat
-npm run dev            :: tauri dev（调试壳）
-node scripts/gate.js   :: fmt / clippy / test / doc / build / version / notice
+npm run notice:check   :: NOTICE-RUST.txt 与 Cargo 依赖一致
+npm run js:test        :: 前端小守卫用例
 ```
-
-CI 见 `.github/workflows/tauri.yml`：编译 exe → 冒烟 → NOTICE 校验 → 打 NSIS 包。
 
 ## 目录
 
@@ -70,13 +62,16 @@ CI 见 `.github/workflows/tauri.yml`：编译 exe → 冒烟 → NOTICE 校验 �
 
 ## 使用与数据
 
-- 配置、cookie、日志：`%APPDATA%\Mineradio`（`app.log` 为运行日志）；
-- 登录态与页面缓存：`%LOCALAPPDATA%\com.shaozhige.mineradio.dev`；
+- 配置、cookie、日志、缓存默认放在安装目录的 `data\` 下（安装目录不可写时回退到 `%APPDATA%\Mineradio`）；
+  `data\app.log` 为运行日志，登录态与页面缓存位于 `data\webview\main`；
+- 卸载时可选择是否一并删除 `data\`（默认保留）；
 - 所有平台请求都由本机服务直连官方接口，项目不运营任何中转服务器。隐私说明见 [PRIVACY.md](PRIVACY.md)。
 
 ## 贡献
 
-- 缺陷与建议走 GitHub Issues；提交 PR 前请跑 `node scripts/gate.js`；
+- 缺陷与建议走 GitHub Issues；提交 PR 前请确认 `cargo fmt --all -- --check`、
+  `cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test --workspace --locked` 通过，
+  依赖有变动时同步 `npm run notice`；
 - 不提交 cookie、二维码登录态、`app.log`、安装包等本机产物。
 
 ## 版权与授权

@@ -1,7 +1,6 @@
 name: Tauri Windows
 
-# Windows 产物链：静态检查与测试 → 编译 → 冒烟 → NOTICE 校验 → NSIS 安装包。
-# 本地闸门（node scripts/gate.js）的十步在这里全部跑一遍，CI 与本地口径一致。
+# Windows 产物链：静态检查与测试 → 编译 → 冒烟 → NOTICE 校验 → NSIS 安装包 → 上传产物。
 
 on:
   push:
@@ -49,12 +48,12 @@ jobs:
       - name: Install node dependencies (CLI only)
         run: npm ci --ignore-scripts
 
-      # 版本号、桥接契约（shim 与命令索引）必须与源码一致，防止「版本号看起来对、实际不对」。
-      - name: Version and bridge contract consistency
-        run: |
-          node scripts/check-versions.mjs
-          node scripts/gen-shim.js --check
-          node scripts/gen-bridge-schema.mjs --check
+      # 版本号必须与 tauri.conf.json / latest.yml / CHANGELOG 一致，防止「版本号看起来对、实际不对」。
+      - name: Version consistency
+        run: node scripts/check-versions.mjs
+
+      - name: JS guards
+        run: node scripts/test-js-guards.mjs
 
       - name: Rust formatting
         run: cargo fmt --all -- --check

@@ -1,10 +1,5 @@
 # 洛雪自定义音源兼容 / LX Music custom sources
 
-> **4.0.0 实现说明**：本文的浏览器端协议、播放行为与界面约定在 4.0.0 继续成立；
-> “隔离与安全 / 宿主 / 测试矩阵”等实现章节描述的是 3.x（Electron）版本。4.0.0 的宿主换成
-> Rust 外壳里的 WebView2 隐藏页（`src-tauri/src/p3/custom_source.rs`），不再有 Electron
-> preload / sandbox partition 这套结构；对应测试随 Rust crate 一起跑。
-
 Mineradio 可以直接导入现有洛雪音乐桌面版（LX Music Desktop）的 `.js` 自定义音源脚本。
 脚本不需要为 Mineradio 改写，即可为网易云（`wy`）与 QQ 音乐（`tx`）的搜索结果解析播放地址。
 
@@ -28,53 +23,29 @@ Mineradio 继续负责搜索、账号、歌单、播放队列、歌词舞台和�
 2. 点「启用」。同一时刻只有一个脚本处于活动状态。
 3. 播放网易云或 QQ 歌曲时，活动脚本会成为这些歌曲的播放地址提供方。
 
-列表允许保存多个脚本，随时可以「停用音源」回到内置解析。脚本文件存放在 Electron
-`userData` 下的 `custom-sources/`，不在项目目录、Git 或安装包里。
+列表允许保存多个脚本，随时可以「停用音源」回到内置解析。脚本文件存放在数据目录的
+`custom-sources/` 下（见 [ARCHITECTURE.md](ARCHITECTURE.md)），不在项目目录、Git 或安装包里。
 
 ## 架构
 
 | 组件 | 位置 | 职责 |
 | --- | --- | --- |
-| `CustomSourceStore` | `desktop/custom-source/store.js` | 解析脚本头部元数据、保存脚本与启用状态、原子替换与损坏索引备份 |
-| `LxSourceRuntime` | `desktop/custom-source/runtime.js` | 创建/销毁隔离渲染环境，代理 IPC 白名单通道，负责初始化和请求生命周期 |
-| `CustomSourceManager` | `desktop/custom-source/manager.js` | 脚本生命周期、激活状态、播放地址解析与 `handled` 语义 |
-| `music-info.js` | `desktop/custom-source/music-info.js` | Mineradio 歌曲对象 → 洛雪 `MusicInfo` |
-| `protocol.js` | `desktop/custom-source/protocol.js` | 协议常量与纯函数（元数据解析、音质选择、响应校验、播放策略） |
-| `redact.js` | `desktop/custom-source/redact.js` | 落盘前的敏感字段遮盖 |
-| 解析路由 | `server/server.js` → `/api/custom-source/resolve` | 渲染进程到主进程宿主的唯一入口，负责取消传播 |
+| 协议与纯函数 | `crates/mineradio-core/src/custom_source*.rs` | 元数据解析、音质选择、响应校验、`MusicInfo` 映射、脱敏、`handled` 策略 |
+| 宿主管理 | `src-tauri/src/p3/custom_source.rs` | 脚本生命周期、激活状态、WebView2 隐藏页宿主、解析请求与播放地址解析 |
+| 解析路由 | `/api/custom-source/resolve` | 渲染进程到宿主的唯一入口，负责取消传播 |
 | 前端模块 | `public/js/modules/05-playback/20-custom-source.js` | 脚本清单管理界面，以及播放链路的接入点 |
 
-脚本运行环境、HTTP 代理、脱敏与播放解析全部留在 Electron 主进程侧。渲染进程只负责
-列脚本、转达用户意图，以及把当前歌曲交给宿主解析。
-
-### 解析器注入必须跟着本地服务一起重来
-
-`ensureLocalServerStarted()` 会清掉 `require.cache` 再重新 require `server/server.js`，拿到的是
-**全新模块实例**，上面挂的 `customSourceResolver` 会一起消失。因此每一条「启动/重启本地
-服务 → 加载主页面」的路径都必须在两者之间重新调用 `initializeCustomSourceManager()`：
-
-```js
-await ensureLocalServerStarted();
-await initializeCustomSourceManager();   // 重新注入 resolver（幂等）
-await loadMainWindowWithRetry(win);
-```
-
-目前有两条这样的路径：首次启动与主界面渲染进程崩溃恢复。漏掉后者的后果是**静默降级**
-——内置音源照常播放，只有自定义音源不再返回地址，且不报错，非常难被发现。`startActive()`
-自带幂等判断（同一个脚本已在运行就直接返回），所以重复调用不会重建脚本宿主。
-
-4.0.0 由 `src-tauri/src/p3/custom_source.rs` 负责这两条路径的接线；改动时请同时覆盖“首次启动”和“主界面崩溃恢复”两种情形。
+脚本运行环境、HTTP 代理、脱敏与播放解析全部留在宿主侧。渲染进程只负责列脚本、
+转达用户意图，以及把当前歌曲交给宿主解析。
 
 ## 隔离与安全
 
-脚本在专用、隐藏、沙箱化的 Electron 渲染环境运行：
+脚本在专用、隐藏的 WebView2 页面中运行，与主窗口分离：
 
-- `nodeIntegration: false`、`contextIsolation: true`、`sandbox: true`、`webviewTag: false`
-- 每次运行一个独立的内存 `partition`，与主窗口会话完全隔离
-- 禁止窗口打开、导航、下载、权限申请
-- 页面自带 CSP：`default-src 'none'; connect-src 'none'; img-src 'none'; style-src 'none'`
-- 只通过专用 preload 暴露 `globalThis.lx`，preload 不向外递出 `ipcRenderer`
-- 每条 IPC 都校验发送方 `webContents`，主窗口之外的渲染进程一律 `UNAUTHORIZED`
+- 每次运行使用独立的宿主页面，只暴露 `globalThis.lx` 最小协议接口
+- 页面禁止窗口打开、导航与下载，页面自带 CSP 限制外连
+- 脚本请求由宿主代发并只转发脚本自己给出的请求头，不自动附带 Mineradio 的平台 Cookie 或登录态
+- 宿主的请求与响应在落盘前统一脱敏
 
 脚本因此读不到 Mineradio 的 DOM、账号 Cookie、用户歌单、本地文件、环境变量或系统命令。
 
@@ -164,12 +135,12 @@ QQ 的 `meta` 额外含 `strMediaMid`、`id`、`albumMid`。为了兼容仍按�
 - 不保证失效、私有或依赖非标准 Node API 的脚本可运行。
 - 不新增酷我、酷狗、咪咕搜索：只有 Mineradio 能生成对应平台歌曲信息后，才会向脚本请求这些平台的 URL。
 - 不绕过会员权益、DRM、付费限制或平台授权。
-- 用户脚本不进入快速补丁、Git 历史或安装包；打包版首次启动不存在任何预装脚本。
+- 用户脚本不进入 Git 历史或安装包；打包版首次启动不存在任何预装脚本。
 
 ## 验证
 
 | 层面 | 入口 |
 | --- | --- |
-| 协议 / 映射 / 仓库 / 脱敏 / 总控 / 运行时代理 | `crates/mineradio-core/src/custom_source*.rs`（随 `cargo test` 运行） |
-| 宿主 IPC 与沙箱行为（crypto、buffer、zlib、HTTP 各形态） | `src-tauri/src/p3/custom_source.rs`（随 `cargo test -p mineradio-desktop` 运行） |
+| 协议 / 映射 / 仓库 / 脱敏 / 总控 | `crates/mineradio-core/src/custom_source*.rs`（随 `cargo test` 运行） |
+| 宿主行为（crypto、buffer、zlib、HTTP 各形态） | `src-tauri/src/p3/custom_source.rs`（随 `cargo test -p mineradio-desktop` 运行） |
 | 前端接线 | `public/js/` 中自定义音源模块的运行时校验 |

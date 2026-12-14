@@ -36,11 +36,10 @@
 //!
 //! # TLS 栈是可切换的
 //!
-//! 默认走系统栈（Windows 上 schannel），与已经搬完的十几个平台一致。
-//! `MINERADIO_TLS_BACKEND=rustls` 可整体切到 rustls 跑 A/B。曾怀疑酷狗搜索
-//! 间歇返回空结果与 ClientHello 指纹有关，实测无关（见 `crate::tls` 的模块
-//! 文档与 `docs/STATUS.md` §0.15）。注意 TLS 配置**进** `reqwest::Client` 的缓存键：
-//! 切了后端必须换桶，否则会静默复用旧栈。
+//! 默认走系统栈（Windows 上 schannel）。`MINERADIO_TLS_BACKEND=rustls` 可整体切到
+//! rustls 跑 A/B。酷狗搜索的间歇空结果与 ClientHello 指纹无关（见 `crate::tls` 的
+//! 模块文档）。注意 TLS 配置**进** `reqwest::Client` 的缓存键：切了后端必须换桶，
+//! 否则会静默复用旧栈。
 
 use std::collections::HashMap;
 use std::fmt;

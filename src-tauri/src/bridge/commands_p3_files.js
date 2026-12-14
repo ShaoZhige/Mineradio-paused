@@ -1,7 +1,6 @@
-// P3 手写补丁：文件对话框 / 登录清理 / 本地曲库 / FX 自动存档。
+// 手写补丁：文件对话框 / 登录清理 / 本地曲库 / FX 自动存档。
 //
-// 这个文件**不是** `gen-shim.js` 生成的，不需要跟 `docs/API-CONTRACT.json` 对账；
-// 它由 `bridge/mod.rs` 拼在生成脚本后面（顺序：命令补丁 → system → window → files）。
+// 它由 `bridge/mod.rs` 拼在 `shim.js` 后面（顺序：命令补丁 → system → window → files）。
 // 约束和 `commands.js` 一样：
 //   1. 只覆写已经注册了同名 `#[tauri::command]` 的方法（实现见 `src-tauri/src/p3/files.rs`）；
 //   2. 拿不到 Tauri 内部通道时什么都不做，让占位桥照原样返回 NOT_IMPLEMENTED。

@@ -130,7 +130,7 @@ pub(crate) fn not_implemented(path: &str, method: &str) -> Response {
             "reason": "NOT_IMPLEMENTED",
             "path": path,
             "method": method,
-            "detail": "Rust 侧尚未搬移该路由，见 docs/REWRITE-PLAN.md 的 P2",
+            "detail": "该路由尚未实现",
         }),
         StatusCode::NOT_IMPLEMENTED,
     )

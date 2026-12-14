@@ -1,7 +1,6 @@
-// P3 手写补丁：把少数几条已经搬进 Rust 的桥接方法，从占位改成真通道。
+// 手写补丁：把少数几条已经实现的桥接方法，从占位改成真通道。
 //
-// 这个文件**不是** `gen-shim.js` 生成的，不需要跟 `docs/API-CONTRACT.json` 对账；
-// 它由 `bridge/mod.rs` 拼在生成脚本后面。约束有两条：
+// 它由 `bridge/mod.rs` 拼在 `shim.js` 后面。约束有两条：
 //   1. 只覆写已经注册了同名 `#[tauri::command]` 的方法（清单见 src-tauri/src/commands.rs）；
 //   2. 拿不到 Tauri 内部通道时**什么都不做**，让占位桥照原样返回 NOT_IMPLEMENTED ——
 //      前端就能区分「没搬」和「搬了但出错」。
@@ -98,7 +97,7 @@
   //
   // 删掉它们之后：
   //   · 网易云 → 退到 refreshQr()，走已经接通的 /api/login/qr/{key,create,check}；
-  //   · QQ / 酷狗 → 退到手动 Cookie 面板（服务端 POST 仍在搬，见 docs/STATUS.md）；
+  //   · QQ / 酷狗 → 退到手动 Cookie 面板；
   //   · Spotify → 向导明确报「没有桥」，不再假装在打开浏览器；
   //   · Apple Music → 状态标成 runtime-unavailable，按钮不再假装可用。
   //

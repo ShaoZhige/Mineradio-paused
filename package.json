@@ -7,13 +7,9 @@
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build --bundles nsis",
-    "gate": "node scripts/gate.js",
     "notice": "node scripts/gen-notice-rust.mjs",
     "notice:check": "node scripts/gen-notice-rust.mjs --check",
-    "shim:gen": "node scripts/gen-shim.js",
-    "shim:check": "node scripts/gen-shim.js --check",
-    "schema:gen": "node scripts/gen-bridge-schema.mjs",
-    "schema:check": "node scripts/gen-bridge-schema.mjs --check"
+    "js:test": "node scripts/test-js-guards.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0"

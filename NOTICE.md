@@ -7,7 +7,7 @@ Mineradio 使用了以下第三方项目或服务。各项目版权归其原作�
 > Mineradio 整体按 **GPL-3.0** 分发，但其中两个歌词样式模块源自 **AGPL-3.0** 项目
 > [Folia](https://github.com/chthollyphile/folia-major)，这两个文件按 AGPL-3.0 提供，
 > 依 **GPL-3.0 第 13 条**与其余部分组合。AGPL-3.0 全文见
-> [`docs/licenses/AGPL-3.0.txt`](docs/licenses/AGPL-3.0.txt)，移植细节见
+> [`docs/licenses/AGPL-3.0.txt`](docs/licenses/AGPL-3.0.txt)，来源与声明细节见
 > [`docs/THIRD_PARTY_PORTS.md`](docs/THIRD_PARTY_PORTS.md)。
 >
 > Mineradio is distributed under **GPL-3.0**, except that two lyric-style modules
@@ -17,7 +17,6 @@ Mineradio 使用了以下第三方项目或服务。各项目版权归其原作�
 
 ## Third-party Libraries
 
-- Electron
 - Three.js
 - GSAP
 - music-tempo
@@ -33,7 +32,7 @@ mechanical inventory (name, version, declared license) of every crate reachable 
 workspace members; it is checked in CI so a dependency change cannot silently skip the notice.
 License texts ship with each crate in the Cargo registry and are not duplicated here.
 
-Tauri 版构建使用的 Rust crate 清单见 [`NOTICE-RUST.txt`](NOTICE-RUST.txt)（由
+构建使用的 Rust crate 清单见 [`NOTICE-RUST.txt`](NOTICE-RUST.txt)（由
 `scripts/gen-notice-rust.mjs` 从 `cargo metadata --locked` 生成，CI 校验）。该文件只登记
 名称/版本/声明的许可，不复制许可全文。
 

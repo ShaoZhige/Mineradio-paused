@@ -1,7 +1,7 @@
 ## 备用更新线路的极简版本说明（Release 资产名：latest.yml）
 ## Minimal version manifest for the fallback update path (published as the `latest.yml` asset).
 ##
-## 谁读它：mineradio-core 的更新检查（`fetchLatestYmlUpdateInfo` 的 Rust 移植）。当 GitHub API 取不到 Release
+## 谁读它：mineradio-core 的更新检查（`fetchLatestYmlUpdateInfo` 的 Rust 实现）。当 GitHub API 取不到 Release
 ## （限流 / 网络 / 404）时，客户端去
 ##   https://github.com/<owner>/<repo>/releases/latest/download/latest.yml
 ## 取这个文件，只解析 version 与 releaseDate 两个标量。前端只用 latestVersion 显示版本号，

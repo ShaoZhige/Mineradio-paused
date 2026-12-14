@@ -13,13 +13,13 @@ Mineradio 是本地桌面应用。项目不应把用户登录状态、Cookie、�
 - 自定义歌词
 - 歌词布局与视觉控制设置
 - 本地节奏分析缓存
-- 洛雪自定义音源脚本及其启用状态、更新提醒开关（位于 Electron `userData` 下的 `custom-sources/`）
+- 洛雪自定义音源脚本及其启用状态、更新提醒开关（位于数据目录的 `custom-sources/`，数据目录默认是安装目录下的 `data/`，见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)）
 
 这些数据用于本地体验，不属于开源仓库内容。
 
 ## 自定义音源脚本的额外提示
 
-自定义音源是用户自行导入的第三方脚本，不属于本项目内容。脚本在独立沙箱环境中运行，
+自定义音源是用户自行导入的第三方脚本，不属于本项目内容。脚本在独立、隐藏的 WebView2 宿主页面中运行，
 无法读取 Mineradio 的登录 Cookie、用户歌单、本地文件、环境变量或系统命令，宿主也不会
 在脚本发出的请求上附加任何平台 Cookie。
 
@@ -37,7 +37,7 @@ Mineradio 是本地桌面应用。项目不应把用户登录状态、Cookie、�
 - `.cookie`
 - `.qq-cookie`
 - `node_modules/`
-- Electron 打包产物
+- 构建产物（`target/`、`releases/`、`node_modules/`）
 - 用户上传的本地音乐文件
 - 用户账号信息、Cookie、Token、二维码登录状态
 - 用户导入的洛雪音源脚本与其脚本列表（`custom-sources/`）

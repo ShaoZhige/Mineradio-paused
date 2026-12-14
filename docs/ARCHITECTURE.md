@@ -9,7 +9,7 @@ Mineradio 4.0.0 起是 **Tauri 2 + Rust** 实现：一个 Rust 本地 HTTP 服�
 | `crates/mineradio-core` | 业务逻辑与纯函数：各平台 API 客户端、登录/歌单/歌词/播放数据层、可单测的纯逻辑 |
 | `crates/mineradio-http` | reqwest 薄封装：超时、重试、Cookie、解码 |
 | `crates/mineradio-log` | 日志初始化（`<安装目录>\data\app.log`；不可写时回退 `%APPDATA%\Mineradio\app.log`） |
-| `crates/mineradio-server` | axum 本地服务，复刻 Electron 版 `server.js` 的 125 条 `/api/*` 路由 |
+| `crates/mineradio-server` | axum 本地服务，提供 125 条 `/api/*` 路由 |
 | `crates/mineradio-native` | Win32 原生层：DWM 圆角/边框、HID（Halo PixelBar）、WPE 缩略图合成、整桌模式窗口处理 |
 | `src-tauri` | 桌面壳：起服务、建主窗/桌面歌词窗、`window.desktopWindow` 桥（shim + 手写 commands）、NSIS 模板与 capability |
 | `public` | 前端：`index.html` + classic script 模块 + 样式 + vendor 库（无打包步骤） |
@@ -30,8 +30,7 @@ Cinzel Decorative / UnifrakturCook），`lyricFontStackForKey()` 按 family 名
 ## 运行时形态
 
 - 启动时 `src-tauri/src/main.rs` 先在 `127.0.0.1` 起 axum 服务，再把服务地址注入 `window.desktopWindow` 的 shim，主窗加载 `public/index.html`。
-- `window.desktopWindow` 的契约由 `src-tauri/src/bridge/shim.js`（生成）与 `bridge/commands.js`（覆写）拼接；每个命令都要在 `main.rs` 的 `generate_handler!` 和 `src-tauri/capabilities/default.json` 的 `allow-<kebab>` 里登记。
-  - 契约源文件是冻结的 `docs/API-CONTRACT.json`（130 条桥接项）：`scripts/gen-shim.js` 从它生成 `shim.js`，`scripts/gen-bridge-schema.mjs` 从它生成 `src-tauri/src/bridge/generated/bridge-commands.json`、`generated/commands.ts` 和 `docs/schemas/bridge-commands.md`。两者都有 `--check`，已进闸门；改契约后跑 `npm run shim:gen` / `npm run schema:gen` 重生成。
+- `window.desktopWindow` 由 `src-tauri/src/bridge/shim.js`（基础实现）与 `bridge/commands*.js`（各模块覆写）拼接而成；每个命令都要在 `main.rs` 的 `generate_handler!`、`src/build.rs` 的命令清单、`src-tauri/capabilities/default.json` 的 `allow-<kebab>` 里登记。
 - 用户数据：**全部在安装目录下的 `data\`**（`<data>`，见下节「数据目录」）；不再写 `%APPDATA%` / `%LOCALAPPDATA%`，只有安装目录不可写时才回退 `%APPDATA%\Mineradio` 并在 `app.log` 记 warning。
 - 用户配置落盘（统一入口，均在 `<data>`）：
   - `current-fx-autosave.json`：视觉存档（背景、歌词样式、桌面歌词、整桌模式开关等），渲染进程经回环 `/p3/fx-autosave/*` 同步读写。
@@ -42,11 +41,10 @@ Cinzel Decorative / UnifrakturCook），`lyricFontStackForKey()` 按 family 名
 - 场景合成：`src-tauri/src/p3/wpe.rs` 启动 `wallpaper64/32.exe` 后用 `DwmRegisterThumbnail` 把场景窗口缩略到主窗后面的 `WpeSurface`（`crates/mineradio-native/src/wpe_surface.rs`），宿主页面壁纸区域整页透明，UI 照常画在宿主上；`captureMode` 对外是 `dwm-thumbnail`。
 - 合成正确性（源窗口停泊）：场景窗口渲染期间由合成层 `follow_loop` 调 `park_source_window()` 挪到虚拟桌面右下角外 1px（`SetWindowPos(HWND_BOTTOM)`），避免源窗口和缩略图在同一屏幕上重复绘制；DWM 缩略图在源窗口离屏后仍实时刷新。调试可用 `MINERADIO_WPE_PARK_SOURCE=0` 关闭停车做对比。
 - 启动清扫：`sweep_stale_scenes()` 在 setup 后后台枚举标题以 `Mineradio Wallpaper ` 开头的旧窗口逐个发 `closeWallpaper`，再对没有当前会话的引擎进程兜底强杀，清理上次崩溃/强杀遗留的壁纸窗口。
-- 圆角裁切：`follow_loop` 用 `CreateRoundRectRgn` + `SetWindowRgn` 同时裁 **合成层与源窗口**（Electron `DwmSurfaceHost.ApplyCornerRegion(sourceWindow)` 的同等行为）；半径由 `host_corner_radius()` 决定——整桌模式、最大化、或窗口铺满显示器时为 0，壁纸模式下的普通浮窗仍取用户圆角（默认 20）。只裁合成层时，源窗口的方形内容会从宿主圆角外露出。
+- 圆角裁切：`follow_loop` 用 `CreateRoundRectRgn` + `SetWindowRgn` 同时裁 **合成层与源窗口**；半径由 `host_corner_radius()` 决定——整桌模式、最大化、或窗口铺满显示器时为 0，壁纸模式下的普通浮窗仍取用户圆角（默认 20）。只裁合成层时，源窗口的方形内容会从宿主圆角外露出。
 - 默认静音：启动后对 `-control applyProperties -properties RAW~(...)~END -location <窗口标题>` 并发重试（0/120/320/700/1300/2200ms，截止 8s），成功后按 80/220/650/1500/3200/6500/10000ms 重发覆盖场景重建；`audioMuted` 只有在控制进程真退出后才置 true。
 - 生命周期：切换/停止/退出统一走 `close_scene_session_and_wait`（销毁合成层 → `closeWallpaper` → 轮询窗口消失 ≤6s → 对 `wallpaper64/32.exe` 强杀兜底），不再 fire-and-forget，避免旧壁纸窗残留在桌面上。
-- 圆角：合成层窗口用 `CreateRoundRectRgn` + `SetWindowRgn` 裁切，半径跟随外壳圆角（DIP×DPI，最大化/全屏/整桌模式归零），窗口尺寸或圆角变化时重算。
-- 仍与 Electron 有差异：Authenticode 签名校验未做（找到的引擎直接视为可用）、静音不再复制工程改 `project.json`（改为接口静音）、场景标题排序用大小写不敏感比较代替 `localeCompare('zh-CN')`、文件选择框不设扩展名过滤（选完再校验）；玻璃表面采样仅影响玻璃 GUI，不在壁纸主路径。
+- 已知限制：Authenticode 签名校验未做（找到的引擎直接视为可用）、静音通过引擎控制接口而非改写 `project.json`、场景标题排序用大小写不敏感比较、文件选择框不设扩展名过滤（选完再校验）；玻璃表面采样仅影响玻璃 GUI，不在壁纸主路径。
 
 ## 数据目录
 
@@ -80,7 +78,7 @@ Cinzel Decorative / UnifrakturCook），`lyricFontStackForKey()` 按 family 名
 - 旧 `%LOCALAPPDATA%\com.shaozhige.mineradio.dev\EBWebView` 存在且新主窗 profile 为空时，把主窗口 WebView2 profile 复制到 `<data>\webview\main`，跳过 `Cache`/`Code Cache`/`GPUCache`/`ShaderCache`/`Dawn*` 等缓存子目录及 >16MiB 的大文件（登录态主要靠 `.cookie` 迁移，WebView2 缓存不搬也不影响登录）。
 - 迁移幂等：目标文件已存在时**不覆盖**；单个文件复制失败只记 warning、不阻塞启动；旧目录**保留不删**（磁盘上还有一份，用户想回滚/核对随时能看）。
 - 写 `.layout-v1` 后迁移不再执行，旧目录后续的变化不会回灌。
-- `MINERADIO_STARTUP_QA_USER_DATA` 优先级最高：设了它时主窗 WebView2 用该目录，QA 结束后可整份删掉，不污染真实 data。
+- `MINERADIO_STARTUP_QA_USER_DATA` 优先级最高：设了它时主窗 WebView2 用该目录，测试结束可整份删掉，不污染真实 data。
 
 安装/升级/卸载（`src-tauri/windows/installer.nsi`）：
 
@@ -95,16 +93,13 @@ Cinzel Decorative / UnifrakturCook），`lyricFontStackForKey()` 按 family 名
 npm ci --ignore-scripts          :: 只装 @tauri-apps/cli
 npm run dev                      :: tauri dev
 npm run build                    :: 产出 NSIS 安装包
-node scripts/gate.js             :: fmt / clippy / test / doc / build / version / notice / shim / schema
 npm run notice:check             :: NOTICE-RUST.txt 与 Cargo 元数据一致
+npm run js:test                  :: 前端小守卫用例
 ```
 
-本地一键脚本：`1-check.bat`（检查 + 全量闸门）、`2-run.bat`（编译并运行）、
-`3-build.bat`（打安装包）、`4-release.bat`（校验 → 构建 → tag/推送 → 可选 GitHub Release）。
-
-CI 见 `.github/workflows/tauri.yml`（`Tauri Windows`）：版本/桥接契约一致性 → `cargo fmt --check` →
+CI 见 `.github/workflows/tauri.yml`（`Tauri Windows`）：版本一致性 → JS 守卫 → `cargo fmt --check` →
 `clippy --workspace --all-targets -D warnings` → 测试（core/http/log/server，再跑 desktop 的同一份
-`cargo test`）→ 编译 exe → 冒烟（起 exe、经 WebView2 调试端口反查服务端口、GET `/api/app/version`
-应为 4.0.0）→ NOTICE 校验 → 打 NSIS 包 → 上传构建产物 `mineradio-setup`（Windows runner 用
-`actions/upload-artifact`，安装器在产物里的 `bundle/nsis/*.exe`）。Actions 引用统一锁 commit SHA；
-`Tauri Windows` 失败时会把失败用例日志贴成 commit comment，便于直接从提交页看。
+`cargo test`）→ 编译 exe → 冒烟（起 exe、经 WebView2 调试端口反查服务端口、GET `/api/app/version`）
+→ NOTICE 校验 → 打 NSIS 包 → 上传构建产物 `mineradio-setup`（`actions/upload-artifact`，
+安装器在产物里的 `bundle/nsis/*.exe`）。Actions 引用统一锁 commit SHA；`Tauri Windows` 失败时会把
+失败用例日志贴成 commit comment，便于直接从提交页看。

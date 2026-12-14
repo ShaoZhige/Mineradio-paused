@@ -5,12 +5,12 @@
 //!
 //! - 窗口：`decorations(false)` 之后系统标题栏没了，最小化 / 全屏 / 关闭只剩前端
 //!   自绘的三个按钮，它们调的就是这三条命令。
-//! - 登录彩蛋：账号登录的前置门，状态住在 `userdata/login-easter-egg.dev.json`
+//! - 登录彩蛋：账号登录的前置门，状态住在数据目录的 `login-easter-egg.dev.json`
 //!   （**开发期专用文件**，理由见 `LOGIN_EASTER_EGG_DEV_STATE_FILE` 的注释），
 //!   判断逻辑在 `mineradio_core::login_easter_egg`。
 //!
 //! 接法（前端）在 `bridge/commands.js`：它把 `window.desktopWindow` 上对应的方法
-//! 覆写成 `__TAURI_INTERNALS__.invoke`。shim 本身仍由 `gen-shim.js` 生成，不手改。
+//! 覆写成 `__TAURI_INTERNALS__.invoke`；`shim.js` 是基础实现，无需手改。
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -71,7 +71,7 @@ fn write_failure(error: std::io::Error) -> Value {
 /// **刻意不删任何凭据文件。** JS 版 `initialize()` 会在这个位置把 `.cookie`、
 /// `.spotify-token.json` 等一并清掉；这些凭据现在住在安装目录的 `data/` 里，是用户
 /// 唯一的登录态，让开发版动手删生产凭据是红线。少清一次凭据的代价是
-/// 「解锁动作本身不再具有清空登录态的效果」，这个偏差记在 `docs/STATUS.md`。
+/// 「解锁动作本身不再具有清空登录态的效果」。
 ///
 /// 已经 `unlocked: true` 且版本匹配的文件一律不动 —— 用户在正式版里解过锁，
 /// 换到这边不该被要求再解一遍。
@@ -329,9 +329,7 @@ pub const INSTALLER_LANGUAGE_FILE: &str = ".installer-language";
 
 /// 关闭按钮行为：`exit` 直接退出，`tray` 收进托盘。
 ///
-/// Electron 的默认值是 `tray`（`desktop/main.js:80`），但 Tauri 版**还没有托盘**，
-/// 真按 `tray` 处理只会让窗口消失后无处唤回，所以这里默认 `exit`。等 P4 把托盘
-/// 接上后再改回 `tray` —— 这条偏差已记进 `docs/STATUS.md`。
+/// 默认 `exit`；用户可在设置里选 `tray`（托盘由 `p3::misc` 提供，可在托盘唤回）。
 fn close_behavior_state() -> &'static std::sync::Mutex<&'static str> {
     static STATE: std::sync::OnceLock<std::sync::Mutex<&'static str>> = std::sync::OnceLock::new();
     STATE.get_or_init(|| std::sync::Mutex::new("exit"))

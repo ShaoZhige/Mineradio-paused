@@ -2,13 +2,17 @@
   - changed-files:
     - any-glob-to-any-file: '.github/**'
 
-"tests":
+"rust":
   - changed-files:
-    - any-glob-to-any-file: 'tests/**'
+    - any-glob-to-any-file: ['crates/**', 'src-tauri/**', 'Cargo.toml', 'Cargo.lock']
 
-"desktop":
+"frontend":
   - changed-files:
-    - any-glob-to-any-file: 'desktop/**'
+    - any-glob-to-any-file: 'public/**'
+
+"installer":
+  - changed-files:
+    - any-glob-to-any-file: ['src-tauri/windows/**', 'build/**']
 
 "docs":
   - changed-files:

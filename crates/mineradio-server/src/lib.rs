@@ -483,8 +483,7 @@ async fn start_inner(
         apple_music_companion: Arc::new(mineradio_core::apple_music_host::Companion::new(
             apple_music_paths,
         )),
-        // 初始端口走默认 9222；JS 的 `createSpotifyCdp` 还会读 `MINERADIO_SPOTIFY_CDP_PORT`
-        // 环境变量，那一小段没接（见 `docs/REWRITE-PLAN.md` 附录 N 的施工记录）。
+        // 初始端口走默认 9222（`MINERADIO_SPOTIFY_CDP_PORT` 环境变量未接）。
         spotify_cdp: Arc::new(std::sync::Mutex::new(SpotifyCdp::new(
             mineradio_core::spotify_ws::SystemCdpHost::new(),
             mineradio_core::spotify_ws::WsCdpTransport::new(),
