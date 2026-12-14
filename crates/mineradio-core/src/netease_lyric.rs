@@ -3,8 +3,8 @@
 //! ## 两条上游线路各管一半
 //!
 //! `lyric_new`（`/api/song/lyric/v1`）给逐字歌词（`yrc`）与主歌词；`lyric`
-//! （`/api/song/lyric`）常带翻译（`tlyric`）。早先是串行 —— 而「没有翻译」是最常见的情况，
-//! 于是绝大多数歌曲白等两趟网络。现在并发发出，首屏等待从 `sum` 变成 `max`。
+//! （`/api/song/lyric`）常带翻译（`tlyric`）。串行会让「没有翻译」这一最常见情况
+//! 白等两趟网络；并发发出后首屏等待从 `sum` 变成 `max`。
 //!
 //! ## 缓存与合流
 //!
@@ -279,8 +279,7 @@ pub async fn load_lyric_bundle<I: LyricIo>(
 /// `Promise.allSettled([a, b])` 的等价物：两个都等完，各自成败独立。
 ///
 /// `futures_util::future::join` 就是这个语义 —— 任一失败不取消另一个，
-/// 两个都 Ready 才返回。之前手写了个状态机，`get_mut()` 撞上 `Unpin` 约束，
-/// 绕不过去也没必要绕：依赖早就在（`futures-util` 是 workspace 依赖）。
+/// 两个都 Ready 才返回；手写状态机反而要绕过 `get_mut()` 的 `Unpin` 约束。
 async fn join2<A, B>(first: A, second: B) -> (A::Output, B::Output)
 where
     A: std::future::Future,

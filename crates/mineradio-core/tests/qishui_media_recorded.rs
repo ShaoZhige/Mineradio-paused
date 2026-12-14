@@ -3,7 +3,7 @@
 //! fixture 由 `scripts/record-qishui-media.js` 生成。判等一律用 `serde_json::Value`，
 //! 所以键序、数字形态（`215` vs `215.0`）、`null` 与缺键都能区分开。
 //!
-//! 歌词缓存是这一刀唯一的外部状态：用例把"映射时顺手写进缓存的那份 payload"
+//! 歌词缓存是本模块唯一的外部状态：用例把"映射时顺手写进缓存的那份 payload"
 //! 也录了下来（`scripts` 里通过 `__probe.readLyricCache` 读取），这里用
 //! [`RecordingLyrics`] 收到的内容逐条对照。
 

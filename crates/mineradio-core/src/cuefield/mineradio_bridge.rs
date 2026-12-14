@@ -20,9 +20,9 @@
 //!   这里凡是 JS 可能得到 `undefined` 的组装点，都用 `if let Some(...)` 决定
 //!   是否插键。
 //! - 输出里数字的规范化（整数值写成整数）由 [`crate::js::json_number`] 负责，
-//!   与其它 cuefield 刀一致。
+//!   与其它 cuefield 模块一致。
 //!
-//! 路由层（`server.js` 的 `/api/cuefield/transition`）**没有**接进本刀：
+//! 路由层（`server.js` 的 `/api/cuefield/transition`）**没有**接入这里：
 //! `exitBias` / `maxEntryTime` 在原 JS 的这个函数里根本没有被读取，因此这里
 //! 也不处理（见报告）。
 

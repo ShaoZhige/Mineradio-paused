@@ -9,9 +9,9 @@
 //! 在 `webSession` 为真时去打一组 `/luna/pc/*` 拿真实昵称与会员状态，失败则整单降级成
 //! `qishuiSessionFailure`（那个分支会**把 `loggedIn` 强行改成 `false`**）。
 //!
-//! Rust 第一版**没有**这层增强，所以路由在"已登录"时直接回 [`get_status`] 的原始结果。
-//! 这与 JS 刻意不同，取舍写在 `crates/mineradio-server/src/handlers.rs` 的
-//! `qishui_status` 注释里：宁可少几个 profile 字段，也不能因为"还没实现验证"就报未登录。
+//! 这里的路由在"已登录"时直接回 [`get_status`] 的原始结果，不附带 `/luna/pc/*` 增强。
+//! 取舍写在 `crates/mineradio-server/src/handlers.rs` 的 `qishui_status` 注释里：
+//! 宁可少几个 profile 字段，也不能因为增强失败就报未登录。
 //! 浏览 / 搜索 / 歌单 / 歌词走的都只是 web 通道（带 cookie），不需要那层验证。
 //!
 //! # 两处判定不许合并

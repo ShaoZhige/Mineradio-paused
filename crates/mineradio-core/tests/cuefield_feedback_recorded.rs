@@ -309,7 +309,7 @@ fn bucket_keeps_the_js_key_order() {
     );
 }
 
-/// **这一刀最关键的一条**：`finalizeBuckets` 的第三级 tiebreak 是 `localeCompare`。
+/// **最关键的一条**：`finalizeBuckets` 的第三级 tiebreak 是 `localeCompare`。
 ///
 /// 把 `locale_compare` 换回 `str::cmp`（字节序），`北京 -> 上海` 会排到 `A -> B` 后面。
 /// 这条测试直接钉住中文歌名的桶序，不依赖 fixture 的间接覆盖。

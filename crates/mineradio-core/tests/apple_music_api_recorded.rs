@@ -364,7 +364,7 @@ async fn replayed_cases_match_the_recorded_js_output() {
     assert_eq!(seen, 66, "fixture 里的用例数量变了？");
 }
 
-/// 「换 requester 就作废歌单缓存、歌词缓存却保留」是这一刀最容易写错的地方，
+/// 「换 requester 就作废歌单缓存、歌词缓存却保留」是最容易写错的地方，
 /// 单独立一条：不依赖 fixture 里那两条用例的顺序。
 #[tokio::test]
 async fn playlist_cache_is_per_requester_while_lyric_cache_is_shared() {

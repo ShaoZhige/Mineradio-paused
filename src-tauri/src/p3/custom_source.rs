@@ -30,8 +30,8 @@
 //! 为什么不用 `fetch` 拦截 / 自定义 protocol / `webview.eval`：
 //! - fetch 拦截：Tauri 2 没有跨进程 fetch 钩子；`webview.eval` 无法同步返回结果，
 //!   也拿不到页面里的回调，做不到 `sendSync` 语义；
-//! - 自定义 protocol（`tauri://` / `mineradio-lx://`）：只能 `register_uri_scheme_protocol`
-//!   在 main.rs 里注册（本批次禁改 main.rs），且协议处理器不能跨进程请求 Rust 内存状态；
+//! - 自定义 protocol（`tauri://` / `mineradio-lx://`）：只能在 `register_uri_scheme_protocol`
+//!   里注册，且协议处理器不能跨进程请求 Rust 内存状态；
 //! - 回环 HTTP 是 Electron 侧已有的成熟做法（本仓库 p3-files 的 FX 同步存档就用它），
 //!   同源、可同步、无需 capability/ACL，隐藏窗口也不必在 `capabilities` 里开 IPC 白名单。
 //!
@@ -41,8 +41,8 @@
 //!    语义等价：同样阻塞到拿到结果，同样不经过网络。
 //! 2. 脚本 JS 需要 `Buffer`：没有 Node 运行时，宿主页内置了 Buffer 兼容层
 //!    （`Uint8Array` + `toString(encoding)`），字节级转换在 Rust 侧用同一套编码实现。
-//! 3. `lx.utils.zlib` / `lx.utils.crypto.rsaEncrypt` 降级：Cargo.toml 禁改，本 crate 没有
-//!    flate2 / RSA 后端，`mineradio-core` 也没有导出可复用的 inflate/RSA 公共函数，所以
+//! 3. `lx.utils.zlib` / `lx.utils.crypto.rsaEncrypt` 降级：本 crate 没有 flate2 / RSA 后端，
+//!    `mineradio-core` 也没有导出可复用的 inflate/RSA 公共函数，所以
 //!    这两个操作返回脚本运行时同形的失败（`ZLIB_FAILED: ...` / `CRYPTO_FAILED: ...`），
 //!    脚本侧会走自己的 try/catch 分支；md5 / AES(CBC/ECB, 128/192/256) / randomBytes /
 //!    Buffer 全部按 Node 语义实现（有单测向量）。
@@ -1948,7 +1948,7 @@ fn buffer_operation(operation: &str, args: &Value) -> Result<Value, String> {
 fn zlib_operation(operation: &str, _args: &Value) -> Result<Value, String> {
     match operation {
         "inflate" | "deflate" => Err(format!(
-            "ZLIB_FAILED: zlib.{operation} 在 Tauri 宿主不可用（本批次无压缩后端依赖）"
+            "ZLIB_FAILED: zlib.{operation} 在 Tauri 宿主不可用（无压缩后端依赖）"
         )),
         _ => Err("ZLIB_FAILED: Unsupported operation".to_string()),
     }

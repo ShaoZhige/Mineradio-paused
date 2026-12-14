@@ -344,7 +344,7 @@ async fn pipeline_cases_match_js() {
             _ => analyze_range_samples(&io, &provider, url, &opts, FIXED_NOW).await,
         };
 
-        // 请求序列是这一刀最想钉的东西：三档分流与回落全在这里体现。
+        // 请求序列是这组用例最想钉的东西：三档分流与回落全在这里体现。
         let expected_calls = case["calls"].clone();
         compare(
             &format!("{tag} :: calls"),

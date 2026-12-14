@@ -552,7 +552,7 @@ pub(crate) fn num(value: f64) -> Value {
 // `zh-CN` 兜底。解析失败或 ICU 建不出 collator 时同样落回 `zh-CN`。
 //
 // 录制机是 zh-CN，fixture 里按 zh-CN 排的桶序保持不变；换到 en-US 机器上，两边
-// 会一致地改成 en-US 的 collation（以前这里是固定 zh-CN，与 JS 在 en-US 下不同）。
+// 会一致地改成 en-US 的 collation（固定 zh-CN 会与 JS 在 en-US 下不一致）。
 
 /// 读取宿主默认 locale（见上面的取值顺序）。
 pub fn host_locale() -> String {
@@ -634,8 +634,8 @@ mod tests {
     /// `str::cmp`，`北京 -> 上海` 就会排到 `A -> B` 后面去。
     #[test]
     fn locale_compare_follows_the_requested_locale() {
-        // 同一个比较在 zh-CN 与 en-US 下的相对顺序不同 —— 这正是以前固定 zh-CN 时
-        // 与 en-US 机器上的 JS 不一致的地方。
+        // 同一个比较在 zh-CN 与 en-US 下的相对顺序不同 —— 固定 zh-CN 会与
+        // en-US 机器上的 JS 不一致。
         assert_eq!(
             locale_compare_in("zh-CN", "北京 -> 上海", "A -> B"),
             std::cmp::Ordering::Less

@@ -1,7 +1,7 @@
 //! `server/kugou-api.js` 的**响应映射与请求参数构造**层。
 //!
-//! 这是 `kugou-api` 第三刀。前两刀分别是「谁在请求」（[`crate::kugou_credentials`]）
-//! 与「这个人有什么权益」（[`crate::kugou_membership`]）；这一刀搬的是**纯形状转换**：
+//! 「谁在请求」在 [`crate::kugou_credentials`]、「这个人有什么权益」在
+//! [`crate::kugou_membership`]；这里是**纯形状转换**：
 //! 上游 JSON 怎么变成应用内的 song / playlist / profile，以及请求参数怎么拼。
 //!
 //! 真正的网络调用（`kugouSearch` / `handleKugou*` / `*GatewayRequest`）留在宿主 ——

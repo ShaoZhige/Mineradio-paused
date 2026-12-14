@@ -1,8 +1,8 @@
 //! `server/qishui-api.js` 的**音质评分 / 流候选 / 会员等级 / 播放限制**层。
 //!
-//! `qishui-api` 第二刀。第一刀是 [`crate::qishui_profile`] 的资料与会员归一化，
-//! 这一刀在它上面回答三个问题：这条流有多好（`qualityRank`）、它要不要会员
-//! （`streamRequiredTier`）、手上这份会员够不够（`requiredTierAllowed`）。
+//! 资料与会员归一见 [`crate::qishui_profile`]；这里回答三个问题：这条流有多好
+//! （`qualityRank`）、它要不要会员（`streamRequiredTier`）、手上这份会员够不够
+//! （`requiredTierAllowed`）。
 //!
 //! # 只有读源码才看得见的边角
 //!

@@ -271,7 +271,7 @@ fn encrypt_blocks_in_place(key: &[u8], iv: &[u8], data: &mut [u8], mode: AesMode
     }
 
     // 链模式由 `cbc::Encryptor::encrypt_block_mut` **自己**维护，这里绝不能再按块
-    // 做一次 XOR —— 那是双链，密文会全错（第一版的教训）。
+    // 做一次 XOR —— 那是双链，密文会全错。
     macro_rules! run {
         ($cipher:expr) => {{
             let mut cipher = $cipher;

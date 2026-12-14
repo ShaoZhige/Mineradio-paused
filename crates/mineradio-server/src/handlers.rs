@@ -2543,7 +2543,7 @@ async fn qishui_signature_revoke(_state: &AppState) -> Response {
 
 /// `handleSpotifyStatus()` 的本地部分。
 ///
-/// 账号资料（`/v1/me`）这一刀**不接**：那要打上游、要 429 冷却、要后台刷新，
+/// 账号资料（`/v1/me`）**不接**：那要打上游、要 429 冷却、要后台刷新，
 /// 是独立的一层。这里如实交出 `nickname: "Spotify"` + `membershipKnown: false`，
 /// 登录态则完全由本地令牌决定 —— JS 版也是这个优先级（令牌在就是已登录，
 /// 绝不拿 `/v1/me` 当状态探测，那是每 45 秒烧一次共享配额）。

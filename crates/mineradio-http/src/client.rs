@@ -16,7 +16,7 @@
 //! | body 解码 | 强制 UTF-8（坏字节 → U+FFFD） | 启 `charset` 才按 Content-Type 解 | `.bytes()` + `from_utf8_lossy` |
 //! | 超时 | **socket 空闲**超时 | `timeout()` 是总超时 | `read_timeout` + `connect_timeout` |
 //!
-//! **超时那条是这一刀存在的主要理由。** `req.setTimeout(10000)` 只在 socket 上连续
+//! **超时语义是这里与 JS 的主要差异。** `req.setTimeout(10000)` 只在 socket 上连续
 //! 10 秒没有任何字节流动时才触发；一个每秒吐 100 KB、总共要传 3 分钟的音频流**永远
 //! 不会超时**。换成 `reqwest` 的 `timeout()`（总时长），同一个流会在第 10 秒被斩断 ——
 //! 表现是"下载到一半失败"，很难联想到超时配置。`read_timeout` 才是对应物：它管的是
@@ -37,8 +37,8 @@
 //! # TLS 栈是可切换的
 //!
 //! 默认走系统栈（Windows 上 schannel），与已经搬完的十几个平台一致。
-//! `MINERADIO_TLS_BACKEND=rustls` 可整体切到 rustls 跑 A/B —— 起因是酷狗搜索
-//! 间歇返回空结果时怀疑过 ClientHello 指纹，后来被证伪（见 `crate::tls` 的模块
+//! `MINERADIO_TLS_BACKEND=rustls` 可整体切到 rustls 跑 A/B。曾怀疑酷狗搜索
+//! 间歇返回空结果与 ClientHello 指纹有关，实测无关（见 `crate::tls` 的模块
 //! 文档与 `docs/STATUS.md` §0.15）。注意 TLS 配置**进** `reqwest::Client` 的缓存键：
 //! 切了后端必须换桶，否则会静默复用旧栈。
 

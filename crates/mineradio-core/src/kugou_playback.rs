@@ -2,7 +2,7 @@
 //!
 //! 对应 `server/kugou-api.js` 的 `handleKugouSongUrl` 与其五个策略：
 //! `kugouPlayViaH5` / `kugouPlayViaWeb` / `kugouPlayViaMobile` /
-//! `kugouPlayViaGateway` / 重试的 web。这一刀的重头不在请求本身（请求拼装、
+//! `kugouPlayViaGateway` / 重试的 web。重头不在请求本身（请求拼装、
 //! 签名、会员权益、播放地址清洗都已在 `kugou_credentials` / `kugou_membership` /
 //! `kugou_mapping` / `kugou_login` 里），而在**编排**：
 //!

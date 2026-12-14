@@ -201,9 +201,9 @@ pub fn rejection_body(check: &CookieCheck) -> Value {
 
 /// 一趟 VIP 探测。全失败 → `Value::Null`（JS 的 `fetchQQVipStatus` 返回 null）。
 ///
-/// 刻意没接 JS 的两层缓存（`qqVipInfoCache` 的 2 分钟 TTL 与
+/// 不带 JS 的两层缓存（`qqVipInfoCache` 的 2 分钟 TTL 与
 /// `preserveQQVipStalePositive` 的陈旧正例宽限）：缓存只影响「打几趟」，
-/// 不影响任何字段 —— 第一版先不搬，记在 `docs/STATUS.md`。
+/// 不影响任何字段。
 async fn fetch_vip_probe<I: QqLoginIo>(io: &I, uin: &str, music_key: &str, now_ms: i64) -> Value {
     let probes = vip_probes(uin, music_key);
     let request_probe = |probe: &Value| {

@@ -1,8 +1,8 @@
 //! `server/qishui-api.js` 的**媒体条目 / 歌单 / 评论 / 歌词抽取**层。
 //!
-//! `qishui-api` 第三刀（也是最后一刀）。前两刀是 [`crate::qishui_profile`]（资料与会员
-//! 归一化）和 [`crate::qishui_stream`]（音质评分与流候选）。这一刀把上游 JSON 变成
-//! 应用内的 song / playlist / comment / lyric，并负责公开搜索的本地排序与 SEO 回退结果。
+//! 资料与会员归一见 [`crate::qishui_profile`]，音质评分与流候选见
+//! [`crate::qishui_stream`]。这里把上游 JSON 变成应用内的 song / playlist /
+//! comment / lyric，并负责公开搜索的本地排序与 SEO 回退结果。
 //!
 //! # 只有读源码才看得见的边角
 //!

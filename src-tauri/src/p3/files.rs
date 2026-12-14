@@ -8,15 +8,15 @@
 //! 1. 文件选择框：Tauri 没有 rfd / tauri-plugin-dialog，用 `windows` 0.62 的
 //!    `IFileOpenDialog`/`IFileSaveDialog`（COM，STA）。COM 初始化失败时降级返回与 JS 同形的
 //!    `{ok:false,error}`。
-//! 2. 本地曲库协议：Electron 注册了 `mineradio-local://` 特权协议；Tauri 协议注册要改 main.rs
-//!    （本批次不允许），因此改用本机回环 HTTP（`http://127.0.0.1:<port>/p3/media/...`）提供同样的
+//! 2. 本地曲库协议：Electron 注册了 `mineradio-local://` 特权协议；Tauri 的协议注册无法跨进程
+//!    共享 Rust 内存状态，因此改用本机回环 HTTP（`http://127.0.0.1:<port>/p3/media/...`）提供同样的
 //!    Range/206/CORS 行为。
 //! 3. 同步 IPC：Tauri 没有同步 invoke，而桥上的 `readCurrentFxAutosaveSync` /
 //!    `saveCurrentFxAutosaveSync` 是同步语义（Electron 用 `ipcRenderer.sendSync`）。这里同样用回环
 //!    HTTP，由 `bridge/commands_p3_files.js` 用同步 XHR 访问；同步 XHR 在 WebView2 里是允许的
 //!    （页面 origin 就是 127.0.0.1，属于同地址空间）。
 //!
-//! 本地曲库的标签解析不引第三方依赖（Cargo.toml 禁改），自己写最小解析器：MP3 ID3v2.3/2.4
+//! 本地曲库的标签解析不引第三方依赖，自己写最小解析器：MP3 ID3v2.3/2.4
 //! （TIT2/TPE1/TALB/TLEN/USLT/APIC）与 FLAC（STREAMINFO + Vorbis comment 的 TITLE/ARTIST/ALBUM）。
 //! m4a/ogg/aac/opus 只有文件名兜底；WAV 能算时长。GB18030 歌词没有解码器（无 encoding_rs 依赖），
 //! 只能按 UTF-8/UTF-16 尽力解码并记一条降级（JS 用 TextDecoder('gb18030') 兜底）。

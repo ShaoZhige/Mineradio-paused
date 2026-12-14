@@ -5,7 +5,7 @@
 //! fixture 的 `input.fn` 决定调用哪个函数，其余字段就是实参：
 //! - 键缺失 = JS `undefined`（缺省参数生效）→ Rust 传 `None`；
 //! - 键存在但值为 `null` = 显式传 `null` → Rust 传 `Some(&Value::Null)`。
-//!   两者在本刀语义里经常不同（`Number(undefined) === NaN` vs `Number(null) === 0`）。
+//!   两者在 JS 语义里经常不同（`Number(undefined) === NaN` vs `Number(null) === 0`）。
 //!
 //! 比对用 `serde_json::Value` 相等（对象键序不参与比较）。数字经 `json_number`
 //! 落成「整数值写成整数」，与 `JSON.stringify` 的形态一致；NaN/Infinity 在 fixture

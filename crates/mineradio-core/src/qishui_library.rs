@@ -11,7 +11,7 @@
 //! ## 有意收窄（与 JS 的偏差，写在这里而不是假装没有）
 //!
 //! - 旧版 **OpenAPI token-only** 分支（没有 Web session、但有 token 时预取「汽水推荐」
-//!   `feed/song-tab`）没有搬：本刀只接 Web session 的账号歌单。token-only 时两个路由返回
+//!   `feed/song-tab`）没有搬：这里只接 Web session 的账号歌单。token-only 时两个路由返回
 //!   `QISHUI_FEED_UNAVAILABLE` / `QISHUI_TOKEN_REQUIRED`，见 `feed_unavailable_body`。
 //!   这样做的原因：推荐流不是「账号歌单」的语义，且它要另一套 token 文件读取；等 Spotify /
 //!   cuefield 之后的推荐刀再补。
@@ -1116,7 +1116,7 @@ fn token_required_body(status: &Value) -> Value {
     })
 }
 
-/// 旧版 token-only 分支的占位（本刀不搬推荐流，见模块文档）。
+/// token-only 分支的占位（不实现推荐流，见模块文档）。
 fn feed_unavailable_body() -> Value {
     json!({
         "provider": "qishui",

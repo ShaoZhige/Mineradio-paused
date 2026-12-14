@@ -13,20 +13,18 @@
 //! | `requestSingleInstanceLock` / `second-instance` | `acquire_single_instance` + `init` | named mutex + named event |
 //! | 托盘（`desktop/tray.js`） | `p3_misc_tray_sync` / `p3_misc_tray_destroy` | Win32 `Shell_NotifyIconW` |
 //!
-//! 为什么不用 Tauri 自带的托盘 / 热键 / 单实例：
-//! - `Cargo.toml` 的 `tauri = { version = "2", features = [] }` 没有 `tray-icon` feature，
-//!   也没有 `tauri-plugin-global-shortcut` / `tauri-plugin-single-instance` 依赖，本批次
-//!   不许改 `Cargo.toml`，所以三者都用 Win32 原生 API 实现（`docs/REMAINING-PLAN.md:281-283`
-//!   建议的官方插件方案在此记作偏差）。
+//! 托盘 / 热键 / 单实例都走 Win32 原生 API：
+//! - `tauri` 只开 `features = []`，依赖里也没有 `tray-icon`、
+//!   `tauri-plugin-global-shortcut` / `tauri-plugin-single-instance`；
 //! - 全局热键的 `RegisterHotKey` 位于 `Win32_UI_Input_KeyboardAndMouse`，本 crate 的
 //!   `windows` features 里没有它；这里用 `GetProcAddress` 动态解析（`p3/system.rs` 的
-//!   `NtSetSystemInformation` 同一套写法），不依赖依赖树里别家 crate 的 feature 统一。
+//!   `NtSetSystemInformation` 同一套写法），避免被依赖树里别家 crate 的 feature 统一牵着走。
 //!   托盘/消息循环只用到 `Win32_UI_WindowsAndMessaging`、`Win32_UI_Shell`、
 //!   `Win32_System_Threading`、`Win32_Foundation`，都在 `Cargo.toml` 里显式开启。
 //!
 //! 苹果音乐：`desktop/main.js:244-272` 走 C# companion 外部进程（parent-owned 私有通道），
-//! `docs/REMAINING-PLAN.md:177` 明确 companion「保留外部进程，不在 P4 重写」。本模块只做
-//! 宿主探测（`nativePaths.cjs` 的候选路径），请求一律返回 Electron 同形的
+//! companion 与 Electron 一样保持独立进程，不并入宿主。本模块只做宿主探测
+//! （`nativePaths.cjs` 的候选路径），请求一律返回 Electron 同形的
 //! `{ ok: false, error: 'runtime-unavailable' }` 降级值，原因见 `APPLE_MUSIC_UNAVAILABLE_REASON`。
 //!
 //! 真实系统调用只发生在 `native` 子模块的薄壳里；上面所有纯逻辑函数都有单测，
@@ -435,7 +433,7 @@ pub fn apple_music_result() -> Value {
 // D. 纯逻辑：完整桌面模式降级形状
 // ===================================================================================
 //
-// 完整桌面模式 / 图标层归 P3-7（`src-tauri/src/p3/wpe.rs` 之外的尺寸），本批次只保证 IPC
+// 完整桌面模式 / 图标层在 `src-tauri/src/p3/desktop.rs`；这里只保证 IPC
 // 通道存在且返回与 `desktop/full-desktop-mode-runtime.js:598-647` 同形的 JSON，
 // 这样渲染层不会因为 `setDesktopIconsVisible` 缺失而把「桌面图标」按钮藏掉。
 
@@ -1079,8 +1077,8 @@ mod native {
         let _ = unsafe { PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)) };
         match command.0 as u32 {
             TRAY_MENU_SHOW => focus_primary(),
-            // 「退出完整桌面模式」归 P3-7 的桌面模式宿主，这里没有可退出的模式，菜单项也
-            // 只在 `desktop_mode_enabled` 为真时出现（本批次恒为 false），留作后续接线。
+            // 「退出完整桌面模式」由 `p3::desktop` 的桌面模式宿主处理；这里没有可退出的
+            // 模式，菜单项只在 `desktop_mode_enabled` 为真时出现。
             TRAY_MENU_EXIT_DESKTOP => {}
             TRAY_MENU_QUIT => {
                 if let Some(app) = app_handle() {
@@ -1317,7 +1315,7 @@ pub fn p3_misc_apple_music_detect(app: tauri::AppHandle) -> Value {
         "candidates": detection.candidates,
         "reason": if detection.available { Value::Null } else { json!(APPLE_MUSIC_UNAVAILABLE_REASON) },
         "hooksImplemented": false,
-        "note": "Apple Music companion 保留外部进程，本批次只探测宿主；请求返回 runtime-unavailable。",
+        "note": "Apple Music companion 保留外部进程，只探测宿主；请求返回 runtime-unavailable。",
     })
 }
 

@@ -1,6 +1,6 @@
 //! 回放 `scripts/record-qq-vip.js` 录下的 197 条行为，逐条比对 JSON。
 //!
-//! 每条用例的形状是 `{fn, args, ok, note}`，`args` 就是当初喂给 JS 的入参。
+//! 每条用例的形状是 `{fn, args, ok, note}`，`args` 是喂给 JS 的入参。
 //! 唯一的"翻译"是墙钟：JS 里有四处直接读 `Date.now()`，录制时冻在
 //! [`FROZEN_NOW`]；Rust 侧对应函数把时间收成参数，这里按 JS 的
 //! `Number(x) || Date.now()` 语义把 `0` / 缺省映射回同一个值。

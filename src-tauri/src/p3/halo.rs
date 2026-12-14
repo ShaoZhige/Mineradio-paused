@@ -17,29 +17,25 @@
 //!    屏色 / 对齐 / 动态滚动），`tests/halo-pixelbar-protocol.test.js` 里冻结的字节向量
 //!    在单测里逐条锁死。
 //!
-//! ## 已知差异（HID 设备 I/O 后置到 P4）
+//! ## HID 设备 I/O
 //!
-//! `docs/REMANING-PLAN.md` §2.3 已把「Halo PixelBar 的 HID 通道」明确排到 P4-2.3
-//! （`hidapi` crate + SetupAPI / HID 枚举，本批不改 `Cargo.toml`，也没有 `hidapi` 依赖）。
-//! 因此本模块把所有**设备写入**收在一处 seam：
+//! 设备枚举与写包走 `mineradio-native::hid`（SetupAPI + HID 原生实现），
+//! `HaloState::send_raw()` 是唯一写入口：
 //!
-//! - `HaloState::send_raw()`：真实写入入口。P3 阶段没有可用后端，`connected` 永远为
-//!   `false`，于是 `connect()` / `listDevices()` 如实降级（与 JS 在「找不到设备」分支
+//! - 找不到设备时 `connect()` / `listDevices()` 如实降级（与 JS 在「找不到设备」分支
 //!   返回的 `false` / `[]` 同形），其余事件命令返回 `{ok:true, delivered:false,
 //!   reason:"HID_UNAVAILABLE"}` 这类带原因的降级结构；
 //! - 设置 `MINERADIO_HALO_SIMULATE=1`（或进程内把 `simulated` 置真）时进入 JS 的
 //!   模拟模式：`connect()` 返回 `true`，所有包只记录在 `packets` 里不落硬件 —— 用来
 //!   联调设置面板与事件门控（Electron 的 `_onRemoteLine` / 子进程路径在 Tauri 无 Node
-//!   运行时，不做移植）；
-//! - P4 接上真实 HID 后只需在 `send_raw()` 里补设备写入 + 把 `list_devices()` 换成
-//!   SetupAPI 枚举，门控与拼包逻辑不动。
+//!   运行时，不做移植）。
 //!
 //! 另外两点与 Electron 的差异都写进响应 JSON，前端可忽略：
 //!
 //! - **发送类通道有返回值了**：Electron 的 `ipcRenderer.send` 返回 `undefined`，这里返回
 //!   `{ok, delivered, reason}` 供调试；前端 `halo-sync-bridge.js` 忽略返回值，行为不变。
-//! - **没有启动自动重连**：`restoreHaloSyncOnStartup()` 依赖真实设备，P3 无设备可连；
-//!   `lastDeviceSeen` 仍按 JS 语义在 `connect()` 成功后写盘，P4 的启动钩子直接复用。
+//! - **没有启动自动重连**：`restoreHaloSyncOnStartup()` 依赖真实设备；`lastDeviceSeen`
+//!   仍按 JS 语义在 `connect()` 成功后写盘。
 //!
 //! 前端调用方：`public/js/modules/06-lyrics/halo-sync-bridge.js`（由
 //! `public/js/index-loader.js:155` 加载）调用除 `setEnabled` 外的 14 条；`setEnabled` 在

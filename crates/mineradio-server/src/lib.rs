@@ -2208,7 +2208,7 @@ mod tests {
         assert_eq!(value["album"], serde_json::Value::Null);
         assert_eq!(value["songs"], serde_json::json!([]));
 
-        // 播放直链：Spotify 固定 metadata-only（这一刀不换源）。
+        // 播放直链：Spotify 固定 metadata-only（不换源）。
         let (status, _, body) = request(port, &host, "/api/spotify/song/url?id=abc", &[]).await;
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
         let value = parse_body(&body);
@@ -2219,7 +2219,7 @@ mod tests {
             serde_json::json!("spotify_metadata_only")
         );
 
-        // 歌词：这一刀没接 spclient，固定空歌词。
+        // 歌词：没接 spclient，固定空歌词。
         let (status, _, body) = request(port, &host, "/api/spotify/lyric?id=abc", &[]).await;
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
         let value = parse_body(&body);
@@ -2265,7 +2265,7 @@ mod tests {
     /// 十条的形状分三类：`cdp-status` 报的是**会话对象**本身（`ok:true` + `port`，
     /// 与 JS 一致，不代表客户端活着）；`state` / `command` / `play-track` 走状态机，
     /// 读不到客户端时 `ok:false` + 明确 error；其余六条是 Electron 的窗口 / UIA 层，
-    /// 本刀按 JS catch 分支返回 `{ok:false,error:"CDP_UNAVAILABLE"}`。
+    /// 按 JS catch 分支返回 `{ok:false,error:"CDP_UNAVAILABLE"}`。
     /// **共同点**：没有一条是 501（"这个版本还没搬"）或 500。
     ///
     /// 前提是本机没有开着调试端口的 Spotify 客户端（CI / 闸门机器就是这样）。

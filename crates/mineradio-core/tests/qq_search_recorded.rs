@@ -5,7 +5,7 @@
 //! 桩替换 `requestText` / `requestJson` / `qqMusicRequest` 与 `qqCookie`。
 //!
 //! 这里断言两件事：**最终歌曲列表**，以及**发出的每一条请求**（URL + 方法 + 头 + 体）。
-//! 后者才是这一刀的真正契约：`musics.fcg` 的 URL 里那串 `?sign=` 吃整个 body 的键序，
+//! 后者才是真正的契约：`musics.fcg` 的 URL 里那串 `?sign=` 吃整个 body 的键序，
 //! 键序错了签名就错，而签名错了上游只会回空 —— 静默失败。
 
 use mineradio_core::qq_search::{handle_qq_search, QqSearchIo};

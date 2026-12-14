@@ -683,8 +683,8 @@ fn query_list_view_background(list: HWND) -> Option<u32> {
         return None;
     }
     // LVM_GETBKCOLOR 的返回值走 lpdwresult：SendMessageTimeoutW 自己的返回值只是
-    // 「是否成功」的布尔（0 表示失败/超时）。早先版本把它当颜色用，于是黑色背景色键
-    // 被读成 1，`apply_list_view_background` 永远回读失败。
+    // 「是否成功」的布尔（0 表示失败/超时）。把布尔当颜色用会把黑色背景色键读成 1，
+    // `apply_list_view_background` 的回读校验就永远失败。
     let mut result: usize = 0;
     let ok = unsafe {
         SendMessageTimeoutW(
