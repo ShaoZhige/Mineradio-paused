@@ -1,8 +1,12 @@
 * text=auto
 *.js text eol=lf
+*.mjs text eol=lf
+*.ts text eol=lf
 *.html text eol=lf
 *.css text eol=lf
 *.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
 *.md text eol=lf
 *.ico binary
 *.png binary
@@ -11,7 +15,7 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 
-# The jieba dictionary must stay LF-only; CRLF would leak  into tokens.
+# The jieba dictionary must stay LF-only; CRLF would break tokenization.
 public/vendor/jieba-dict.txt -text
 
 # public/ 是 Tauri 重写期间的冻结区（docs/PUBLIC-HASHES.txt 按字节比对）。

@@ -101,7 +101,9 @@ if (process.argv.includes('--check')) {
       stale += 1;
       continue;
     }
-    if (readFileSync(file, 'utf8') !== expected) {
+    // 生成物统一按 LF 比较：Windows 工作区（core.autocrlf / .gitattributes）可能把
+    // 检出内容转成 CRLF，但生成器写出来的是 LF，不做归一化 CI 会在换行差异上误红。
+    if (readFileSync(file, 'utf8').replace(/\r\n/g, '\n') !== expected) {
       console.error(`生成物与契约不一致：${file}`);
       stale += 1;
     }
