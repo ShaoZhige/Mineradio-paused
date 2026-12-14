@@ -964,9 +964,33 @@ mod tests {
 
     /// 每个用例独占一个临时目录，避免并行跑测试时互相踩。
     fn fixture_dir() -> PathBuf {
+        fixture_dir_in(std::env::temp_dir())
+    }
+
+    /// 同 [`fixture_dir`]，但尽量避开系统盘。
+    ///
+    /// beatmap 缓存有「不落 C 盘」策略（`BEAT_CACHE_ON_C_DRIVE_DISABLED`），
+    /// 而 CI runner 的 `TEMP` 就在 C:。优先 `MINERADIO_TEST_TMP`，其次 `D:\`，最后回退。
+    fn fixture_dir_on_non_system_drive() -> PathBuf {
+        let temp = std::env::temp_dir();
+        let on_system_drive = temp
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .starts_with("c:");
+        let base = match std::env::var("MINERADIO_TEST_TMP") {
+            Ok(raw) if !raw.trim().is_empty() => PathBuf::from(raw),
+            _ if on_system_drive && Path::new("D:\\").exists() => {
+                PathBuf::from("D:\\mineradio-test-tmp")
+            }
+            _ => temp,
+        };
+        fixture_dir_in(base)
+    }
+
+    fn fixture_dir_in(base: PathBuf) -> PathBuf {
         use std::sync::atomic::{AtomicU32, Ordering};
         static SEQ: AtomicU32 = AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!(
+        let dir = base.join(format!(
             "mineradio-server-test-{}-{}",
             std::process::id(),
             SEQ.fetch_add(1, Ordering::Relaxed)
@@ -3174,7 +3198,7 @@ mod tests {
     /// 缓存目录钉在临时目录里，所以 `beatCacheRootInfo` 的盘符判定走的是"允许"分支。
     #[tokio::test]
     async fn beatmap_cache_round_trip_and_method_guard() {
-        let dir = fixture_dir();
+        let dir = fixture_dir_on_non_system_drive();
         let cache = dir.join("beatmaps");
         let handle = start_with_beat_cache(dir.clone(), cache.clone())
             .await
@@ -3832,6 +3856,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// 会左右「更新配置」的环境变量：CI 上 `GITHUB_REPOSITORY` 必然存在，
+    /// 会让 handler 认为已配置仓库。这里在用例期间清空、结束还原。
+    struct UpdateEnvGuard {
+        saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl UpdateEnvGuard {
+        fn clear() -> Self {
+            const KEYS: [&str; 10] = [
+                "MINERADIO_VERSION",
+                "MINERADIO_UPDATE_REPOSITORY",
+                "GITHUB_REPOSITORY",
+                "MINERADIO_UPDATE_OWNER",
+                "MINERADIO_UPDATE_REPO",
+                "MINERADIO_UPDATE_MANIFEST",
+                "MINERADIO_UPDATE_MANIFEST_URL",
+                "MINERADIO_UPDATE_MANIFEST_FILE",
+                "MINERADIO_UPDATE_MIRRORS",
+                "MINERADIO_UPDATE_MIRROR",
+            ];
+            let saved = KEYS
+                .iter()
+                .map(|key| (*key, std::env::var_os(key)))
+                .collect();
+            for key in KEYS {
+                std::env::remove_var(key);
+            }
+            Self { saved }
+        }
+    }
+
+    impl Drop for UpdateEnvGuard {
+        fn drop(&mut self) {
+            for (key, value) in &self.saved {
+                match value {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
     /// `/api/update/latest`：没配仓库时**一次出网都不发**，直接给本地兜底。
     ///
     /// `fixture_dir()` 里没有 `package.json`，所以 `readUpdateConfig({})` 得到
@@ -3842,6 +3908,7 @@ mod tests {
     /// 「handler 认领了这条路由、应答形态对、且没落到 501 桩」。
     #[tokio::test]
     async fn update_latest_without_config_never_touches_the_network() {
+        let _env = UpdateEnvGuard::clear();
         let dir = fixture_dir();
         let handle = start(dir.clone()).await.unwrap();
         let port = handle.addr.port();
