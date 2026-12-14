@@ -12,20 +12,22 @@
    授权文本见 public/fonts/LICENSE-*.txt 与 docs/THIRD_PARTY_PORTS.md。 */
 
 /* HarmonyOS Sans SC — 华为开源字体，免费商用；
-   覆盖 29063 字形，Regular/Bold 两档，见 fonts/LICENSE-HarmonyOS-Sans.txt */
+   覆盖 29063 字形，Regular/Bold 两档，见 fonts/LICENSE-HarmonyOS-Sans.txt。
+   该字体的许可只允许“原样（unmodified）复制再分发”，所以这里直接使用官方 ZIP
+   里的 TTF 原件（未做格式转换），不要换成 woff2 版本。 */
 @font-face {
   font-family: 'HarmonyOS Sans SC';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url('../fonts/HarmonyOS-Sans-SC-Regular.woff2') format('woff2');
+  src: url('../fonts/HarmonyOS-Sans-SC-Regular.ttf') format('truetype');
 }
 @font-face {
   font-family: 'HarmonyOS Sans SC';
   font-style: normal;
   font-weight: 700;
   font-display: swap;
-  src: url('../fonts/HarmonyOS-Sans-SC-Bold.woff2') format('woff2');
+  src: url('../fonts/HarmonyOS-Sans-SC-Bold.ttf') format('truetype');
 }
 
 /* Noto Sans SC — SIL Open Font License 1.1；覆盖 30890 个字符（cmap） */
@@ -66,13 +68,16 @@
   src: url('../fonts/LXGWWenKai-Regular.woff2') format('woff2');
 }
 
-/* Smiley Sans 得意黑 — SIL Open Font License 1.1；覆盖 9440 个字符（常用字 + 拉丁），
+/* MR Playful Sans（改名的 Smiley Sans 得意黑）— SIL Open Font License 1.1；
+   覆盖 9440 个字符（常用字 + 拉丁），
    生僻字回退到 Noto Sans SC。字体设计本身就是 -8° 斜体，但 canvas 的
-   ctx.font 不会带 italic，所以这里按 normal 登记，否则歌词永远选不中它。
-   The face is oblique by design, but canvas ctx.font never asks for italic, so
-   it is registered as normal on purpose. */
+    ctx.font 不会带 italic，所以这里按 normal 登记，否则歌词永远选不中它。
+   OFL 保留字体名（Smiley / 得意黑）不能用于格式转换后的修改版，因此随包分发
+   的 WOFF2 已把 name 表改成 MR Playful Sans。
+    The face is oblique by design, but canvas ctx.font never asks for italic, so
+    it is registered as normal on purpose. */
 @font-face {
-  font-family: 'Smiley Sans';
+  font-family: 'MR Playful Sans';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
@@ -111,32 +116,34 @@
   src: url('../fonts/JetBrainsMono-Bold.woff2') format('woff2');
 }
 
-/* UnifrakturCook — SIL Open Font License 1.1；gothic 歌词与控制台装饰标题用的花体 */
+/* MR Fraktur（改名的 UnifrakturCook）— SIL Open Font License 1.1；
+   gothic 歌词与控制台装饰标题用的花体；OFL 保留字体名不能用于修改版。 */
 @font-face {
-  font-family: 'UnifrakturCook';
+  font-family: 'MR Fraktur';
   font-style: normal;
   font-weight: 700;
   font-display: swap;
   src: url('../fonts/UnifrakturCook-Bold.woff2') format('woff2');
 }
 
-/* Cinzel Decorative — SIL Open Font License 1.1；gothic 歌词栈的拉丁装饰字体 */
+/* MR Antique Display（改名的 Cinzel Decorative）— SIL Open Font License 1.1；
+   gothic 歌词栈的拉丁装饰字体；OFL 保留字体名 'Cinzel' 不能用于修改版。 */
 @font-face {
-  font-family: 'Cinzel Decorative';
+  font-family: 'MR Antique Display';
   font-style: normal;
   font-weight: 400;
   font-display: swap;
   src: url('../fonts/CinzelDecorative-Regular.woff2') format('woff2');
 }
 @font-face {
-  font-family: 'Cinzel Decorative';
+  font-family: 'MR Antique Display';
   font-style: normal;
   font-weight: 700;
   font-display: swap;
   src: url('../fonts/CinzelDecorative-Bold.woff2') format('woff2');
 }
 @font-face {
-  font-family: 'Cinzel Decorative';
+  font-family: 'MR Antique Display';
   font-style: normal;
   font-weight: 900;
   font-display: swap;

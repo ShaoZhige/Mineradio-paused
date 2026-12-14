@@ -30,7 +30,7 @@
 - 修复壁纸画面四角没有跟随窗口圆角裁切的问题。
 - 修复壁纸模式/整桌模式下壁纸画面与源窗口重复合成导致的画面异常：场景源窗口改为停泊到屏幕外，缩略图继续实时刷新。
 - 修复上一次壁纸没关干净时，旧壁纸窗口在下次启动后仍浮在桌面上的问题：启动时自动清理遗留的壁纸会话。
-- 歌词字体内置 9 套开源字体（HarmonyOS Sans SC、思源黑体/宋体、霞鹜文楷、得意黑、Inter、JetBrains Mono、Cinzel Decorative、UnifrakturCook），不再依赖联网字体服务；歌词字体选择器新增「鸿蒙黑体 / 霞鹜文楷 / 得意黑」，原 Google Fonts 外链已移除。
+- 歌词字体内置 9 套开源字体（HarmonyOS Sans SC、思源黑体/宋体、霞鹜文楷、MR Playful Sans、Inter、JetBrains Mono、MR Antique Display、MR Fraktur），不再依赖联网字体服务；歌词字体选择器新增「鸿蒙黑体 / 霞鹜文楷 / MR 俏皮黑体」，原 Google Fonts 外链已移除。按 OFL 保留字体名条款，随包分发的拉丁装饰字体已改名为 MR 系列（见 NOTICE.md）。
 - 用户数据（登录 cookie、配置、日志、WebView2 缓存与登录/桌面歌词 profile）全部收拢到安装目录的 data 文件夹：覆盖安装不丢数据，重装到同一位置自动读回；卸载时只有勾选「删除用户数据」才会清理，保留数据时安装目录里只剩 data。安装目录不可写时回退到 %APPDATA%\Mineradio。
 - 内部整理：桥接方法清单、NOTICE 与版本一致性纳入检查。
 

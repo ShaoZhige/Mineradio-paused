@@ -80,17 +80,17 @@ var BUNDLED_LYRIC_FONT_FAMILIES = {
   'Noto Sans SC': 1,
   'Noto Serif SC': 1,
   'LXGW WenKai': 1,
-  'Smiley Sans': 1,
+  'MR Playful Sans': 1,
   'Inter': 1,
   'JetBrains Mono': 1,
-  'Cinzel Decorative': 1,
-  'UnifrakturCook': 1
+  'MR Antique Display': 1,
+  'MR Fraktur': 1
 };
 // 只覆盖拉丁（或只覆盖常用汉字）的内置字体：生僻字/中文还要靠 Noto Sans SC 兜底，
 // 所以预载这些字体时把兜底字体一起请求下来。
 // Latin-only (or common-Hanzi-only) bundled faces: rare Hanzi falls back to Noto Sans SC,
 // so preloading them has to request that fallback too.
-var BUNDLED_LYRIC_FONT_PARTIAL_CJK = { 'Inter': 1, 'JetBrains Mono': 1, 'Smiley Sans': 1, 'Cinzel Decorative': 1, 'UnifrakturCook': 1 };
+var BUNDLED_LYRIC_FONT_PARTIAL_CJK = { 'Inter': 1, 'JetBrains Mono': 1, 'MR Playful Sans': 1, 'MR Antique Display': 1, 'MR Fraktur': 1 };
 var bundledLyricFontLoads = Object.create(null);
 var bundledLyricFontRequestSignature = '';
 function bundledLyricFontFamiliesForStack(stack) {
@@ -143,15 +143,15 @@ function lyricFontStackForNormalizedKey(key) {
   if (key === 'stone-song') return '"Noto Serif SC","FZYaSongS-B-GB","FZCuSong-B09S","Source Han Serif SC Heavy","Noto Serif SC Black","STZhongsong","SimSun",serif';
   if (key === 'kai-song') return '"LXGW WenKai","Kaiti SC","STKaiti","KaiTi","Source Han Serif SC","Noto Serif SC",serif';
   if (key === 'serif-en') return '"Noto Serif SC",Georgia,"Times New Roman","Source Han Serif SC",serif';
-  if (key === 'gothic') return '"UnifrakturCook","UnifrakturMaguntia","Old English Text MT","Blackletter","Cinzel Decorative","Noto Serif SC",serif';
+  if (key === 'gothic') return '"MR Fraktur","UnifrakturMaguntia","Old English Text MT","Blackletter","MR Antique Display","Noto Serif SC",serif';
   if (key === 'editorial') return '"Didot","Bodoni 72","Libre Baskerville",Georgia,"Noto Serif SC",serif';
   if (key === 'humanist') return 'Inter,"Avenir Next","Segoe UI","Noto Sans SC","PingFang SC",sans-serif';
   if (key === 'round') return '"HarmonyOS Sans SC","Microsoft YaHei UI","PingFang SC","Noto Sans SC",sans-serif';
   if (key === 'mono') return '"JetBrains Mono",Consolas,"Noto Sans SC","Microsoft YaHei",monospace';
-  if (key === 'display') return '"Smiley Sans","Alibaba PuHuiTi","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif';
+  if (key === 'display') return '"MR Playful Sans","Alibaba PuHuiTi","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif';
   if (key === 'harmony') return '"HarmonyOS Sans SC","Noto Sans SC","Microsoft YaHei UI","PingFang SC",sans-serif';
   if (key === 'wenkai') return '"LXGW WenKai","Kaiti SC","STKaiti","KaiTi","Noto Serif SC",serif';
-  if (key === 'smiley') return '"Smiley Sans","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif';
+  if (key === 'smiley') return '"MR Playful Sans","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif';
   return 'Inter,"Noto Sans SC","HarmonyOS Sans SC","PingFang SC","Microsoft YaHei",Arial,sans-serif';
 }
 function lyricFontStackForKey(key) {

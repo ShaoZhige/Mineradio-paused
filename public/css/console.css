@@ -2129,7 +2129,7 @@ body.desktop-shell.diy-mode #bottom-bar.stage-mode {
 }
 
 .fx-font-grid button[data-font="gothic"] {
-  font-family: "UnifrakturCook", "UnifrakturMaguntia", "Old English Text MT", "Blackletter", "Cinzel Decorative", serif;
+  font-family: "MR Fraktur", "UnifrakturMaguntia", "Old English Text MT", "Blackletter", "MR Antique Display", serif;
   font-size: 12.5px
 }
 

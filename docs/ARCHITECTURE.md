@@ -19,8 +19,8 @@ Mineradio 4.0.0 起是 **Tauri 2 + Rust** 实现：一个 Rust 本地 HTTP 服�
 
 内置字体说明：歌词渲染不再依赖用户系统字体，`public/css/fonts.css` 用
 `font-display: swap` 声明 9 个 family（HarmonyOS Sans SC / Noto Sans SC /
-Noto Serif SC / LXGW WenKai / Smiley Sans / Inter / JetBrains Mono /
-Cinzel Decorative / UnifrakturCook），`lyricFontStackForKey()` 按 family 名
+Noto Serif SC / LXGW WenKai / MR Playful Sans / Inter / JetBrains Mono /
+MR Antique Display / MR Fraktur），`lyricFontStackForKey()` 按 family 名
 命中内置字体并在切换样式时用 `document.fonts.load()` 主动预载、加载完成后
 重测歌词布局。`public/index.html` 已不再引用 `fonts.googleapis.com` 的远程
 样式。字体来源、授权与体积见 `docs/THIRD_PARTY_PORTS.md` 的
