@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -62,8 +62,28 @@ jobs:
       - name: Clippy (workspace, deny warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: Rust tests
-        run: cargo test --workspace --locked
+      # 测试失败时日志只在 Actions 页面里，公网 API 取不到；拆成两步并在失败后把日志回贴到
+      # 提交评论，任何人（含无 token 的本地排查）都能从 API 读到失败用例。
+      - name: Rust tests (core/http/log/server)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p mineradio-core -p mineradio-http -p mineradio-log -p mineradio-server --locked 2>&1 | tee test-log.txt
+
+      - name: Rust tests (desktop)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p mineradio-desktop --locked 2>&1 | tee -a test-log.txt
+
+      - name: Publish failing test log
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body="$(tail -c 60000 test-log.txt)"
+          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -f body="$body" || true
 
       - name: Build desktop shell
         run: cargo build --release -p mineradio-desktop --locked
