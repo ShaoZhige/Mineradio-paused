@@ -769,7 +769,7 @@ fn resolve_project_file(root: &str, relative: &str, kind: MediaKind) -> String {
         Ok(path) => path,
         Err(_) => return String::new(),
     };
-    if is_path_inside(root, &absolute) == false {
+    if !is_path_inside(root, &absolute) {
         return String::new();
     }
     let ext = ext_lower(&absolute.to_string_lossy());
@@ -779,7 +779,7 @@ fn resolve_project_file(root: &str, relative: &str, kind: MediaKind) -> String {
     if !is_file(&absolute.to_string_lossy()) {
         return String::new();
     }
-    if is_path_inside(root, &absolute) == false {
+    if !is_path_inside(root, &absolute) {
         return String::new();
     }
     absolute.to_string_lossy().to_string()
@@ -1269,18 +1269,10 @@ struct Record {
     workshop_id: String,
 }
 
+#[derive(Default)]
 struct LibraryConfig {
     manual_roots: Vec<String>,
     manual_files: Vec<String>,
-}
-
-impl Default for LibraryConfig {
-    fn default() -> Self {
-        LibraryConfig {
-            manual_roots: Vec::new(),
-            manual_files: Vec::new(),
-        }
-    }
 }
 
 fn library_config_path() -> PathBuf {
@@ -1426,7 +1418,11 @@ fn index_project(root: &str, source: &Source, scene_package_override: &str) -> O
         || (project_type.is_empty() && !inferred_media.is_empty());
     let mut media = String::new();
     if allow_direct_media {
-        media = first_project_file(&project_root, &[declared_file.clone()], MediaKind::Any);
+        media = first_project_file(
+            &project_root,
+            std::slice::from_ref(&declared_file),
+            MediaKind::Any,
+        );
     }
     let mut scene_package = String::new();
     if !allow_direct_media {
@@ -2690,11 +2686,11 @@ fn close_scene_session_and_wait(session: &Session) {
     if let Ok(executable) = discover_engine_executable() {
         let _ = spawn_control(&executable, &close_control_args(&session.location_title));
     }
-    if session.child_hwnd != 0 {
-        if !wait_for_scene_window_gone(&session.location_title, ENGINE_CLOSE_WAIT) {
-            kill_engine_window_process(session.child_hwnd);
-            let _ = wait_for_scene_window_gone(&session.location_title, ENGINE_KILL_WAIT);
-        }
+    if session.child_hwnd != 0
+        && !wait_for_scene_window_gone(&session.location_title, ENGINE_CLOSE_WAIT)
+    {
+        kill_engine_window_process(session.child_hwnd);
+        let _ = wait_for_scene_window_gone(&session.location_title, ENGINE_KILL_WAIT);
     }
 }
 
@@ -2789,7 +2785,7 @@ pub fn sweep_stale_scenes() {
     }
     crate::log_app(
         "wpe-sweep-start",
-        mineradio_log::Fields::new().str("titles", &titles.join("|")),
+        mineradio_log::Fields::new().str("titles", titles.join("|")),
     );
     if let Ok(executable) = discover_engine_executable() {
         for title in &titles {

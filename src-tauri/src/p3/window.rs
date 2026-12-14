@@ -956,8 +956,10 @@ mod tests {
 
     #[test]
     fn lock_state_clears_pointer_capture_only_when_locking() {
-        let mut lyrics = LyricsState::default();
-        lyrics.pointer_capture = true;
+        let mut lyrics = LyricsState {
+            pointer_capture: true,
+            ..Default::default()
+        };
 
         lyrics.set_lock_state(true);
         assert!(lyrics.is_locked());

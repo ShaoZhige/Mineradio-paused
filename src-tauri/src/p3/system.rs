@@ -22,7 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
-use windows::core::{PCSTR, PCWSTR, PWSTR};
+use windows::core::{s, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, GlobalFree, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS,
     ERROR_SUCCESS, HANDLE, HGLOBAL, LUID,
@@ -585,8 +585,10 @@ fn memory_status() -> Option<(u64, u64, u32)> {
 }
 
 fn current_process_counters() -> Option<(u64, u64, u64)> {
-    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
-    counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+        cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
     let process = unsafe { GetCurrentProcess() };
     unsafe {
         GetProcessMemoryInfo(
@@ -752,12 +754,7 @@ fn nt_set_system_information(class: u32, info: *mut c_void, length: u32) -> i32 
             Ok(module) => module,
             Err(_) => return 0,
         };
-        let proc = unsafe {
-            GetProcAddress(
-                module,
-                PCSTR::from_raw(b"NtSetSystemInformation\0".as_ptr()),
-            )
-        };
+        let proc = unsafe { GetProcAddress(module, s!("NtSetSystemInformation")) };
         match proc {
             Some(function) => function as usize as isize,
             None => 0,
@@ -1308,7 +1305,7 @@ fn sha1_hex(input: &[u8]) -> String {
     }
     message.extend_from_slice(&bit_length.to_be_bytes());
 
-    for chunk in message.chunks_exact(64) {
+    for chunk in message.as_chunks::<64>().0 {
         let mut words = [0u32; 80];
         for index in 0..16 {
             words[index] = u32::from_be_bytes([
@@ -1506,7 +1503,9 @@ fn reg_read_value(key: HKEY, name: &str) -> Option<(REG_VALUE_TYPE, Vec<u8>)> {
 }
 
 fn utf16_units(data: &[u8]) -> Vec<u16> {
-    data.chunks_exact(2)
+    data.as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect()
 }
@@ -1806,7 +1805,7 @@ fn gm_enable(root_subkey: &str, exec_path: &str, user_data: &Path) -> Value {
     }
     match reg_create_path(&parent_path) {
         Some(key) => {
-            ok &= reg_set_multi_string(key, "Children", &[guid.clone()]);
+            ok &= reg_set_multi_string(key, "Children", std::slice::from_ref(&guid));
             let _ = unsafe { RegCloseKey(key) };
         }
         None => ok = false,
@@ -2460,8 +2459,8 @@ mod tests {
     fn gpu_diagnostics_degrades_like_electron() {
         let value = get_gpu_diagnostics();
         assert!(value.get("ok").is_none());
-        assert!(value["status"]["error"].as_str().unwrap().len() > 0);
-        assert!(value["basicInfo"]["error"].as_str().unwrap().len() > 0);
+        assert!(!value["status"]["error"].as_str().unwrap().is_empty());
+        assert!(!value["basicInfo"]["error"].as_str().unwrap().is_empty());
         assert_eq!(value["switches"]["angle"], json!("d3d11"));
         assert_eq!(value["switches"]["safeGpuRasterization"], json!(true));
         assert!(value["switches"]["ignoreGpuBlocklist"].is_boolean());

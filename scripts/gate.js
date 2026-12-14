@@ -39,7 +39,7 @@ function steps() {
     { name: 'fmt', cmd: `"${CARGO}" fmt --all -- --check`, keep: firstLines(40) },
     {
       name: 'clippy',
-      cmd: `"${CARGO}" clippy -p mineradio-core -p mineradio-http -p mineradio-log -p mineradio-server -p mineradio-native --all-targets -- -D warnings`,
+      cmd: `"${CARGO}" clippy --workspace --all-targets --locked -- -D warnings`,
       keep: grepLines(/^(error|warning: unused|warning: unreachable)|^error\[|^\s+--> /m),
     },
     {

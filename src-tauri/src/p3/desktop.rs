@@ -30,8 +30,6 @@
 //! 一切 Win32/窗口 API 失败都不 panic：状态机落到 `error*` 相位，`status.lastError`
 //! 报 `FULL_DESKTOP_*` / `DESKTOP_ICON_*` / `WALLPAPER_*` 错误码（与 JS 同名）。
 
-#![allow(dead_code)]
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
@@ -128,7 +126,6 @@ struct ModeRuntime {
     icons_hidden_by_us: bool,
     software_locked: bool,
     pointer: PointerRoute,
-    controller_zone: Option<Rect>,
     shields: Vec<Rect>,
     shield_viewport: Rect,
     restore_unconfirmed: bool,
@@ -154,7 +151,6 @@ impl Default for ModeRuntime {
             icons_hidden_by_us: false,
             software_locked: false,
             pointer: PointerRoute::default(),
-            controller_zone: None,
             shields: Vec::new(),
             shield_viewport: Rect::default(),
             restore_unconfirmed: false,
@@ -1082,17 +1078,20 @@ mod tests {
 
     #[test]
     fn overlay_status_reports_overlay_flags() {
-        let mut runtime = ModeRuntime::default();
-        runtime.enabled = true;
-        runtime.interactive = true;
-        runtime.mode = DesktopMode::Overlay;
-        runtime.phase = "interactive";
-        runtime.display = DisplayState {
+        let display = DisplayState {
             display_id: 0,
             scale: 2.0,
             dip_bounds: Rect::new(0, 0, 1280, 720),
             physical_bounds: Rect::new(0, 0, 2560, 1440),
             work_area: Rect::new(0, 0, 1280, 680),
+        };
+        let runtime = ModeRuntime {
+            enabled: true,
+            interactive: true,
+            mode: DesktopMode::Overlay,
+            phase: "interactive",
+            display,
+            ..Default::default()
         };
         let status = build_status(&runtime, "renderer-enabled");
         assert_eq!(status["enabled"], json!(true));

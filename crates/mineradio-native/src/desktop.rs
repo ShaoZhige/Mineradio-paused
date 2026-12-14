@@ -10,8 +10,6 @@
 //! - 跨进程消息统一 `SMTO_ABORTIFHUNG` + 1s 超时，防止 explorer 挂起时拖死宿主；
 //! - 图标位置的远程缓冲区用完必须 `VirtualFreeEx`，本模块内闭环。
 
-#![allow(dead_code)]
-
 use serde_json::{json, Value};
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::RECT;

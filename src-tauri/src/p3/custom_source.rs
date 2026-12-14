@@ -920,14 +920,6 @@ impl Engine {
         result
     }
 
-    fn runtime_summary(&self) -> (bool, String, Value) {
-        let state = self.lock();
-        match state.runtime.as_ref() {
-            Some(runtime) => (true, runtime.source_id.clone(), runtime.sources.clone()),
-            None => (false, String::new(), json!({})),
-        }
-    }
-
     fn take_alert(&self) -> Option<Value> {
         self.lock().alert_out.take()
     }
@@ -1508,10 +1500,10 @@ fn hex_to_bytes(text: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(clean.len() / 2);
     for pair in clean.chunks(2) {
         if pair.len() == 1 {
-            out.push((hex_digit(pair[0]) << 4) as u8);
+            out.push(hex_digit(pair[0]) << 4);
             continue;
         }
-        out.push(((hex_digit(pair[0]) << 4) | hex_digit(pair[1])) as u8);
+        out.push((hex_digit(pair[0]) << 4) | hex_digit(pair[1]));
     }
     out
 }
@@ -1639,7 +1631,7 @@ fn aes_sbox() -> &'static [u8; 256] {
 
 fn aes_round_keys(key: &[u8]) -> Result<Vec<[u8; 16]>, String> {
     let nk = key.len() / 4;
-    if key.len() % 4 != 0 || !(4..=8).contains(&nk) {
+    if !key.len().is_multiple_of(4) || !(4..=8).contains(&nk) {
         return Err("CRYPTO_FAILED: Invalid AES key length".to_string());
     }
     let rounds = nk + 6;
@@ -1651,7 +1643,7 @@ fn aes_round_keys(key: &[u8]) -> Result<Vec<[u8; 16]>, String> {
     let mut rcon = 1u8;
     while words.len() < total_words {
         let mut temp = words[words.len() - 1];
-        if words.len() % nk == 0 {
+        if words.len().is_multiple_of(nk) {
             temp = [
                 aes_sbox()[temp[1] as usize] ^ rcon,
                 aes_sbox()[temp[2] as usize],
@@ -1772,7 +1764,7 @@ fn aes_xtime(value: u8) -> u8 {
 fn aes_encrypt_block(block: &[u8; 16], round_keys: &[[u8; 16]]) -> [u8; 16] {
     let rounds = round_keys.len() - 1;
     let mut state = aes_xor(block, &round_keys[0]);
-    for round in 1..=rounds {
+    for (round, key) in round_keys.iter().enumerate().skip(1) {
         for byte in state.iter_mut() {
             *byte = aes_sbox()[*byte as usize];
         }
@@ -1780,7 +1772,7 @@ fn aes_encrypt_block(block: &[u8; 16], round_keys: &[[u8; 16]]) -> [u8; 16] {
         if round != rounds {
             aes_mix_columns(&mut state, false);
         }
-        state = aes_xor(&state, &round_keys[round]);
+        state = aes_xor(&state, key);
     }
     state
 }
@@ -2509,7 +2501,7 @@ fn stop_runtime(app: &AppHandle, runtime_id: &str) {
     }
     let app = app.clone();
     let stopped_id = format!("stopped_{}", random_hex(6));
-    let _ = tauri::async_runtime::spawn_blocking(move || {
+    let _handle = tauri::async_runtime::spawn_blocking(move || {
         if let Some(window) = app.get_webview_window(HOST_LABEL) {
             if let Ok(port) = engine().loopback_port() {
                 if let Ok(url) = host_page_url(port, &stopped_id) {
@@ -2608,7 +2600,6 @@ fn handle_action_response(runtime_id: &str, value: &Value) -> Result<(), String>
         Some(error) => Err(error.chars().take(1024).collect::<String>()),
         None => {
             validate_action_response(&pending.action, value.get("result").unwrap_or(&Value::Null))
-                .map_err(|error| error)
         }
     };
     let _ = pending.sender.send(result);
@@ -3018,7 +3009,6 @@ pub async fn custom_source_replace(
     guard_main(&window)?;
     let app = window.app_handle().clone();
     let base = store_base();
-    let id = String::from(id);
     let Some(item) = get_item(&base, &id) else {
         return Err("SOURCE_NOT_FOUND: 自定义音源不存在".to_string());
     };
@@ -3058,7 +3048,6 @@ pub async fn custom_source_activate(
     guard_main(&window)?;
     let app = window.app_handle().clone();
     let base = store_base();
-    let id = String::from(id);
     let Some(item) = get_item(&base, &id) else {
         return Err("SOURCE_NOT_FOUND: 自定义音源不存在".to_string());
     };
@@ -3110,7 +3099,6 @@ pub async fn custom_source_remove(
     guard_main(&window)?;
     let app = window.app_handle().clone();
     let base = store_base();
-    let id = String::from(id);
     if get_item(&base, &id).is_none() {
         return Err("SOURCE_NOT_FOUND: 自定义音源不存在".to_string());
     }
@@ -3135,7 +3123,6 @@ pub async fn custom_source_set_update_alert(
 ) -> Result<Value, String> {
     guard_main(&window)?;
     let base = store_base();
-    let id = String::from(id);
     set_allow_update_alert(&base, &id, enabled)?;
     {
         let engine = engine();

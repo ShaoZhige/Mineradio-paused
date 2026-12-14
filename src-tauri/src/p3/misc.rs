@@ -32,8 +32,6 @@
 //! 真实系统调用只发生在 `native` 子模块的薄壳里；上面所有纯逻辑函数都有单测，
 //! 测试不依赖桌面会话，也不创建任何窗口/热键。
 
-#![allow(dead_code)]
-
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -525,7 +523,7 @@ mod native {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::Mutex;
     use std::time::Duration;
-    use windows::core::{PCSTR, PCWSTR};
+    use windows::core::{s, PCWSTR};
     use windows::Win32::Foundation::{
         GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT, WPARAM,
     };
@@ -890,12 +888,10 @@ mod native {
             }
         }
         let module = unsafe { LoadLibraryW(PCWSTR(wide("user32.dll").as_ptr())) }.ok()?;
-        let register =
-            unsafe { GetProcAddress(module, PCSTR::from_raw(b"RegisterHotKey\0".as_ptr())) }
-                .map(|function| function as usize as isize)?;
-        let unregister =
-            unsafe { GetProcAddress(module, PCSTR::from_raw(b"UnregisterHotKey\0".as_ptr())) }
-                .map(|function| function as usize as isize)?;
+        let register = unsafe { GetProcAddress(module, s!("RegisterHotKey")) }
+            .map(|function| function as usize as isize)?;
+        let unregister = unsafe { GetProcAddress(module, s!("UnregisterHotKey")) }
+            .map(|function| function as usize as isize)?;
         *REGISTER_HOT_KEY.lock().unwrap() = Some(register);
         *UNREGISTER_HOT_KEY.lock().unwrap() = Some(unregister);
         // SAFETY: user32!RegisterHotKey / user32!UnregisterHotKey 的真实签名与这两个别名一致。
@@ -990,13 +986,15 @@ mod native {
     }
 
     fn build_notify_icon(hwnd: HWND, icon: isize) -> NOTIFYICONDATAW {
-        let mut data = NOTIFYICONDATAW::default();
-        data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-        data.hWnd = hwnd;
-        data.uID = 1;
-        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-        data.uCallbackMessage = TRAY_MESSAGE;
-        data.hIcon = windows::Win32::UI::WindowsAndMessaging::HICON(icon as *mut c_void);
+        let mut data = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 1,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage: TRAY_MESSAGE,
+            hIcon: windows::Win32::UI::WindowsAndMessaging::HICON(icon as *mut c_void),
+            ..Default::default()
+        };
         let tip = "Mineradio";
         for (slot, unit) in data.szTip.iter_mut().zip(tip.encode_utf16()) {
             *slot = unit;

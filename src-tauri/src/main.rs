@@ -521,7 +521,7 @@ fn main() {
                 println!("[mineradio] setup：拿不到主窗口 HWND，跳过 DWM 圆角");
             }
             // 启动清扫：上次崩溃/被强杀时遗留的 WE 场景窗口。放后台线程，别拖慢启动。
-            std::thread::spawn(|| p3::wpe::sweep_stale_scenes());
+            std::thread::spawn(p3::wpe::sweep_stale_scenes);
             // 托盘/全局热键/单实例宿主线程：必须在主窗口建好之后起。
             p3::misc::init(app.handle());
             // 自定义音源：接上服务端解析器，并异步激活上次选中的音源（幂等）。

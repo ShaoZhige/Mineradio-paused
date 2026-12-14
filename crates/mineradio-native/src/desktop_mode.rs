@@ -21,8 +21,6 @@
 //! - 与 `desktop.rs` 的分工：那个模块是「无状态原语」（找窗口、图标位置读写），
 //!   本模块是「有状态的图标层 guard」（快照 + 应用 + 还原 + 控制协议）。
 
-#![allow(dead_code)]
-
 use serde_json::{json, Value};
 use std::ffi::c_void;
 use windows::core::{w, BOOL};

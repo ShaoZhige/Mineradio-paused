@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! P3 桥项：文件选择/登录清理/本地曲库/FX 自动存档。
 //!
 //! Electron 原实现是唯一真相：`desktop/main.js` 里的 `mineradio-*` IPC 处理器、`desktop/login-windows.js`
@@ -53,7 +52,6 @@ use windows::Win32::UI::Shell::{
 // 常量（逐个对应 Electron 侧的同名常量）
 // ---------------------------------------------------------------------------
 
-const TRACK_SCHEME: &str = "mineradio-local";
 const LOCAL_LIBRARY_VERSION: u64 = 1;
 const LOCAL_LIBRARY_FILE: &str = "local-music-library.json";
 const LOCAL_LIBRARY_DIRECTORY: &str = "local-music-library";
@@ -167,29 +165,12 @@ fn truncate_chars(text: &str, max_length: usize) -> String {
     text.chars().take(max_length).collect()
 }
 
-fn value_str<'a>(value: &'a Value, key: &str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
 fn map_str<'a>(map: &'a Map<String, Value>, key: &str) -> &'a str {
     map.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
 fn map_number(map: &Map<String, Value>, key: &str) -> f64 {
     map.get(key).and_then(Value::as_f64).unwrap_or(0.0)
-}
-
-fn record_u64(map: &Map<String, Value>, key: &str) -> u64 {
-    map.get(key)
-        .and_then(Value::as_f64)
-        .map(|number| {
-            if number.is_finite() && number > 0.0 {
-                number.round() as u64
-            } else {
-                0
-            }
-        })
-        .unwrap_or(0)
 }
 
 fn ext_lower(path: &Path) -> String {
@@ -985,7 +966,9 @@ fn decode_lyric_buffer(bytes: &[u8]) -> String {
 
 fn decode_utf16(bytes: &[u8], little_endian: bool) -> String {
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             if little_endian {
                 u16::from_le_bytes([pair[0], pair[1]])
@@ -1141,27 +1124,24 @@ fn read_mp3_tags(bytes: &[u8]) -> Option<ParsedTags> {
                         }
                     }
                 }
-                b"APIC" => {
-                    if body.len() > 4 {
-                        let encoding = body[0];
-                        let rest = &body[1..];
-                        let mime_end = rest.iter().position(|byte| *byte == 0).unwrap_or(0);
-                        let mime = String::from_utf8_lossy(&rest[..mime_end]).to_lowercase();
-                        let after_mime = if mime_end + 1 < rest.len() {
-                            &rest[mime_end + 1..]
-                        } else {
-                            &[]
-                        };
-                        let picture = if after_mime.len() > 1 {
-                            &after_mime[1..]
-                        } else {
-                            &[]
-                        };
-                        let skip = skip_terminated(picture, encoding);
-                        if skip < picture.len() {
-                            tags.cover =
-                                Some((picture[skip..].to_vec(), normalize_image_mime(&mime)));
-                        }
+                b"APIC" if body.len() > 4 => {
+                    let encoding = body[0];
+                    let rest = &body[1..];
+                    let mime_end = rest.iter().position(|byte| *byte == 0).unwrap_or(0);
+                    let mime = String::from_utf8_lossy(&rest[..mime_end]).to_lowercase();
+                    let after_mime = if mime_end + 1 < rest.len() {
+                        &rest[mime_end + 1..]
+                    } else {
+                        &[]
+                    };
+                    let picture = if after_mime.len() > 1 {
+                        &after_mime[1..]
+                    } else {
+                        &[]
+                    };
+                    let skip = skip_terminated(picture, encoding);
+                    if skip < picture.len() {
+                        tags.cover = Some((picture[skip..].to_vec(), normalize_image_mime(&mime)));
                     }
                 }
                 _ => {}
@@ -1230,10 +1210,8 @@ fn read_flac_tags(bytes: &[u8]) -> Option<ParsedTags> {
                     }
                 }
             }
-            4 => {
-                if parse_vorbis_comment(body, &mut tags) {
-                    saw_block = true;
-                }
+            4 if parse_vorbis_comment(body, &mut tags) => {
+                saw_block = true;
             }
             _ => {}
         }
@@ -1866,10 +1844,8 @@ fn stage_cover(
     let covers = cover_directory(base);
     let _ = fs::create_dir_all(&covers);
     let target = covers.join(format!("{id}-{digest}{extension}"));
-    if !target.is_file() {
-        if fs::write(&target, data).is_err() {
-            return (previous_cover_path.to_string(), String::new(), false);
-        }
+    if !target.is_file() && fs::write(&target, data).is_err() {
+        return (previous_cover_path.to_string(), String::new(), false);
     }
     (target.to_string_lossy().to_string(), mime.clone(), false)
 }
@@ -1878,13 +1854,15 @@ fn metadata_warning_name(path: &Path) -> String {
     file_name_of(path)
 }
 
+type LocalAudioRecord = (Map<String, Value>, Option<(String, String)>);
+
 fn build_record(
     base: &Path,
     path: &Path,
     relative_path: &str,
     sidecar: &BTreeMap<String, BTreeMap<String, PathBuf>>,
     previous: Option<&Map<String, Value>>,
-) -> Result<(Map<String, Value>, Option<(String, String)>), String> {
+) -> Result<LocalAudioRecord, String> {
     if !path.is_file() {
         return Err("LOCAL_AUDIO_NOT_FILE".to_string());
     }
@@ -2244,20 +2222,6 @@ fn watched_roots(base: &Path) -> Vec<PathBuf> {
     roots
 }
 
-fn directory_has_audio(directory: &Path) -> bool {
-    fs::read_dir(directory)
-        .map(|entries| {
-            entries.flatten().any(|entry| {
-                entry
-                    .file_type()
-                    .map(|kind| kind.is_file())
-                    .unwrap_or(false)
-                    && is_watch_audio_name(&entry.file_name().to_string_lossy())
-            })
-        })
-        .unwrap_or(false)
-}
-
 fn collect_watchable_directories(root: &Path, cap: usize) -> (Vec<PathBuf>, usize) {
     let mut registered: Vec<PathBuf> = Vec::new();
     let mut skipped = 0usize;
@@ -2501,6 +2465,7 @@ impl HttpResponse {
         }
     }
 
+    #[cfg(test)]
     fn header_value(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -2508,6 +2473,7 @@ impl HttpResponse {
             .map(|(_, value)| value.as_str())
     }
 
+    #[cfg(test)]
     fn body_bytes(&self) -> Vec<u8> {
         match &self.body {
             Body::Empty => Vec::new(),
@@ -2611,9 +2577,7 @@ fn percent_decode(value: &str) -> String {
 
 fn parse_range_header(value: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
     let spec = value.trim();
-    let Some(rest) = spec.strip_prefix("bytes=") else {
-        return None;
-    };
+    let rest = spec.strip_prefix("bytes=")?;
     let first = rest.split(',').next().unwrap_or("");
     let (start_text, end_text) = match first.split_once('-') {
         Some(parts) => parts,
@@ -3038,17 +3002,18 @@ fn handle_request(request: &HttpRequest, base: &Path) -> HttpResponse {
         let mut segments = rest.splitn(2, '/');
         let kind = segments.next().unwrap_or("");
         let id = percent_decode(segments.next().unwrap_or("")).to_ascii_lowercase();
-        if kind == "audio" || kind == "cover" {
-            if id.len() == 24 && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return media_response(
-                    base,
-                    kind,
-                    &id,
-                    &request.query,
-                    request.header("range"),
-                    cors,
-                );
-            }
+        if (kind == "audio" || kind == "cover")
+            && id.len() == 24
+            && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return media_response(
+                base,
+                kind,
+                &id,
+                &request.query,
+                request.header("range"),
+                cors,
+            );
         }
     }
     HttpResponse::json(404, &json!({ "ok": false, "error": "NOT_FOUND" }), cors)
@@ -4042,13 +4007,13 @@ mod tests {
         let encrypted = directory.join(".qq-cookie");
         fs::write(&encrypted, "MR1AAAAAAAA").unwrap();
         assert!(matches!(
-            read_exportable_cookie(&[encrypted.clone()]),
+            read_exportable_cookie(std::slice::from_ref(&encrypted)),
             Err(CookieExportError::Encrypted)
         ));
         let plain = directory.join(".netease-cookie");
         fs::write(&plain, "MUSIC_U=abc").unwrap();
         assert_eq!(
-            read_exportable_cookie(&[plain.clone()]).unwrap(),
+            read_exportable_cookie(std::slice::from_ref(&plain)).unwrap(),
             "MUSIC_U=abc"
         );
         assert!(matches!(

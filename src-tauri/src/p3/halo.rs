@@ -45,8 +45,6 @@
 //! `public/js/index-loader.js:155` 加载）调用除 `setEnabled` 外的 14 条；`setEnabled` 在
 //! 前端没有任何调用方（开关走 `setConfig({enabled})`），但仍按 JS 契约实现。
 
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -103,8 +101,6 @@ fn align_byte(name: &str) -> u8 {
     }
 }
 
-/// `AMBIENT_EFFECT`。
-const AMBIENT_STATIC: u8 = 3;
 const AMBIENT_BREATHING: u8 = 1;
 const AMBIENT_TIDE: u8 = 2;
 const AMBIENT_FLOW: u8 = 5;
@@ -128,7 +124,7 @@ fn js_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().map_or(false, |x| x != 0.0),
+        Value::Number(number) => number.as_f64().is_some_and(|x| x != 0.0),
         Value::String(text) => !text.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
     }
@@ -167,12 +163,12 @@ fn js_to_int32(value: Option<&Value>) -> i64 {
     let truncated = raw.trunc();
     let modulo = truncated.rem_euclid(4_294_967_296.0);
     let unsigned = modulo as u64;
-    let signed = if unsigned >= 2_147_483_648 {
+
+    if unsigned >= 2_147_483_648 {
         unsigned as i64 - 4_294_967_296
     } else {
         unsigned as i64
-    };
-    signed
+    }
 }
 
 /// JS `String.prototype.trim` 的字符集 = Unicode White_Space + `\uFEFF`。
@@ -572,7 +568,7 @@ impl HaloState {
     }
 
     fn config_bool(&self, key: &str) -> bool {
-        self.config.get(key).map_or(false, js_truthy)
+        self.config.get(key).is_some_and(js_truthy)
     }
 
     fn config_str(&self, key: &str) -> &str {
