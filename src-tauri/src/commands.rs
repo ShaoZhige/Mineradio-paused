@@ -570,12 +570,7 @@ mod tests {
 
     #[test]
     fn installer_language_is_read_once_then_removed() {
-        let dir = std::env::temp_dir().join(format!(
-            "mineradio-installer-lang-{}-{}",
-            std::process::id(),
-            now_ms()
-        ));
-        std::fs::create_dir_all(&dir).expect("建临时目录");
+        let dir = installer_language_test_dir();
         let file = dir.join(INSTALLER_LANGUAGE_FILE);
         std::fs::write(&file, "zh_tw\r\nignored").expect("写标记文件");
         assert_eq!(take_installer_language_from(&dir), "zh_tw");
@@ -586,17 +581,25 @@ mod tests {
 
     #[test]
     fn installer_language_drops_unknown_codes() {
-        let dir = std::env::temp_dir().join(format!(
-            "mineradio-installer-lang-{}-{}",
-            std::process::id(),
-            now_ms()
-        ));
-        std::fs::create_dir_all(&dir).expect("建临时目录");
+        let dir = installer_language_test_dir();
         let file = dir.join(INSTALLER_LANGUAGE_FILE);
         std::fs::write(&file, "xx_yy\n").expect("写标记文件");
         assert_eq!(take_installer_language_from(&dir), "");
         assert!(!file.exists(), "未知语言也要删掉标记文件");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 同进程里并发跑的测试会共用 pid，用计数器保证目录不撞。
+    fn installer_language_test_dir() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mineradio-installer-lang-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("建临时目录");
+        dir
     }
 
     #[test]
