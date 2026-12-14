@@ -24,6 +24,25 @@ Mineradio 使用了以下第三方项目或服务。各项目版权归其原作�
 - mpg123-decoder
 - jieba dictionary (jieba, MIT): the Chinese word-segmentation dictionary under `public/vendor/jieba-dict.txt` is derived from the jieba project and trimmed to word/frequency pairs (POS tags removed).
 
+## Bundled Fonts
+
+歌词渲染使用的字体随安装包内置在 `public/fonts/`（9 个 family），**这些字体文件不受 Mineradio 的
+GPL-3.0 覆盖，各自由其原始许可证授权**：
+
+- **SIL OFL 1.1**：Noto Sans SC、Noto Serif SC、LXGW WenKai、Smiley Sans、Inter、JetBrains Mono、
+  Cinzel Decorative、UnifrakturCook；
+- **HarmonyOS Sans 字体许可协议**：HarmonyOS Sans SC（可免费商用，字体本身不得单独出售）。
+
+每个 family 的许可证全文随字体一起分发（`public/fonts/LICENSE-*.txt`，安装后在 `<安装目录>\public\fonts\`），
+源项目、获取方式与体积明细见 [`docs/THIRD_PARTY_PORTS.md`](docs/THIRD_PARTY_PORTS.md) 的
+「Bundled lyric fonts」小节。字体文件只做了无损格式转换（TTF→WOFF2，字形/cmap/名称表未改），
+许可证与版权声明保持原样，再分发时请一并保留。
+
+The bundled fonts in `public/fonts/` are **not covered by Mineradio's GPL-3.0**; each family is
+distributed under its own license (SIL OFL 1.1, or the HarmonyOS Sans license). The full license
+text for each family ships next to the binaries (`public/fonts/LICENSE-*.txt`) and must be kept
+when redistributing.
+
 ## Rust Crates
 
 The Tauri-based build links the Rust crates listed in [`NOTICE-RUST.txt`](NOTICE-RUST.txt),

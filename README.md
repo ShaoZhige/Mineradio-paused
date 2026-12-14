@@ -78,4 +78,5 @@ npm run js:test        :: 前端小守卫用例
 
 - 本项目整体以 **GPL-3.0** 发布，见 [LICENSE](LICENSE)；
 - 「流光」「商籁」歌词样式源自 Folia（AGPL-3.0），按 GPL-3.0 第 13 条与 AGPL-3.0 组合分发，源码见本仓库 `public/js/modules/02-visual/`；
+- 内置歌词字体（`public/fonts/`）**不属于 GPL-3.0**，各自遵循 SIL OFL 1.1 或 HarmonyOS Sans 字体许可，许可证全文随字体一起分发，详见 [NOTICE.md](NOTICE.md#bundled-fonts)；
 - 第三方 Rust crate 的许可证清单由 `npm run notice` 生成到 [NOTICE-RUST.txt](NOTICE-RUST.txt)，其余第三方组件见 [NOTICE.md](NOTICE.md)。
