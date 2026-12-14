@@ -102,4 +102,9 @@ npm run notice:check             :: NOTICE-RUST.txt 与 Cargo 元数据一致
 本地一键脚本：`1-check.bat`（检查 + 全量闸门）、`2-run.bat`（编译并运行）、
 `3-build.bat`（打安装包）、`4-release.bat`（校验 → 构建 → tag/推送 → 可选 GitHub Release）。
 
-CI 见 `.github/workflows/tauri.yml`：编译 exe → 冒烟（起 exe、经 WebView2 调试端口反查服务端口、GET `/api/app/version`）→ NOTICE 校验 → 打 NSIS 包。
+CI 见 `.github/workflows/tauri.yml`（`Tauri Windows`）：版本/桥接契约一致性 → `cargo fmt --check` →
+`clippy --workspace --all-targets -D warnings` → 测试（core/http/log/server，再跑 desktop 的同一份
+`cargo test`）→ 编译 exe → 冒烟（起 exe、经 WebView2 调试端口反查服务端口、GET `/api/app/version`
+应为 4.0.0）→ NOTICE 校验 → 打 NSIS 包 → 上传构建产物 `mineradio-setup`（Windows runner 用
+`actions/upload-artifact`，安装器在产物里的 `bundle/nsis/*.exe`）。Actions 引用统一锁 commit SHA；
+`Tauri Windows` 失败时会把失败用例日志贴成 commit comment，便于直接从提交页看。
