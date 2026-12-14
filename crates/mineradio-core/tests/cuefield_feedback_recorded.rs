@@ -25,6 +25,41 @@ fn load(text: &str) -> Vec<Value> {
         .collect()
 }
 
+/// 这组 fixture 的桶序（以及中文歌名的并列顺序）按 zh-CN 的 ICU collation 录制。
+///
+/// 生产行为跟随宿主 locale（JS 的 `localeCompare` 不带参数也是这么做的），
+/// 所以非 zh-CN 宿主上不能拿录制机的顺序当产品契约。
+fn host_locale_is_zh_cn() -> bool {
+    let locale = mineradio_core::js::host_locale();
+    locale.eq_ignore_ascii_case("zh-CN") || locale.eq_ignore_ascii_case("zh")
+}
+
+/// 把统计里的各个桶数组按 key 的字节序重排，用于在非 zh-CN 宿主上做与 locale 无关的比对。
+///
+/// 统计里的 `byCohort` / `byRecipe` / `byTier` / `byOverlapClass` / `byRisk` / `byPair`
+/// 都是「含 key 的对象数组」，生产按 `localeCompare` 排序；这里只在比对前规范化顺序。
+fn canonicalize_bucket_order(value: &mut Value) {
+    let Some(fields) = value.as_object_mut() else {
+        return;
+    };
+    for bucket in fields.values_mut() {
+        let Some(items) = bucket.as_array_mut() else {
+            continue;
+        };
+        let all_have_key = !items.is_empty()
+            && items
+                .iter()
+                .all(|item| item.is_object() && item["key"].is_string());
+        if !all_have_key {
+            continue;
+        }
+        items.sort_by(|left, right| {
+            let key = |item: &Value| item["key"].as_str().unwrap_or_default().to_string();
+            key(left).cmp(&key(right))
+        });
+    }
+}
+
 /// `now.toISOString()` → 毫秒。fixture 里的 `now` 是 ISO 串，回放要转回毫秒。
 ///
 /// 不用 `chrono`：格式固定（`YYYY-MM-DDTHH:MM:SS.mmmZ`），手解析够用且零依赖。
@@ -246,6 +281,7 @@ fn version_defaults_only_kick_in_for_empty_strings() {
 fn feedback_stats_match_every_recorded_case() {
     let cases = load(include_str!("fixtures/cuefield-feedback-stats-cases.jsonl"));
     assert!(cases.len() >= 55, "样本太少：{}", cases.len());
+    let zh_host = host_locale_is_zh_cn();
 
     for case in &cases {
         let name = case["name"].as_str().expect("name 是字符串");
@@ -255,9 +291,15 @@ fn feedback_stats_match_every_recorded_case() {
 
         // 走与宿主相同的路径：切行 → 解析 → 聚合。
         let records = parse_feedback_lines(raw);
-        let actual = feedback_stats_from_records(&records)
+        let mut actual = feedback_stats_from_records(&records)
             .unwrap_or_else(|error| panic!("{name} 不该抛错：{error}"));
-        assert_eq!(&actual, &expected["value"], "{name}");
+        let mut expected_value = expected["value"].clone();
+        if !zh_host {
+            // 桶按 localeCompare 排序：录制机是 zh-CN，这里与录制顺序无关地比内容。
+            canonicalize_bucket_order(&mut actual);
+            canonicalize_bucket_order(&mut expected_value);
+        }
+        assert_eq!(&actual, &expected_value, "{name}");
     }
 }
 
@@ -334,6 +376,14 @@ fn bucket_tiebreak_uses_icu_collation_not_byte_order() {
         .iter()
         .map(|bucket| bucket["key"].as_str().expect("key 是字符串"))
         .collect();
+    if !host_locale_is_zh_cn() {
+        // 宿主 locale 不是 zh-CN 时 localeCompare 的顺序本来就不同：这里只钉「不是字节序」，
+        // 精确顺序只在 zh-CN 宿主上断言（生产行为跟随宿主 locale）。
+        let mut byte_order = keys.clone();
+        byte_order.sort_unstable();
+        assert_ne!(keys, byte_order, "bucket 顺序不能是字节序");
+        return;
+    }
     assert_eq!(
         keys,
         [
