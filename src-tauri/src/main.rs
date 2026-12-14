@@ -480,6 +480,14 @@ fn main() {
                     let Some(raw) = p3::window::main_hwnd() else {
                         return;
                     };
+                    // 焦点切换只是让 DWM 可能按缓存 frame 重画一次；只有样式位/客户区
+                    // 几何真的被改回去了才值得走 strip_caption（它带 SWP_FRAMECHANGED +
+                    // 强制重绘，每次焦点都做会让用户看到「窗口闪一下/重加载」）。
+                    let needed =
+                        tag == "resized" || mineradio_native::dwm::caption_strip_needed(raw);
+                    if !needed {
+                        return;
+                    }
                     let applied = mineradio_native::dwm::strip_caption(raw);
                     // 最大化/全屏/退出全屏会改窗口尺寸：壁纸合成层的圆角要跟着归零/恢复。
                     if tag == "resized" {
@@ -492,18 +500,22 @@ fn main() {
                             .bool("applied", applied)
                             .str("when", tag),
                     );
-                    // DWM 的 frame 重画是异步的，聚焦/缩放后 150ms 再补一刀。
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(150));
-                        let again = mineradio_native::dwm::strip_caption(raw);
-                        log_app(
-                            "desktop-mode-strip",
-                            Fields::new()
-                                .num("hwnd", raw as i64)
-                                .bool("applied", again)
-                                .str("when", "delayed"),
-                        );
-                    });
+                    // DWM 的 frame 重画是异步的：只有真剥过才补一刀，补刀前再确认一次。
+                    if applied {
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(150));
+                            if mineradio_native::dwm::caption_strip_needed(raw) {
+                                let again = mineradio_native::dwm::strip_caption(raw);
+                                log_app(
+                                    "desktop-mode-strip",
+                                    Fields::new()
+                                        .num("hwnd", raw as i64)
+                                        .bool("applied", again)
+                                        .str("when", "delayed"),
+                                );
+                            }
+                        });
+                    }
                 });
             } else {
                 println!("[mineradio] setup：拿不到主窗口 HWND，跳过 DWM 圆角");

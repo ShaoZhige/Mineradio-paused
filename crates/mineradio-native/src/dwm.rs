@@ -35,6 +35,42 @@ const CORNER_ROUND: u32 = 2;
 /// `DWMWCP_DONOTROUND`
 const CORNER_DONOTROUND: u32 = 1;
 
+/// 判断当前窗口是否还残留「DWM 扩展边框标题栏」需要重剥。
+///
+/// 焦点切换时 DWM 可能按缓存的 frame 重画非客户区；但如果窗口样式位和客户区
+/// 几何都还是剥过的状态，就没必要再走 `strip_caption`（它会 `SetWindowPos
+/// FRAMECHANGED` + 强制重绘，用户会看到整窗闪一下）。只在真的需要时付这个代价。
+pub fn caption_strip_needed(raw: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetWindowLongPtrW, GetWindowRect, GWL_STYLE, WS_CAPTION, WS_MAXIMIZEBOX,
+        WS_MINIMIZEBOX, WS_SYSMENU,
+    };
+    if raw == 0 {
+        return false;
+    }
+    let hwnd = hwnd(raw);
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let caption_bits =
+            (WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize;
+        if style & caption_bits != 0 {
+            return true;
+        }
+        let mut window_rect = RECT::default();
+        let mut client_rect = RECT::default();
+        if GetWindowRect(hwnd, &mut window_rect).is_err()
+            || GetClientRect(hwnd, &mut client_rect).is_err()
+        {
+            return true;
+        }
+        let extra_width =
+            (window_rect.right - window_rect.left) - (client_rect.right - client_rect.left);
+        let extra_height =
+            (window_rect.bottom - window_rect.top) - (client_rect.bottom - client_rect.top);
+        extra_width > 2 || extra_height > 2
+    }
+}
+
 /// `DWM_TNP_*` 标志（`dwmapi.h`）。
 const TNP_RECTDESTINATION: u32 = 0x0000_0001;
 const TNP_RECTSOURCE: u32 = 0x0000_0002;

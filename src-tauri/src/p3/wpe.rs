@@ -103,6 +103,8 @@ const MUTE_RETRY_DELAYS_MS: [u64; 6] = [0, 120, 320, 700, 1300, 2200];
 const MUTE_RETRY_DEADLINE: Duration = Duration::from_secs(8);
 /// 场景重建后 WE 会把属性重置回默认，必须定时重发（Electron `MUTE_REASSERT_DELAYS_MS`）。
 const MUTE_REASSERT_DELAYS_MS: [u64; 7] = [80, 220, 650, 1500, 3200, 6500, 10000];
+/// 引擎窗口的初始创建位置：虚拟桌面外（与 Electron `MIN_POSITION` 一致）。
+const OFFSCREEN_LAUNCH_POSITION: i64 = -32_000;
 
 const ERR_CANCELLED_HRESULT: u32 = 0x8007_04C7;
 const RPC_E_CHANGED_MODE: u32 = 0x8001_0106;
@@ -2512,19 +2514,29 @@ fn start_audio_mute_worker(
     let guard_title = location_title.clone();
     let _ = std::thread::Builder::new()
         .name("mineradio-wpe-mute-wasapi".to_string())
-        .spawn(move || loop {
-            if !session_is_current(&guard_session) {
-                return;
-            }
-            if let Some(pid) = scene_window_pid(&guard_title) {
-                if mineradio_native::audio_mute::mute_process_tree(pid)
-                    .map(|muted| muted > 0)
-                    .unwrap_or(false)
-                {
-                    mark_audio_muted_native(&guard_session);
+        .spawn(move || {
+            let started = Instant::now();
+            loop {
+                if !session_is_current(&guard_session) {
+                    return;
                 }
+                if let Some(pid) = scene_window_pid(&guard_title) {
+                    if mineradio_native::audio_mute::mute_process_tree(pid)
+                        .map(|muted| muted > 0)
+                        .unwrap_or(false)
+                    {
+                        mark_audio_muted_native(&guard_session);
+                    }
+                }
+                // 切换壁纸的最初几秒：引擎窗口一创建就开始出声，50ms 轮询把这段「漏音」
+                // 压到最短；稳定后降到 300ms 重申即可（也覆盖之后新冒出来的音频会话）。
+                let interval_ms = if started.elapsed() < Duration::from_secs(6) {
+                    50
+                } else {
+                    300
+                };
+                std::thread::sleep(Duration::from_millis(interval_ms));
             }
-            std::thread::sleep(Duration::from_millis(500));
         });
     let _ = std::thread::Builder::new()
         .name("mineradio-wpe-mute".to_string())
@@ -3382,20 +3394,14 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
         .unwrap_or(1080.0)
         .clamp(360.0, 4320.0)
         .round() as i64;
-    let (x, y, width, height) = match host_rect {
-        Some(rect) => (
-            rect.left as i64,
-            rect.top as i64,
-            rect.width() as i64,
-            rect.height() as i64,
-        ),
-        None => (
-            number_field(payload, "x").unwrap_or(0.0).round() as i64,
-            number_field(payload, "y").unwrap_or(0.0).round() as i64,
-            fallback_width,
-            fallback_height,
-        ),
+    let (width, height) = match host_rect {
+        Some(rect) => (rect.width() as i64, rect.height() as i64),
+        None => (fallback_width, fallback_height),
     };
+    // 引擎窗口先建在虚拟桌面外：`openWallpaper` 返回时窗口已经可见，而对齐/停泊要等
+    // 合成层线程接管，中间会闪一下「软件上方多出来的窗口界面」（用户可复现）。
+    // DWM 缩略图不要求源窗口在屏幕内，离屏创建后再停泊，视觉上就没有这一段。
+    let (x, y) = (OFFSCREEN_LAUNCH_POSITION, OFFSCREEN_LAUNCH_POSITION);
     let fps = number_field(payload, "fps")
         .unwrap_or(60.0)
         .clamp(24.0, 240.0)
@@ -3448,6 +3454,28 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
     if let Err(error) = spawn_control(&executable, &args) {
         clear_session(&session_id);
         return json!({ "ok": false, "error": error, "sessionId": session_id });
+    }
+    // 引擎首次开窗会忽略 -x/-y/尺寸（实测落在 0,0 且比请求大一圈），在合成层接管之前
+    // 会先出现在宿主窗口上方——用户看到的就是「切换壁纸瞬间闪出一个窗口界面」。
+    // 开窗命令发出后立刻用 5ms 轮询把新窗口停泊到虚拟桌面外，抢在它第一次可见前挪走。
+    {
+        let guard_session = session_id.clone();
+        let guard_title = location_title.clone();
+        let _ = std::thread::Builder::new()
+            .name("mineradio-wpe-pre-park".to_string())
+            .spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(8);
+                while Instant::now() < deadline {
+                    if !session_is_current(&guard_session) {
+                        return;
+                    }
+                    if let Some(raw) = find_scene_window(&guard_title) {
+                        let _ = wpe_surface::park_source_window(raw);
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
     }
     let Some(child_hwnd) = wait_for_scene_window(&location_title, ENGINE_WINDOW_TIMEOUT) else {
         close_scene_session(&session);
