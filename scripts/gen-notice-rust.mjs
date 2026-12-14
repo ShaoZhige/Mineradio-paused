@@ -68,7 +68,8 @@ if (check) {
   try {
     current = readFileSync(target, 'utf8');
   } catch {}
-  if (current !== content) {
+  // Windows CI 的 autocrlf 会把检出的 .txt 变成 CRLF；生成物固定 LF，比对时统一。
+  if (current.replace(/\r\n/g, '\n') !== content) {
     console.error(`[notice:rust] ${target} 与 cargo metadata 不一致，请运行 node scripts/gen-notice-rust.mjs`);
     process.exit(1);
   }

@@ -35,3 +35,4 @@ docs/PUBLIC-HASHES.txt -text
 
 # Cargo.lock 虽然不叫 .toml，但同样是文本清单，固定 LF 免得每次 checkout 都报行尾转换。
 Cargo.lock text eol=lf
+NOTICE-RUST.txt text eol=lf
