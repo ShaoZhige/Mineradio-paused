@@ -24,4 +24,4 @@
 ## ## `version` must match package.json. It was once left at 2.2.0 while the package had reached
 ## 2.4.3, so the fallback path silently reported "up to date". `scripts/check-versions.mjs` (the gate `version` step) now pins it.
 version: 4.0.0
-releaseDate: '2026-12-13T03:42:08.000Z'
+releaseDate: '2026-12-17T16:05:00.000Z'
