@@ -36,6 +36,10 @@ MR Antique Display / MR Fraktur），`lyricFontStackForKey()` 按 family 名
   - `current-fx-autosave.json`：视觉存档（背景、歌词样式、桌面歌词、整桌模式开关等），渲染进程经回环 `/p3/fx-autosave/*` 同步读写。
   - `user-prefs.json`：`localStorage` 里 `mineradio-*` 键的镜像（关闭行为、音源偏好、VIP 审计、用户视觉预设列表等）。渲染进程在模块加载最前面同步读回填缺失键，之后写键时防抖 400ms 回写。这样即使 WebView2 数据目录被重建，偏好也能从磁盘恢复。
 
+## 无边框窗口（失焦不露原生标题栏）
+
+主窗是无边框透明窗口（`decorations(false)` + `transparent(true)`）。Tauri/tao 在 Windows 上仍会把 `WM_NCACTIVATE` 交给 `DefWindowProc`，失焦瞬间会重画一次原生标题栏 / 1px 边框，在透明页面下就会透出来。根治做法是在 `crates/mineradio-native/src/dwm.rs` 里对主窗做进程内 WndProc 子类化（`install_frameless_proc`）：`WM_NCACTIVATE` 返回 1 且不转发，`WM_NCPAINT` / `WM_NCUAHDRAWCAPTION` / `WM_NCUAHDRAWFRAME` 返回 0，其余消息转发给 tao 的原窗口过程；主窗 setup 时安装一次。这样所有失焦来源（点桌面、右键桌面、Alt+Tab、弹窗、锁屏……）都被统一覆盖，`Focused` 事件不再重剥（避免整窗重绘 / 闪一下），只有 `Resized` 会 `strip_caption` 并刷新壁纸圆角。调研与失焦来源矩阵见 `docs/FRAMELESS-WINDOW.md`。
+
 ## 壁纸引擎（WPE）
 
 - 场景合成：`src-tauri/src/p3/wpe.rs` 启动 `wallpaper64/32.exe` 后用 `DwmRegisterThumbnail` 把场景窗口缩略到主窗后面的 `WpeSurface`（`crates/mineradio-native/src/wpe_surface.rs`），宿主页面壁纸区域整页透明，UI 照常画在宿主上；`captureMode` 对外是 `dwm-thumbnail`。

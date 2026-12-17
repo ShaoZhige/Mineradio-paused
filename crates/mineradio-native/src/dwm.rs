@@ -15,7 +15,8 @@
 //!   「无边框窗口 + 用户开了圆角」时把系统合成层也切成圆角，避免直角外框露出来。
 //! - 边框色：`0xFFFFFFFE` 是「不画边框」（Windows 11 的 `DWMWA_COLOR_NONE`）。
 
-use windows::Win32::Foundation::{HWND, RECT};
+use core::sync::atomic::{AtomicIsize, Ordering};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmRegisterThumbnail, DwmSetWindowAttribute,
     DwmUnregisterThumbnail, DwmUpdateThumbnailProperties, DWMNCRP_DISABLED,
@@ -23,6 +24,10 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_FRAME, RDW_INVALIDATE, RDW_UPDATENOW};
 use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallWindowProcW, DefWindowProcW, GetWindowLongPtrW, SetWindowLongPtrW, GWLP_WNDPROC,
+    WM_NCACTIVATE, WM_NCPAINT,
+};
 
 /// `DWMWA_WINDOW_CORNER_PREFERENCE`
 const ATTR_CORNER_PREFERENCE: u32 = 33;
@@ -68,6 +73,94 @@ pub fn caption_strip_needed(raw: isize) -> bool {
         let extra_height =
             (window_rect.bottom - window_rect.top) - (client_rect.bottom - client_rect.top);
         extra_width > 2 || extra_height > 2
+    }
+}
+
+/// `WM_NCUAHDRAWCAPTION` / `WM_NCUAHDRAWFRAME`：Windows 8+ 的 UAH 非客户区绘制通道，
+/// SDK 头文件没有公开这两个常量名，这里按 `winuser.h` 的实际取值写死。
+const WM_NCUAHDRAWCAPTION: u32 = 0x00AE;
+const WM_NCUAHDRAWFRAME: u32 = 0x00AF;
+
+/// 判断一条消息是否属于「系统会重画原生边框/标题栏」的消息，需要直接吞掉。
+///
+/// - `WM_NCACTIVATE`：窗口激活/失活时，`DefWindowProc` 会按缓存的 frame 重画
+///   非客户区（原生标题栏 + 1px 边框）。返回 `TRUE(1)` 且不转发，等于告诉系统
+///   「客户区状态没变，别重画」。
+/// - `WM_NCPAINT`：非客户区由前端自绘，系统不需要画（返回 0）。
+/// - `WM_NCUAHDRAWCAPTION` / `WM_NCUAHDRAWFRAME`：UAH 标题栏/边框绘制请求，
+///   返回 0 即拒绝绘制。
+///
+/// 失焦的触发源有很多（点桌面/点别的窗口/Alt+Tab/任务栏/右键桌面/弹窗/锁屏…），
+/// 它们最终都汇成 `WM_NCACTIVATE` 这一条消息；在这里统一吞掉，不需要针对每种
+/// 失焦场景做特例守卫。
+fn frameless_message_result(msg: u32) -> Option<isize> {
+    match msg {
+        WM_NCACTIVATE => Some(1),
+        WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME => Some(0),
+        _ => None,
+    }
+}
+
+/// 安装钩子前的原始 WndProc（Tauri/tao 的窗口过程）。
+static ORIGINAL_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+
+/// 无边框窗口的 WndProc 钩子：吞掉会让系统重画非客户区的消息，其余全部转发给
+/// 原始窗口过程（保留 tao 的输入/尺寸/焦点处理）。
+unsafe extern "system" fn frameless_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if let Some(result) = frameless_message_result(msg) {
+        return LRESULT(result);
+    }
+    let original = ORIGINAL_WNDPROC.load(Ordering::Relaxed);
+    if original == 0 {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    // 只做「取回原 WndProc 指针 → 转发」的用途：装入的是上面 SetWindowLongPtrW
+    // 存进去的同一个函数指针。
+    let original: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
+        core::mem::transmute(original);
+    CallWindowProcW(Some(original), hwnd, msg, wparam, lparam)
+}
+
+/// 给无边框窗口装一个进程内的 WndProc 钩子，从根本上阻止系统在失焦/激活时
+/// 重画原生标题栏和边框。
+///
+/// 背景：Tauri/tao 的无边框窗口（`decorations(false)`）在 Windows 上仍会在
+/// 失焦瞬间由 DWM 重画一次非客户区（`WM_NCACTIVATE` 走 `DefWindowProc`），
+/// 透明页面（整桌模式 / 壁纸引擎 DWM 合成）下就会露出浅灰蓝的原生标题栏
+/// 「Mineradio」和 1px 边框。之前靠 `strip_caption` 在每次焦点变化时重剥，
+/// 会触发 `SWP_FRAMECHANGED` + `RedrawWindow`，用户会看到整窗闪一下；而且
+/// 只要某条失焦路径没有触发窗口事件（例如右键桌面菜单、模态弹窗、锁屏），
+/// 边框就会稳定出现。这里在消息入口处直接截断，覆盖所有失焦来源。
+///
+/// 返回 `false` 表示句柄无效或取不到原始 WndProc（调用方退回旧的重剥逻辑即可）。
+pub fn install_frameless_proc(raw: isize) -> bool {
+    if raw == 0 {
+        return false;
+    }
+    let hwnd = hwnd(raw);
+    unsafe {
+        if ORIGINAL_WNDPROC.load(Ordering::Relaxed) != 0 {
+            // 已经装过：重复调用幂等。
+            return true;
+        }
+        let original = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+        if original == 0 {
+            return false;
+        }
+        ORIGINAL_WNDPROC.store(original, Ordering::Relaxed);
+        let hook: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
+            frameless_wnd_proc;
+        let previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, hook as usize as isize);
+        if previous == 0 {
+            ORIGINAL_WNDPROC.store(0, Ordering::Relaxed);
+            return false;
+        }
+        true
     }
 }
 
@@ -327,5 +420,23 @@ mod tests {
     fn borderless_look_never_panics_on_bogus_window() {
         // 传一个不存在的句柄：DWM 返回错误，函数应返回 false 而不是崩。
         assert!(!apply_borderless_look(0x1234, true));
+    }
+
+    #[test]
+    fn frameless_frame_messages_are_swallowed() {
+        // 失焦/激活会走 WM_NCACTIVATE；NCPAINT / UAH 绘制请求同样被拦掉。
+        assert_eq!(frameless_message_result(WM_NCACTIVATE), Some(1));
+        assert_eq!(frameless_message_result(WM_NCPAINT), Some(0));
+        assert_eq!(frameless_message_result(WM_NCUAHDRAWCAPTION), Some(0));
+        assert_eq!(frameless_message_result(WM_NCUAHDRAWFRAME), Some(0));
+        // 其它消息必须原样放行给 tao 的窗口过程。
+        assert_eq!(frameless_message_result(0x0201), None); // WM_LBUTTONDOWN
+        assert_eq!(frameless_message_result(0x0005), None); // WM_SIZE
+    }
+
+    #[test]
+    fn install_frameless_proc_rejects_invalid_handles() {
+        assert!(!install_frameless_proc(0));
+        assert!(!install_frameless_proc(0x1234));
     }
 }

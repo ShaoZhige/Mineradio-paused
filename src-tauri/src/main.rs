@@ -461,38 +461,31 @@ fn main() {
             if let Ok(hwnd) = window.hwnd() {
                 let raw = hwnd.0 as isize;
                 p3::window::set_main_hwnd(raw);
+                // 根治「失焦时系统重画原生标题栏 / 1px 边框」：在消息入口吞掉
+                // WM_NCACTIVATE / WM_NCPAINT / UAH 绘制请求，覆盖所有失焦来源
+                // （点桌面、Alt+Tab、右键桌面、弹窗、锁屏……），不再按焦点事件重剥。
+                let hooked = mineradio_native::dwm::install_frameless_proc(raw);
+                println!("[mineradio] setup：无边框消息钩子已安装={hooked}");
                 let applied = mineradio_native::dwm::apply_borderless_look(raw, true);
                 println!("[mineradio] setup：DWM 圆角/边框已应用={applied}");
                 // 透明整桌模式下 DWM 会把残留的标题栏样式画成「Mineradio」灰条，
                 // 这里在启动时直接剥掉标题栏相关样式位（窗口按钮是前端自绘的）。
                 let stripped = mineradio_native::dwm::strip_caption(raw);
                 println!("[mineradio] setup：标题栏样式已移除={stripped}");
-                // 焦点变化会让 DWM 重画非客户区（用户稳定复现：锁定软件操作后
-                // 点桌面图标/别的窗口转移焦点，顶部就冒出「Mineradio」窗框）。
-                // 每次激活/失活都重新剥一次，代价只有一次 SetWindowPos。
+                // 焦点/激活变化交给上面的消息钩子拦截，不再在这里重剥
+                // （重剥带 SWP_FRAMECHANGED + RedrawWindow，会让整窗闪一下）。
+                // 窗口事件只在 resize / 全屏切换时处理几何与圆角联动。
                 window.on_window_event(|event| {
-                    let tag = match event {
-                        tauri::WindowEvent::Focused(true) => "focus",
-                        tauri::WindowEvent::Focused(false) => "blur",
-                        tauri::WindowEvent::Resized(_) => "resized",
-                        _ => return,
-                    };
+                    if !matches!(event, tauri::WindowEvent::Resized(_)) {
+                        return;
+                    }
+                    let tag = "resized";
                     let Some(raw) = p3::window::main_hwnd() else {
                         return;
                     };
-                    // 焦点切换只是让 DWM 可能按缓存 frame 重画一次；只有样式位/客户区
-                    // 几何真的被改回去了才值得走 strip_caption（它带 SWP_FRAMECHANGED +
-                    // 强制重绘，每次焦点都做会让用户看到「窗口闪一下/重加载」）。
-                    let needed =
-                        tag == "resized" || mineradio_native::dwm::caption_strip_needed(raw);
-                    if !needed {
-                        return;
-                    }
                     let applied = mineradio_native::dwm::strip_caption(raw);
                     // 最大化/全屏/退出全屏会改窗口尺寸：壁纸合成层的圆角要跟着归零/恢复。
-                    if tag == "resized" {
-                        p3::wpe::refresh_host_corner_radius();
-                    }
+                    p3::wpe::refresh_host_corner_radius();
                     log_app(
                         "desktop-mode-strip",
                         Fields::new()
