@@ -42,9 +42,10 @@ MR Antique Display / MR Fraktur），`lyricFontStackForKey()` 按 family 名
 - 合成正确性（源窗口停泊）：场景窗口渲染期间由合成层 `follow_loop` 调 `park_source_window()` 挪到虚拟桌面右下角外 1px（`SetWindowPos(HWND_BOTTOM)`），避免源窗口和缩略图在同一屏幕上重复绘制；DWM 缩略图在源窗口离屏后仍实时刷新。调试可用 `MINERADIO_WPE_PARK_SOURCE=0` 关闭停车做对比。
 - 启动清扫：`sweep_stale_scenes()` 在 setup 后后台枚举标题以 `Mineradio Wallpaper ` 开头的旧窗口逐个发 `closeWallpaper`，再对没有当前会话的引擎进程兜底强杀，清理上次崩溃/强杀遗留的壁纸窗口。
 - 圆角裁切：`follow_loop` 用 `CreateRoundRectRgn` + `SetWindowRgn` 同时裁 **合成层与源窗口**；半径由 `host_corner_radius()` 决定——整桌模式、最大化、或窗口铺满显示器时为 0，壁纸模式下的普通浮窗仍取用户圆角（默认 20）。只裁合成层时，源窗口的方形内容会从宿主圆角外露出。
-- 默认静音：启动后对 `-control applyProperties -properties RAW~(...)~END -location <窗口标题>` 并发重试（0/120/320/700/1300/2200ms，截止 8s），成功后按 80/220/650/1500/3200/6500/10000ms 重发覆盖场景重建；`audioMuted` 只有在控制进程真退出后才置 true。
+- 捕获渲染（`captureRender`）：`startWallpaperEngineScene` 带 `captureRender: true` 时改走 `capture-worker`——`crates/mineradio-native/src/wpe_capture.rs` 用 `PrintWindow(PW_CLIENTONLY|PW_RENDERFULLCONTENT)` 抓场景窗口帧（默认 40fps、JPEG 质量 70），经回环 HTTP `http://127.0.0.1:<port>/stream/<token>` 以 `multipart/x-mixed-replace` 输出，渲染页用 `#wallpaper-engine-capture-image` 显示；此时合成层与源窗口都停泊离屏，`captureMode` 为 `capture-worker` 并返回 `captureStreamUrl`。DWM 模式仍返回 `dwm-thumbnail`。
+- 默认静音：引擎属性接口 `applyProperties`（volume 0，0/120/320/700/1300/2200ms 重试，成功后按 80/220/650/1500/3200/6500/10000ms 重发覆盖场景重建）**加**进程族 WASAPI 静音双保险：`audio_mute::mute_wallpaper_audio()` 对全部 `wallpaper64/32.exe`、`webwallpaper64/32.exe` 及其后代进程的系统音频会话置静音，并另起线程在会话前 6 秒每 50ms、之后每 300ms 复查直到会话结束，确保新出现的音频会话也被压住；停止/关闭时解除。`audioMuted` 是属性接口的确认结果。
 - 生命周期：切换/停止/退出统一走 `close_scene_session_and_wait`（销毁合成层 → `closeWallpaper` → 轮询窗口消失 ≤6s → 对 `wallpaper64/32.exe` 强杀兜底），不再 fire-and-forget，避免旧壁纸窗残留在桌面上。
-- 已知限制：Authenticode 签名校验未做（找到的引擎直接视为可用）、静音通过引擎控制接口而非改写 `project.json`、场景标题排序用大小写不敏感比较、文件选择框不设扩展名过滤（选完再校验）；玻璃表面采样仅影响玻璃 GUI，不在壁纸主路径。
+- 已知限制：Authenticode 签名校验未做（找到的引擎直接视为可用）、静音不依赖改写 `project.json`（属性接口 + WASAPI 进程静音）、场景标题排序用大小写不敏感比较、文件选择框不设扩展名过滤（选完再校验）；玻璃表面采样仅影响玻璃 GUI，不在壁纸主路径。
 
 ## 数据目录
 

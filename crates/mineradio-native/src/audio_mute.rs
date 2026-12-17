@@ -131,6 +131,97 @@ pub fn processes_named(image_name: &str) -> Vec<u32> {
     found
 }
 
+/// Wallpaper Engine 三类壁纸（scene / web / video）与 32/64 位版本的进程镜像名。
+///
+/// `openWallpaper` 由 `wallpaper64.exe` 控制进程派生实际播放窗口；发声的音频会话可能落在
+/// 任一兄弟/子孙进程上，按「整个 WE 进程族」静音比只看场景窗口 PID 的后代稳得多
+/// （用户复现：属性静音 10 秒后失效、新音频会话没被压住）。
+pub const WALLPAPER_IMAGE_NAMES: &[&str] = &[
+    "wallpaper64.exe",
+    "wallpaper32.exe",
+    "webwallpaper64.exe",
+    "webwallpaper32.exe",
+];
+
+/// 镜像名是否属于 Wallpaper Engine 进程族；纯逻辑，供单测。
+pub fn image_name_is_wallpaper(image_name: &str) -> bool {
+    WALLPAPER_IMAGE_NAMES
+        .iter()
+        .any(|name| image_name.eq_ignore_ascii_case(name))
+}
+
+/// 当前所有 Wallpaper Engine 进程及其后代 PID 的并集。
+///
+/// 每次现算（Toolhelp 快照极快），因为引擎会按壁纸类型/切换随时派生新的子进程。
+pub fn wallpaper_audio_pids() -> HashSet<u32> {
+    let roots: Vec<u32> = WALLPAPER_IMAGE_NAMES
+        .iter()
+        .flat_map(|name| processes_named(name))
+        .collect();
+    let pairs = process_pairs();
+    let mut pids = HashSet::new();
+    for root in roots {
+        for pid in descendants_of(root, &pairs) {
+            pids.insert(pid);
+        }
+    }
+    pids
+}
+
+/// 对整个 Wallpaper Engine 进程族（所有 wallpaper/webwallpaper 进程及其后代）静音；
+/// 返回本次被置为 mute 的音频会话数。
+pub fn mute_wallpaper_audio() -> Result<usize, String> {
+    let pids = wallpaper_audio_pids();
+    set_mute(&pids, true)
+}
+
+/// 解除整个 Wallpaper Engine 进程族里「当前处于 mute」的音频会话。
+pub fn unmute_wallpaper_audio() -> Result<usize, String> {
+    let pids = wallpaper_audio_pids();
+    set_mute(&pids, false)
+}
+
+/// 统计 Wallpaper Engine 进程族里当前处于 mute 的音频会话数（诊断/真机验证用）。
+pub fn muted_wallpaper_audio_count() -> Result<usize, String> {
+    let pids = wallpaper_audio_pids();
+    let initialized = com_initialize();
+    let result = count_muted_impl(&pids);
+    if initialized {
+        unsafe {
+            windows::Win32::System::Com::CoUninitialize();
+        }
+    }
+    result
+}
+
+/// Toolhelp 快照 → `(pid, parentPid)` 表。
+fn process_pairs() -> Vec<(u32, u32)> {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    let mut entries = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return Vec::new();
+    };
+    let mut pairs = Vec::new();
+    unsafe {
+        if Process32FirstW(snapshot, &mut entries).is_ok() {
+            loop {
+                pairs.push((entries.th32ProcessID, entries.th32ParentProcessID));
+                if Process32NextW(snapshot, &mut entries).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snapshot);
+    }
+    pairs
+}
+
 fn wide_to_string(buffer: &[u16; 260]) -> String {
     let end = buffer
         .iter()
@@ -308,7 +399,18 @@ fn set_mute_impl(pids: &HashSet<u32>, mute: bool) -> Result<usize, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::descendants_of;
+    use super::{descendants_of, image_name_is_wallpaper};
+
+    #[test]
+    fn wallpaper_image_names_cover_scene_web_video_and_bits() {
+        assert!(image_name_is_wallpaper("wallpaper64.exe"));
+        assert!(image_name_is_wallpaper("Wallpaper32.EXE"));
+        assert!(image_name_is_wallpaper("webwallpaper32.exe"));
+        assert!(image_name_is_wallpaper("webwallpaper64.exe"));
+        assert!(!image_name_is_wallpaper("wallpaper_engine.exe"));
+        assert!(!image_name_is_wallpaper("mineradio-desktop.exe"));
+        assert!(!image_name_is_wallpaper(""));
+    }
 
     #[test]
     fn tree_includes_root_and_grandchildren() {
@@ -362,5 +464,16 @@ mod tests {
             let muted = super::muted_session_count(pid).unwrap_or(usize::MAX);
             eprintln!("wallpaper64 pid={pid} muted_sessions={muted}");
         }
+        for name in super::WALLPAPER_IMAGE_NAMES {
+            for pid in super::processes_named(name) {
+                let muted = super::muted_session_count(pid).unwrap_or(usize::MAX);
+                eprintln!("{name} pid={pid} muted_sessions={muted}");
+            }
+        }
+        eprintln!(
+            "wallpaper_audio_pids={:?} muted_wallpaper_sessions={:?}",
+            super::wallpaper_audio_pids(),
+            super::muted_wallpaper_audio_count()
+        );
     }
 }

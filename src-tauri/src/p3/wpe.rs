@@ -75,6 +75,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
 
+use mineradio_native::wpe_capture::CaptureSession;
 use mineradio_native::wpe_surface::{self, Visual, WpeSurface};
 
 // ---------------------------------------------------------------------------
@@ -2495,45 +2496,17 @@ fn mark_audio_muted_native(session_id: &str) {
 }
 
 /// 起一个后台线程下发静音属性：按 Electron 的节奏重试到成功（最多 8 秒），
-/// 成功后再按 `MUTE_REASSERT_DELAYS_MS` 定时重发，直到会话被换掉/关掉。
+/// 成功后再按 `MUTE_REASSERT_DELAYS_MS` 定时重发，**并持续到会话结束**。
+///
+/// Electron 只在启动后 10 秒内重发 7 次；真机用户反馈「过一会儿没声又恢复」，说明 WE 在
+/// 之后的场景重建/切模式时还会把属性重置回默认，所以这里把重发做成常驻循环（每轮之间
+/// 再补一次 ~2s 间隔的下发），直到 `session_is_current` 变 false。
 fn start_audio_mute_worker(
     session_id: String,
     location_title: String,
     executable: String,
     properties: Value,
 ) {
-    // 兜底静音：WE 的 `applyProperties`（volume=0）对三类壁纸并不都可靠（scene 包的音频对象
-    // 在 Electron 里也是靠改包内 scene.json 才压住），所以这里直接在音频会话层把壁纸进程树的
-    // 会话 mute 掉，覆盖 scene/web/video 全部类型；按 500ms 重申到会话结束（新起的音频会话
-    // 不会继承旧 mute）。属性静音路径仍然保留，两者互不依赖。
-    let guard_session = session_id.clone();
-    let guard_title = location_title.clone();
-    let _ = std::thread::Builder::new()
-        .name("mineradio-wpe-mute-wasapi".to_string())
-        .spawn(move || {
-            let started = Instant::now();
-            loop {
-                if !session_is_current(&guard_session) {
-                    return;
-                }
-                if let Some(pid) = scene_window_pid(&guard_title) {
-                    if mineradio_native::audio_mute::mute_process_tree(pid)
-                        .map(|muted| muted > 0)
-                        .unwrap_or(false)
-                    {
-                        mark_audio_muted_native(&guard_session);
-                    }
-                }
-                // 切换壁纸的最初几秒：引擎窗口一创建就开始出声，50ms 轮询把这段「漏音」
-                // 压到最短；稳定后降到 300ms 重申即可（也覆盖之后新冒出来的音频会话）。
-                let interval_ms = if started.elapsed() < Duration::from_secs(6) {
-                    50
-                } else {
-                    300
-                };
-                std::thread::sleep(Duration::from_millis(interval_ms));
-            }
-        });
     let _ = std::thread::Builder::new()
         .name("mineradio-wpe-mute".to_string())
         .spawn(move || {
@@ -2555,13 +2528,52 @@ fn start_audio_mute_worker(
             if !applied || !mark_audio_muted(&session_id, &properties) {
                 return;
             }
-            for delay in MUTE_REASSERT_DELAYS_MS {
-                std::thread::sleep(Duration::from_millis(delay));
+            // 常驻重申：先按 Electron 的密集节奏铺一遍，之后每 ~2s 补发一次，直到会话被替换/停止。
+            loop {
+                for delay in MUTE_REASSERT_DELAYS_MS {
+                    std::thread::sleep(Duration::from_millis(delay));
+                    if !session_is_current(&session_id) {
+                        return;
+                    }
+                    let args = apply_properties_args(&location_title, &properties);
+                    let _ = spawn_control_wait(&executable, &args, Duration::from_millis(2500));
+                }
+                std::thread::sleep(Duration::from_millis(2000));
                 if !session_is_current(&session_id) {
                     return;
                 }
                 let args = apply_properties_args(&location_title, &properties);
                 let _ = spawn_control_wait(&executable, &args, Duration::from_millis(2500));
+            }
+        });
+}
+
+/// 原生（WASAPI）静音巡逻：**从 `spawn_control` 之后立刻开始**，不等待场景窗口/合成层就绪。
+///
+/// 覆盖整个 Wallpaper Engine 进程族（scene/web/video 与 32/64 位进程及后代），前 12 秒按
+/// 20ms 高频压制「刚召唤出来那一下漏音」，之后 200ms 重申（新音频会话不继承旧 mute）。
+/// 会话被替换/停止后线程退出；解除静音由停止路径统一做。
+fn start_native_mute_watcher(session_id: String) {
+    let _ = std::thread::Builder::new()
+        .name("mineradio-wpe-mute-wasapi".to_string())
+        .spawn(move || {
+            let started = Instant::now();
+            loop {
+                if !session_is_current(&session_id) {
+                    return;
+                }
+                if mineradio_native::audio_mute::mute_wallpaper_audio()
+                    .map(|muted| muted > 0)
+                    .unwrap_or(false)
+                {
+                    mark_audio_muted_native(&session_id);
+                }
+                let interval_ms = if started.elapsed() < Duration::from_secs(12) {
+                    20
+                } else {
+                    200
+                };
+                std::thread::sleep(Duration::from_millis(interval_ms));
             }
         });
 }
@@ -2615,19 +2627,6 @@ fn find_scene_window(title: &str) -> Option<isize> {
     (search.found != 0).then_some(search.found)
 }
 
-/// 找壁纸窗口所属的进程 PID（`wallpaper64.exe` 或其子进程），给 WASAPI 静音用。
-fn scene_window_pid(title: &str) -> Option<u32> {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
-    let raw = find_scene_window(title)?;
-    let hwnd = HWND(raw as *mut core::ffi::c_void);
-    let mut pid = 0u32;
-    unsafe {
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    }
-    (pid != 0).then_some(pid)
-}
-
 fn wait_for_scene_window_gone(title: &str, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
@@ -2672,11 +2671,16 @@ fn kill_engine_window_process(child_raw: isize) {
 /// 完整关闭一个会话：销毁合成层 → 解嵌（仅旧路径）→ closeWallpaper → 等窗消失 →
 /// 还活着就强杀。`start_native_scene` 在开新壁纸前必须调它，否则旧壁纸会留在桌面上。
 fn close_scene_session_and_wait(session: &Session) {
-    // 本会话壁纸进程树的 WASAPI mute 要还回去：WE 核心进程常驻，用户可能在同一个进程里
-    // 继续用其它壁纸/音频；新会话默认不继承 mute，这里只清理当前残留状态。
-    if let Some(pid) = scene_window_pid(&session.location_title) {
-        let _ = mineradio_native::audio_mute::unmute_process_tree(pid);
+    // 捕获渲染会话先停：停掉抓帧/推流线程并关闭本地端口（不阻塞后续关窗流程）。
+    let capture = session
+        .capture
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+    if let Some(mut capture) = capture {
+        capture.stop();
     }
+    // 本会话壁纸进程族的 WASAPI mute 在停完后统一还回去（只解除被 mute 的会话；见函数末尾）。
     if let Some(surface) = session.surface.as_ref() {
         surface.destroy();
     }
@@ -2692,6 +2696,9 @@ fn close_scene_session_and_wait(session: &Session) {
         kill_engine_window_process(session.child_hwnd);
         let _ = wait_for_scene_window_gone(&session.location_title, ENGINE_KILL_WAIT);
     }
+    // 静音巡逻线程会在 `session_is_current` 变 false 后自行退出；这里把仍处于 mute 的
+    // WE 音频会话恢复（只碰被 mute 的，不动用户自己静音的）。
+    let _ = mineradio_native::audio_mute::unmute_wallpaper_audio();
 }
 
 /// 开新壁纸前先把当前会话清干净（含旧进程/旧窗口/旧合成层）。
@@ -3145,6 +3152,9 @@ struct Session {
     pointer: Option<(u32, u32)>,
     /// DWM 缩略图合成层（窗口模式）。`None` = 没有合成层（走 SetParent 调试路径或已销毁）。
     surface: Option<Arc<WpeSurface>>,
+    /// 捕获渲染（capture-worker）会话：GDI 抓帧 + 本地 MJPEG 推流。`Some` 时走屏幕捕获模式，
+    /// 不显示 DWM 缩略图（页面用 `<img src=stream_url>` 呈现壁纸画面）。
+    capture: Arc<Mutex<Option<CaptureSession>>>,
 }
 
 struct WpeState {
@@ -3215,6 +3225,16 @@ fn session_json(session: &Session) -> Value {
         0
     };
     // 注：整对象一次 `json!` 展开会触发宏递归上限（128），这里先拼基础字段，其余用索引补。
+    let capture_stream_url = session
+        .capture
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|capture| capture.stream_url.clone()));
+    let capture_mode = if capture_stream_url.is_some() {
+        "capture-worker"
+    } else {
+        "dwm-thumbnail"
+    };
     let mut value = json!({
         "ok": true,
         "active": true,
@@ -3225,7 +3245,7 @@ fn session_json(session: &Session) -> Value {
         "height": session.height,
         "fps": session.fps,
         "embeddedBackend": true,
-        "captureMode": "dwm-thumbnail",
+        "captureMode": capture_mode,
         "sourceWindowEmbedded": session.embedded,
         "sourceWindowAligned": session.aligned,
         "sourceWindowRounded": session.rounded,
@@ -3246,6 +3266,7 @@ fn session_json(session: &Session) -> Value {
     value["dwmSurfaceLastError"] = json!(last_error);
     value["dwmSurfaceFollowTicks"] = json!(follow_ticks);
     value["dwmSurfaceDestination"] = surface_destination.unwrap_or(Value::Null);
+    value["captureStreamUrl"] = json!(capture_stream_url.clone().unwrap_or_default());
     value["dwmVisualOpacity"] = json!(session.visual.opacity);
     value["dwmVisualPositionX"] = json!(session.visual.position_x);
     value["dwmVisualPositionY"] = json!(session.visual.position_y);
@@ -3367,6 +3388,10 @@ pub fn shutdown_surface() {
 
 fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
     let id = value_str(payload, "id");
+    let capture_render = payload
+        .get("captureRender")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let native = match native_scene_target(&id) {
         Ok(target) => target,
         Err(error) => return json!({ "ok": false, "error": error, "sessionId": "" }),
@@ -3441,16 +3466,22 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
         visual: VisualState::default(),
         pointer: None,
         surface: None,
+        capture: Arc::new(Mutex::new(None)),
     };
     {
         let mut state = lock_state();
         state.session = Some(session.clone());
     }
     let args = open_control_args(&location_title, &launch_file, width, height, x, y);
+    // 先压住现存的 WE 进程族音频（引擎核心进程常驻；上一张壁纸的残留音频会话/新会话都不
+    // 继承 mute），再发开窗命令——用户要求「从刚召唤出来的那一刻就没有声音」。
+    let _ = mineradio_native::audio_mute::mute_wallpaper_audio();
     if let Err(error) = spawn_control(&executable, &args) {
         clear_session(&session_id);
         return json!({ "ok": false, "error": error, "sessionId": session_id });
     }
+    // 开窗命令发出后立刻起 WASAPI 巡逻（不等窗口/合成层）：新引擎进程一出现就压住。
+    start_native_mute_watcher(session_id.clone());
     // 引擎首次开窗会忽略 -x/-y/尺寸（实测落在 0,0 且比请求大一圈），在合成层接管之前
     // 会先出现在宿主窗口上方——用户看到的就是「切换壁纸瞬间闪出一个窗口界面」。
     // 开窗命令发出后立刻用 5ms 轮询把新窗口停泊到虚拟桌面外，抢在它第一次可见前挪走。
@@ -3508,6 +3539,37 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
             {
                 let mut state = lock_state();
                 state.session = Some(ready_session.clone());
+            }
+            // 捕获渲染（capture-worker）：页面自己用 MJPEG 呈现壁纸，隐藏 DWM 合成层。
+            // 抓帧必须成功，否则按 Electron 语义报 `WALLPAPER_CAPTURE_WORKER_FAILED`，
+            // 渲染端会 `fallbackWallpaperEngineCaptureRender` 重试（不带 captureRender）。
+            if capture_render {
+                match CaptureSession::start(child_hwnd, 40, 70) {
+                    Ok(capture) => {
+                        if let Ok(mut slot) = ready_session.capture.lock() {
+                            *slot = Some(capture);
+                        }
+                        if let Some(surface) = ready_session.surface.as_ref() {
+                            surface.set_visible(false);
+                        }
+                        ready_session.dwm_active = false;
+                        {
+                            let mut state = lock_state();
+                            state.session = Some(ready_session.clone());
+                        }
+                    }
+                    Err(error) => {
+                        close_scene_session(&ready_session);
+                        clear_session(&session_id);
+                        return json!({
+                            "ok": false,
+                            "error": "WALLPAPER_CAPTURE_WORKER_FAILED",
+                            "errorDetail": error,
+                            "errorStage": "capture-worker",
+                            "sessionId": session_id,
+                        });
+                    }
+                }
             }
             // 默认静音：所有引擎壁纸启动后立刻把音频属性压成静音（Electron 的默认行为）。
             start_audio_mute_worker(
@@ -3999,6 +4061,25 @@ pub async fn wpe_capture_result(payload: Option<Value>) -> Value {
             "error": "WALLPAPER_ENGINE_SESSION_NOT_FOUND",
         });
     }
+    // 捕获渲染会话：不依赖 DWM surface 是否可见，直接 ACK（渲染端随后显示 MJPEG 流）。
+    let capture_stream_url = session
+        .capture
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|capture| capture.stream_url.clone()));
+    if let Some(stream_url) = capture_stream_url {
+        return json!({
+            "ok": true,
+            "matched": true,
+            "accepted": true,
+            "captureReady": true,
+            "captureMode": "capture-worker",
+            "captureStreamUrl": stream_url,
+            "sessionId": &session.session_id,
+            "dwmSurfaceReady": false,
+            "dwmSurfaceActive": false,
+        });
+    }
     // 只有 surface 真的就绪才 ACK captureReady:true；渲染端据此决定显示还是回退封面图。
     match session
         .surface
@@ -4072,6 +4153,25 @@ pub async fn wpe_activate_dwm_surface(payload: Option<Value>) -> Value {
             "active": false,
             "captureMode": "dwm-thumbnail",
             "error": "WALLPAPER_ENGINE_SESSION_NOT_FOUND",
+        });
+    }
+    // 捕获模式不显示 DWM 面：激活请求只回会话信息，避免把隐藏的合成层又显示出来。
+    let capture_stream_url = session
+        .capture
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|capture| capture.stream_url.clone()));
+    if let Some(stream_url) = capture_stream_url {
+        let sid = session.session_id.clone();
+        drop(state);
+        return json!({
+            "ok": true,
+            "active": true,
+            "captureMode": "capture-worker",
+            "captureStreamUrl": stream_url,
+            "sessionId": sid,
+            "dwmSurfaceActive": false,
+            "dwmSurfaceReady": false,
         });
     }
     let Some(surface) = session
@@ -4765,6 +4865,7 @@ mod tests {
             visual: VisualState::default(),
             pointer: None,
             surface: None,
+            capture: Arc::new(Mutex::new(None)),
         };
         let value = session_json(&session);
         assert_eq!(value["ok"], json!(true));

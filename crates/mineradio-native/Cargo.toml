@@ -9,6 +9,9 @@ description = "Mineradio 的 P4 原生层：DWM（圆角/缩略图）、HID（Ha
 # 这个 crate 只放 Win32 调用与可单测的纯逻辑，不依赖 tauri，也不依赖业务 crate。
 # 目的：能在 `cargo test` 里直接跑（真机可用时），不需要起 WebView2。
 [dependencies]
+# wpe_capture：纯 Rust 的 JPEG 编码器（无系统依赖），把 PrintWindow 抓到的 BGRA 帧压成 JPEG。
+# 版本 0.6.x（当前 0.6.1）只依赖 std，不拉 image / zune 之类的大依赖。
+jpeg-encoder = "0.6"
 serde = { workspace = true }
 serde_json = { workspace = true }
 windows = { version = "0.62", features = [
@@ -22,6 +25,9 @@ windows = { version = "0.62", features = [
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Security",
   "Win32_Storage_FileSystem",
+  # wpe_capture：windows 0.62 把 PrintWindow 放在 Win32::Storage::Xps 模块下（feature 门控）；
+  # 该函数自身还要求 Win32_Graphics_Gdi（已在上面）。只加 feature，不引入新依赖。
+  "Win32_Storage_Xps",
   "Win32_System_IO",
   "Win32_System_Diagnostics_Debug",
   "Win32_System_Memory",
