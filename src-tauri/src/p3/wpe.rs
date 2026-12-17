@@ -2358,8 +2358,8 @@ fn runtime_probe_json() -> Value {
 
 fn spawn_control(executable: &str, args: &[String]) -> Result<(), String> {
     let mut command = hidden_command(executable);
+    append_control_args(&mut command, args);
     command
-        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -2422,6 +2422,81 @@ fn apply_properties_args(location_title: &str, properties: &Value) -> Vec<String
         "-location".to_string(),
         location_title.to_string(),
     ]
+}
+
+/// `quoteWindowsArgument` 的 Rust 版：不含空白/引号原样输出；否则双引号包裹，引号前的反斜杠
+/// 加倍、末尾反斜杠加倍。与 Electron `quoteWindowsArgument` 等价。
+fn quote_windows_argument(value: &str) -> String {
+    if !value.is_empty() && !value.chars().any(|ch| ch.is_whitespace() || ch == '"') {
+        return value.to_string();
+    }
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    let mut backslashes = 0usize;
+    for ch in value.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                for _ in 0..backslashes * 2 + 1 {
+                    quoted.push('\\');
+                }
+                quoted.push('"');
+                backslashes = 0;
+            }
+            other => {
+                for _ in 0..backslashes {
+                    quoted.push('\\');
+                }
+                quoted.push(other);
+                backslashes = 0;
+            }
+        }
+    }
+    for _ in 0..backslashes * 2 {
+        quoted.push('\\');
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// 找到 `-properties` 后面的 `RAW~({...})~END` 所在下标。WE 的 CLI 自己解析这串裸文本；
+/// 如果按普通参数转义，JSON 里的引号会变成 `\"`，WE 解析失败后静默忽略（exit 0）—— 这正是
+/// 用户配置/静音属性曾「命令成功但画面没变」的根因。对应 Electron `wallpaperRawPropertiesIndex`。
+fn wallpaper_raw_properties_index(args: &[String]) -> Option<usize> {
+    let option_index = args.iter().position(|arg| arg == "-properties")?;
+    let raw_index = option_index + 1;
+    let raw = args.get(raw_index)?;
+    if !raw.starts_with("RAW~(") || !raw.ends_with(")~END") {
+        return None;
+    }
+    if raw.contains('\0') || raw.contains('\r') || raw.contains('\n') {
+        return None;
+    }
+    let inner = &raw[5..raw.len() - 5];
+    match serde_json::from_str::<Value>(inner) {
+        Ok(value) if value.is_object() => Some(raw_index),
+        _ => None,
+    }
+}
+
+/// 按 Electron `verbatimWallpaperControlArguments` 的方式给 `Command` 挂参数：
+/// 普通参数用 `quote_windows_argument`，`RAW~(...)~END` 原样透传（不转义引号）。
+#[cfg(windows)]
+fn append_control_args(command: &mut Command, args: &[String]) {
+    use std::os::windows::process::CommandExt;
+    let raw_index = wallpaper_raw_properties_index(args);
+    for (index, argument) in args.iter().enumerate() {
+        if Some(index) == raw_index {
+            command.raw_arg(argument);
+        } else {
+            command.raw_arg(quote_windows_argument(argument));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn append_control_args(command: &mut Command, args: &[String]) {
+    command.args(args);
 }
 
 /// 从项目 manifest 重新分析静音属性：volume 恒为 0，其余取每个 `autoMuted` 属性的
@@ -2582,8 +2657,8 @@ fn start_native_mute_watcher(session_id: String) {
 /// 超时就杀掉控制进程；返回是否以 0 退出。
 fn spawn_control_wait(executable: &str, args: &[String], timeout: Duration) -> bool {
     let mut command = hidden_command(executable);
+    append_control_args(&mut command, args);
     let spawn = command
-        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -5404,5 +5479,37 @@ mod tests {
         assert!(!wallpaper_is_safe_mime(Path::new("a.txt")));
         assert!(!wallpaper_is_safe_mime(Path::new("no-extension")));
         assert!(wallpaper_is_safe_mime(Path::new("a.MP4")));
+    }
+
+    #[test]
+    fn control_arguments_quote_like_electron_and_keep_raw_properties_verbatim() {
+        assert_eq!(quote_windows_argument("plain"), "plain");
+        assert_eq!(quote_windows_argument("a b"), "\"a b\"");
+        assert_eq!(quote_windows_argument("a\"b"), "\"a\\\"b\"");
+        assert_eq!(quote_windows_argument("a b\\"), "\"a b\\\\\"");
+        assert_eq!(quote_windows_argument("a\\\"b"), "\"a\\\\\\\"b\"");
+
+        let args = apply_properties_args(
+            "Mineradio Wallpaper abc",
+            &json!({ "volume": 0, "hrbigb3": false, "newproperty55": "Bilibili/抖音 夜莺Night" }),
+        );
+        assert_eq!(wallpaper_raw_properties_index(&args), Some(3));
+        assert_eq!(args[1], "applyProperties");
+        assert!(args[3].starts_with("RAW~(") && args[3].ends_with(")~END"));
+
+        let no_properties = vec![
+            "-control".to_string(),
+            "closeWallpaper".to_string(),
+            "-location".to_string(),
+            "a b".to_string(),
+        ];
+        assert_eq!(wallpaper_raw_properties_index(&no_properties), None);
+        let malformed = vec![
+            "-properties".to_string(),
+            "RAW~({bad json})~END".to_string(),
+        ];
+        assert_eq!(wallpaper_raw_properties_index(&malformed), None);
+        let non_object = vec!["-properties".to_string(), "RAW~([1,2])~END".to_string()];
+        assert_eq!(wallpaper_raw_properties_index(&non_object), None);
     }
 }
