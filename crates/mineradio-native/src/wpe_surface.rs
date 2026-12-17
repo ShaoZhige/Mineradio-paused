@@ -133,6 +133,12 @@ pub fn park_move_flags() -> u32 {
     (SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOSENDCHANGING | SWP_NOOWNERZORDER).0
 }
 
+/// 停泊并同步尺寸（捕获渲染）：窗口仍留在屏幕外，但按宿主尺寸重排，让 WE 在离屏窗口里
+/// 按新尺寸重渲染；抓帧拿到的就是原生分辨率，而不是启动时那一帧被放大。
+pub fn park_sized_move_flags() -> u32 {
+    (SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_NOOWNERZORDER).0
+}
+
 /// 停泊位置：虚拟桌面右下角再往外 1px（对齐 Electron `parkWindow` 的
 /// `virtualRight - 1 / virtualBottom - 1`），窗口本体落在屏幕外，只留最后一列像素。
 pub fn parked_position(
@@ -185,6 +191,33 @@ pub fn park_source_window(source: isize) -> bool {
             0,
             0,
             windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(park_move_flags()),
+        )
+        .is_ok()
+    }
+}
+
+/// 停泊源窗口并同步成给定尺寸（捕获渲染跟随宿主尺寸用）。
+pub fn park_source_window_sized(source: isize, width: i32, height: i32) -> bool {
+    if source == 0 {
+        return false;
+    }
+    let (x, y) = unsafe {
+        parked_position(
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    };
+    unsafe {
+        SetWindowPos(
+            HWND(source as *mut core::ffi::c_void),
+            Some(HWND_BOTTOM),
+            x,
+            y,
+            width.max(1),
+            height.max(1),
+            windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(park_sized_move_flags()),
         )
         .is_ok()
     }
@@ -547,6 +580,13 @@ impl WpeSurface {
         self.inner.corner_radius.load(Ordering::SeqCst)
     }
 
+    /// 切换源窗口跟随方式：
+    /// - `false`（DWM 缩略图模式）：源窗口跟着宿主矩形/尺寸走，缩略图 1:1；
+    /// - `true`（捕获渲染模式）：源窗口留在屏幕外，按宿主尺寸离屏重排。
+    pub fn set_park_source(&self, park: bool) {
+        self.inner.park_source.store(park, Ordering::SeqCst);
+    }
+
     /// 更新不透明度/缩放/平移。跟随线程会在下一 tick 调 `DwmUpdateThumbnailProperties`。
     pub fn update_visual(&self, visual: Visual) {
         if let Ok(mut current) = self.inner.visual.lock() {
@@ -835,7 +875,7 @@ fn pump_messages() {
 fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbnail: Thumbnail) {
     let host_hwnd = raw_hwnd(host);
     let source_hwnd = raw_hwnd(source);
-    let park_source = inner.park_source.load(Ordering::SeqCst);
+    let mut park_source: bool;
     let mut last_rect: Option<Rect> = None;
     let mut shown = true;
     let mut parked = false;
@@ -858,6 +898,7 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
         let minimized = unsafe { IsIconic(host_hwnd).as_bool() };
         let host_visible = unsafe { IsWindowVisible(host_hwnd).as_bool() };
         let want_visible = inner.visible.load(Ordering::SeqCst) && !minimized && host_visible;
+        park_source = inner.park_source.load(Ordering::SeqCst);
         let visual = inner.visual();
         let opacity = visual.opacity_u8();
         let destination = visual.destination(rect.width(), rect.height());
@@ -895,12 +936,14 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
             let updated_now = thumbnail.update(Some(destination), None, Some(opacity), Some(true));
             updated = updated_now;
             if park_source {
-                // 源窗口挪到屏幕外：只留 DWM 缩略图在屏幕上，避免 WE 窗口本体
-                // 和缩略图重复绘制（用户看到的“壁纸浮在软件前面”）。
-                if size_changed || ticks.is_multiple_of(ZORDER_REASSERT_TICKS) {
-                    let _ = park_source_window(source);
+                // 捕获渲染：源窗口留在屏幕外并按宿主尺寸重排，WE 在离屏窗口里按新尺寸
+                // 重渲染，抓帧拿到的就是原生分辨率（不随窗口变化拉伸糊掉）。
+                if size_changed || parked || ticks.is_multiple_of(ZORDER_REASSERT_TICKS) {
+                    let _ = park_source_window_sized(source, width, height);
                 }
-            } else if size_changed || ticks.is_multiple_of(ZORDER_REASSERT_TICKS) {
+            } else if size_changed || parked || ticks.is_multiple_of(ZORDER_REASSERT_TICKS) {
+                // DWM 模式：源窗口跟着宿主矩形和尺寸走（Electron `FollowHost` 同款），
+                // 缩略图按 1:1 裁出来，不放大不裁切；源窗口压在 surface 下方不可见。
                 unsafe {
                     let _ = SetWindowPos(
                         source_hwnd,
@@ -945,9 +988,13 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
                 }
                 shown = false;
             }
-            if park_source && (!parked || ticks.is_multiple_of(ZORDER_REASSERT_TICKS)) {
-                // 隐藏时也停泊，防止 WE 窗口本体留在桌面上。
-                let _ = park_source_window(source);
+            if !parked || ticks.is_multiple_of(ZORDER_REASSERT_TICKS) {
+                // 隐藏/最小化时也停泊（并同步尺寸），防止 WE 窗口本体留在桌面上。
+                if park_source {
+                    let _ = park_source_window_sized(source, width, height);
+                } else {
+                    let _ = park_source_window(source);
+                }
                 if !parked {
                     inner.set_source_parked(true);
                     parked = true;
@@ -1039,6 +1086,21 @@ mod tests {
         let source_flags = source_move_flags();
         assert_ne!(source_flags & 0x0000_0400, 0); // NOSENDCHANGING
         assert_ne!(source_flags & 0x0000_0200, 0); // NOOWNERZORDER
+    }
+
+    #[test]
+    fn parked_source_keeps_size_and_hides_off_screen() {
+        // 停泊只移位置：SWP_NOSIZE 必须不设，否则源窗保持启动尺寸，全屏/小窗后 DWM 缩略图只能拉伸。
+        let flags = park_sized_move_flags();
+        assert_eq!(flags & 0x0000_0001, 0); // SWP_NOSIZE 不设
+        assert_eq!(flags & 0x0000_0002, 0); // SWP_NOMOVE 不设
+        assert_eq!(flags & 0x0000_0004, 0); // SWP_NOZORDER 不设（停泊窗也要压到底）
+        assert_ne!(flags & 0x0000_0010, 0); // SWP_NOACTIVATE
+        let pos = parked_position(0, 0, 1920, 1080);
+        assert_eq!((pos.0, pos.1), (1919, 1079));
+        // 负起点/零尺寸按至少 1px 处理，不越过桌面边界。
+        assert_eq!(parked_position(-1920, -1080, 1920, 1080), (-1, -1));
+        assert_eq!(parked_position(0, 0, 0, 0), (0, 0));
     }
 
     #[test]

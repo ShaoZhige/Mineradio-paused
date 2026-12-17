@@ -66,7 +66,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use jpeg_encoder::{ColorType, Encoder};
+use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
@@ -324,7 +324,10 @@ pub fn encode_jpeg(rgb: &[u8], width: u32, height: u32, quality: u8) -> Result<V
     }
     let quality = quality.clamp(1, 100);
     let mut out = Vec::new();
-    let encoder = Encoder::new(&mut out, quality);
+    let mut encoder = Encoder::new(&mut out, quality);
+    // 4:2:0 色度抽样：抓帧是 1280x800 的实时视频流，4:4:4 的纯 Rust 编码约 65ms/帧，
+    // 4:2:0 能砍掉一半以上编码耗时，观感与 Electron worker 的 GDI+ JPEG(q70) 一致。
+    encoder.set_sampling_factor(SamplingFactor::R_4_2_0);
     encoder
         .encode(&rgb[..expected], w, h, ColorType::Rgb)
         .map_err(|e| format!("jpeg-encoder 编码失败：{e}"))?;

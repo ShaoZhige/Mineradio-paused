@@ -3235,6 +3235,11 @@ fn session_json(session: &Session) -> Value {
     } else {
         "dwm-thumbnail"
     };
+    let capture_stats = session
+        .capture
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|capture| capture.stats()));
     let mut value = json!({
         "ok": true,
         "active": true,
@@ -3264,6 +3269,20 @@ fn session_json(session: &Session) -> Value {
     value["dwmSurfaceHwnd"] = json!(surface_window_id);
     value["dwmSurfaceRegisterResult"] = json!(register_result);
     value["dwmSurfaceLastError"] = json!(last_error);
+    value["captureStats"] = match capture_stats {
+        Some(stats) => json!({
+            "framesPublished": stats.frames_published,
+            "framesSkipped": stats.frames_skipped,
+            "clientConnections": stats.client_connections,
+            "framesSent": stats.frames_sent,
+            "lastWidth": stats.last_width,
+            "lastHeight": stats.last_height,
+            "lastJpegBytes": stats.last_jpeg_bytes,
+            "lastGrabUs": stats.last_grab_us,
+            "lastEncodeUs": stats.last_encode_us,
+        }),
+        None => Value::Null,
+    };
     value["dwmSurfaceFollowTicks"] = json!(follow_ticks);
     value["dwmSurfaceDestination"] = surface_destination.unwrap_or(Value::Null);
     value["captureStreamUrl"] = json!(capture_stream_url.clone().unwrap_or_default());
@@ -3527,6 +3546,9 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
             };
             let radius = host_corner_radius(host_hwnd, wallpaper_mode, desktop_mode_pinned);
             surface.set_corner_radius(radius);
+            // DWM 模式：源窗口跟宿主跟随（1:1 缩略图）；捕获模式：源窗口离屏但按宿主
+            // 尺寸重排（抓帧保持原生分辨率）。
+            surface.set_park_source(capture_render);
             let mut ready_session = session;
             ready_session.child_hwnd = child_hwnd;
             ready_session.embedded = false;
