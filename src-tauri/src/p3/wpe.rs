@@ -59,7 +59,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use tauri::http::{header, Request, Response, StatusCode, Uri};
 
@@ -3146,6 +3146,9 @@ struct Session {
     audio_mute_command_count: u32,
     /// 最近一次成功下发的静音属性 JSON（用于去重/日志）。
     mute_payload_key: String,
+    /// 从 Wallpaper Engine `config.json` 读到的用户属性（已按 manifest 描述符过滤）。
+    /// 与静音属性合并后由同一条 `applyProperties` 下发；空表示没有可回放的配置。
+    user_properties: Map<String, Value>,
     /// 当前应用在合成层上的圆角半径（物理像素，0 = 直角）。
     corner_radius: u32,
     visual: VisualState,
@@ -3298,6 +3301,7 @@ fn session_json(session: &Session) -> Value {
     value["audioMuted"] = json!(session.audio_muted);
     value["audioPropertySuppressed"] = json!(session.audio_muted);
     value["audioMuteCommandCount"] = json!(session.audio_mute_command_count);
+    value["userPropertyCount"] = json!(session.user_properties.len());
     value["silentStageApplied"] = json!(false);
     value["stagedAudioPropertyCount"] = json!(0);
     value["sceneAudioPatched"] = json!(false);
@@ -3419,6 +3423,32 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
         Ok(executable) => executable,
         Err(error) => return json!({ "ok": false, "error": error, "sessionId": "" }),
     };
+    // 用户在 Wallpaper Engine 界面里调过的属性保存在引擎目录的 config.json 里，命令行启动
+    // 不会读它们；这里按项目 manifest 的属性描述符过滤后，随静音属性一起下发。读取失败只
+    // 影响观感，不阻断启动（与 Electron 版 `_loadUserProperties` 一致）。
+    let descriptors = native
+        .get("properties")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let user_props = mineradio_native::wpe_user_props::load_scene_user_properties(
+        &executable,
+        &value_str(&native, "scenePackage"),
+        &value_str(&native, "projectFile"),
+        &descriptors,
+    );
+    crate::log_app(
+        "wpe-user-properties",
+        mineradio_log::Fields::new()
+            .str("for", id.clone())
+            .str("configFile", user_props.config_file.clone())
+            .str("matchedPath", user_props.matched_path.clone())
+            .str("monitor", user_props.monitor.clone())
+            .str("user", user_props.user.clone())
+            .num("saved", user_props.saved_count as i64)
+            .num("applied", user_props.properties.len() as i64)
+            .opt_str("error", user_props.error.clone()),
+    );
     let session_id = random_hex(SESSION_ID_HEX_CHARS / 2);
     let location_title = format!("Mineradio Wallpaper {session_id}");
 
@@ -3481,6 +3511,7 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
         audio_muted: false,
         audio_mute_command_count: 0,
         mute_payload_key: String::new(),
+        user_properties: user_props.properties.clone(),
         corner_radius: 0,
         visual: VisualState::default(),
         pointer: None,
@@ -3594,11 +3625,18 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
                 }
             }
             // 默认静音：所有引擎壁纸启动后立刻把音频属性压成静音（Electron 的默认行为）。
+            // 用户属性先放、静音属性后放：同名键（尤其 volume）永远以静音为准。
+            let mute_map = mute_properties_for_id(&id);
+            let mute_map = mute_map.as_object().cloned().unwrap_or_default();
+            let merged_properties = mineradio_native::wpe_user_props::build_scene_property_payload(
+                &mute_map,
+                &ready_session.user_properties,
+            );
             start_audio_mute_worker(
                 session_id.clone(),
                 location_title.clone(),
                 executable.clone(),
-                mute_properties_for_id(&id),
+                merged_properties,
             );
             let mut result = session_json(&ready_session);
             result["capturePrepared"] = json!(true);
@@ -4883,6 +4921,7 @@ mod tests {
             audio_muted: false,
             audio_mute_command_count: 0,
             mute_payload_key: String::new(),
+            user_properties: Map::new(),
             corner_radius: 0,
             visual: VisualState::default(),
             pointer: None,
