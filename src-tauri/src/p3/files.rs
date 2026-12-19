@@ -4001,7 +4001,14 @@ mod tests {
     fn temp_dir(tag: &str) -> PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let directory = std::env::temp_dir().join(format!(
+        // `std::env::temp_dir()` 读的是 TEMP 环境变量：GitHub Windows runner 上它是 8.3
+        // 短路径（`C:\Users\RUNNER~1\...`），而库里记录的 audioPath 走 absolute_path →
+        // canonicalize 成长路径（`C:\Users\runneradmin\...`）。watcher 根目录来自 audioPath，
+        // 两者直接比较会在 CI 上假失败。先把临时根 canonicalize 成与库一致的形态。
+        let temp_root = strip_verbatim(
+            fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir()),
+        );
+        let directory = temp_root.join(format!(
             "mineradio-p3-files-{tag}-{}-{unique}-{}",
             std::process::id(),
             now_ms_u64()
