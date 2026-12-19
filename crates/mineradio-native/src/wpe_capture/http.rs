@@ -2,14 +2,14 @@
 //!
 //! 路由与报文拼接是纯函数（可单测）；socket 读写、连接登记与停止清理都在这里。
 
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, IoSlice, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::frame::{frame_part, sleep_until, Shared};
+use super::frame::{push_frame_header, sleep_until, Shared};
 
 // ---------------------------------------------------------------------------
 // HTTP / 流常量（与 Electron 版 wallpaper-engine-capture-worker.js 对齐）
@@ -271,6 +271,8 @@ fn stream_frames(stream: &TcpStream, shared: &Shared, fps: u32) {
     let interval = Duration::from_secs_f64(1.0 / f64::from(fps.max(1)));
     let mut last_seq: u64 = 0;
     let mut next_send = Instant::now();
+    // 复用同一段 multipart 头缓冲（~96 字节），每帧只做长度数字替换；JPEG 本体零拷贝发送。
+    let mut header = Vec::with_capacity(128);
     loop {
         if shared.is_stopped() {
             break;
@@ -293,13 +295,64 @@ fn stream_frames(stream: &TcpStream, shared: &Shared, fps: u32) {
         if shared.is_stopped() {
             break;
         }
-        let part = frame_part(&frame.jpeg);
-        if write_all(stream, &part).is_err() {
+        header.clear();
+        push_frame_header(&mut header, frame.jpeg.len());
+        if write_frame(stream, &header, &frame.jpeg).is_err() {
             break; // 客户端断开/写超时：结束本连接 worker，等下一个连接。
         }
         shared.stats.frames_sent.fetch_add(1, Ordering::Relaxed);
         last_seq = frame.seq;
         next_send = Instant::now() + interval;
+    }
+}
+
+/// 零拷贝写一帧 MJPEG：`header + jpeg + "\r\n"` 三段用 `write_vectored` 发出，不复制 JPEG。
+///
+/// 线上字节与 `frame_part(jpeg)` 完全一致（`--frame\r\n...\r\n\r\n<jpeg>\r\n`）。循环处理
+/// partial write / `Interrupted`；Windows 上 `TcpStream::write_vectored` 走 `WSASend` 聚集写，
+/// 即使系统只消费了第一段，下一轮也会从尚未写完的 IoSlice 继续。`write_all` 的 2s 写超时同样生效。
+fn write_frame(stream: &TcpStream, header: &[u8], jpeg: &[u8]) -> io::Result<()> {
+    const CRLF: &[u8] = b"\r\n";
+    let mut writer = stream;
+    let mut header_offset = 0usize;
+    let mut jpeg_offset = 0usize;
+    let mut crlf_offset = 0usize;
+    loop {
+        let slices = [
+            IoSlice::new(&header[header_offset..]),
+            IoSlice::new(&jpeg[jpeg_offset..]),
+            IoSlice::new(&CRLF[crlf_offset..]),
+        ];
+        let Some(start) = slices.iter().position(|slice| !slice.is_empty()) else {
+            return Ok(());
+        };
+        match writer.write_vectored(&slices[start..]) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    ErrorKind::WriteZero,
+                    "failed to write whole frame",
+                ));
+            }
+            Ok(written) => {
+                // write_vectored 可能跨段只写了一部分：按 header → jpeg → CRLF 顺序扣减。
+                let mut remaining = written;
+                for (offset, len) in [
+                    (&mut header_offset, header.len()),
+                    (&mut jpeg_offset, jpeg.len()),
+                    (&mut crlf_offset, CRLF.len()),
+                ] {
+                    if remaining == 0 {
+                        break;
+                    }
+                    let available = len.saturating_sub(*offset);
+                    let take = remaining.min(available);
+                    *offset += take;
+                    remaining -= take;
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
     }
 }
 

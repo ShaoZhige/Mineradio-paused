@@ -13,11 +13,13 @@
 //! 游戏模式：HKCU 注册表）。纯逻辑（归一化、格式化、游戏模式映射、日志清洗）
 //! 放在下面并带单测。
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -135,14 +137,18 @@ impl CacheSettings {
 
 #[derive(Clone, Debug)]
 struct CachePaths {
-    user_data: PathBuf,
     /// Electron 的 `app.getPath('sessionData')` 默认就是 userData。
     chromium_session: PathBuf,
     /// `INITIAL_CACHE_SETTINGS.nativePath`：进程启动时确定的原生助手临时目录。
     initial_native: PathBuf,
 }
 
-static CACHE_PATHS: OnceLock<CachePaths> = OnceLock::new();
+/// 首次观察到的「进程启动时生效」的缓存路径，用于计算 `restartRequired`。
+///
+/// 生产环境只有一个 `userData`；按 `user_data` 建表是为了让单测里多个互不相关的临时
+/// `userData` 并行运行时各自保留自己的初始快照，互不污染（原先单个 `OnceLock` 会被
+/// 先跑的测试占住，导致后跑测试的 `restartRequired` 误判为 false）。
+static CACHE_PATHS: OnceLock<Mutex<HashMap<PathBuf, CachePaths>>> = OnceLock::new();
 
 fn cache_fallback_root(user_data: &Path) -> PathBuf {
     user_data.join("cache-fallback")
@@ -212,18 +218,24 @@ fn write_cache_settings(user_data: &Path, root: &Path) -> Result<(), String> {
 }
 
 fn cache_paths_for(user_data: &Path) -> CachePaths {
-    if let Some(existing) = CACHE_PATHS.get() {
-        if existing.user_data == user_data {
-            return existing.clone();
-        }
+    let cache = CACHE_PATHS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(existing) = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(user_data)
+        .cloned()
+    {
+        return existing;
     }
     let settings = ensure_cache_dirs(read_cache_settings(user_data), user_data);
     let paths = CachePaths {
-        user_data: user_data.to_path_buf(),
         chromium_session: chromium_session_path(&settings),
         initial_native: settings.native_path.clone(),
     };
-    let _ = CACHE_PATHS.set(paths.clone());
+    cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(user_data.to_path_buf(), paths.clone());
     paths
 }
 
@@ -308,6 +320,78 @@ fn cache_snapshot(user_data: &Path) -> Value {
             "totalManagedBytes": total_managed_bytes,
         },
     })
+}
+
+/// `get_cache_settings` 目录占用统计的缓存时长：递归遍历 lyrics/chromium/beatmaps/WPE/
+/// 整个 userData 五棵树（userData 还把它们再算一遍）在缓存目录很大时会明显卡设置页。
+/// 2.5s 内重复调用直接返回上次快照；设置文件指纹变化或 `set_cache_settings` 成功后立即失效。
+const CACHE_SNAPSHOT_TTL: Duration = Duration::from_millis(2500);
+
+#[derive(Clone, PartialEq, Eq)]
+struct CacheSnapshotKey {
+    user_data: PathBuf,
+    beat_cache_dir: Option<PathBuf>,
+    settings_fingerprint: Option<(u64, u128)>,
+}
+
+struct CachedCacheSnapshot {
+    key: CacheSnapshotKey,
+    built_at: Instant,
+    value: Value,
+}
+
+static CACHE_SNAPSHOT_CACHE: OnceLock<Mutex<Option<CachedCacheSnapshot>>> = OnceLock::new();
+
+fn cache_snapshot_key(user_data: &Path) -> CacheSnapshotKey {
+    let settings_fingerprint = fs::metadata(user_data.join(CACHE_SETTINGS_FILE))
+        .ok()
+        .and_then(|metadata| {
+            let modified = metadata.modified().ok()?;
+            let since_epoch = modified
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            Some((metadata.len(), since_epoch.as_nanos()))
+        });
+    CacheSnapshotKey {
+        user_data: user_data.to_path_buf(),
+        beat_cache_dir: env_path("MINERADIO_BEAT_CACHE_DIR"),
+        settings_fingerprint,
+    }
+}
+
+fn invalidate_cache_snapshot_cache() {
+    if let Some(cache) = CACHE_SNAPSHOT_CACHE.get() {
+        *cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
+/// 带 TTL 的 `get_cache_settings` 快照：同一 key（userData + beat 缓存环境变量 + 设置文件
+/// 大小/mtime 指纹）在 [`CACHE_SNAPSHOT_TTL`] 内复用上次结果；过期/变更则重新统计。
+fn cached_cache_snapshot(user_data: &Path) -> Value {
+    let key = cache_snapshot_key(user_data);
+    let now = Instant::now();
+    if let Some(cache) = CACHE_SNAPSHOT_CACHE.get() {
+        let guard = cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = guard.as_ref() {
+            if entry.key == key && now.duration_since(entry.built_at) < CACHE_SNAPSHOT_TTL {
+                return entry.value.clone();
+            }
+        }
+    }
+    let value = cache_snapshot(user_data);
+    let cache = CACHE_SNAPSHOT_CACHE.get_or_init(|| Mutex::new(None));
+    *cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(CachedCacheSnapshot {
+        key,
+        built_at: now,
+        value: value.clone(),
+    });
+    value
 }
 
 fn set_cache_root(user_data: &Path, root_value: &str) -> Result<Value, String> {
@@ -1781,7 +1865,7 @@ fn gm_delete_root(root_subkey: &str) {
 #[tauri::command]
 pub fn get_cache_settings() -> Value {
     let user_data = crate::storage::data_root_or_temp();
-    cache_snapshot(&user_data)
+    cached_cache_snapshot(&user_data)
 }
 
 /// channel: mineradio-cache-set-settings（JS 传入 `{rootPath}`）
@@ -1793,7 +1877,10 @@ pub fn set_cache_settings(root_path: Option<Value>) -> Value {
         .map(js_string_or_empty)
         .unwrap_or_default();
     match set_cache_root(&user_data, &root) {
-        Ok(snapshot) => snapshot,
+        Ok(snapshot) => {
+            invalidate_cache_snapshot_cache();
+            snapshot
+        }
         Err(_) => json!({ "ok": false, "error": "CACHE_SETTINGS_WRITE_FAILED" }),
     }
 }
@@ -2202,6 +2289,44 @@ mod tests {
         assert_eq!(iso_timestamp(0), "1970-01-01T00:00:00.000Z");
         assert_eq!(iso_timestamp(1_700_000_000_123), "2023-11-14T22:13:20.123Z");
         assert_eq!(iso_timestamp(-1), "1969-12-31T23:59:59.999Z");
+    }
+
+    #[test]
+    fn cached_cache_settings_reuses_snapshot_and_invalidates_on_settings_change() {
+        let user_data = temp_user_data("cache-ttl");
+        let first = cached_cache_snapshot(&user_data);
+        assert_eq!(first["ok"], json!(true));
+        let initial_lyrics = first["usage"]["lyricsBytes"].as_u64().expect("lyricsBytes");
+        let lyrics_dir = user_data.join("cache").join("lyrics");
+        fs::create_dir_all(&lyrics_dir).expect("建 lyrics 目录");
+        fs::write(lyrics_dir.join("cached.bin"), vec![7u8; 4096]).expect("写入缓存文件");
+        let cached = cached_cache_snapshot(&user_data);
+        assert_eq!(
+            cached["usage"]["lyricsBytes"].as_u64(),
+            Some(initial_lyrics),
+            "TTL 内应命中缓存，不重新遍历目录"
+        );
+        invalidate_cache_snapshot_cache();
+        let refreshed = cached_cache_snapshot(&user_data);
+        let refreshed_lyrics = refreshed["usage"]["lyricsBytes"]
+            .as_u64()
+            .expect("lyricsBytes");
+        assert!(refreshed_lyrics >= initial_lyrics + 4096);
+
+        // 设置文件变化（大小或 mtime 指纹变化）无需手动失效也会在下次调用重算。
+        let custom_root = user_data.join("custom-cache-root");
+        fs::create_dir_all(&custom_root).expect("建自定义缓存根");
+        fs::write(
+            user_data.join(CACHE_SETTINGS_FILE),
+            json!({ "version": 1, "rootPath": custom_root }).to_string(),
+        )
+        .expect("写设置");
+        let changed = cached_cache_snapshot(&user_data);
+        assert_eq!(
+            changed["settings"]["rootPath"].as_str(),
+            Some(custom_root.to_string_lossy().as_ref())
+        );
+        let _ = fs::remove_dir_all(&user_data);
     }
 
     #[test]

@@ -2,13 +2,49 @@
 
 use std::fmt;
 use std::net::{Shutdown, TcpStream};
+use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::http::STREAM_BOUNDARY;
 
-/// 一帧不可变快照：JPEG 字节用 `Arc<[u8]>` 共享，`clone()` 很便宜（只加引用计数）。
+/// 一帧 JPEG 字节的所有权包装：`Arc<Vec<u8>>`，由 `Vec<u8>` 零拷贝构造。
+///
+/// 旧实现用 `Arc<[u8]>`，`Arc::from(Vec<u8>)` 会把整段 JPEG 再复制一遍才交给共享帧槽；
+/// 改成 `Arc<Vec<u8>>` 只移动 24 字节的 Vec 头。实现 `Deref<Target = [u8]>` 与 `AsRef<[u8]>`，
+/// 现有 `frame.jpeg.len() / jpeg_dimensions(&frame.jpeg) / std::fs::write(..., &frame.jpeg)`
+/// 等按字节切片使用的代码无需改动。
+#[derive(Clone)]
+pub struct JpegBytes(Arc<Vec<u8>>);
+
+impl JpegBytes {
+    /// 零拷贝接管一段 JPEG 缓冲（等价于旧 `Arc::from(jpeg)`，但不复制字节）。
+    pub(super) fn from_vec(jpeg: Vec<u8>) -> Self {
+        Self(Arc::new(jpeg))
+    }
+
+    /// JPEG 字节切片。
+    pub fn as_slice(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+impl Deref for JpegBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+impl AsRef<[u8]> for JpegBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+/// 一帧不可变快照：JPEG 字节用 [`JpegBytes`] 共享，`clone()` 很便宜（只加引用计数）。
 #[derive(Clone)]
 pub struct Frame {
     /// 递增序号，从 1 开始；`latest` 被覆盖时序号仍然单调增加，调用方可用它判断「有没有新帧」。
@@ -18,7 +54,7 @@ pub struct Frame {
     /// 抓帧时源窗口客户区高度（像素）。
     pub height: u32,
     /// 完整 JPEG（SOI `FF D8` 开头、EOI `FF D9` 结尾）。
-    pub jpeg: Arc<[u8]>,
+    pub jpeg: JpegBytes,
     /// 开始抓这一帧（调用 `PrintWindow` 前）的时刻。
     pub captured_at: Instant,
 }
@@ -66,14 +102,21 @@ pub struct CaptureStats {
     pub last_encode_us: u32,
 }
 
-/// 拼一帧的 multipart 片段（与 Electron worker 的 `--frame\r\ncontent-type: image/jpeg\r\ncontent-length: N\r\n\r\n<bytes>\r\n` 一致）。
-pub fn frame_part(jpeg: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(jpeg.len() + 96);
+/// 把一帧的 multipart 头写入 `out`（`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: N\r\n\r\n`）。
+///
+/// [`frame_part`] 与 MJPEG 零拷贝发送路径共用这一份拼接逻辑，保证线上字节完全一致。
+pub(super) fn push_frame_header(out: &mut Vec<u8>, jpeg_len: usize) {
     out.extend_from_slice(b"--");
     out.extend_from_slice(STREAM_BOUNDARY.as_bytes());
     out.extend_from_slice(b"\r\nContent-Type: image/jpeg\r\nContent-Length: ");
-    out.extend_from_slice(jpeg.len().to_string().as_bytes());
+    out.extend_from_slice(jpeg_len.to_string().as_bytes());
     out.extend_from_slice(b"\r\n\r\n");
+}
+
+/// 拼一帧的 multipart 片段（与 Electron worker 的 `--frame\r\ncontent-type: image/jpeg\r\ncontent-length: N\r\n\r\n<bytes>\r\n` 一致）。
+pub fn frame_part(jpeg: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(jpeg.len() + 96);
+    push_frame_header(&mut out, jpeg.len());
     out.extend_from_slice(jpeg);
     out.extend_from_slice(b"\r\n");
     out
@@ -163,7 +206,7 @@ impl Shared {
             seq,
             width,
             height,
-            jpeg: Arc::from(jpeg),
+            jpeg: JpegBytes::from_vec(jpeg),
             captured_at,
         };
         *lock_latest(self) = Some(frame);

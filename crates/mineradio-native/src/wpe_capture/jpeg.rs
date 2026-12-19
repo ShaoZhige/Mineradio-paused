@@ -33,7 +33,10 @@ pub fn encode_jpeg(rgb: &[u8], width: u32, height: u32, quality: u8) -> Result<V
         ));
     }
     let quality = quality.clamp(1, 100);
-    let mut out = Vec::new();
+    // 预留输出容量，避免编码过程中多次 realloc + memcpy（只影响容量，字节完全不变）。
+    // 1280x800 的 q70 4:2:0 输出约 80–100KB；expected/24 ≈ 128KB。上限 4MB 防止超大帧过度预留。
+    let reserve = (expected / 24).clamp(4 * 1024, 4 * 1024 * 1024);
+    let mut out = Vec::with_capacity(reserve);
     let mut encoder = Encoder::new(&mut out, quality);
     // 4:2:0 色度抽样：抓帧是 1280x800 的实时视频流，4:4:4 的纯 Rust 编码约 65ms/帧，
     // 4:2:0 能砍掉一半以上编码耗时，观感与 Electron worker 的 GDI+ JPEG(q70) 一致。

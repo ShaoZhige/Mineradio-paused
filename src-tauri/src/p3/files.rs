@@ -23,14 +23,14 @@
 //!
 //! 监听器没有 `notify` 依赖（Cargo.toml 禁改），用轮询：见 `LOCAL_LIBRARY_WATCH_POLL_INTERVAL`。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Mutex, OnceLock};
-use std::time::{Duration, UNIX_EPOCH};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -1418,14 +1418,6 @@ struct Library {
     records: Vec<Map<String, Value>>,
 }
 
-impl Library {
-    fn find(&self, id: &str) -> Option<&Map<String, Value>> {
-        self.records
-            .iter()
-            .find(|record| map_str(record, "id") == id)
-    }
-}
-
 fn new_library(media_token: Option<String>) -> Library {
     Library {
         media_token: media_token
@@ -1562,18 +1554,129 @@ fn record_from_source(source: &Value, covers_directory: &Path) -> Option<Map<Str
     Some(record)
 }
 
-fn load_library(base: &Path) -> Library {
-    let path = index_path(base);
-    let Ok(metadata) = fs::metadata(&path) else {
-        return new_library(None);
-    };
-    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_LIBRARY_INDEX_BYTES {
-        return new_library(None);
+// ---------------------------------------------------------------------------
+// 曲库索引缓存（性能优化，语义与每次从磁盘重读完全一致）
+// ---------------------------------------------------------------------------
+//
+// 旧实现每次 list / media / lyric / watcher tick / import / remove 都把整份索引
+// （1 万首约 4.5MB）重新读盘、serde 解析、逐条 record_from_source（每条还要 canonicalize）。
+// 曲库播放列表可能每秒都调 listLocalMusicLibrary，media 请求更是每个音频 Range 请求一次，
+// 这样每个请求都要几百毫秒到一秒。
+//
+// 这里按索引文件的 (exists, len, mtime) 指纹缓存解析好的内存库；指纹一变（外部改写、其他
+// 实例写入、原子替换）就重读。写路径 `save_library_owned` 成功后直接把刚写的库装回缓存。
+// 命中时 `load_library_cached` 只是一次 metadata + 一次哈希表查找。
+
+/// 曲库索引缓存条目上限（正常只有一个 data root；测试会为每个用例建不同 base）。
+const LIBRARY_CACHE_CAPACITY: usize = 16;
+/// 目录存在性缓存：目录 mtime 变化（增删/改名）立即失效；TTL 只是给不维护目录 mtime 的
+/// 文件系统兜底，保证最坏情况下 5 秒内可见（与 watcher 轮询间隔一致）。
+const EXISTENCE_CACHE_TTL: Duration = Duration::from_secs(5);
+const EXISTENCE_CACHE_CAPACITY: usize = 1024;
+/// 目录缓存只对「mtime 已至少 2 秒没动」的目录启用（原因见 `directory_mtime_state`）。
+const STABLE_DIRECTORY_AGE: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct IndexFingerprint {
+    exists: bool,
+    len: u64,
+    modified_ns: u128,
+}
+
+fn index_fingerprint(path: &Path) -> IndexFingerprint {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => IndexFingerprint {
+            exists: true,
+            len: metadata.len(),
+            modified_ns: metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0),
+        },
+        _ => IndexFingerprint {
+            exists: false,
+            len: 0,
+            modified_ns: 0,
+        },
     }
-    let Ok(text) = fs::read_to_string(&path) else {
-        return new_library(None);
-    };
-    let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
+}
+
+struct CachedLibrary {
+    fingerprint: IndexFingerprint,
+    library: Library,
+    by_id: HashMap<String, usize>,
+}
+
+impl CachedLibrary {
+    fn find(&self, id: &str) -> Option<&Map<String, Value>> {
+        self.by_id
+            .get(id)
+            .and_then(|index| self.library.records.get(*index))
+    }
+}
+
+fn build_id_index(records: &[Map<String, Value>]) -> HashMap<String, usize> {
+    let mut by_id: HashMap<String, usize> = HashMap::with_capacity(records.len());
+    for (index, record) in records.iter().enumerate() {
+        by_id
+            .entry(map_str(record, "id").to_string())
+            .or_insert(index);
+    }
+    by_id
+}
+
+struct CachedLibrarySlot {
+    cached: Arc<CachedLibrary>,
+    last_used: u64,
+}
+
+#[derive(Default)]
+struct LibraryCache {
+    slots: HashMap<String, CachedLibrarySlot>,
+    clock: u64,
+}
+
+static LIBRARY_CACHE: OnceLock<Mutex<LibraryCache>> = OnceLock::new();
+
+fn library_cache() -> &'static Mutex<LibraryCache> {
+    LIBRARY_CACHE.get_or_init(|| Mutex::new(LibraryCache::default()))
+}
+
+fn lock_library_cache() -> std::sync::MutexGuard<'static, LibraryCache> {
+    library_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn install_cached_library(
+    cache: &mut LibraryCache,
+    key: String,
+    cached: Arc<CachedLibrary>,
+    clock: u64,
+) {
+    if cache.slots.len() >= LIBRARY_CACHE_CAPACITY && !cache.slots.contains_key(&key) {
+        if let Some(oldest) = cache
+            .slots
+            .iter()
+            .min_by_key(|(_, slot)| slot.last_used)
+            .map(|(slot_key, _)| slot_key.clone())
+        {
+            cache.slots.remove(&oldest);
+        }
+    }
+    cache.slots.insert(
+        key,
+        CachedLibrarySlot {
+            cached,
+            last_used: clock,
+        },
+    );
+}
+
+fn parse_library_text(text: &str, base: &Path) -> Library {
+    let Ok(parsed) = serde_json::from_str::<Value>(text) else {
         return new_library(None);
     };
     if parsed.get("version").and_then(Value::as_u64) != Some(LOCAL_LIBRARY_VERSION) {
@@ -1601,25 +1704,123 @@ fn load_library(base: &Path) -> Library {
     library
 }
 
-fn save_library(base: &Path, library: &Library) -> Result<(), String> {
-    fs::create_dir_all(base).map_err(|error| error.to_string())?;
-    let payload = json!({
-        "version": LOCAL_LIBRARY_VERSION,
-        "updatedAt": now_ms_u64(),
-        "mediaToken": library.media_token,
-        "records": library.records,
+fn read_library_from_disk(path: &Path, base: &Path) -> Library {
+    let Ok(metadata) = fs::metadata(path) else {
+        return new_library(None);
+    };
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_LIBRARY_INDEX_BYTES {
+        return new_library(None);
+    }
+    let Ok(text) = fs::read_to_string(path) else {
+        return new_library(None);
+    };
+    parse_library_text(&text, base)
+}
+
+fn load_library_cached(base: &Path) -> Arc<CachedLibrary> {
+    let path = index_path(base);
+    let key = path_identity(base);
+    let mut cache = lock_library_cache();
+    cache.clock += 1;
+    let clock = cache.clock;
+    let fingerprint = index_fingerprint(&path);
+    if let Some(slot) = cache.slots.get_mut(&key) {
+        if slot.cached.fingerprint == fingerprint {
+            slot.last_used = clock;
+            return Arc::clone(&slot.cached);
+        }
+    }
+    // 缓存未命中（首次/外部改动）：重读；只有「读前/读后指纹一致」的版本才入缓存，
+    // 避免把读到一半的旧内容挂在新指纹上。最多重试 3 次，仍不稳定就返回未缓存的版本。
+    let mut built: Option<(Library, IndexFingerprint)> = None;
+    let mut latest_fingerprint = fingerprint;
+    for _ in 0..3 {
+        let before = index_fingerprint(&path);
+        let library = read_library_from_disk(&path, base);
+        let after = index_fingerprint(&path);
+        latest_fingerprint = after;
+        if before == after {
+            built = Some((library, after));
+            break;
+        }
+    }
+    let (library, stable_fingerprint, cacheable) = match built {
+        Some((library, stable)) => (library, stable, true),
+        None => (
+            read_library_from_disk(&path, base),
+            latest_fingerprint,
+            false,
+        ),
+    };
+    let cached = Arc::new(CachedLibrary {
+        fingerprint: stable_fingerprint,
+        by_id: build_id_index(&library.records),
+        library,
     });
-    let text = payload.to_string();
+    if cacheable {
+        install_cached_library(&mut cache, key, Arc::clone(&cached), clock);
+    }
+    cached
+}
+
+fn load_library(base: &Path) -> Library {
+    load_library_cached(base).library.clone()
+}
+
+fn save_library_owned(
+    base: &Path,
+    library: Library,
+) -> Result<Arc<CachedLibrary>, (String, Library)> {
+    if let Err(error) = fs::create_dir_all(base) {
+        return Err((error.to_string(), library));
+    }
+    // 直接序列化 records，不再先 to_value 成一棵 Value 树再 stringify（旧实现对大曲库会
+    // 额外分配一整份 JSON 树）。字段顺序与旧 json! 输出保持一致：version, updatedAt,
+    // mediaToken, records（preserve_order 打开，Map 保持插入顺序）。
+    let records = match serde_json::to_string(&library.records) {
+        Ok(records) => records,
+        Err(error) => return Err((error.to_string(), library)),
+    };
+    let token = match serde_json::to_string(&library.media_token) {
+        Ok(token) => token,
+        Err(error) => return Err((error.to_string(), library)),
+    };
+    let text = format!(
+        "{{\"version\":{LOCAL_LIBRARY_VERSION},\"updatedAt\":{},\"mediaToken\":{token},\"records\":{records}}}",
+        now_ms_u64()
+    );
     if text.len() as u64 > MAX_LIBRARY_INDEX_BYTES {
-        return Err("LOCAL_LIBRARY_INDEX_TOO_LARGE".to_string());
+        return Err(("LOCAL_LIBRARY_INDEX_TOO_LARGE".to_string(), library));
     }
     let path = index_path(base);
     let temporary = base.join(format!("{LOCAL_LIBRARY_FILE}.tmp"));
-    fs::write(&temporary, text.as_bytes()).map_err(|error| error.to_string())?;
-    fs::rename(&temporary, &path).map_err(|error| {
+    if let Err(error) = fs::write(&temporary, text.as_bytes()) {
+        return Err((error.to_string(), library));
+    }
+    if let Err(error) = fs::rename(&temporary, &path) {
         let _ = fs::remove_file(&temporary);
-        error.to_string()
-    })
+        return Err((error.to_string(), library));
+    }
+    // 写成功后直接把内存里的这份库装回索引缓存（指纹取磁盘上的新文件），省掉下一次
+    // list/media 的整文件重读；失败则保持旧缓存，下一次调用会因指纹不符自动重读。
+    let fingerprint = index_fingerprint(&path);
+    let cached = Arc::new(CachedLibrary {
+        fingerprint,
+        by_id: build_id_index(&library.records),
+        library,
+    });
+    let mut cache = lock_library_cache();
+    cache.clock += 1;
+    let clock = cache.clock;
+    install_cached_library(&mut cache, path_identity(base), Arc::clone(&cached), clock);
+    Ok(cached)
+}
+
+#[cfg(test)]
+fn save_library(base: &Path, library: &Library) -> Result<(), String> {
+    save_library_owned(base, library.clone())
+        .map(|_| ())
+        .map_err(|(error, _)| error)
 }
 
 fn local_record_file_exists(record: &Map<String, Value>) -> bool {
@@ -1674,11 +1875,202 @@ fn serialize_record(
     })
 }
 
+// ---------------------------------------------------------------------------
+// 目录存在性缓存（性能优化：snapshot / watcher 同步用）
+// ---------------------------------------------------------------------------
+//
+// 旧实现 snapshot_of 对每条记录（1 万首）都 `Path::is_file()` 一次，每次 listLocalMusicLibrary
+// 或 watcher tick（每 5 秒）都要 1 万次文件系统调用；media 请求虽不 snapshot，但 watcher 的
+// 同步逻辑同样逐条 stat。这里按目录缓存「目录 mtime + 目录内文件名集合」：目录 mtime 变了
+// （NTFS 上增/删/改名都会更新父目录 mtime）立即重列；目录 mtime 没变就只做一次 stat 拿 mtime。
+// 文件名集合用 read_dir 一次列出（与逐条 is_file 等价，且同目录上千首只读一次目录）。
+
+struct DirectoryFiles {
+    alive: bool,
+    files: Arc<HashMap<String, bool>>,
+}
+
+struct DirectoryListing {
+    mtime_ns: Option<u128>,
+    /// 刷新该列表时目录 mtime 已老于 `STABLE_DIRECTORY_AGE`；只有稳定目录才允许按 mtime 复用。
+    stable: bool,
+    files: Arc<HashMap<String, bool>>,
+    refreshed_at: Instant,
+    last_used: u64,
+}
+
+#[derive(Default)]
+struct ExistenceCache {
+    directories: HashMap<String, DirectoryListing>,
+    clock: u64,
+}
+
+static EXISTENCE_CACHE: OnceLock<Mutex<ExistenceCache>> = OnceLock::new();
+
+fn existence_cache() -> &'static Mutex<ExistenceCache> {
+    EXISTENCE_CACHE.get_or_init(|| Mutex::new(ExistenceCache::default()))
+}
+
+/// 目录的 (mtime_ns, 是否「稳定」)。
+///
+/// Windows 的目录 mtime 来自系统时钟 tick（约 15.6ms 精度）：同一 tick 内先删后加（或先加
+/// 后删）可能得到完全相同的 mtime，单凭「mtime 相等」会误判目录没变。这里只在刷新缓存时
+/// 目录 mtime 已经老于 `STABLE_DIRECTORY_AGE`（2 秒）才把 `stable` 置真：此后发生的任何增删
+/// 都会把 mtime 推到一个更大的值（至少大 1.9 秒），因此 mtime 相等即可安全复用；刚变动过
+/// 的目录每次都重新 read_dir，直到它安静满 2 秒。
+fn directory_mtime_state(directory: &Path) -> Option<(u128, bool)> {
+    let metadata = fs::metadata(directory).ok()?;
+    if !metadata.is_dir() {
+        return None;
+    }
+    let modified = metadata.modified().ok()?;
+    let nanos = modified
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let stable = SystemTime::now()
+        .duration_since(modified)
+        .map(|age| age >= STABLE_DIRECTORY_AGE)
+        .unwrap_or(false);
+    Some((nanos, stable))
+}
+
+fn list_directory_files(directory: &Path) -> Arc<HashMap<String, bool>> {
+    let mut files: HashMap<String, bool> = HashMap::new();
+    if let Ok(entries) = fs::read_dir(directory) {
+        for entry in entries.flatten() {
+            let is_file = match entry.file_type() {
+                Ok(kind) if kind.is_symlink() => fs::metadata(entry.path())
+                    .map(|metadata| metadata.is_file())
+                    .unwrap_or(false),
+                Ok(kind) => kind.is_file(),
+                Err(_) => false,
+            };
+            files.insert(entry.file_name().to_string_lossy().to_lowercase(), is_file);
+        }
+    }
+    Arc::new(files)
+}
+
+/// 一批目录的「当前有哪些文件」。返回与入参 `directories` 同序的 `(alive, 小写文件名→是否文件)`。
+/// 只有「上次刷新时目录已稳定、mtime 未变、缓存未过 TTL」时才复用上次 read_dir 的结果；
+/// 刚变动过（mtime 还新）或 mtime 变了的目录一律重列。
+fn directory_file_sets(directories: &[(String, PathBuf)]) -> Vec<DirectoryFiles> {
+    let mut resolved: Vec<DirectoryFiles> = Vec::with_capacity(directories.len());
+    let mut cache = existence_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now = Instant::now();
+    for (key, path) in directories {
+        cache.clock += 1;
+        let clock = cache.clock;
+        let state = directory_mtime_state(path);
+        let mtime_ns = state.map(|(nanos, _)| nanos);
+        let reusable = cache
+            .directories
+            .get(key)
+            .filter(|listing| {
+                listing.stable
+                    && listing.mtime_ns == mtime_ns
+                    && now.duration_since(listing.refreshed_at) < EXISTENCE_CACHE_TTL
+            })
+            .map(|listing| Arc::clone(&listing.files));
+        let files = match reusable {
+            Some(files) => {
+                if let Some(listing) = cache.directories.get_mut(key) {
+                    listing.last_used = clock;
+                }
+                files
+            }
+            None => {
+                let files = if mtime_ns.is_some() {
+                    list_directory_files(path)
+                } else {
+                    Arc::new(HashMap::new())
+                };
+                cache.directories.insert(
+                    key.clone(),
+                    DirectoryListing {
+                        mtime_ns,
+                        stable: state.map(|(_, stable)| stable).unwrap_or(false),
+                        files: Arc::clone(&files),
+                        refreshed_at: now,
+                        last_used: clock,
+                    },
+                );
+                files
+            }
+        };
+        resolved.push(DirectoryFiles {
+            alive: mtime_ns.is_some(),
+            files,
+        });
+    }
+    if cache.directories.len() > EXISTENCE_CACHE_CAPACITY {
+        let mut by_age: Vec<(u64, String)> = cache
+            .directories
+            .iter()
+            .map(|(key, listing)| (listing.last_used, key.clone()))
+            .collect();
+        by_age.sort_unstable_by_key(|(tick, _)| *tick);
+        let excess = cache.directories.len() - EXISTENCE_CACHE_CAPACITY;
+        for (_, key) in by_age.into_iter().take(excess) {
+            cache.directories.remove(&key);
+        }
+    }
+    resolved
+}
+
+/// 每条记录所在目录（去重、首次出现顺序）与 (目录下标, 小写文件名)。
+/// 返回 `None` 表示该记录没有可检查的 audioPath（缺失判定里直接跳过）。
+type RecordLocations = (Vec<(String, PathBuf)>, Vec<Option<(usize, String)>>);
+
+fn record_locations(records: &[Map<String, Value>]) -> RecordLocations {
+    let mut directories: Vec<(String, PathBuf)> = Vec::new();
+    let mut directory_index: HashMap<String, usize> = HashMap::new();
+    let mut locations: Vec<Option<(usize, String)>> = Vec::with_capacity(records.len());
+    for record in records {
+        let audio_path = map_str(record, "audioPath");
+        if audio_path.is_empty() {
+            locations.push(None);
+            continue;
+        }
+        let path = Path::new(audio_path);
+        let Some(file_name) = path.file_name() else {
+            locations.push(None);
+            continue;
+        };
+        let file_key = file_name.to_string_lossy().to_lowercase();
+        let parent = path.parent().unwrap_or_else(|| Path::new(""));
+        let parent_text = parent.to_string_lossy().to_ascii_lowercase();
+        let index = match directory_index.get(&parent_text) {
+            Some(existing) => *existing,
+            None => {
+                let index = directories.len();
+                directory_index.insert(parent_text.clone(), index);
+                directories.push((parent_text, parent.to_path_buf()));
+                index
+            }
+        };
+        locations.push(Some((index, file_key)));
+    }
+    (directories, locations)
+}
+
 fn snapshot_of(library: &Library, port: u16) -> Value {
-    let mut tracks = Vec::new();
+    let (directories, locations) = record_locations(&library.records);
+    let file_sets = directory_file_sets(&directories);
+    let mut tracks = Vec::with_capacity(library.records.len());
     let mut missing = 0u64;
-    for record in &library.records {
-        let file_exists = local_record_file_exists(record);
+    for (record, location) in library.records.iter().zip(locations.iter()) {
+        let file_exists = match location {
+            Some((index, file_key)) => match file_sets.get(*index) {
+                Some(set) => set.alive && set.files.get(file_key) == Some(&true),
+                None => false,
+            },
+            None => false,
+        };
         if !file_exists {
             // JS 的 listTracksSync 只把存在的文件放进 tracks；失效记录只计 missing。
             missing += 1;
@@ -1701,8 +2093,8 @@ fn snapshot_of(library: &Library, port: u16) -> Value {
 }
 
 fn list_tracks_with_port(base: &Path, port: u16) -> Value {
-    let library = load_library(base);
-    snapshot_of(&library, port)
+    let cached = load_library_cached(base);
+    snapshot_of(&cached.library, port)
 }
 
 fn port_or_zero() -> u16 {
@@ -1716,15 +2108,15 @@ fn resolve_track_value(base: &Path, value: &str) -> Value {
     if id.len() != 24 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Value::Null;
     }
-    let library = load_library(base);
-    let Some(record) = library.find(&id) else {
+    let cached = load_library_cached(base);
+    let Some(record) = cached.find(&id) else {
         return Value::Null;
     };
     serialize_record(
         record,
         local_record_file_exists(record),
         port_or_zero(),
-        &library.media_token,
+        &cached.library.media_token,
     )
 }
 
@@ -1735,8 +2127,8 @@ fn lyric_for_track(base: &Path, value: &str) -> Value {
     if id.len() != 24 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return json!({ "ok": false, "localFileId": "", "lyric": "", "lyricSource": "", "error": "LOCAL_TRACK_INVALID" });
     }
-    let library = load_library(base);
-    let Some(record) = library.find(&id) else {
+    let cached = load_library_cached(base);
+    let Some(record) = cached.find(&id) else {
         return json!({
             "ok": false,
             "localFileId": id,
@@ -2047,7 +2439,8 @@ fn import_files_at(base: &Path, paths: &[String], replace: bool, port: u16) -> V
         });
     }
     let mut library = if replace {
-        new_library(Some(load_library(base).media_token))
+        let media_token = load_library_cached(base).library.media_token.clone();
+        new_library(Some(media_token))
     } else {
         load_library(base)
     };
@@ -2055,10 +2448,20 @@ fn import_files_at(base: &Path, paths: &[String], replace: bool, port: u16) -> V
     let mut failures: Vec<Value> = Vec::new();
     let mut warnings: Vec<Value> = Vec::new();
     let mut staged: Vec<Map<String, Value>> = Vec::new();
+    // 旧实现对每个待导入文件做一次线性 `find` 并整条 clone 旧记录；这里建一次 id→位置
+    // 索引，build_record 直接借用旧记录（只读 previous 字段），不 clone。
+    let previous_index: HashMap<&str, usize> = library
+        .records
+        .iter()
+        .enumerate()
+        .map(|(index, record)| (map_str(record, "id"), index))
+        .collect();
     for (path, relative) in &entries {
         let id = local_file_id(path);
-        let previous = library.find(&id).cloned();
-        match build_record(base, path, relative, &sidecar, previous.as_ref()) {
+        let previous = previous_index
+            .get(id.as_str())
+            .and_then(|index| library.records.get(*index));
+        match build_record(base, path, relative, &sidecar, previous) {
             Ok((record, warning)) => {
                 if let Some((name, error)) = warning {
                     warnings.push(json!({ "name": name, "error": error }));
@@ -2079,52 +2482,60 @@ fn import_files_at(base: &Path, paths: &[String], replace: bool, port: u16) -> V
         });
     }
     // JS 的 nextOrder 语义：已有的 id 先移除再 push 到末尾；replace 时整库替换。
-    let mut order: Vec<String> = if replace {
+    // 优化：不再把全部旧记录 clone 进 BTreeMap 再重建，而是把旧记录「移动」进哈希表后按 order
+    // 取出，只有 staged 是被覆盖/新增的少数记录。重复 id 的覆盖/末位语义与旧 BTreeMap 算法一致。
+    let mut staged_map: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    let mut staged_order: Vec<String> = Vec::new();
+    for record in staged {
+        let id = map_str(&record, "id").to_string();
+        staged_map.insert(id.clone(), record);
+        staged_order.retain(|existing| existing != &id);
+        staged_order.push(id);
+    }
+    let staged_ids: BTreeSet<String> = staged_order.iter().cloned().collect();
+    let order: Vec<String> = if replace {
         Vec::new()
     } else {
         library
             .records
             .iter()
             .map(|record| map_str(record, "id").to_string())
+            .filter(|id| !staged_ids.contains(id))
             .collect()
     };
-    let mut by_id: BTreeMap<String, Map<String, Value>> = if replace {
-        BTreeMap::new()
-    } else {
-        library
-            .records
-            .iter()
-            .map(|record| (map_str(record, "id").to_string(), record.clone()))
-            .collect()
-    };
-    for record in staged {
-        let id = map_str(&record, "id").to_string();
-        by_id.insert(id.clone(), record);
-        order.retain(|existing| existing != &id);
-        order.push(id);
-    }
-    let mut next_records = Vec::new();
+    let mut old_by_id: HashMap<String, Map<String, Value>> = library
+        .records
+        .drain(..)
+        .map(|record| (map_str(&record, "id").to_string(), record))
+        .collect();
+    let mut next_records: Vec<Map<String, Value>> =
+        Vec::with_capacity(order.len() + staged_order.len());
     for id in order {
-        if let Some(record) = by_id.remove(&id) {
+        if let Some(record) = old_by_id.remove(&id) {
             next_records.push(record);
         }
     }
-    for record in by_id.into_values() {
-        next_records.push(record);
+    for id in &staged_order {
+        if let Some(record) = staged_map.remove(id) {
+            next_records.push(record);
+        }
     }
     library.records = next_records;
-    if let Err(error) = save_library(base, &library) {
-        return json!({
-            "ok": false,
-            "count": 0,
-            "tracks": [],
-            "failures": failures,
-            "metadataWarnings": warnings,
-            "error": error,
-        });
-    }
-    cleanup_orphan_covers(base, &library);
-    let mut snapshot = snapshot_of(&library, port);
+    let saved = match save_library_owned(base, library) {
+        Ok(saved) => saved,
+        Err((error, _library)) => {
+            return json!({
+                "ok": false,
+                "count": 0,
+                "tracks": [],
+                "failures": failures,
+                "metadataWarnings": warnings,
+                "error": error,
+            });
+        }
+    };
+    cleanup_orphan_covers(base, &saved.library);
+    let mut snapshot = snapshot_of(&saved.library, port);
     if let Some(object) = snapshot.as_object_mut() {
         object.remove("_base");
         let _ = object.insert("failures".to_string(), Value::Array(failures));
@@ -2144,33 +2555,45 @@ fn remove_tracks_at(base: &Path, ids: &[String], port: u16) -> Value {
         .filter(|id| id.len() == 24 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .collect();
     let mut library = load_library(base);
-    if !requested.is_empty() {
-        let mut removed_covers: Vec<String> = Vec::new();
-        library.records.retain(|record| {
-            let id = map_str(record, "id");
-            if requested.contains(id) {
-                let cover = map_str(record, "coverPath");
-                if !cover.is_empty() {
-                    removed_covers.push(cover.to_string());
-                }
-                false
-            } else {
-                true
+    if requested.is_empty() {
+        return snapshot_of(&library, port);
+    }
+    let mut removed_covers: Vec<String> = Vec::new();
+    library.records.retain(|record| {
+        let id = map_str(record, "id");
+        if requested.contains(id) {
+            let cover = map_str(record, "coverPath");
+            if !cover.is_empty() {
+                removed_covers.push(cover.to_string());
             }
-        });
-        let _ = save_library(base, &library);
-        for cover in removed_covers {
-            let _ = fs::remove_file(cover);
+            false
+        } else {
+            true
+        }
+    });
+    // 写盘失败时旧实现仍用内存里已删除的库算 snapshot；owned 写失败会把 library 还回来，
+    // 保持同一语义。
+    match save_library_owned(base, library) {
+        Ok(saved) => {
+            for cover in removed_covers {
+                let _ = fs::remove_file(cover);
+            }
+            snapshot_of(&saved.library, port)
+        }
+        Err((_error, library)) => {
+            for cover in removed_covers {
+                let _ = fs::remove_file(cover);
+            }
+            snapshot_of(&library, port)
         }
     }
-    snapshot_of(&library, port)
 }
 
 fn watched_roots(base: &Path) -> Vec<PathBuf> {
-    let library = load_library(base);
+    let cached = load_library_cached(base);
     let mut roots: Vec<PathBuf> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
-    for record in &library.records {
+    for record in &cached.library.records {
         let audio_path = PathBuf::from(map_str(record, "audioPath"));
         if !is_watch_audio_path(&audio_path) {
             continue;
@@ -2187,87 +2610,230 @@ fn watched_roots(base: &Path) -> Vec<PathBuf> {
     roots
 }
 
-fn collect_watchable_directories(root: &Path, cap: usize) -> (Vec<PathBuf>, usize) {
-    let mut registered: Vec<PathBuf> = Vec::new();
-    let mut skipped = 0usize;
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut queue: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
-    let mut cursor = 0usize;
-    while cursor < queue.len() {
-        let (directory, depth) = queue[cursor].clone();
-        cursor += 1;
-        let identity = path_identity(&directory);
-        if identity.is_empty() || !seen.insert(identity) {
-            continue;
-        }
-        let Ok(entries) = fs::read_dir(&directory) else {
-            continue;
-        };
-        let entries: Vec<fs::DirEntry> = entries.flatten().collect();
-        let has_audio = entries.iter().any(|entry| {
-            entry
-                .file_type()
-                .map(|kind| kind.is_file())
-                .unwrap_or(false)
-                && is_watch_audio_name(&entry.file_name().to_string_lossy())
-        });
-        let enters = has_audio || depth == 0;
-        if enters {
-            if registered.len() >= cap {
-                skipped += 1;
-                continue;
-            }
-            registered.push(directory.clone());
-        }
-        if depth >= LOCAL_LIBRARY_WATCH_MAX_DEPTH {
-            continue;
-        }
-        for entry in entries {
-            if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with('.') {
-                    continue;
-                }
-                queue.push((entry.path(), depth + 1));
-            }
-        }
-    }
-    (registered, skipped)
+// ---------------------------------------------------------------------------
+// watcher 目录扫描缓存（性能优化；BFS 注册/上限/深度语义与旧实现一致）
+// ---------------------------------------------------------------------------
+//
+// 旧实现每个 tick 对全部受监视目录递归 read_dir 两遍（一次收集目录+音频标记、一次
+// snapshot_dirs 全量文件），每个文件还 path_identity → canonicalize。这里：
+// - 目录成员（子目录列表、是否有音频、音频文件列表）按「目录 mtime」缓存；目录 mtime 未变
+//   时不 read_dir，只逐个刷新音频文件的 (mtime, size)（NTFS 原地改写文件内容不会更新父目录
+//   mtime，所以音频文件本身的状态必须每次 stat）。
+// - snapshot 只需要音频文件的 (mtime, size)，不再对目录里所有文件（封面、歌词、txt…）做
+//   canonicalize + 建 BTreeMap；比较时用普通小写路径（不 canonicalize），排序后逐项比较。
+// - BFS 去重键用 `to_string_lossy().to_ascii_lowercase()` 取代 path_identity（省 canonicalize）。
+//   对普通目录（含 junction/symlink 环）不再做真实路径去重，极端符号链接布局下可能重复
+//   计入同一目录——对曲库监听结果无影响。
+
+#[derive(Default)]
+struct DirectoryScan {
+    dir_mtime_ns: Option<u128>,
+    /// 扫描该目录时 mtime 已老于 `STABLE_DIRECTORY_AGE`；不稳定目录每 tick 都重新 read_dir。
+    dir_stable: bool,
+    readable: bool,
+    has_audio: bool,
+    subdirs: Vec<PathBuf>,
+    /// 目录内直接包含的 watch 音频文件：(路径, mtime_ns, size)。
+    audio_files: Vec<(PathBuf, u64, u64)>,
 }
 
-fn snapshot_dirs(directories: &[PathBuf]) -> BTreeMap<String, (u64, u64, u64)> {
-    let mut snapshot = BTreeMap::new();
-    for directory in directories {
-        let Ok(entries) = fs::read_dir(directory) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(metadata) = entry.metadata() else {
-                continue;
+#[derive(Default)]
+struct WatchScanner {
+    directories: HashMap<String, DirectoryScan>,
+}
+
+fn scan_key(directory: &Path) -> String {
+    directory.to_string_lossy().to_ascii_lowercase()
+}
+
+/// 文件 (mtime_ns, size)；必须存在且是普通文件。mtime 取不到时记 0（旧实现同样用 0 兜底）。
+fn file_mtime_size(path: &Path) -> Option<(u64, u64)> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let mtime = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    Some((mtime, metadata.len()))
+}
+
+impl WatchScanner {
+    /// 取目录扫描结果；只有「目录 mtime 已稳定且没变」才复用成员并刷新音频文件的
+    /// (mtime, size)，其余情况（首次、mtime 变了、目录刚变动过还不稳定）一律重新 read_dir。
+    /// 返回的引用在下一次 `probe` 之前有效。
+    fn probe(&mut self, directory: &Path) -> &DirectoryScan {
+        let key = scan_key(directory);
+        let state = directory_mtime_state(directory);
+        let mtime_ns = state.map(|(nanos, _)| nanos);
+        let stable = state.map(|(_, stable)| stable).unwrap_or(false);
+        let mut reusable = false;
+        let mut refreshed: Option<Vec<(u64, u64)>> = None;
+        if mtime_ns.is_some() {
+            if let Some(scan) = self.directories.get(&key) {
+                if scan.dir_stable && scan.dir_mtime_ns == mtime_ns {
+                    let mut stamps: Vec<(u64, u64)> = Vec::with_capacity(scan.audio_files.len());
+                    let mut all_alive = true;
+                    for (path, _, _) in &scan.audio_files {
+                        match file_mtime_size(path) {
+                            Some(stamp) => stamps.push(stamp),
+                            None => {
+                                // 两次 tick 之间文件被删：重建本目录（下面的 read_dir 会把它剔除）。
+                                all_alive = false;
+                                break;
+                            }
+                        }
+                    }
+                    if all_alive {
+                        refreshed = Some(stamps);
+                        reusable = true;
+                    }
+                }
+            }
+        }
+        if let Some(stamps) = refreshed {
+            if let Some(scan) = self.directories.get_mut(&key) {
+                for ((_, mtime, size), (new_mtime, new_size)) in
+                    scan.audio_files.iter_mut().zip(stamps)
+                {
+                    *mtime = new_mtime;
+                    *size = new_size;
+                }
+            }
+        }
+        if !reusable {
+            let mut scan = DirectoryScan {
+                dir_mtime_ns: mtime_ns,
+                dir_stable: stable,
+                ..DirectoryScan::default()
             };
-            if !metadata.is_file() {
+            if mtime_ns.is_some() {
+                if let Ok(entries) = fs::read_dir(directory) {
+                    scan.readable = true;
+                    for entry in entries.flatten() {
+                        let Ok(kind) = entry.file_type() else {
+                            continue;
+                        };
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if kind.is_file() {
+                            if is_watch_audio_name(&name) {
+                                scan.has_audio = true;
+                                let path = entry.path();
+                                if let Some((mtime, size)) = file_mtime_size(&path) {
+                                    scan.audio_files.push((path, mtime, size));
+                                }
+                            }
+                        } else if kind.is_dir() && !name.starts_with('.') {
+                            scan.subdirs.push(entry.path());
+                        }
+                    }
+                }
+            }
+            self.directories.insert(key.clone(), scan);
+        }
+        self.directories
+            .get(&key)
+            .expect("directory scan was inserted above")
+    }
+
+    fn cached(&self, directory: &Path) -> Option<&DirectoryScan> {
+        self.directories.get(&scan_key(directory))
+    }
+
+    /// 等价于旧 `collect_watchable_directories(root, cap)`，只是目录列表/音频探测走 `probe` 缓存。
+    fn collect_root(&mut self, root: &Path, cap: usize) -> (Vec<PathBuf>, usize) {
+        let mut registered: Vec<PathBuf> = Vec::new();
+        let mut skipped = 0usize;
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut queue: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+        let mut cursor = 0usize;
+        while cursor < queue.len() {
+            let (directory, depth) = queue[cursor].clone();
+            cursor += 1;
+            let identity = scan_key(&directory);
+            if identity.is_empty() || !seen.insert(identity) {
                 continue;
             }
-            let mtime = metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map(|duration| duration.as_nanos() as u64)
-                .unwrap_or(0);
-            snapshot.insert(path_identity(&path), (mtime, metadata.len(), 1));
+            let scan = self.probe(&directory);
+            if !scan.readable {
+                // 与旧实现一致：不可读目录直接跳过（不计 skipped、不注册、不展开）。
+                continue;
+            }
+            let has_audio = scan.has_audio;
+            let enters = has_audio || depth == 0;
+            let subdirs: Vec<PathBuf> = if depth < LOCAL_LIBRARY_WATCH_MAX_DEPTH {
+                scan.subdirs.clone()
+            } else {
+                Vec::new()
+            };
+            if enters {
+                if registered.len() >= cap {
+                    skipped += 1;
+                    continue;
+                }
+                registered.push(directory);
+            }
+            for subdir in subdirs {
+                queue.push((subdir, depth + 1));
+            }
+        }
+        (registered, skipped)
+    }
+}
+
+#[cfg(test)]
+fn collect_watchable_directories(root: &Path, cap: usize) -> (Vec<PathBuf>, usize) {
+    let mut scanner = WatchScanner::default();
+    scanner.collect_root(root, cap)
+}
+
+/// 对一组 roots 做 BFS 注册并生成音频文件状态快照。
+/// 返回 `(注册目录, skipped, 排序后的 (小写路径, mtime_ns, size) 列表)`。
+fn scan_watch_directories(
+    scanner: &mut WatchScanner,
+    roots: &[PathBuf],
+) -> (Vec<PathBuf>, usize, Vec<(String, u64, u64)>) {
+    let mut directories: Vec<PathBuf> = Vec::new();
+    let mut skipped = 0usize;
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for root in roots {
+        let (registered, root_skipped) =
+            scanner.collect_root(root, LOCAL_LIBRARY_MAX_WATCHED_DIRECTORIES);
+        skipped += root_skipped;
+        for directory in registered {
+            let identity = scan_key(&directory);
+            if identity.is_empty() || !seen.insert(identity) {
+                continue;
+            }
+            directories.push(directory);
         }
     }
-    snapshot
+    let mut snapshot: Vec<(String, u64, u64)> = Vec::new();
+    for directory in &directories {
+        // 所有已注册目录都在上面的 collect_root → probe 里刚刷新过音频文件 (mtime, size)，
+        // 这里直接读缓存，不再二次 stat。
+        if let Some(scan) = scanner.cached(directory) {
+            for (path, mtime, size) in &scan.audio_files {
+                snapshot.push((scan_key(path), *mtime, *size));
+            }
+        }
+    }
+    snapshot.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    (directories, skipped, snapshot)
 }
 
 fn sync_watched_folders_at(base: &Path, directories: &[PathBuf], port: u16) -> Value {
-    let library = load_library(base);
+    let cached = load_library_cached(base);
     let mut known: BTreeSet<String> = BTreeSet::new();
-    for record in &library.records {
+    for record in &cached.library.records {
         let audio_path = map_str(record, "audioPath");
         if !audio_path.is_empty() {
-            known.insert(path_identity(Path::new(audio_path)));
+            // 索引里的 audioPath 已经是 canonical 绝对路径（record_from_source 的 absolute_path），
+            // 小写后与 path_identity 的结果一致；省掉每条记录一次 canonicalize。
+            known.insert(audio_path.to_ascii_lowercase());
         }
     }
     let mut discovered: Vec<String> = Vec::new();
@@ -2296,7 +2862,8 @@ fn sync_watched_folders_at(base: &Path, directories: &[PathBuf], port: u16) -> V
             discovered.push(path.to_string_lossy().to_string());
         }
     }
-    let before = load_library(base).records.len();
+    let before = cached.library.records.len();
+    drop(cached);
     let mut failures: Vec<Value> = Vec::new();
     if !discovered.is_empty() {
         let imported = import_files_at(base, &discovered, false, port);
@@ -2304,23 +2871,29 @@ fn sync_watched_folders_at(base: &Path, directories: &[PathBuf], port: u16) -> V
             failures = items.clone();
         }
     }
-    let library = load_library(base);
-    let added = library.records.len().saturating_sub(before);
+    let cached = load_library_cached(base);
+    let added = cached.library.records.len().saturating_sub(before);
+    // 失效判定：旧实现逐条 `path.is_file()`；这里用目录存在性缓存（目录 mtime 一变即重列），
+    // 父目录仍在但文件名不在清单里 → vanished；父目录不在了 → 只算 missing，保留记录。
+    let (parent_dirs, locations) = record_locations(&cached.library.records);
+    let file_sets = directory_file_sets(&parent_dirs);
     let mut vanished: Vec<String> = Vec::new();
-    for record in &library.records {
-        let audio_path = map_str(record, "audioPath");
-        if audio_path.is_empty() {
+    for (record, location) in cached.library.records.iter().zip(locations.iter()) {
+        let Some((index, file_key)) = location else {
+            continue;
+        };
+        let Some(set) = file_sets.get(*index) else {
+            continue;
+        };
+        if !set.alive {
             continue;
         }
-        let path = Path::new(audio_path);
-        if path.is_file() {
+        if set.files.get(file_key) == Some(&true) {
             continue;
         }
-        let directory_alive = path.parent().map(Path::is_dir).unwrap_or(false);
-        if directory_alive {
-            vanished.push(map_str(record, "id").to_string());
-        }
+        vanished.push(map_str(record, "id").to_string());
     }
+    drop(cached);
     if !vanished.is_empty() {
         let _ = remove_tracks_at(base, &vanished, port);
     }
@@ -2722,11 +3295,14 @@ fn media_response(
         }
     };
     let token = parse_query_param(query, "cap").unwrap_or_default();
-    let library = load_library(base);
+    // 每个音频 Range 请求都会走这里：旧实现每次重读并解析整份索引（大曲库数百毫秒），
+    // 现在命中内存里的索引缓存，只剩一次 metadata + 哈希查找。
+    let cached = load_library_cached(base);
+    let library = &cached.library;
     if !is_valid_token(&token) || token != library.media_token {
         return not_found();
     }
-    let Some(record) = library.find(id) else {
+    let Some(record) = cached.find(id) else {
         return not_found();
     };
     let file_path = if kind == "audio" {
@@ -2995,51 +3571,38 @@ fn watcher_slot() -> &'static Mutex<Option<WatcherStop>> {
     WATCHER.get_or_init(|| Mutex::new(None))
 }
 
-fn watched_directories(base: &Path) -> (Vec<PathBuf>, usize) {
-    let roots = watched_roots(base);
-    let mut directories: Vec<PathBuf> = Vec::new();
-    let mut skipped = 0usize;
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    for root in &roots {
-        let (collected, root_skipped) =
-            collect_watchable_directories(root, LOCAL_LIBRARY_MAX_WATCHED_DIRECTORIES);
-        skipped += root_skipped;
-        for directory in collected {
-            let identity = path_identity(&directory);
-            if identity.is_empty() || !seen.insert(identity) {
-                continue;
-            }
-            directories.push(directory);
-        }
-    }
-    (directories, skipped)
-}
-
 fn start_watcher(app: tauri::AppHandle) -> Value {
     let base = crate::storage::data_root_or_temp();
-    let (directories, skipped) = watched_directories(&base);
+    // 跨 tick 复用同一个 `WatchScanner`：目录 mtime 没变的目录不再 read_dir，只刷新音频文件
+    // 的 (mtime, size)；状态变化后仍走原来的 sync_watched_folders_at 导入/清理。
+    let roots = watched_roots(&base);
+    let mut scanner = WatchScanner::default();
+    let (directories, skipped, snapshot) = scan_watch_directories(&mut scanner, &roots);
+    let directory_count = directories.len();
     let guard = match watcher_slot().lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     };
     if guard.is_some() {
-        return json!({ "ok": true, "watching": true, "alreadyWatching": true, "directories": directories.len() });
+        return json!({ "ok": true, "watching": true, "alreadyWatching": true, "directories": directory_count });
     }
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let base_for_thread = base.clone();
+    let mut previous_directories = directories;
+    let mut previous = snapshot;
     std::thread::spawn(move || {
         // 每个 tick 重新算目录集合：JS 的 chokidar 在导入新根目录后会 add 新路径，
         // 这里没有 watcher 依赖，改成"每轮从曲库记录重算 roots"，导入后自动生效。
-        let mut previous_directories = watched_directories(&base_for_thread).0;
-        let mut previous = snapshot_dirs(&previous_directories);
         loop {
             match stop_rx.recv_timeout(LOCAL_LIBRARY_WATCH_POLL_INTERVAL) {
                 Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
-            let next_directories = watched_directories(&base_for_thread).0;
-            let next = snapshot_dirs(&next_directories);
+            let roots = watched_roots(&base_for_thread);
+            let (next_directories, _skipped, next) = scan_watch_directories(&mut scanner, &roots);
             if next == previous && next_directories.len() == previous_directories.len() {
+                // 只有非音频文件变动（封面/歌词/txt）时旧实现会做一次必然 no-op 的同步；
+                // 这里直接跳过，没有任何外部可观察差异。
                 continue;
             }
             previous_directories = next_directories;
@@ -3062,7 +3625,7 @@ fn start_watcher(app: tauri::AppHandle) -> Value {
         Err(poisoned) => poisoned.into_inner(),
     };
     *guard = Some(stop_tx);
-    json!({ "ok": true, "watching": true, "directories": directories.len(), "skipped": skipped })
+    json!({ "ok": true, "watching": true, "directories": directory_count, "skipped": skipped })
 }
 
 fn stop_watcher() -> Value {
@@ -3999,5 +4562,394 @@ mod tests {
             provider_domains("kugou").unwrap()
         ));
         assert!(provider_domains("unknown").is_none());
+    }
+
+    // -----------------------------------------------------------------------
+    // 性能优化的正确性测试：索引缓存失效、目录存在性缓存、watcher 扫描缓存。
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn library_cache_reuses_and_invalidates_on_external_edit() {
+        let base = temp_dir("cache-base");
+        let media = temp_dir("cache-media");
+        let audio = write_sample(&media, "cached.mp3", &id3_sample(3));
+        let imported = import_files_at(&base, &[audio.to_string_lossy().to_string()], false, 0);
+        assert_eq!(imported.get("ok").and_then(Value::as_bool), Some(true));
+
+        // save_library_owned 写盘后直接把新库装进缓存，随后两次读取应拿到同一个 Arc。
+        let first = load_library_cached(&base);
+        let second = load_library_cached(&base);
+        assert!(Arc::ptr_eq(&first, &second), "未改动的索引必须命中内存缓存");
+
+        // 外部改写索引（绕过 save_library_owned）：指纹变化 → 缓存失效并重新解析。
+        let path = index_path(&base);
+        let mut document: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        document["records"][0]["name"] = Value::String("Renamed Outside".to_string());
+        fs::write(&path, serde_json::to_string(&document).unwrap()).unwrap();
+        let third = load_library_cached(&base);
+        assert!(!Arc::ptr_eq(&first, &third), "外部改写后不得复用旧缓存");
+        assert_eq!(
+            map_str(&third.library.records[0], "name"),
+            "Renamed Outside"
+        );
+        let listed = list_tracks_with_port(&base, 0);
+        assert_eq!(
+            listed["tracks"][0]["name"].as_str(),
+            Some("Renamed Outside")
+        );
+
+        // 删除索引 → 缓存失效，不再返回旧记录（与旧实现读盘得到空库一致）。
+        fs::remove_file(&path).unwrap();
+        let fourth = load_library_cached(&base);
+        assert!(!Arc::ptr_eq(&third, &fourth));
+        assert!(fourth.library.records.is_empty());
+        assert_eq!(list_tracks_with_port(&base, 0)["count"].as_u64(), Some(0));
+    }
+
+    #[test]
+    fn list_reflects_file_deletion_through_existence_cache() {
+        let base = temp_dir("exist-base");
+        let media = temp_dir("exist-media");
+        let first = write_sample(&media, "first.mp3", &id3_sample(3));
+        let second = write_sample(&media, "second.mp3", &id3_sample(4));
+        let imported = import_files_at(
+            &base,
+            &[
+                first.to_string_lossy().to_string(),
+                second.to_string_lossy().to_string(),
+            ],
+            false,
+            0,
+        );
+        assert_eq!(imported.get("count").and_then(Value::as_u64), Some(2));
+        assert_eq!(list_tracks_with_port(&base, 0)["count"].as_u64(), Some(2));
+        let cached = load_library_cached(&base);
+
+        // 同一目录内立刻删除一首：目录 mtime 变化 → 存在性缓存重列 → 立即反映（无需等 TTL）。
+        fs::remove_file(&first).unwrap();
+        let listed = list_tracks_with_port(&base, 0);
+        assert_eq!(listed["count"].as_u64(), Some(1));
+        assert_eq!(listed["missing"].as_u64(), Some(1));
+        assert_eq!(
+            listed["tracks"][0]["localFileId"].as_str(),
+            Some(local_file_id(&second).as_str())
+        );
+        // 列表只查存在性，不应因为文件变化而重读/重建索引缓存。
+        assert!(Arc::ptr_eq(&cached, &load_library_cached(&base)));
+
+        // 把文件放回来：目录再次变化 → 列表恢复，索引缓存仍然有效。
+        fs::write(&first, id3_sample(3)).unwrap();
+        let restored = list_tracks_with_port(&base, 0);
+        assert_eq!(restored["count"].as_u64(), Some(2));
+        assert_eq!(restored["missing"].as_u64(), Some(0));
+        assert!(Arc::ptr_eq(&cached, &load_library_cached(&base)));
+    }
+
+    #[test]
+    fn media_lookup_reuses_cache_and_sees_external_token_rotation() {
+        let base = temp_dir("media-cache");
+        let media = temp_dir("media-cache-files");
+        let audio = write_sample(&media, "track.mp3", &id3_sample(3));
+        let imported = import_files_at(&base, &[audio.to_string_lossy().to_string()], false, 0);
+        assert_eq!(imported.get("count").and_then(Value::as_u64), Some(1));
+        let token = load_library_cached(&base).library.media_token.clone();
+        let id = local_file_id(&audio);
+        let request = |query: String| HttpRequest {
+            method: "GET".to_string(),
+            path: format!("/p3/media/audio/{id}"),
+            query,
+            headers: vec![("Range".to_string(), "bytes=0-9".to_string())],
+            body: Vec::new(),
+        };
+        let warm = handle_request(&request(format!("cap={token}")), &base);
+        assert_eq!(warm.status, 206);
+        let again = handle_request(&request(format!("cap={token}")), &base);
+        assert_eq!(again.status, 206);
+
+        // 外部轮换 mediaToken：索引指纹变化 → 缓存立即失效，旧令牌 404、新令牌 206。
+        // 真实的外部写入（JS `writeLibrary`/旧版 Electron）会隔开至少一个系统时钟 tick 并
+        // 改写 updatedAt；这里睡过 Windows 粗粒度 mtime 的 tick（约 15.6ms）再重写，模拟它。
+        std::thread::sleep(Duration::from_millis(40));
+        let path = index_path(&base);
+        let mut document: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let rotated = "fedcba9876543210fedcba9876543210fedcba9876543210".to_string();
+        document["mediaToken"] = Value::String(rotated.clone());
+        document["updatedAt"] = json!(now_ms_u64().saturating_add(1));
+        fs::write(&path, serde_json::to_string(&document).unwrap()).unwrap();
+        let stale = handle_request(&request(format!("cap={token}")), &base);
+        assert_eq!(stale.status, 404);
+        let fresh = handle_request(&request(format!("cap={rotated}")), &base);
+        assert_eq!(fresh.status, 206);
+    }
+
+    #[test]
+    fn watch_scanner_detects_size_change_and_new_subtrees() {
+        let base = temp_dir("scan-base");
+        let media = temp_dir("scan-media");
+        let album = media.join("album");
+        fs::create_dir_all(&album).unwrap();
+        let track = write_sample(&album, "track.mp3", &id3_sample(3));
+        let imported = import_files_at(&base, &[track.to_string_lossy().to_string()], false, 0);
+        assert_eq!(imported.get("count").and_then(Value::as_u64), Some(1));
+
+        let roots = watched_roots(&base);
+        assert_eq!(roots, vec![album.clone()]);
+        let mut scanner = WatchScanner::default();
+        let (directories, skipped, snapshot) = scan_watch_directories(&mut scanner, &roots);
+        assert_eq!((directories.len(), skipped), (1, 0));
+        assert_eq!(snapshot.len(), 1);
+
+        // 原地改写音频文件（大小变化）：NTFS 不会更新父目录 mtime，但扫描必须看到变化。
+        let before = snapshot.clone();
+        fs::write(&track, [0u8; 128]).unwrap();
+        let (_, _, resized) = scan_watch_directories(&mut scanner, &roots);
+        assert_ne!(resized, before, "大小变化必须被 watcher 快照发现");
+        assert_eq!(resized.len(), 1);
+
+        // 非音频文件变化不进入音频快照（旧实现会触发一次必然 no-op 的同步，无可观察差异）。
+        let before_cover = resized.clone();
+        write_sample(&album, "cover.jpg", b"not-really-a-jpeg");
+        let (_, _, after_cover) = scan_watch_directories(&mut scanner, &roots);
+        assert_eq!(after_cover, before_cover);
+
+        // 新增子目录（含音频）：目录 mtime 变化 → 重新 read_dir → 子目录被发现并注册。
+        let sub = album.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        write_sample(&sub, "new.mp3", &id3_sample(4));
+        let (directories, _, added) = scan_watch_directories(&mut scanner, &roots);
+        assert_eq!(directories.len(), 2);
+        assert!(directories.contains(&sub));
+        assert_eq!(added.len(), 2);
+
+        // 删除子目录里的音频：该子目录不再含音频 → 不再注册，快照同步缩减。
+        fs::remove_file(sub.join("new.mp3")).unwrap();
+        let (directories, _, removed) = scan_watch_directories(&mut scanner, &roots);
+        assert_eq!(directories, vec![album.clone()]);
+        assert_eq!(removed.len(), 1);
+
+        // 删除根目录的音频：根目录 depth 0 仍注册，但快照为空。
+        fs::remove_file(&track).unwrap();
+        let (directories, _, empty) = scan_watch_directories(&mut scanner, &roots);
+        assert_eq!(directories, vec![album]);
+        assert!(empty.is_empty());
+    }
+
+    // -----------------------------------------------------------------------
+    // 性能基准（手动运行，不参与常规测试）：
+    //   ztest\cargo.bat test -p mineradio-desktop bench_local_library_hot_paths -- --ignored --nocapture
+    // -----------------------------------------------------------------------
+
+    /// 优化后的 watcher 状态：与 `start_watcher` 线程一样跨 tick 复用同一个 `WatchScanner`。
+    struct BenchWatchState {
+        scanner: WatchScanner,
+        previous_directories: Vec<PathBuf>,
+        previous: Vec<(String, u64, u64)>,
+    }
+
+    fn bench_watch_state(base: &Path) -> BenchWatchState {
+        let roots = watched_roots(base);
+        let mut scanner = WatchScanner::default();
+        let (directories, _skipped, snapshot) = scan_watch_directories(&mut scanner, &roots);
+        BenchWatchState {
+            scanner,
+            previous_directories: directories,
+            previous: snapshot,
+        }
+    }
+
+    fn bench_watcher_idle_tick(base: &Path, state: &mut BenchWatchState) -> usize {
+        let roots = watched_roots(base);
+        let (directories, _skipped, snapshot) = scan_watch_directories(&mut state.scanner, &roots);
+        let unchanged =
+            snapshot == state.previous && directories.len() == state.previous_directories.len();
+        state.previous_directories = directories;
+        state.previous = snapshot;
+        assert!(unchanged, "idle tick must not see changes");
+        state.previous.len()
+    }
+
+    fn bench_watcher_changed_tick(base: &Path, state: &mut BenchWatchState, port: u16) -> Value {
+        let roots = watched_roots(base);
+        let (directories, _skipped, snapshot) = scan_watch_directories(&mut state.scanner, &roots);
+        assert!(
+            snapshot != state.previous,
+            "changed tick must see the new file"
+        );
+        state.previous_directories = directories;
+        state.previous = snapshot;
+        assert!(state.previous.len() >= 10_000);
+        sync_watched_folders_at(base, &state.previous_directories, port)
+    }
+
+    fn millis(elapsed: Duration) -> f64 {
+        elapsed.as_secs_f64() * 1000.0
+    }
+
+    fn bench_report(label: &str, samples: &[f64]) -> f64 {
+        let mean = samples.iter().sum::<f64>() / samples.len() as f64;
+        let min = samples.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max = samples.iter().cloned().fold(0.0_f64, f64::max);
+        println!(
+            "  [bench] {label:<46} n={} mean={mean:.2}ms min={min:.2}ms max={max:.2}ms",
+            samples.len()
+        );
+        mean
+    }
+
+    #[test]
+    #[ignore = "性能基准：构造 1 万首曲库较慢，手动运行"]
+    fn bench_local_library_hot_paths() {
+        const TRACK_COUNT: usize = 10_000;
+        const DIR_COUNT: usize = 10;
+        let base = temp_dir("bench-base");
+        let media = temp_dir("bench-media");
+        let mut library = new_library(Some("0123456789abcdef0123456789abcdef".to_string()));
+        let mut ids: Vec<String> = Vec::with_capacity(TRACK_COUNT);
+        let setup_started = std::time::Instant::now();
+        for dir_index in 0..DIR_COUNT {
+            let directory = media.join(format!("disc-{dir_index:02}"));
+            fs::create_dir_all(&directory).unwrap();
+            for file_index in 0..(TRACK_COUNT / DIR_COUNT) {
+                let n = dir_index * (TRACK_COUNT / DIR_COUNT) + file_index;
+                let file = directory.join(format!("Track {n:05}.mp3"));
+                fs::write(&file, [0u8; 32]).unwrap();
+                let relative = format!("disc-{dir_index:02}/Track {n:05}.mp3");
+                let (mut record, _) =
+                    build_record(&base, &file, &relative, &BTreeMap::new(), None).expect("record");
+                let id = map_str(&record, "id").to_string();
+                let _ = record.insert(
+                    "lyric".to_string(),
+                    Value::String(format!("[00:01.00]bench lyric {n} ....................")),
+                );
+                let _ = record.insert(
+                    "lyricSource".to_string(),
+                    Value::String("embedded".to_string()),
+                );
+                ids.push(id);
+                library.records.push(record);
+            }
+        }
+        save_library(&base, &library).expect("save bench library");
+        println!(
+            "[bench] setup {TRACK_COUNT} tracks in {:.1}ms, index {} bytes",
+            millis(setup_started.elapsed()),
+            fs::metadata(index_path(&base)).unwrap().len()
+        );
+        // 目录缓存只对 mtime 已稳定（≥ STABLE_DIRECTORY_AGE=2s）的目录启用；刚造完的测试
+        // 目录都是「刚变动过」，先等到真实稳态再测，否则测的是退化路径。
+        std::thread::sleep(Duration::from_millis(2_200));
+        let port: u16 = 49152;
+        let token = library.media_token.clone();
+
+        // 1) list_local_music_library
+        let mut samples = Vec::new();
+        let mut listed_count = 0u64;
+        for _ in 0..6 {
+            let started = std::time::Instant::now();
+            let listed = list_tracks_with_port(&base, port);
+            let elapsed = millis(started.elapsed());
+            listed_count = listed.get("count").and_then(Value::as_u64).unwrap_or(0);
+            samples.push(elapsed);
+        }
+        assert_eq!(listed_count as usize, TRACK_COUNT);
+        bench_report("list_local_music_library (cold=first)", &samples[..1]);
+        bench_report("list_local_music_library (warm)", &samples[1..]);
+
+        // 2) media_response（Range 请求，走 handle_request）
+        let mut samples = Vec::new();
+        for i in 0..50 {
+            let id = &ids[(i * 173) % ids.len()];
+            let request = HttpRequest {
+                method: "GET".to_string(),
+                path: format!("/p3/media/audio/{id}"),
+                query: format!("cap={token}"),
+                headers: vec![("Range".to_string(), "bytes=0-15".to_string())],
+                body: Vec::new(),
+            };
+            let started = std::time::Instant::now();
+            let response = handle_request(&request, &base);
+            let elapsed = millis(started.elapsed());
+            assert_eq!(response.status, 206);
+            samples.push(elapsed);
+        }
+        bench_report("media_response Range x50", &samples);
+
+        // 3) watcher 空闲 tick
+        let mut watch_state = bench_watch_state(&base);
+        let mut samples = Vec::new();
+        for _ in 0..4 {
+            let started = std::time::Instant::now();
+            let count = bench_watcher_idle_tick(&base, &mut watch_state);
+            let elapsed = millis(started.elapsed());
+            assert!(count >= TRACK_COUNT);
+            samples.push(elapsed);
+        }
+        bench_report("watcher idle tick (dirs+snapshot)", &samples[1..]);
+
+        // 4) watcher 变更 tick：新增 1 首
+        let mut samples = Vec::new();
+        for round in 0..2 {
+            let extra = media.join("disc-03").join(format!("Extra {round}.mp3"));
+            fs::write(&extra, [0u8; 32]).unwrap();
+            let started = std::time::Instant::now();
+            let result = bench_watcher_changed_tick(&base, &mut watch_state, port);
+            let elapsed = millis(started.elapsed());
+            assert_eq!(
+                result.get("added").and_then(Value::as_u64),
+                Some(1),
+                "round {round}: {result}"
+            );
+            samples.push(elapsed);
+        }
+        bench_report("watcher changed tick (+1 file, scan+sync)", &samples);
+
+        // 5) import 1 首到 1 万首库
+        let mut samples = Vec::new();
+        for round in 0..2 {
+            let extra = media.join("disc-04").join(format!("Import {round}.mp3"));
+            fs::write(&extra, [0u8; 32]).unwrap();
+            let started = std::time::Instant::now();
+            let imported =
+                import_files_at(&base, &[extra.to_string_lossy().to_string()], false, port);
+            let elapsed = millis(started.elapsed());
+            assert_eq!(
+                imported.get("ok").and_then(Value::as_bool),
+                Some(true),
+                "{imported}"
+            );
+            samples.push(elapsed);
+        }
+        bench_report("import 1 new file into 10k library", &samples);
+
+        // 6) remove 1 首（不碰把后面 lyric 基准要用的前 20 个 id）
+        let mut samples = Vec::new();
+        for round in 0..2 {
+            let target = format!("local:{}", ids[9000 + round * 500]);
+            let started = std::time::Instant::now();
+            let removed = remove_tracks_at(&base, &[target], port);
+            let elapsed = millis(started.elapsed());
+            assert!(
+                removed.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                "{removed}"
+            );
+            samples.push(elapsed);
+        }
+        bench_report("remove 1 track from 10k library", &samples);
+
+        // 7) lyric 读取
+        let mut samples = Vec::new();
+        for id in ids.iter().take(20) {
+            let started = std::time::Instant::now();
+            let lyric = lyric_for_track(&base, id);
+            let elapsed = millis(started.elapsed());
+            assert_eq!(lyric.get("ok").and_then(Value::as_bool), Some(true));
+            samples.push(elapsed);
+        }
+        bench_report("read_local_music_lyric x20", &samples);
+
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&media);
     }
 }

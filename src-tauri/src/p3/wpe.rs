@@ -116,6 +116,18 @@ const MUTE_RETRY_DELAYS_MS: [u64; 6] = [0, 120, 320, 700, 1300, 2200];
 const MUTE_RETRY_DEADLINE: Duration = Duration::from_secs(8);
 /// 场景重建后 WE 会把属性重置回默认，必须定时重发（Electron `MUTE_REASSERT_DELAYS_MS`）。
 const MUTE_REASSERT_DELAYS_MS: [u64; 7] = [80, 220, 650, 1500, 3200, 6500, 10000];
+/// `applyProperties` 密集重申结束后的稳态补发间隔（原 2s）。稳态里属性已被压实多轮，
+/// 5s 一次足够覆盖 WE 偶发的场景重建；每次补发仍是一个 `wallpaper64 -control` 子进程。
+const MUTE_REASSERT_STEADY_INTERVAL: Duration = Duration::from_millis(5000);
+/// 原生（WASAPI）静音巡逻的分级节奏：
+/// - 启动后 3s 保持 20ms 高频，覆盖进程派生/首帧音频会话创建，保证「开窗即静音」；
+/// - 3–12s 过渡为 100ms（新会话多半已出现，进程树缓存 200ms 起效）；
+/// - 12s 之后 200ms 稳态重申（新音频会话不继承旧 mute；200ms 内漏音不可感知）。
+const MUTE_WATCH_FAST_WINDOW: Duration = Duration::from_secs(3);
+const MUTE_WATCH_FAST_INTERVAL: Duration = Duration::from_millis(20);
+const MUTE_WATCH_WARM_WINDOW: Duration = Duration::from_secs(12);
+const MUTE_WATCH_WARM_INTERVAL: Duration = Duration::from_millis(100);
+const MUTE_WATCH_IDLE_INTERVAL: Duration = Duration::from_millis(200);
 /// 引擎窗口的初始创建位置：虚拟桌面外（与 Electron `MIN_POSITION` 一致）。
 const OFFSCREEN_LAUNCH_POSITION: i64 = -32_000;
 
@@ -1413,7 +1425,7 @@ fn mark_audio_muted_native(session_id: &str) {
 ///
 /// Electron 只在启动后 10 秒内重发 7 次；真机用户反馈「过一会儿没声又恢复」，说明 WE 在
 /// 之后的场景重建/切模式时还会把属性重置回默认，所以这里把重发做成常驻循环（每轮之间
-/// 再补一次 ~2s 间隔的下发），直到 `session_is_current` 变 false。
+/// 再补一次 5s 间隔的下发），直到 `session_is_current` 变 false。
 fn start_audio_mute_worker(
     session_id: String,
     location_title: String,
@@ -1441,7 +1453,7 @@ fn start_audio_mute_worker(
             if !applied || !mark_audio_muted(&session_id, &properties) {
                 return;
             }
-            // 常驻重申：先按 Electron 的密集节奏铺一遍，之后每 ~2s 补发一次，直到会话被替换/停止。
+            // 常驻重申：先按 Electron 的密集节奏铺一遍，之后每 5s 补发一次，直到会话被替换/停止。
             loop {
                 for delay in MUTE_REASSERT_DELAYS_MS {
                     std::thread::sleep(Duration::from_millis(delay));
@@ -1451,7 +1463,7 @@ fn start_audio_mute_worker(
                     let args = apply_properties_args(&location_title, &properties);
                     let _ = spawn_control_wait(&executable, &args, Duration::from_millis(2500));
                 }
-                std::thread::sleep(Duration::from_millis(2000));
+                std::thread::sleep(MUTE_REASSERT_STEADY_INTERVAL);
                 if !session_is_current(&session_id) {
                     return;
                 }
@@ -1461,11 +1473,23 @@ fn start_audio_mute_worker(
         });
 }
 
+/// 原生（WASAPI）静音巡逻的分级间隔：前 3s 20ms（开窗即静音，覆盖进程派生风暴），
+/// 3–12s 100ms，之后 200ms。native 侧的进程树缓存 TTL 为 200ms，稳态下每次刷新只建一次快照。
+fn mute_watch_interval(elapsed: Duration) -> Duration {
+    if elapsed < MUTE_WATCH_FAST_WINDOW {
+        MUTE_WATCH_FAST_INTERVAL
+    } else if elapsed < MUTE_WATCH_WARM_WINDOW {
+        MUTE_WATCH_WARM_INTERVAL
+    } else {
+        MUTE_WATCH_IDLE_INTERVAL
+    }
+}
+
 /// 原生（WASAPI）静音巡逻：**从 `spawn_control` 之后立刻开始**，不等待场景窗口/合成层就绪。
 ///
-/// 覆盖整个 Wallpaper Engine 进程族（scene/web/video 与 32/64 位进程及后代），前 12 秒按
-/// 20ms 高频压制「刚召唤出来那一下漏音」，之后 200ms 重申（新音频会话不继承旧 mute）。
-/// 会话被替换/停止后线程退出；解除静音由停止路径统一做。
+/// 覆盖整个 Wallpaper Engine 进程族（scene/web/video 与 32/64 位进程及后代），按
+/// [`mute_watch_interval`] 分级重压（新音频会话不继承旧 mute）。会话被替换/停止后线程退出；
+/// 解除静音由停止路径统一做。
 fn start_native_mute_watcher(session_id: String) {
     let _ = std::thread::Builder::new()
         .name("mineradio-wpe-mute-wasapi".to_string())
@@ -1481,12 +1505,7 @@ fn start_native_mute_watcher(session_id: String) {
                 {
                     mark_audio_muted_native(&session_id);
                 }
-                let interval_ms = if started.elapsed() < Duration::from_secs(12) {
-                    20
-                } else {
-                    200
-                };
-                std::thread::sleep(Duration::from_millis(interval_ms));
+                std::thread::sleep(mute_watch_interval(started.elapsed()));
             }
         });
 }
@@ -3990,5 +4009,35 @@ mod tests {
         assert_eq!(wallpaper_raw_properties_index(&malformed), None);
         let non_object = vec!["-properties".to_string(), "RAW~([1,2])~END".to_string()];
         assert_eq!(wallpaper_raw_properties_index(&non_object), None);
+    }
+
+    #[test]
+    fn mute_watch_schedule_keeps_fast_start_then_cools_down() {
+        assert_eq!(
+            mute_watch_interval(Duration::ZERO),
+            Duration::from_millis(20)
+        );
+        assert_eq!(
+            mute_watch_interval(Duration::from_millis(2999)),
+            Duration::from_millis(20)
+        );
+        assert_eq!(
+            mute_watch_interval(Duration::from_millis(3000)),
+            Duration::from_millis(100)
+        );
+        assert_eq!(
+            mute_watch_interval(Duration::from_millis(11999)),
+            Duration::from_millis(100)
+        );
+        assert_eq!(
+            mute_watch_interval(Duration::from_millis(12000)),
+            Duration::from_millis(200)
+        );
+        assert_eq!(
+            mute_watch_interval(Duration::from_secs(3600)),
+            Duration::from_millis(200)
+        );
+        // 密集重申结束后的稳态补发：5s（原 2s）。
+        assert_eq!(MUTE_REASSERT_STEADY_INTERVAL, Duration::from_millis(5000));
     }
 }

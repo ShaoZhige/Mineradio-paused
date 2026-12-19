@@ -65,8 +65,14 @@ fn bgra_pixel_count(bgra_len: usize, width: u32, height: u32) -> usize {
 /// 输出为紧凑的 `R,G,B` 三字节像素；alpha 直接丢弃（GDI 抓到的 alpha 通常是 0，不能当预乘用）。
 pub(super) fn bgra_to_rgb_into(bgra: &[u8], width: u32, height: u32, rgb: &mut Vec<u8>) {
     let pixels = bgra_pixel_count(bgra.len(), width, height);
-    rgb.clear();
-    rgb.resize(pixels * 3, 0);
+    let want = pixels * 3;
+    // 只调整长度、不 memset 整段：随后循环会逐像素覆写全部 `pixels * 3` 字节。
+    // 旧写法每帧 `clear(); resize(.., 0)` 会把 1280x800 的 3MB RGB 缓冲先清零一遍。
+    if rgb.len() < want {
+        rgb.resize(want, 0);
+    } else {
+        rgb.truncate(want);
+    }
     let src = &bgra[..pixels * 4];
     let (pixels_bgra, _) = src.as_chunks::<4>();
     let (pixels_rgb, _) = rgb.as_chunks_mut::<3>();

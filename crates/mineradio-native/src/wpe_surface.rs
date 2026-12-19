@@ -881,6 +881,11 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
     let mut parked = false;
     let mut ticks: u64 = 0u64;
     let mut last_radius: u32 = u32::MAX;
+    // DWM 缩略图属性缓存：只有 destination/opacity 变化时才调用 DwmUpdateThumbnailProperties。
+    // 旧实现每 tick 都调（60ms 空闲 / 16ms 跟随），即使宿主与视觉参数完全没变；停泊/隐藏时
+    // 清空缓存，重新显示后的第一帧必定重新下发。
+    let mut last_thumbnail_destination: Option<(i32, i32, i32, i32)> = None;
+    let mut last_thumbnail_opacity: Option<u8> = None;
     loop {
         pump_messages();
         if inner.stop.load(Ordering::SeqCst) {
@@ -933,7 +938,19 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
                     );
                 }
             }
-            let updated_now = thumbnail.update(Some(destination), None, Some(opacity), Some(true));
+            let thumbnail_changed = last_thumbnail_destination != Some(destination)
+                || last_thumbnail_opacity != Some(opacity);
+            let updated_now = if thumbnail_changed {
+                let ok = thumbnail.update(Some(destination), None, Some(opacity), Some(true));
+                if ok {
+                    last_thumbnail_destination = Some(destination);
+                    last_thumbnail_opacity = Some(opacity);
+                }
+                ok
+            } else {
+                // 属性未变：跳过 DWM 调用，视为本 tick 更新成功（不触发 mark_failed）。
+                true
+            };
             updated = updated_now;
             if park_source {
                 // 捕获渲染：源窗口留在屏幕外并按宿主尺寸重排，WE 在离屏窗口里按新尺寸
@@ -983,6 +1000,9 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
         } else {
             if shown {
                 let _ = thumbnail.hide();
+                // 隐藏期间不保留 thumbnail 属性缓存；下次显示第一帧必须重新 update。
+                last_thumbnail_destination = None;
+                last_thumbnail_opacity = None;
                 unsafe {
                     let _ = ShowWindow(surface, SW_HIDE);
                 }

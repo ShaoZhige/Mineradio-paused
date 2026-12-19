@@ -76,7 +76,7 @@ use frame::Shared;
 use grabber::capture_loop;
 use http::{generate_token, spawn_http_server};
 
-pub use frame::{frame_part, CaptureStats, Frame};
+pub use frame::{frame_part, CaptureStats, Frame, JpegBytes};
 pub use grabber::bgra_to_rgb;
 pub use http::{
     boundary_header, parse_stream_request, stream_response_head, StreamRoute, MAX_STREAM_CLIENTS,
