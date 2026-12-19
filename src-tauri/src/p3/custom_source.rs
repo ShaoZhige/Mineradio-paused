@@ -1,40 +1,32 @@
-//! P3 桥项：自定义音源宿主（8 条）+ 同步 XHR 宿主 + 文件拖入真实路径。
+//! P3 桥项：自定义音源宿主（8 条）+ 嵌入式 QuickJS 脚本宿主 + 文件拖入真实路径。
 //!
 //! Electron 原实现是唯一真相：`desktop/main.js` 的 8 个 `mineradio-custom-source-*`
 //! IPC 处理器、`desktop/custom-source/{store,protocol,music-info,runtime,manager}.js`
 //! 的脚本宿主，以及 `desktop/preload.js` 的 `webUtils.getPathForFile` 拖入路径。
 //!
-//! ## 宿主设计（方案 A 的 Tauri 落法）
+//! ## 宿主设计
 //!
-//! 自定义音源脚本是**洛雪（lx-music）格式**的浏览器脚本：它要在页面里跑、要用
-//! `lx.request` 发网络请求、要用 `lx.utils.crypto/buffer/zlib` 做**同步**加解密。
-//! WebView2 里同步 XHR 会阻塞 JS 线程，所以宿主通道必须是「本机、另一个线程服务、
-//! 同步返回」的东西。本模块用一个只在 127.0.0.1 上监听的极小回环 HTTP 服务
-//! （端口段 47860–47867，**故意避开 p3-files 的 47840–47847**），由隐藏窗口
-//! `custom-source-host` 加载 `http://127.0.0.1:<port>/lx/host.html?rt=<runtimeId>`：
+//! 自定义音源脚本是**洛雪（lx-music）格式**的脚本：用 `lx.request` 发请求，用
+//! `lx.utils.crypto/buffer/zlib` 做同步加解密。脚本由 `quickjs_host.rs` 在独立
+//! native 线程的嵌入式 QuickJS 运行时中执行，`quickjs_host.js` 提供 lx、Buffer、
+//! 计时器等兼容层：
 //!
-//! - **同步 XHR**（`/lx/runtime/bootstrap`、`/lx/crypto`、`/lx/buffer`、`/lx/zlib`）：
-//!   服务端每连接一个线程，页面 JS 只在 RTT（本机 <1ms）内被阻塞，不会 hang；
-//! - **异步 XHR**（`/lx/runtime/poll`、`/lx/runtime/inited|action|error|update-alert`、
-//!   `/lx/http`）：长轮询拿动作请求、回送结果，`lx.request` 由 Rust 侧
-//!   （`mineradio_http`）真正发网络请求，天然绕过 CSP/CORS，并保留 Electron 的
-//!   20MB 上限、20s 超时、JSON 自动解析语义。
+//! - 同步加解密、Buffer 转换与 zlib 通过 Rust 函数回调直接完成，无需 DOM、IPC 或 HTTP；
+//! - `lx.request` 进入 Rust 的 tokio 运行时发网络请求（保留 Electron 的 20MB 上限、
+//!   20s 超时、JSON 自动解析语义），完成后再投递回脚本线程的 JS 回调；
+//! - 动作请求通过 mpsc 发给脚本线程，结果经 oneshot 返回请求方；初始化同样有
+//!   10s 超时，单次动作有 20s 超时，脚本线程还设内存 / 栈上限与中断看门狗。
 //!
-//! 为什么不用 `fetch` 拦截 / 自定义 protocol / `webview.eval`：
-//! - fetch 拦截：Tauri 2 没有跨进程 fetch 钩子；`webview.eval` 无法同步返回结果，
-//!   也拿不到页面里的回调，做不到 `sendSync` 语义；
-//! - 自定义 protocol（`tauri://` / `mineradio-lx://`）：只能在 `register_uri_scheme_protocol`
-//!   里注册，且协议处理器不能跨进程请求 Rust 内存状态；
-//! - 回环 HTTP 是 Electron 侧已有的成熟做法（本仓库 p3-files 的 FX 同步存档就用它），
-//!   同源、可同步、无需 capability/ACL，隐藏窗口也不必在 `capabilities` 里开 IPC 白名单。
+//! 这里不再创建隐藏 WebView、不回环监听端口，也不依赖外部 JS 引擎进程。
 //!
 //! ## 与 Electron 的已知偏差（都在注释里标了「偏差」）
 //!
-//! 1. 同步 XHR 走本机回环（服务端同步应答），Electron 是 `ipcRenderer.sendSync`；
-//!    语义等价：同样阻塞到拿到结果，同样不经过网络。
-//! 2. 脚本 JS 需要 `Buffer`：没有 Node 运行时，宿主页内置了 Buffer 兼容层
-//!    （`Uint8Array` + `toString(encoding)`），字节级转换在 Rust 侧用同一套编码实现。
-//! 3. `lx.utils.zlib` / `lx.utils.crypto.rsaEncrypt` 降级：本 crate 没有 flate2 / RSA 后端，
+//! 1. 同步操作从 Electron 的 `ipcRenderer.sendSync` 改为 QuickJS→Rust 直接回调；
+//!    同样阻塞到拿到结果、不经过网络。
+//! 2. 脚本 JS 需要 `Buffer`：QuickJS 默认没有 Node 运行时，`quickjs_host.js` 内置
+//!    Buffer 兼容层（`Uint8Array` + `toString(encoding)`），字节级转换沿用 Rust 侧
+//!    的同一套编码实现。
+//! 3. `lx.utils.zlib` / `lx.utils.crypto.rsaEncrypt` 仍降级：本 crate 没有 flate2 / RSA 后端，
 //!    `mineradio-core` 也没有导出可复用的 inflate/RSA 公共函数，所以
 //!    这两个操作返回脚本运行时同形的失败（`ZLIB_FAILED: ...` / `CRYPTO_FAILED: ...`），
 //!    脚本侧会走自己的 try/catch 分支；md5 / AES(CBC/ECB, 128/192/256) / randomBytes /
@@ -47,20 +39,22 @@
 //!    绝对路径，再合成一个 DOM `drop` 事件走前端原有 `handleFiles` 流水线
 //!    （`commands_p3_custom_source.js` 里实现）。
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager};
 
 use crate::util::{js_or_string, js_string_strict as js_string, now_ms_u64};
 use sha2::{Digest, Sha256};
+
+#[path = "quickjs_host.rs"]
+mod quickjs_host;
+use quickjs_host::QuickJsWorker;
 
 // ---------------------------------------------------------------------------
 // 常量（逐个对应 Electron 侧的同名常量）
@@ -70,12 +64,6 @@ const INIT_TIMEOUT: Duration = Duration::from_secs(10);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_HTTP_BODY_BYTES: usize = 20 * 1024 * 1024;
 const MAX_SCRIPT_BYTES: u64 = 5 * 1024 * 1024;
-const HOST_LABEL: &str = "custom-source-host";
-const HOST_PAGE_PATH: &str = "/lx/host.html";
-
-const LOOPBACK_PORT_START: u16 = 47_860;
-const LOOPBACK_PORT_COUNT: u16 = 8;
-
 const SOURCE_KEYS: [&str; 6] = ["kw", "kg", "tx", "wy", "mg", "local"];
 const QUALITY_KEYS: [&str; 4] = ["128k", "320k", "flac", "flac24bit"];
 const META_LIMITS: [(&str, usize); 5] = [
@@ -784,7 +772,7 @@ fn remove_item_at(base: &Path, id: &str) -> Result<(), String> {
     Ok(())
 }
 // ---------------------------------------------------------------------------
-// 引擎：运行态 + 回环宿主（同步 XHR 与动作分发的中枢）
+// 引擎：运行态 + QuickJS 脚本线程句柄
 // ---------------------------------------------------------------------------
 
 struct PendingAction {
@@ -795,27 +783,23 @@ struct PendingAction {
 struct Runtime {
     id: String,
     source_id: String,
-    script: String,
-    script_info: Value,
     sources: Value,
     init_tx: Option<mpsc::Sender<Result<Value, String>>>,
     init_done: bool,
     alert_used: bool,
     allow_alert: bool,
     pending_alert: Option<Value>,
-    queue: VecDeque<Value>,
     actions: BTreeMap<String, PendingAction>,
+    worker: Option<QuickJsWorker>,
 }
 
 struct EngineState {
-    loopback: Option<Result<u16, String>>,
     runtime: Option<Runtime>,
     alert_out: Option<Value>,
 }
 
 struct Engine {
     state: Mutex<EngineState>,
-    cv: Condvar,
 }
 
 static ENGINE: OnceLock<Arc<Engine>> = OnceLock::new();
@@ -825,11 +809,9 @@ fn engine() -> Arc<Engine> {
         .get_or_init(|| {
             Arc::new(Engine {
                 state: Mutex::new(EngineState {
-                    loopback: None,
                     runtime: None,
                     alert_out: None,
                 }),
-                cv: Condvar::new(),
             })
         })
         .clone()
@@ -842,540 +824,10 @@ impl Engine {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    fn loopback_port(&self) -> Result<u16, String> {
-        if let Some(result) = self.lock().loopback.clone() {
-            return result;
-        }
-        let result = (|| -> Result<u16, String> {
-            for offset in 0..LOOPBACK_PORT_COUNT {
-                let port = LOOPBACK_PORT_START + offset;
-                let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) else {
-                    continue;
-                };
-                std::thread::spawn(move || {
-                    for stream in listener.incoming() {
-                        let Ok(stream) = stream else {
-                            continue;
-                        };
-                        std::thread::spawn(move || handle_host_connection(stream));
-                    }
-                });
-                return Ok(port);
-            }
-            Err("CUSTOM_SOURCE_HOST_UNAVAILABLE".to_string())
-        })();
-        self.lock().loopback = Some(result.clone());
-        result
-    }
-
     fn take_alert(&self) -> Option<Value> {
         self.lock().alert_out.take()
     }
-
-    /// 长轮询取一条动作请求；无人应答时最多等 500ms 返回 null。
-    fn poll_request(&self) -> Value {
-        let mut state = self.lock();
-        loop {
-            if let Some(runtime) = state.runtime.as_mut() {
-                if let Some(item) = runtime.queue.pop_front() {
-                    return item;
-                }
-            } else {
-                return json!({ "stopped": true });
-            }
-            let (next, timeout) = match self.cv.wait_timeout(state, Duration::from_millis(500)) {
-                Ok(pair) => pair,
-                Err(poison) => poison.into_inner(),
-            };
-            state = next;
-            if timeout.timed_out() {
-                return Value::Null;
-            }
-        }
-    }
 }
-
-struct HostResponse {
-    status: u16,
-    content_type: &'static str,
-    body: Vec<u8>,
-}
-
-impl HostResponse {
-    fn json(status: u16, value: &Value) -> HostResponse {
-        HostResponse {
-            status,
-            content_type: "application/json; charset=utf-8",
-            body: value.to_string().into_bytes(),
-        }
-    }
-    fn html(text: String) -> HostResponse {
-        HostResponse {
-            status: 200,
-            content_type: "text/html; charset=utf-8",
-            body: text.into_bytes(),
-        }
-    }
-    fn error(status: u16, message: &str) -> HostResponse {
-        HostResponse::json(status, &json!({ "ok": false, "error": message }))
-    }
-}
-
-fn host_status_text(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        400 => "Bad Request",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        _ => "OK",
-    }
-}
-
-fn find_byte_pair(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
-}
-
-fn read_host_request(stream: &mut TcpStream) -> Option<HttpRequest> {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let mut buffer: Vec<u8> = Vec::new();
-    let mut chunk = [0u8; 8192];
-    let header_end = loop {
-        let read = stream.read(&mut chunk).ok()?;
-        if read == 0 {
-            return None;
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-        if let Some(position) = find_byte_pair(&buffer, b"\r\n\r\n") {
-            break position;
-        }
-        if buffer.len() > 256 * 1024 {
-            return None;
-        }
-    };
-    let head = String::from_utf8_lossy(&buffer[..header_end]).to_string();
-    let mut lines = head.split("\r\n");
-    let request_line = lines.next()?;
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next()?.to_string();
-    let target = parts.next()?.to_string();
-    let (path, query) = match target.split_once('?') {
-        Some((path, query)) => (path.to_string(), query.to_string()),
-        None => (target, String::new()),
-    };
-    let mut headers = Vec::new();
-    for line in lines {
-        if line.is_empty() {
-            continue;
-        }
-        if let Some((key, value)) = line.split_once(':') {
-            headers.push((key.trim().to_string(), value.trim().to_string()));
-        }
-    }
-    let content_length = headers
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, value)| value.parse::<usize>().ok())
-        .unwrap_or(0);
-    let mut body = buffer[header_end + 4..].to_vec();
-    while body.len() < content_length {
-        let read = stream.read(&mut chunk).ok()?;
-        if read == 0 {
-            break;
-        }
-        body.extend_from_slice(&chunk[..read]);
-    }
-    body.truncate(content_length);
-    Some(HttpRequest {
-        method,
-        path,
-        query,
-        body,
-    })
-}
-
-fn write_host_response(stream: &mut TcpStream, response: &HostResponse) {
-    let mut head = format!(
-        "HTTP/1.1 {} {}\r\n",
-        response.status,
-        host_status_text(response.status)
-    );
-    head.push_str(&format!("Content-Type: {}\r\n", response.content_type));
-    head.push_str(&format!("Content-Length: {}\r\n", response.body.len()));
-    head.push_str("Cache-Control: no-store\r\nConnection: close\r\n\r\n");
-    if stream.write_all(head.as_bytes()).is_err() {
-        return;
-    }
-    let _ = stream.write_all(&response.body);
-    let _ = stream.flush();
-}
-
-fn host_query_param(query: &str, key: &str) -> Option<String> {
-    for pair in query.split('&') {
-        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
-        if name == key {
-            return Some(value.to_string());
-        }
-    }
-    None
-}
-
-fn handle_host_connection(mut stream: TcpStream) {
-    let Some(request) = read_host_request(&mut stream) else {
-        return;
-    };
-    let response = handle_host_request(&request);
-    write_host_response(&mut stream, &response);
-}
-
-fn body_value(request: &HttpRequest) -> Value {
-    if request.body.is_empty() {
-        return json!({});
-    }
-    serde_json::from_slice::<Value>(&request.body).unwrap_or_else(|_| json!({}))
-}
-
-fn handle_host_request(request: &HttpRequest) -> HostResponse {
-    let runtime_id = host_query_param(&request.query, "rt").unwrap_or_default();
-    match (request.method.as_str(), request.path.as_str()) {
-        ("GET", HOST_PAGE_PATH) => HostResponse::html(HOST_PAGE.to_string()),
-        ("GET", "/lx/bootstrap") => match bootstrap_response(&runtime_id) {
-            Ok(value) => HostResponse::json(200, &value),
-            Err(error) => HostResponse::error(404, &error),
-        },
-        ("POST", "/lx/runtime/poll") => HostResponse::json(200, &engine().poll_request()),
-        ("POST", "/lx/runtime/inited") => match handle_inited(&runtime_id, &body_value(request)) {
-            Ok(()) => HostResponse::json(200, &json!({ "ok": true })),
-            Err(error) => HostResponse::error(400, &error),
-        },
-        ("POST", "/lx/runtime/action") => {
-            match handle_action_response(&runtime_id, &body_value(request)) {
-                Ok(()) => HostResponse::json(200, &json!({ "ok": true })),
-                Err(error) => HostResponse::error(400, &error),
-            }
-        }
-        ("POST", "/lx/runtime/error") => {
-            let value = body_value(request);
-            let message = value
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("INIT_FAILED")
-                .to_string();
-            handle_init_error(&runtime_id, &message);
-            HostResponse::json(200, &json!({ "ok": true }))
-        }
-        ("POST", "/lx/runtime/update-alert") => {
-            match handle_update_alert(&runtime_id, &body_value(request)) {
-                Ok(()) => HostResponse::json(200, &json!({ "ok": true })),
-                Err(error) => HostResponse::error(400, &error),
-            }
-        }
-        ("POST", "/lx/http") => {
-            let value = body_value(request);
-            let url = value
-                .get("url")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let options = value.get("options").cloned().unwrap_or_else(|| json!({}));
-            match http_runtime().block_on(lx_http(&url, &options)) {
-                Ok(value) => HostResponse::json(200, &value),
-                Err(error) => HostResponse::json(200, &json!({ "error": error })),
-            }
-        }
-        ("POST", "/lx/crypto") => {
-            let value = body_value(request);
-            let operation = value.get("op").and_then(Value::as_str).unwrap_or("");
-            let args = value.get("args").cloned().unwrap_or_else(|| json!([]));
-            match crypto_operation(operation, &args) {
-                Ok(result) => HostResponse::json(200, &json!({ "ok": true, "result": result })),
-                Err(error) => HostResponse::json(200, &json!({ "ok": false, "error": error })),
-            }
-        }
-        ("POST", "/lx/buffer") => {
-            let value = body_value(request);
-            let operation = value.get("op").and_then(Value::as_str).unwrap_or("");
-            let args = value.get("args").cloned().unwrap_or_else(|| json!([]));
-            match buffer_operation(operation, &args) {
-                Ok(result) => HostResponse::json(200, &json!({ "ok": true, "result": result })),
-                Err(error) => HostResponse::json(200, &json!({ "ok": false, "error": error })),
-            }
-        }
-        ("POST", "/lx/zlib") => {
-            let value = body_value(request);
-            let operation = value.get("op").and_then(Value::as_str).unwrap_or("");
-            let args = value.get("args").cloned().unwrap_or_else(|| json!([]));
-            match zlib_operation(operation, &args) {
-                Ok(result) => HostResponse::json(200, &json!({ "ok": true, "result": result })),
-                Err(error) => HostResponse::json(200, &json!({ "ok": false, "error": error })),
-            }
-        }
-        _ => HostResponse::error(404, "HOST_ROUTE_NOT_FOUND"),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 隐藏窗口页面：洛雪脚本宿主（同步 XHR 由本机回环服务即时应答）
-// ---------------------------------------------------------------------------
-
-static HOST_PAGE: &str = r##"<!doctype html>
-<html><head><meta charset="utf-8"><title>custom-source-host</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; connect-src http://127.0.0.1:*">
-</head><body>
-<script>
-(function () {
-  'use strict';
-  var params = new URLSearchParams(location.search);
-  var RUNTIME = params.get('rt') || '';
-  var HOST = location.origin;
-  var HANDLERS = [];
-  var INITED = false;
-  var ALERT_SENT = false;
-
-  function endpoint(path) { return HOST + path + (path.indexOf('?') >= 0 ? '&' : '?') + 'rt=' + encodeURIComponent(RUNTIME); }
-  function request(method, path, payload, onok, onerr, timeout) {
-    var xhr = new XMLHttpRequest();
-    xhr.open(method, endpoint(path), true);
-    xhr.setRequestHeader('Content-Type', 'application/json');
-    if (typeof timeout === 'number') { xhr.timeout = timeout; }
-    xhr.onload = function () {
-      var data = null;
-      try { data = JSON.parse(xhr.responseText); } catch (e) { data = null; }
-      if (xhr.status === 200 && data !== null) { onok(data); } else if (onerr) { onerr((data && data.error) || ('HOST_FAILED_HTTP_' + xhr.status)); }
-    };
-    xhr.onerror = function () { if (onerr) { onerr('HOST_UNREACHABLE'); } };
-    xhr.ontimeout = function () { if (onerr) { onerr('HOST_TIMEOUT'); } };
-    xhr.send(payload === null || payload === undefined ? null : JSON.stringify(payload));
-  }
-  function syncRequest(path, payload) {
-    var xhr = new XMLHttpRequest();
-    xhr.open('POST', endpoint(path), false);
-    xhr.setRequestHeader('Content-Type', 'application/json');
-    xhr.send(JSON.stringify(payload || {}));
-    if (xhr.status !== 200) { throw new Error('HOST_FAILED_HTTP_' + xhr.status); }
-    return JSON.parse(xhr.responseText);
-  }
-
-  var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  function bytesToBinary(bytes) {
-    var out = '';
-    for (var i = 0; i < bytes.length; i += 8192) { out += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)); }
-    return out;
-  }
-  function binaryToBytes(binary) {
-    var out = new Uint8Array(binary.length);
-    for (var i = 0; i < binary.length; i++) { out[i] = binary.charCodeAt(i) & 255; }
-    return out;
-  }
-  function base64Decode(text) { return binaryToBytes(atob(String(text))); }
-  function base64Encode(bytes) {
-    var binary = bytesToBinary(bytes);
-    return btoa(binary);
-  }
-  function utf8Encode(text) { return new TextEncoder().encode(String(text)); }
-  function utf8Decode(bytes) { return new TextDecoder('utf-8', { fatal: false }).decode(bytes); }
-  function hexDecode(text) {
-    var clean = String(text).replace(/[^0-9a-fA-F]/g, '');
-    var out = new Uint8Array(clean.length >> 1);
-    for (var i = 0; i < out.length; i++) { out[i] = parseInt(clean.substr(i * 2, 2), 16); }
-    return out;
-  }
-  function stringToBytes(text, encoding) {
-    var name = String(encoding || 'utf8').toLowerCase();
-    if (name === 'base64') { return base64Decode(text); }
-    if (name === 'hex') { return hexDecode(text); }
-    if (name === 'binary' || name === 'latin1' || name === 'ascii') {
-      var out = new Uint8Array(String(text).length);
-      for (var i = 0; i < text.length; i++) { out[i] = text.charCodeAt(i) & 255; }
-      return out;
-    }
-    return utf8Encode(text);
-  }
-  function bytesToString(bytes, encoding) {
-    var name = String(encoding || 'utf8').toLowerCase();
-    if (name === 'base64') { return base64Encode(bytes); }
-    if (name === 'hex') {
-      var out = '';
-      for (var i = 0; i < bytes.length; i++) { out += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16); }
-      return out;
-    }
-    if (name === 'binary' || name === 'latin1' || name === 'ascii') { return bytesToBinary(bytes); }
-    return utf8Decode(bytes);
-  }
-
-  function Buffer(input, encoding) {
-    var out;
-    if (typeof input === 'number') { out = new Uint8Array(input); }
-    else if (typeof input === 'string') { out = stringToBytes(input, encoding); }
-    else if (input instanceof ArrayBuffer) { out = new Uint8Array(input.slice(0)); }
-    else if (ArrayBuffer.isView(input)) { out = new Uint8Array(input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength)); }
-    else if (Array.isArray(input)) { out = Uint8Array.from(input); }
-    else { out = new Uint8Array(0); }
-    Object.setPrototypeOf(out, Buffer.prototype);
-    return out;
-  }
-  Buffer.prototype = Object.create(Uint8Array.prototype);
-  Buffer.prototype.constructor = Buffer;
-  Buffer.prototype.toString = function (encoding, start, end) {
-    return bytesToString(this.subarray(start || 0, end === undefined ? this.length : end), encoding);
-  };
-  Buffer.from = function (input, encoding) { return Buffer(input, encoding); };
-  Buffer.alloc = function (size) { return Buffer(Number(size) || 0); };
-  Buffer.isBuffer = function (value) { return value instanceof Uint8Array && Object.getPrototypeOf(value) === Buffer.prototype; };
-  Buffer.concat = function (list) {
-    var total = 0;
-    for (var i = 0; i < list.length; i++) { total += list[i].length; }
-    var out = Buffer(total);
-    var offset = 0;
-    for (var j = 0; j < list.length; j++) { out.set(list[j], offset); offset += list[j].length; }
-    return out;
-  };
-
-  function decodeResult(result) {
-    if (!result || typeof result !== 'object') { return result; }
-    if (result.k === 'buf') { return Buffer(base64Decode(result.v)); }
-    return result.v;
-  }
-  function syncCrypto(operation, args) {
-    var res = syncRequest('/lx/crypto', { op: operation, args: args });
-    if (!res.ok) { throw new Error(res.error || 'CRYPTO_FAILED'); }
-    return decodeResult(res.result);
-  }
-  function syncBuffer(operation, args) {
-    var res = syncRequest('/lx/buffer', { op: operation, args: args });
-    if (!res.ok) { throw new Error(res.error || 'BUFFER_FAILED'); }
-    return decodeResult(res.result);
-  }
-  function requestJson(path, payload, callback) {
-    request('POST', path, payload, callback, function (error) {
-      callback({ ok: false, error: String(error) });
-    }, 30000);
-  }
-
-  var lx = {
-    version: '2.0.0',
-    env: 'desktop',
-    EVENT_NAMES: Object.freeze({ request: 'request', inited: 'inited', updateAlert: 'updateAlert' }),
-    currentScriptInfo: null,
-    request: function (url, options, callback) {
-      var opts = options && typeof options === 'object' ? options : {};
-      var cb = typeof callback === 'function' ? callback : (typeof options === 'function' ? options : function () {});
-      request('POST', '/lx/http', { url: url, options: opts }, function (result) {
-        if (result && result.error) { cb(new Error(String(result.error)), null, null); return; }
-        cb(null, result.response, result.body);
-      }, function (error) { cb(new Error(String(error)), null, null); }, 0);
-      return function () {};
-    },
-    on: function (name, handler) {
-      if (name !== 'request') { return Promise.reject(new Error('The event is not supported: ' + name)); }
-      if (typeof handler !== 'function') { return Promise.reject(new Error('The event handler is invalid')); }
-      HANDLERS.push(handler);
-      return Promise.resolve();
-    },
-    send: function (name, data) {
-      if (name === 'inited') {
-        if (INITED) { return Promise.reject(new Error('Script is inited')); }
-        INITED = true;
-        return new Promise(function (resolve, reject) {
-          requestJson('/lx/runtime/inited', { data: data }, function (result) {
-            if (result && result.ok) { resolve(); } else { reject(new Error((result && result.error) || 'INIT_FAILED')); }
-          });
-        });
-      }
-      if (name === 'updateAlert') {
-        if (ALERT_SENT) { return Promise.reject(new Error('The update alert can only be called once.')); }
-        ALERT_SENT = true;
-        return new Promise(function (resolve, reject) {
-          requestJson('/lx/runtime/update-alert', { data: data }, function (result) {
-            if (result && result.ok) { resolve(); } else { reject(new Error((result && result.error) || 'UPDATE_ALERT_FAILED')); }
-          });
-        });
-      }
-      return Promise.reject(new Error('The event is not supported: ' + name));
-    },
-    utils: {
-      crypto: {
-        md5: function (value) { return syncCrypto('md5', [value]); },
-        aesEncrypt: function (buffer, mode, key, iv) { return syncCrypto('aesEncrypt', [buffer, mode, key, iv]); },
-        rsaEncrypt: function (buffer, key) { return syncCrypto('rsaEncrypt', [buffer, key]); },
-        randomBytes: function (size) { return syncCrypto('randomBytes', [size]); }
-      },
-      buffer: {
-        from: function () { return syncBuffer('from', Array.prototype.slice.call(arguments)); },
-        bufToString: function (buffer, format) { return syncBuffer('bufToString', [buffer, format]); }
-      },
-      zlib: {
-        inflate: function (data) {
-          return new Promise(function (resolve, reject) {
-            requestJson('/lx/zlib', { op: 'inflate', args: [data] }, function (result) {
-              if (result && result.ok) { resolve(decodeResult(result.result)); } else { reject(new Error((result && result.error) || 'ZLIB_FAILED')); }
-            });
-          });
-        },
-        deflate: function (data) {
-          return new Promise(function (resolve, reject) {
-            requestJson('/lx/zlib', { op: 'deflate', args: [data] }, function (result) {
-              if (result && result.ok) { resolve(decodeResult(result.result)); } else { reject(new Error((result && result.error) || 'ZLIB_FAILED')); }
-            });
-          });
-        }
-      }
-    }
-  };
-
-  window.lx = lx;
-  window.Buffer = Buffer;
-
-  function reportFatal(error) {
-    var message = String((error && (error.stack || error.message)) || error || 'INIT_FAILED').replace(/^Uncaught\s+(?:Error:\s*)?/, '').slice(0, 1024);
-    request('POST', '/lx/runtime/error', { error: message }, function () {}, function () {}, 5000);
-  }
-  window.addEventListener('error', function (event) { reportFatal(event.error || event.message); });
-  window.addEventListener('unhandledrejection', function (event) { reportFatal(event.reason); });
-
-  function dispatchRequest(requestKey, data) {
-    function reply(payload) { requestJson('/lx/runtime/action', { request_key: requestKey, result: payload.result, error: payload.error }, function () {}); }
-    var handler = HANDLERS[0];
-    if (!handler) { reply({ error: 'No request handler' }); return; }
-    var result;
-    try { result = handler(data); } catch (error) { reply({ error: String((error && error.message) || error) }); return; }
-    Promise.resolve(result).then(function (value) { reply({ result: value }); }, function (error) { reply({ error: String((error && error.message) || error) }); });
-  }
-  function poll() {
-    request('POST', '/lx/runtime/poll', {}, function (payload) {
-      if (!payload) { setTimeout(poll, 0); return; }
-      if (payload.stopped) { return; }
-      if (payload.request_key) { dispatchRequest(payload.request_key, payload.data); }
-      setTimeout(poll, 0);
-    }, function () { setTimeout(poll, 500); }, 0);
-  }
-  function boot() {
-    var xhr = new XMLHttpRequest();
-    xhr.open('GET', endpoint('/lx/bootstrap'), true);
-    xhr.onload = function () {
-      var payload = null;
-      try { payload = JSON.parse(xhr.responseText); } catch (error) { payload = null; }
-      if (xhr.status !== 200 || !payload) { reportFatal((payload && payload.error) || 'SCRIPT_LOAD_FAILED'); return; }
-      lx.currentScriptInfo = payload.script_info;
-      try { (0, eval)(payload.script); } catch (error) { reportFatal(error); return; }
-      setTimeout(poll, 0);
-    };
-    xhr.onerror = function () { reportFatal('HOST_UNREACHABLE'); };
-    xhr.send();
-  }
-  window.__MINERADIO_HOST_START__ = function () {};
-  boot();
-})();
-</script>
-</body></html>"##;
-
-// ---------------------------------------------------------------------------
-// 同步宿主通道的纯函数：字节编码 / md5 / aes（与 Node Buffer、crypto-js 对齐）
-// ---------------------------------------------------------------------------
 
 fn b64_encode(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1775,13 +1227,6 @@ fn aes_cipher(mode: &str, data: &[u8], key: &[u8], iv: Option<&[u8]>) -> Result<
 // ---------------------------------------------------------------------------
 // 同步宿主通道：HTTP / crypto / buffer / zlib
 // ---------------------------------------------------------------------------
-
-struct HttpRequest {
-    method: String,
-    path: String,
-    query: String,
-    body: Vec<u8>,
-}
 
 fn http_runtime() -> &'static tokio::runtime::Runtime {
     static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -2260,77 +1705,21 @@ fn choose_script_file(owner_raw: Option<usize>) -> ScriptSelection {
 }
 
 // ---------------------------------------------------------------------------
-// 隐藏窗口生命周期 + 宿主状态机
+// QuickJS 宿主生命周期与状态机
 // ---------------------------------------------------------------------------
 
-use tauri::webview::PageLoadEvent;
-
-fn host_page_url(port: u16, runtime_id: &str) -> Result<url::Url, String> {
-    url::Url::parse(&format!(
-        "http://127.0.0.1:{port}{HOST_PAGE_PATH}?rt={}",
-        url_encode(runtime_id)
-    ))
-    .map_err(|error| format!("CUSTOM_SOURCE_HOST_FAILED: {error}"))
-}
-
-fn main_frontend_port(app: &AppHandle) -> Option<u16> {
-    app.get_webview_window("main")
-        .and_then(|window| window.url().ok())
-        .and_then(|url| url.port())
-}
-
-fn show_host_window(app: &AppHandle, runtime_id: &str) -> Result<(), String> {
-    let port = engine().loopback_port()?;
-    let url = host_page_url(port, runtime_id)?;
-    if let Some(window) = app.get_webview_window(HOST_LABEL) {
-        window
-            .navigate(url)
-            .map_err(|error| format!("CUSTOM_SOURCE_HOST_FAILED: {error}"))?;
-        return Ok(());
-    }
-    let shim = match main_frontend_port(app) {
-        Some(port) => crate::bridge::shim_for(port, &crate::sysinfo::system_release()),
-        None => String::new(),
-    };
-    let builder = WebviewWindowBuilder::new(app, HOST_LABEL, WebviewUrl::External(url))
-        .title("custom-source-host")
-        .visible(false)
-        .inner_size(480.0, 320.0)
-        .skip_taskbar(true)
-        .focused(false)
-        .initialization_script(&shim)
-        .on_page_load(|window, payload| {
-            if matches!(payload.event(), PageLoadEvent::Finished) {
-                let _ = window
-                    .eval("window.__MINERADIO_HOST_START__ && window.__MINERADIO_HOST_START__();");
-            }
-        });
-    builder
-        .build()
-        .map(|_| ())
-        .map_err(|error| format!("CUSTOM_SOURCE_HOST_FAILED: {error}"))
-}
-
-fn new_runtime(
-    id: String,
-    source_id: &str,
-    script: &str,
-    script_info: &Value,
-    allow_alert: bool,
-) -> Runtime {
+fn new_runtime(id: String, source_id: &str, allow_alert: bool) -> Runtime {
     Runtime {
         id,
         source_id: source_id.to_string(),
-        script: script.to_string(),
-        script_info: script_info.clone(),
         sources: json!({}),
         init_tx: None,
         init_done: false,
         alert_used: false,
         allow_alert,
         pending_alert: None,
-        queue: VecDeque::new(),
         actions: BTreeMap::new(),
+        worker: None,
     }
 }
 
@@ -2341,7 +1730,6 @@ fn fail_runtime(runtime: &mut Runtime, message: &str) {
     for (_, pending) in std::mem::take(&mut runtime.actions) {
         let _ = pending.sender.send(Err(message.to_string()));
     }
-    runtime.queue.clear();
 }
 
 fn wait_runtime_init(
@@ -2373,63 +1761,67 @@ impl Engine {
 }
 
 async fn start_runtime(
-    app: &AppHandle,
+    _app: &AppHandle,
     source_id: &str,
     script_info: &Value,
     script: &str,
     allow_alert: bool,
 ) -> Result<Value, String> {
-    engine().loopback_port()?;
     let runtime_id = format!("rt_{}", random_hex(8));
     let (sender, receiver) = mpsc::channel::<Result<Value, String>>();
     {
         let engine = engine();
         let mut state = engine.lock();
         if let Some(mut previous) = state.runtime.take() {
+            if let Some(worker) = previous.worker.take() {
+                worker.stop();
+            }
             fail_runtime(&mut previous, "Runtime stopped");
         }
-        let mut runtime = new_runtime(
-            runtime_id.clone(),
-            source_id,
-            script,
-            script_info,
-            allow_alert,
-        );
+        let mut runtime = new_runtime(runtime_id.clone(), source_id, allow_alert);
         runtime.init_tx = Some(sender);
         state.runtime = Some(runtime);
-        engine.cv.notify_all();
     }
-    let app_for_window = app.clone();
-    let runtime_for_window = runtime_id.clone();
-    let shown = tauri::async_runtime::spawn_blocking(move || {
-        show_host_window(&app_for_window, &runtime_for_window)
-    })
-    .await;
-    if let Ok(Err(error)) = shown {
-        stop_runtime(app, &runtime_id);
-        return Err(error);
+
+    let worker = match QuickJsWorker::spawn(&runtime_id, script, script_info.clone()) {
+        Ok(worker) => worker,
+        Err(error) => {
+            stop_runtime(_app, &runtime_id);
+            return Err(error);
+        }
+    };
+    let mut orphan = None;
+    {
+        let engine = engine();
+        let mut state = engine.lock();
+        match state.runtime.as_mut() {
+            Some(runtime) if runtime.id == runtime_id => runtime.worker = Some(worker),
+            _ => orphan = Some(worker),
+        }
     }
-    if shown.is_err() {
-        stop_runtime(app, &runtime_id);
-        return Err("CUSTOM_SOURCE_HOST_FAILED: window task failed".to_string());
+    if let Some(worker) = orphan {
+        worker.stop();
+        return Err("RUNTIME_STOPPED: Runtime is not running".to_string());
     }
+
     let waited =
         tauri::async_runtime::spawn_blocking(move || wait_runtime_init(receiver, INIT_TIMEOUT))
             .await;
     match waited {
         Ok(Ok(payload)) => Ok(payload),
         Ok(Err(error)) => {
-            stop_runtime(app, &runtime_id);
+            stop_runtime(_app, &runtime_id);
             Err(error)
         }
         Err(error) => {
-            stop_runtime(app, &runtime_id);
+            stop_runtime(_app, &runtime_id);
             Err(format!("INIT_FAILED: {error}"))
         }
     }
 }
 
-fn stop_runtime(app: &AppHandle, runtime_id: &str) {
+fn stop_runtime(_app: &AppHandle, runtime_id: &str) {
+    let mut worker = None;
     {
         let engine = engine();
         let mut state = engine.lock();
@@ -2440,39 +1832,16 @@ fn stop_runtime(app: &AppHandle, runtime_id: &str) {
             .unwrap_or(false);
         if matches {
             if let Some(mut runtime) = state.runtime.take() {
+                if let Some(current) = runtime.worker.take() {
+                    worker = Some(current);
+                }
                 fail_runtime(&mut runtime, "Runtime stopped");
             }
-            engine.cv.notify_all();
         }
     }
-    let app = app.clone();
-    let stopped_id = format!("stopped_{}", random_hex(6));
-    let _handle = tauri::async_runtime::spawn_blocking(move || {
-        if let Some(window) = app.get_webview_window(HOST_LABEL) {
-            if let Ok(port) = engine().loopback_port() {
-                if let Ok(url) = host_page_url(port, &stopped_id) {
-                    let _ = window.navigate(url);
-                }
-            }
-        }
-    });
-}
-
-fn bootstrap_response(runtime_id: &str) -> Result<Value, String> {
-    let engine = engine();
-    let state = engine.lock();
-    let Some(runtime) = state.runtime.as_ref() else {
-        return Err("RUNTIME_STOPPED: Runtime is not running".to_string());
-    };
-    if runtime.id != runtime_id {
-        return Err("RUNTIME_STOPPED: Runtime is not running".to_string());
+    if let Some(worker) = worker {
+        worker.stop();
     }
-    Ok(json!({
-        "runtime_id": runtime.id,
-        "script_info": runtime.script_info,
-        "script": runtime.script,
-        "sources": runtime.sources,
-    }))
 }
 
 fn handle_inited(runtime_id: &str, value: &Value) -> Result<(), String> {
@@ -2505,7 +1874,6 @@ fn handle_inited(runtime_id: &str, value: &Value) -> Result<(), String> {
     if let Some(alert) = pending_alert {
         state.alert_out = Some(alert);
     }
-    engine.cv.notify_all();
     Ok(())
 }
 
@@ -2522,7 +1890,6 @@ fn handle_init_error(runtime_id: &str, message: &str) {
             let _ = sender.send(Err(format!("INIT_FAILED: {text}")));
         }
     }
-    engine.cv.notify_all();
 }
 
 fn handle_action_response(runtime_id: &str, value: &Value) -> Result<(), String> {
@@ -2668,13 +2035,12 @@ fn handle_update_alert(runtime_id: &str, value: &Value) -> Result<(), String> {
     } else if let Some(runtime) = state.runtime.as_mut() {
         runtime.pending_alert = Some(payload);
     }
-    engine.cv.notify_all();
     Ok(())
 }
 
 async fn request_action(data: Value, action: String) -> Result<Value, String> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    let request_key = {
+    let (request_key, dispatched) = {
         let engine = engine();
         let mut state = engine.lock();
         let Some(runtime) = state.runtime.as_mut() else {
@@ -2687,12 +2053,26 @@ async fn request_action(data: Value, action: String) -> Result<Value, String> {
         runtime
             .actions
             .insert(request_key.clone(), PendingAction { action, sender });
-        runtime
-            .queue
-            .push_back(json!({ "request_key": request_key, "data": data }));
-        request_key
+        let dispatched = runtime
+            .worker
+            .as_ref()
+            .map(|worker| {
+                worker.dispatch(
+                    request_key.clone(),
+                    json!({ "request_key": request_key, "data": data }),
+                )
+            })
+            .unwrap_or(false);
+        (request_key, dispatched)
     };
-    engine().cv.notify_all();
+    if !dispatched {
+        let engine = engine();
+        let mut state = engine.lock();
+        if let Some(runtime) = state.runtime.as_mut() {
+            runtime.actions.remove(&request_key);
+        }
+        return Err("RUNTIME_STOPPED: Runtime is not running".to_string());
+    }
     match tokio::time::timeout(ACTION_TIMEOUT, receiver).await {
         Ok(Ok(result)) => result,
         Ok(Err(_)) => Err("RUNTIME_STOPPED: Runtime is not running".to_string()),
@@ -3097,31 +2477,95 @@ pub async fn custom_source_expand_drop_paths(
 }
 
 // ---------------------------------------------------------------------------
-// 单测：纯逻辑（请求队列 / 超时 / 路径 / 协议 / 加解密）
+// 单测：纯逻辑（超时 / 路径 / 协议 / 加解密）
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::time::Instant;
 
-    fn sample_runtime() -> Runtime {
-        new_runtime(
-            "rt_test".to_string(),
-            "user_api_1",
-            "lx.on('request', () => '')",
-            &json!({}),
-            true,
-        )
+    // 宿主状态是进程级单例；涉及 QuickJS 的测试串行执行。
+    static ENGINE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    struct TestRuntime {
+        id: String,
+        init_rx: Option<mpsc::Receiver<Result<Value, String>>>,
     }
 
-    #[test]
-    fn request_queue_fifo() {
-        let mut runtime = sample_runtime();
-        runtime.queue.push_back(json!({ "request_key": "a" }));
-        runtime.queue.push_back(json!({ "request_key": "b" }));
-        assert_eq!(runtime.queue.pop_front().unwrap()["request_key"], "a");
-        assert_eq!(runtime.queue.pop_front().unwrap()["request_key"], "b");
-        assert!(runtime.queue.pop_front().is_none());
+    impl TestRuntime {
+        fn start(script: &str) -> Self {
+            let id = format!("rt_test_{}", random_hex(8));
+            let (sender, receiver) = mpsc::channel();
+            {
+                let engine = engine();
+                let mut state = engine.lock();
+                state.alert_out = None;
+                let mut runtime = new_runtime(id.clone(), "test-source", true);
+                runtime.init_tx = Some(sender);
+                state.runtime = Some(runtime);
+            }
+            let worker = QuickJsWorker::spawn(
+                &id,
+                script,
+                json!({ "name": "Test script", "id": "test-source" }),
+            )
+            .expect("QuickJS worker should start");
+            {
+                let engine = engine();
+                let mut state = engine.lock();
+                let runtime = state.runtime.as_mut().expect("test runtime should exist");
+                assert_eq!(runtime.id, id);
+                runtime.worker = Some(worker);
+            }
+            Self {
+                id,
+                init_rx: Some(receiver),
+            }
+        }
+
+        fn wait_init(&mut self, timeout: Duration) -> Result<Value, String> {
+            wait_runtime_init(
+                self.init_rx.take().expect("init receiver already consumed"),
+                timeout,
+            )
+        }
+    }
+
+    impl Drop for TestRuntime {
+        fn drop(&mut self) {
+            let worker = {
+                let engine = engine();
+                let mut state = engine.lock();
+                if state
+                    .runtime
+                    .as_ref()
+                    .map(|runtime| runtime.id == self.id)
+                    .unwrap_or(false)
+                {
+                    state.alert_out = None;
+                    state
+                        .runtime
+                        .take()
+                        .and_then(|mut runtime| runtime.worker.take())
+                } else {
+                    None
+                }
+            };
+            if let Some(worker) = worker {
+                worker.stop();
+            }
+        }
+    }
+
+    const TEST_SOURCES: &str = "{ sources: { wy: { name: 'Test', type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k'] } } }";
+
+    async fn wait_test_init(runtime: &mut TestRuntime) -> Value {
+        runtime
+            .wait_init(INIT_TIMEOUT + Duration::from_secs(2))
+            .expect("script should initialize")
     }
 
     #[test]
@@ -3334,5 +2778,248 @@ mod tests {
         let missing = expand_drop_paths(&[root.join("nope.mp3").to_string_lossy().to_string()]);
         assert_eq!(missing.skipped.len(), 1);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn quickjs_host_exposes_lx_compat_and_finishes_async_request() {
+        let _guard = ENGINE_TEST_LOCK.lock().await;
+        let script = format!(
+            r#"
+            function assert(value, message) {{ if (!value) throw new Error(message); }}
+            lx.on('request', async function (request) {{
+                await new Promise(function (resolve) {{ setTimeout(resolve, 10); }});
+                assert(lx.version === '2.0.0', 'lx.version');
+                assert(lx.env === 'desktop', 'lx.env');
+                assert(lx.currentScriptInfo.name === 'Test script', 'currentScriptInfo');
+                assert(lx.utils.crypto.md5('abc') === '900150983cd24fb0d6963f7d28e17f72', 'md5');
+                assert(lx.utils.crypto.randomBytes(12).length === 12, 'randomBytes');
+                assert(Buffer.from('6869', 'hex').toString('hex') === '6869', 'Buffer hex');
+                assert(Buffer.from('hello').toString('base64') === 'aGVsbG8=', 'Buffer base64');
+                assert(Buffer.from('5L2g5aW9', 'base64').toString('utf8') === '你好', 'Buffer utf8');
+                assert(Buffer.from([1, 2, 3]).toString('hex') === '010203', 'Buffer array');
+                assert(Buffer.concat([Buffer.from('ab'), Buffer.from('cd')]).toString('hex') === '61626364', 'Buffer concat');
+                assert(Buffer.isBuffer(Buffer.from('x')), 'Buffer.isBuffer');
+                assert(new TextDecoder().decode(new TextEncoder().encode('你好')) === '你好', 'TextEncoder/TextDecoder');
+                assert(atob(btoa('hello')) === 'hello', 'btoa/atob');
+                assert(typeof lx.utils.zlib.inflate === 'function', 'zlib surface');
+                assert(typeof performance.now() === 'number', 'performance.now');
+                assert(typeof window === 'object' && window === globalThis, 'window');
+                assert(typeof self === 'object' && self === globalThis, 'self');
+                assert(typeof globalThis.__host === 'undefined', 'host bridge must stay private');
+                assert(typeof document === 'undefined' && typeof fetch === 'undefined', 'no DOM or browser fetch');
+                var aesKey = Buffer.from('000102030405060708090a0b0c0d0e0f', 'hex');
+                var aesPlain = Buffer.from('00112233445566778899aabbccddeeff', 'hex');
+                var aesOut = lx.utils.crypto.aesEncrypt(aesPlain, 'aes-128-ecb', aesKey);
+                // 宿主沿用既有 PKCS#7 语义，整块明文会再多出一个填充块。
+                assert(aesOut.length === 32, 'aes-128-ecb length: ' + aesOut.length);
+                assert(aesOut.toString('hex').indexOf('69c4e0d86a7b0430d8cdb78070b4c55a') === 0,
+                    'aes-128-ecb: ' + aesOut.toString('hex'));
+                return 'https://example.com/' + request.data.name + '?md5=' + lx.utils.crypto.md5('abc') + '&aes=' + aesOut.toString('hex');
+            }});
+            lx.send('inited', {sources});
+            "#,
+            sources = TEST_SOURCES
+        );
+        let mut runtime = TestRuntime::start(&script);
+        let info = wait_test_init(&mut runtime).await;
+        assert_eq!(info["sources"]["wy"]["name"], json!("Test"));
+        assert_eq!(info["sources"]["wy"]["actions"], json!(["musicUrl"]));
+        assert_eq!(info["openDevTools"], json!(false));
+
+        let started = Instant::now();
+        let url = request_action(json!({ "name": "song" }), "musicUrl".to_string())
+            .await
+            .expect("async request should resolve");
+        assert_eq!(
+            url,
+            json!("https://example.com/song?md5=900150983cd24fb0d6963f7d28e17f72&aes=69c4e0d86a7b0430d8cdb78070b4c55a954f64f2e4e86e9eee82d20216684899")
+        );
+        assert!(
+            started.elapsed() >= Duration::from_millis(8),
+            "the handler must wait for its JS timer"
+        );
+    }
+
+    #[tokio::test]
+    async fn quickjs_host_uses_last_request_handler_and_surfaces_rejections() {
+        let _guard = ENGINE_TEST_LOCK.lock().await;
+        let script = format!(
+            r#"
+            lx.on('request', function () {{ return 'https://example.com/first'; }});
+            lx.on('request', function (request) {{
+                if (request.data.fail) throw new Error('handler failed');
+                return 'https://example.com/second';
+            }});
+            lx.send('inited', {sources});
+            "#,
+            sources = TEST_SOURCES
+        );
+        let mut runtime = TestRuntime::start(&script);
+        wait_test_init(&mut runtime).await;
+
+        let url = request_action(json!({}), "musicUrl".to_string())
+            .await
+            .unwrap();
+        assert_eq!(url, json!("https://example.com/second"));
+        let error = request_action(json!({ "fail": true }), "musicUrl".to_string())
+            .await
+            .unwrap_err();
+        assert_eq!(error, "handler failed");
+    }
+
+    #[tokio::test]
+    async fn quickjs_host_reports_synchronous_init_exception() {
+        let _guard = ENGINE_TEST_LOCK.lock().await;
+        let mut runtime = TestRuntime::start("throw new Error('sync init boom');");
+        let error = runtime
+            .wait_init(INIT_TIMEOUT + Duration::from_secs(2))
+            .expect_err("throwing during init should fail");
+        assert!(error.starts_with("INIT_FAILED:"), "{error}");
+        assert!(error.contains("sync init boom"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn quickjs_host_reports_unhandled_rejection_during_init() {
+        let _guard = ENGINE_TEST_LOCK.lock().await;
+        let mut runtime = TestRuntime::start("Promise.reject(new Error('init rejected'));");
+        let error = runtime
+            .wait_init(Duration::from_secs(3))
+            .expect_err("unhandled rejection should fail init");
+        assert!(error.starts_with("INIT_FAILED:"), "{error}");
+        assert!(error.contains("init rejected"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn quickjs_host_rejects_when_no_request_handler_is_registered() {
+        let _guard = ENGINE_TEST_LOCK.lock().await;
+        let script = format!("lx.send('inited', {TEST_SOURCES});");
+        let mut runtime = TestRuntime::start(&script);
+        wait_test_init(&mut runtime).await;
+        let error = request_action(json!({}), "musicUrl".to_string())
+            .await
+            .unwrap_err();
+        assert_eq!(error, "Request event is not defined");
+    }
+
+    #[tokio::test]
+    async fn quickjs_host_delivers_update_alert_after_init() {
+        let _guard = ENGINE_TEST_LOCK.lock().await;
+        let script = format!(
+            r#"
+            lx.send('updateAlert', {{ log: 'new version', updateUrl: 'https://example.com/update.js' }});
+            lx.send('inited', {sources});
+            "#,
+            sources = TEST_SOURCES
+        );
+        let mut runtime = TestRuntime::start(&script);
+        wait_test_init(&mut runtime).await;
+        let alert = engine()
+            .take_alert()
+            .expect("update alert should be queued");
+        assert_eq!(alert["id"], json!("test-source"));
+        assert_eq!(alert["log"], json!("new version"));
+        assert_eq!(alert["updateUrl"], json!("https://example.com/update.js"));
+    }
+
+    #[tokio::test]
+    async fn quickjs_host_bridges_lx_request_http_callback() {
+        let _guard = ENGINE_TEST_LOCK.lock().await;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test HTTP server");
+        listener.set_nonblocking(true).expect("set nonblocking");
+        let address = listener.local_addr().expect("server address");
+        let server = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream
+                            .set_read_timeout(Some(Duration::from_secs(5)))
+                            .unwrap();
+                        let mut request = Vec::new();
+                        let mut chunk = [0u8; 1024];
+                        while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                            let count = stream.read(&mut chunk).unwrap_or(0);
+                            if count == 0 {
+                                break;
+                            }
+                            request.extend_from_slice(&chunk[..count]);
+                        }
+                        let body = br#"{"answer":42}"#;
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.write_all(body);
+                        let _ = stream.flush();
+                        return;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => return,
+                }
+            }
+        });
+        let script = format!(
+            r#"
+            lx.on('request', function () {{
+                return new Promise(function (resolve, reject) {{
+                    lx.request('http://{address}/data', {{ method: 'GET' }}, function (error, response, body) {{
+                        if (error) {{ reject(error); return; }}
+                        if (response.statusCode !== 200) {{ reject(new Error('bad status')); return; }}
+                        if (!body || body.answer !== 42) {{ reject(new Error('bad JSON body')); return; }}
+                        resolve('https://example.com/http?answer=' + body.answer);
+                    }});
+                }});
+            }});
+            lx.send('inited', {sources});
+            "#,
+            address = address,
+            sources = TEST_SOURCES
+        );
+        let mut runtime = TestRuntime::start(&script);
+        wait_test_init(&mut runtime).await;
+        let url = request_action(json!({}), "musicUrl".to_string())
+            .await
+            .expect("lx.request callback should deliver the HTTP result");
+        assert_eq!(url, json!("https://example.com/http?answer=42"));
+        server.join().expect("HTTP server thread should finish");
+    }
+
+    #[tokio::test]
+    #[ignore = "waits for the production 20s action timeout"]
+    async fn quickjs_host_interrupts_busy_request_after_timeout() {
+        let _guard = ENGINE_TEST_LOCK.lock().await;
+        let script = format!(
+            r#"
+            lx.on('request', function (request) {{
+                if (request.data.spin) {{ while (true) {{}} }}
+                return 'https://example.com/after-interrupt';
+            }});
+            lx.send('inited', {sources});
+            "#,
+            sources = TEST_SOURCES
+        );
+        let mut runtime = TestRuntime::start(&script);
+        wait_test_init(&mut runtime).await;
+        let started = Instant::now();
+        let error = request_action(json!({ "spin": true }), "musicUrl".to_string())
+            .await
+            .unwrap_err();
+        assert_eq!(error, "REQUEST_FAILED: Timed out");
+        assert!(started.elapsed() >= ACTION_TIMEOUT - Duration::from_millis(100));
+        // 看门狗必须真的把空转的 JS 中断，脚本线程才能继续处理下一条请求。
+        let url = tokio::time::timeout(
+            Duration::from_secs(5),
+            request_action(json!({ "spin": false }), "musicUrl".to_string()),
+        )
+        .await
+        .expect("busy script should be interrupted by the watchdog")
+        .expect("next request should succeed");
+        assert_eq!(url, json!("https://example.com/after-interrupt"));
     }
 }

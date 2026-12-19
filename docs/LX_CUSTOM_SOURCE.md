@@ -1,7 +1,8 @@
 # 洛雪自定义音源兼容 / LX Music custom sources
 
 Mineradio 可以直接导入现有洛雪音乐桌面版（LX Music Desktop）的 `.js` 自定义音源脚本。
-脚本不需要为 Mineradio 改写，即可为网易云（`wy`）与 QQ 音乐（`tx`）的搜索结果解析播放地址。
+只依赖洛雪协议、JavaScript 标准库、`Buffer` 和内置加密/编码 API 的脚本无需为 Mineradio
+改写，即可为网易云（`wy`）与 QQ 音乐（`tx`）的搜索结果解析播放地址。
 
 本功能只兼容洛雪的「自定义音源」子系统，不复制洛雪的搜索、账号、歌单、下载或界面。
 Mineradio 继续负责搜索、账号、歌单、播放队列、歌词舞台和音频可视化。
@@ -31,7 +32,8 @@ Mineradio 继续负责搜索、账号、歌单、播放队列、歌词舞台和�
 | 组件 | 位置 | 职责 |
 | --- | --- | --- |
 | 协议与纯函数 | `crates/mineradio-core/src/custom_source*.rs` | 元数据解析、音质选择、响应校验、`MusicInfo` 映射、脱敏、`handled` 策略 |
-| 宿主管理 | `src-tauri/src/p3/custom_source.rs` | 脚本生命周期、激活状态、WebView2 隐藏页宿主、解析请求与播放地址解析 |
+| 脚本运行时 | `src-tauri/src/p3/quickjs_host.rs`、`quickjs_host.js` | 独立线程中的嵌入式 QuickJS 运行时，以及 `lx`、`Buffer` 和计时器兼容层 |
+| 宿主管理 | `src-tauri/src/p3/custom_source.rs` | 脚本生命周期、激活状态、宿主回调、解析请求与播放地址解析 |
 | 解析路由 | `/api/custom-source/resolve` | 渲染进程到宿主的唯一入口，负责取消传播 |
 | 前端模块 | `public/js/modules/05-playback/20-custom-source.js` | 脚本清单管理界面，以及播放链路的接入点 |
 
@@ -40,10 +42,12 @@ Mineradio 继续负责搜索、账号、歌单、播放队列、歌词舞台和�
 
 ## 隔离与安全
 
-脚本在专用、隐藏的 WebView2 页面中运行，与主窗口分离：
+脚本在独立 native 线程的嵌入式 QuickJS 运行时中执行。不创建窗口、隐藏 WebView2 页面或回环 HTTP 端口：
 
-- 每次运行使用独立的宿主页面，只暴露 `globalThis.lx` 最小协议接口
-- 页面禁止窗口打开、导航与下载，页面自带 CSP 限制外连
+- 每次运行使用独立的 QuickJS 运行时与上下文，只加载 Mineradio 的兼容层和脚本文本
+- 兼容层提供 `globalThis.lx`、`Buffer`、`TextEncoder` / `TextDecoder`、`btoa` / `atob`、计时器等有限 API；`window` / `self` 只是 `globalThis` 的别名，没有 DOM
+- 运行时不提供 `fetch` / XHR、WebSocket、Tauri invoke、Node 的 `require` / `process`，也没有文件或系统命令接口
+- QuickJS 内存上限 256 MiB、最大栈 2 MiB；初始化 10 秒、单次动作 20 秒超时，停用或切换脚本会中断并销毁运行时
 - 脚本请求由宿主代发并只转发脚本自己给出的请求头，不自动附带 Mineradio 的平台 Cookie 或登录态
 - 宿主的请求与响应在落盘前统一脱敏
 
@@ -132,6 +136,7 @@ QQ 的 `meta` 额外含 `strMediaMid`、`id`、`albumMid`。为了兼容仍按�
 
 ## 已知边界
 
+- 只提供上述有限兼容层；依赖浏览器 DOM / 网络全局（如 `document`、`fetch`、`XMLHttpRequest`）或额外 Node API 的脚本可能需要改写，不能保证直接运行。
 - 不保证失效、私有或依赖非标准 Node API 的脚本可运行。
 - 不新增酷我、酷狗、咪咕搜索：只有 Mineradio 能生成对应平台歌曲信息后，才会向脚本请求这些平台的 URL。
 - 不绕过会员权益、DRM、付费限制或平台授权。
@@ -142,5 +147,6 @@ QQ 的 `meta` 额外含 `strMediaMid`、`id`、`albumMid`。为了兼容仍按�
 | 层面 | 入口 |
 | --- | --- |
 | 协议 / 映射 / 仓库 / 脱敏 / 总控 | `crates/mineradio-core/src/custom_source*.rs`（随 `cargo test` 运行） |
-| 宿主行为（crypto、buffer、zlib、HTTP 各形态） | `src-tauri/src/p3/custom_source.rs`（随 `cargo test -p mineradio-desktop` 运行） |
+| 宿主行为（初始化、事件、crypto、Buffer、HTTP、超时看门狗） | `src-tauri/src/p3/custom_source.rs` 的 `quickjs_host_*` 等单测（`cargo test -p mineradio-desktop`） |
+| QuickJS 兼容层与 Rust 桥接 | `src-tauri/src/p3/quickjs_host.js`、`src-tauri/src/p3/quickjs_host.rs` |
 | 前端接线 | `public/js/` 中自定义音源模块的运行时校验 |

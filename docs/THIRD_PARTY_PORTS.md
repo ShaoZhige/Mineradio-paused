@@ -85,9 +85,10 @@ partition for the user's own official login session.
 - License: GNU GPL v3 (`GPL-3.0-only`)
 - Port date: 2026-10-03
 
-Mineradio implements the public LX Music Desktop 2.0.0 custom-source host so existing
-`.js` source scripts run unmodified inside a dedicated, sandboxed Electron renderer.
-The port keeps the upstream `CustomSourceStore` / `LxSourceRuntime` / `CustomSourceManager`
+Mineradio implements the public LX Music Desktop 2.0.0 custom-source host so `.js`
+source scripts can resolve playback URLs for the supported platforms. The upstream
+implementation ran them inside a dedicated, sandboxed Electron renderer. The port keeps
+the upstream `CustomSourceStore` / `LxSourceRuntime` / `CustomSourceManager`
 decomposition, the metadata limits, the quality-intersection rules, the request/response
 validation, the `updateAlert` single-shot rule, and the redaction rules.
 
@@ -95,6 +96,11 @@ Adaptations to this project:
 
 - `music-info.js` maps only `netease` and `qq`, because this project has five providers
   while the public LX contract only exposes `wy` and `tx` search sources.
+- The Tauri port replaces the Electron renderer with an in-process QuickJS runtime on a
+  dedicated native thread. It keeps the `lx` request/inited/updateAlert contract and the
+  existing Rust validation and redaction paths, but does not provide a browser DOM,
+  `fetch`/XHR, or arbitrary Node APIs; scripts that rely on those host globals may need
+  adaptation. See [LX_CUSTOM_SOURCE.md](LX_CUSTOM_SOURCE.md).
 - Resolution results carry `handled`, and `customSourcePolicy` respects it: platforms a
   script does not declare are handed back to the built-in resolver instead of failing.
   Upstream treated "script does not cover this platform" as ownership, which would have
