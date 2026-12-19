@@ -11,8 +11,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SendMessageTimeoutW, SetLayeredWindowAttributes, SetParent, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, HWND_BOTTOM, HWND_TOP,
     LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_COLORKEY, SMTO_ABORTIFHUNG, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WS_CHILD,
-    WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_POPUP,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW, WS_CHILD, WS_EX_LAYERED,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use super::pure::Rect;
@@ -613,15 +613,6 @@ pub fn keep_main_at_bottom(main: isize) -> bool {
         )
         .is_ok()
     }
-}
-
-/// 激活但不抢焦点（overlay 模式下把窗口显示出来）。
-pub fn show_no_activate(window: isize) -> bool {
-    let window = hwnd(window);
-    if !is_valid(window) {
-        return false;
-    }
-    unsafe { ShowWindow(window, SW_SHOWNOACTIVATE).as_bool() }
 }
 
 /// 桌面图标宿主的身份/父子关系是否还成立（对应 `BoundTargetIdentityMatches`）。

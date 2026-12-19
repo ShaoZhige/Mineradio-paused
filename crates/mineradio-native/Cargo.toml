@@ -12,7 +12,6 @@ description = "Mineradio 的 P4 原生层：DWM（圆角/缩略图）、HID（Ha
 # wpe_capture：纯 Rust 的 JPEG 编码器（无系统依赖），把 PrintWindow 抓到的 BGRA 帧压成 JPEG。
 # 版本 0.6.x（当前 0.6.1）只依赖 std，不拉 image / zune 之类的大依赖。
 jpeg-encoder = "0.6"
-serde = { workspace = true }
 serde_json = { workspace = true }
 windows = { version = "0.62", features = [
   "Win32_Foundation",
@@ -32,9 +31,8 @@ windows = { version = "0.62", features = [
   "Win32_System_Diagnostics_Debug",
   "Win32_System_Memory",
   "Win32_System_Threading",
-  # spotify_probe：Toolhelp 进程快照（判断 Spotify.exe 是否在跑）。
+  # audio_mute：Toolhelp 进程快照（枚举壁纸引擎进程树及其子进程）。
   "Win32_System_Diagnostics_ToolHelp",
-  "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
   # dwm::strip_caption：收回 DwmExtendFrameIntoClientArea 需要 MARGINS（Win32_UI_Controls）。
   "Win32_UI_Controls",

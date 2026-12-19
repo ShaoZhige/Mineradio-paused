@@ -137,22 +137,6 @@ fn pointer_route_decides_mouse_passthrough() {
 }
 
 #[test]
-fn lock_state_updates_both_locks() {
-    let mut lock = LockState::default();
-    assert!(lock.update(Some(true), Some(true)));
-    assert_eq!(
-        lock,
-        LockState {
-            software_locked: true,
-            icon_locked: true
-        }
-    );
-    assert!(!lock.update(Some(true), None));
-    assert!(lock.update(Some(false), Some(false)));
-    assert_eq!(lock, LockState::default());
-}
-
-#[test]
 fn rect_intersection_and_contains() {
     let rect = Rect::new(0, 0, 10, 10);
     assert!(rect.contains(0, 0));
@@ -162,38 +146,6 @@ fn rect_intersection_and_contains() {
         Some(Rect::new(5, 5, 5, 5))
     );
     assert_eq!(rect.intersect(&Rect::new(20, 20, 1, 1)), None);
-}
-
-#[test]
-fn parse_control_line_all_variants() {
-    assert_eq!(
-        parse_control_line("L|7|1"),
-        Some(ControlCommand::Lock {
-            seq: 7,
-            locked: true
-        })
-    );
-    assert_eq!(
-        parse_control_line(" V|8|0 "),
-        Some(ControlCommand::Visible {
-            seq: 8,
-            visible: false
-        })
-    );
-    assert_eq!(
-        parse_control_line("Z|9"),
-        Some(ControlCommand::EnsureOrder { seq: 9 })
-    );
-    assert_eq!(parse_control_line("Q"), Some(ControlCommand::Shutdown));
-}
-
-#[test]
-fn parse_control_line_rejects_bad_input() {
-    for bad in [
-        "", "  ", "X|1", "L|1", "L|1|2|3", "L|abc|1", "L|1|yes", "Z|", "Z|1|x", "Q|1",
-    ] {
-        assert_eq!(parse_control_line(bad), None, "应拒绝 {bad:?}");
-    }
 }
 
 #[test]
@@ -208,60 +160,9 @@ fn native_constants_match_the_csharp_guard() {
 }
 
 #[test]
-fn ack_json_has_native_layout_shape() {
-    let guard = IconLayerGuard {
-        host: IconHost {
-            top_level: 8100,
-            shell_view: 8200,
-            list_view: 8300,
-            process_id: 1234,
-            thread_id: 5678,
-            top_level_class: [0u16; 32],
-        },
-        snapshot: ListViewSnapshot::default(),
-        physical: Rect::new(0, 0, 1920, 1080),
-        control_sequence: 3,
-        native_locked: true,
-        desktop_icons_visible: true,
-        transparency_applied: true,
-        background_keyed: true,
-        main_window_id: 424242,
-    };
-    let ack = guard.ack_json(true);
-    for key in [
-        "ok",
-        "watcher",
-        "nativeLayerApplied",
-        "nativeBackgroundKeyApplied",
-        "compositionMode",
-        "nativeLayerLocked",
-        "desktopIconsVisible",
-        "controlSequence",
-        "shieldWindowId",
-        "iconHostWindowId",
-        "listViewWindowId",
-        "mainWindowId",
-        "topLevelHostWindowId",
-        "processId",
-        "physicalPixels",
-        "icons",
-    ] {
-        assert!(ack.get(key).is_some(), "ACK 缺少 {key}");
-    }
-    assert_eq!(ack["compositionMode"], json!("layered-color-key"));
-    assert_eq!(ack["iconHostWindowId"], json!("8200"));
-    assert_eq!(ack["listViewWindowId"], json!("8300"));
-    assert_eq!(ack["topLevelHostWindowId"], json!("8100"));
-    assert_eq!(ack["mainWindowId"], json!("424242"));
-    assert_eq!(ack["physicalPixels"]["width"], json!(1920));
-    assert!(ack["icons"].is_array());
-}
-
-#[test]
 fn keep_main_at_bottom_rejects_invalid_handles() {
     assert!(!keep_main_at_bottom(0));
     assert!(!keep_main_at_bottom(-1));
-    assert!(!show_no_activate(0));
 }
 
 #[test]

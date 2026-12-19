@@ -230,7 +230,6 @@ Electron build, observed locally:
 - Game-mode registry registration (`src-tauri/src/p3/system.rs`);
 - Full-desktop mode: Explorer `SHELLDLL_DefView`/`SysListView32` reparenting, colour-key
   layering and icon-shape shielding (`src-tauri/src/native/desktop_mode.rs`);
-- Spotify SMTC probe via PowerShell + WinRT projection (`src-tauri/src/p3/spotify_probe.rs`);
 - NSIS installer pages/flow reimplemented from this project's `build/installer.nsh`
   (`src-tauri/windows/installer.nsi`).
 

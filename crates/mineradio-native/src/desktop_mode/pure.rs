@@ -1,4 +1,4 @@
-//! 纯函数：矩形/坐标缩放/命中/排序/指针路由/锁状态与旧协议的无状态辅助。
+//! 纯函数：矩形/坐标缩放/命中/排序/指针路由/图标 lParam 与控制器区域辅助。
 //!
 //! 不碰 Win32、不持锁；全部可在普通 `cargo test` 里直接断言。
 
@@ -58,23 +58,6 @@ impl Rect {
             return None;
         }
         Some(Rect::new(left, top, right - left, bottom - top))
-    }
-
-    /// 与 Electron 的 `normalizeBounds` 同语义：坐标四舍五入、宽高至少 1。
-    pub fn normalize_bounds(x: f64, y: f64, width: f64, height: f64) -> Rect {
-        let round = |value: f64| -> i32 {
-            if !value.is_finite() {
-                0
-            } else {
-                value.round() as i32
-            }
-        };
-        Rect::new(
-            round(x),
-            round(y),
-            round(width).max(1),
-            round(height).max(1),
-        )
     }
 
     /// 从 JS 数值对象取矩形；缺失/非数按 0 处理（与 `Number(x) || 0` 一致，不做 clamp）。
@@ -218,27 +201,6 @@ impl PointerRoute {
     /// `ignore = softwareInteractionLocked && pointerRoute.overDesktopControls !== true`。
     pub fn ignore_mouse_events(&self, software_locked: bool) -> bool {
         software_locked && !self.over_desktop_controls
-    }
-}
-
-/// 软件锁 / 图标锁。退出桌面模式或解锁时两者一起放开。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct LockState {
-    pub software_locked: bool,
-    pub icon_locked: bool,
-}
-
-impl LockState {
-    /// 返回是否发生变化。`None` 表示本次不改该项。
-    pub fn update(&mut self, software: Option<bool>, icon: Option<bool>) -> bool {
-        let before = *self;
-        if let Some(software) = software {
-            self.software_locked = software;
-        }
-        if let Some(icon) = icon {
-            self.icon_locked = icon;
-        }
-        *self != before
     }
 }
 

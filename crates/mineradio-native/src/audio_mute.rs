@@ -20,9 +20,8 @@ use windows::core::Interface;
 
 /// 壁纸进程族 PID 快照的缓存时长。
 ///
-/// 静音巡逻在启动阶段每 20ms 调一次 `mute_wallpaper_audio`；Toolhelp 全进程快照不必每次都建：
-/// 200ms 内的重复调用复用最近一次的快照结果。旧实现每次调用要建 5 次快照
-/// （`processes_named`×4 + `process_pairs`×1），现在每次刷新只建 1 次。
+/// 静音巡逻在启动阶段每 20ms 调一次 `mute_wallpaper_audio`，稳态每 5s 重申一次；Toolhelp 全进程
+/// 快照不必每次调用都建：200ms 内的重复调用复用最近一次结果，每次刷新只建 1 次快照。
 /// 新派生的子进程最多晚 `WALLPAPER_PID_CACHE_TTL + 巡逻间隔` 被发现，仍远小于可感知的漏音窗口。
 const WALLPAPER_PID_CACHE_TTL: Duration = Duration::from_millis(200);
 
@@ -96,33 +95,10 @@ pub fn descendants_of(root: u32, pairs: &[(u32, u32)]) -> Vec<u32> {
     ordered
 }
 
-/// 对 `root_pid` 的整棵进程树按音频会话静音；返回被静音的会话数。
-///
-/// 失败时返回可读错误；调用方一般只记日志，不当作控制流（静音失败不应该让壁纸启动失败）。
-pub fn mute_process_tree(root_pid: u32) -> Result<usize, String> {
-    if root_pid == 0 {
-        return Ok(0);
-    }
-    let pids: HashSet<u32> = process_tree(root_pid).into_iter().collect();
-    mute_pids(&pids)
-}
-
-/// 恢复 `root_pid` 整棵进程树的会话静音状态；返回被解除静音的会话数。
-///
-/// 停壁纸时用：WE 的核心进程常驻，若它同时承载用户自己的壁纸/其它音频，mute 要还回去；
-/// 新会话本来默认不继承 mute，这里只是把当前残留状态清掉。
-pub fn unmute_process_tree(root_pid: u32) -> Result<usize, String> {
-    if root_pid == 0 {
-        return Ok(0);
-    }
-    let pids: HashSet<u32> = process_tree(root_pid).into_iter().collect();
-    set_mute(&pids, false)
-}
-
 /// 建一次 Toolhelp 全进程快照并对每个进程调用 `visit(pid, parent_pid, exe_name)`。
 ///
-/// 旧实现 `processes_named` ×4 + `process_pairs` ×1 每次巡逻要建 5 次全进程快照；现在统一成
-/// 一次遍历，在同一份快照上同时挑出壁纸根进程和建父子表。
+/// 巡逻路径经 200ms 进程族缓存后，每次刷新只建 1 次快照，在同一份快照上同时挑出壁纸根进程
+/// 和建父子表。
 fn for_each_process(mut visit: impl FnMut(u32, u32, &[u16])) {
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -174,12 +150,6 @@ fn exe_name_is_wallpaper(buffer: &[u16]) -> bool {
         .any(|name| exe_name_matches(buffer, name))
 }
 
-/// Toolhelp 快照 → 目标进程树 PID 列表。
-pub fn process_tree(root_pid: u32) -> Vec<u32> {
-    let pairs = process_pairs();
-    descendants_of(root_pid, &pairs)
-}
-
 /// 按镜像名（如 `"wallpaper64.exe"`）列出正在跑的进程 PID；名字比较不区分大小写。
 pub fn processes_named(image_name: &str) -> Vec<u32> {
     let target = image_name.to_ascii_lowercase();
@@ -203,13 +173,6 @@ pub const WALLPAPER_IMAGE_NAMES: &[&str] = &[
     "webwallpaper64.exe",
     "webwallpaper32.exe",
 ];
-
-/// 镜像名是否属于 Wallpaper Engine 进程族；纯逻辑，供单测。
-pub fn image_name_is_wallpaper(image_name: &str) -> bool {
-    WALLPAPER_IMAGE_NAMES
-        .iter()
-        .any(|name| image_name.eq_ignore_ascii_case(name))
-}
 
 /// 当前所有 Wallpaper Engine 进程及其后代 PID 的并集（单次 Toolhelp 快照，始终现算）。
 pub fn wallpaper_audio_pids() -> HashSet<u32> {
@@ -253,104 +216,11 @@ pub fn unmute_wallpaper_audio() -> Result<usize, String> {
     result
 }
 
-/// 统计 Wallpaper Engine 进程族里当前处于 mute 的音频会话数（诊断/真机验证用）。
-pub fn muted_wallpaper_audio_count() -> Result<usize, String> {
-    let pids = wallpaper_audio_pids();
-    let initialized = com_initialize();
-    let result = count_muted_impl(&pids);
-    if initialized {
-        unsafe {
-            windows::Win32::System::Com::CoUninitialize();
-        }
-    }
-    result
-}
-
 /// Toolhelp 快照 → `(pid, parentPid)` 表。
-fn process_pairs() -> Vec<(u32, u32)> {
+pub fn process_pairs() -> Vec<(u32, u32)> {
     let mut pairs = Vec::new();
     for_each_process(|pid, parent, _| pairs.push((pid, parent)));
     pairs
-}
-
-/// 统计目标进程树里当前处于 mute 的音频会话数（真机验证/诊断用；需要能拿到设备会话）。
-pub fn muted_session_count(root_pid: u32) -> Result<usize, String> {
-    if root_pid == 0 {
-        return Ok(0);
-    }
-    let pids: HashSet<u32> = process_tree(root_pid).into_iter().collect();
-    let initialized = com_initialize();
-    let result = count_muted_impl(&pids);
-    if initialized {
-        unsafe {
-            windows::Win32::System::Com::CoUninitialize();
-        }
-    }
-    result
-}
-
-fn count_muted_impl(pids: &HashSet<u32>) -> Result<usize, String> {
-    use windows::Win32::Media::Audio::{
-        eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
-        ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
-    };
-    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
-
-    let enumerator: IMMDeviceEnumerator = unsafe {
-        CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-            .map_err(|error| format!("CoCreateInstance(MMDeviceEnumerator) 失败: {error}"))?
-    };
-    let devices = unsafe {
-        enumerator
-            .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
-            .map_err(|error| format!("EnumAudioEndpoints 失败: {error}"))?
-    };
-    let device_count =
-        unsafe { devices.GetCount() }.map_err(|error| format!("GetCount 失败: {error}"))?;
-    let mut muted = 0usize;
-    for index in 0..device_count {
-        let Ok(device) = (unsafe { devices.Item(index) }) else {
-            continue;
-        };
-        let Ok(manager) = (unsafe { device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) })
-        else {
-            continue;
-        };
-        let Ok(sessions) = (unsafe { manager.GetSessionEnumerator() }) else {
-            continue;
-        };
-        let Ok(session_count) = (unsafe { sessions.GetCount() }) else {
-            continue;
-        };
-        for session_index in 0..session_count {
-            let Ok(control) = (unsafe { sessions.GetSession(session_index) }) else {
-                continue;
-            };
-            let Ok(control2) = control.cast::<IAudioSessionControl2>() else {
-                continue;
-            };
-            let Ok(pid) = (unsafe { control2.GetProcessId() }) else {
-                continue;
-            };
-            if !pids.contains(&pid) {
-                continue;
-            }
-            let Ok(volume) = control.cast::<ISimpleAudioVolume>() else {
-                continue;
-            };
-            if unsafe { volume.GetMute() }
-                .map(|value| value.as_bool())
-                .unwrap_or(false)
-            {
-                muted += 1;
-            }
-        }
-    }
-    Ok(muted)
-}
-
-fn mute_pids(pids: &HashSet<u32>) -> Result<usize, String> {
-    set_mute(pids, true)
 }
 
 fn set_mute(pids: &HashSet<u32>, mute: bool) -> Result<usize, String> {
@@ -449,7 +319,7 @@ fn set_mute_impl(pids: &HashSet<u32>, mute: bool) -> Result<usize, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{descendants_of, exe_name_is_wallpaper, exe_name_matches, image_name_is_wallpaper};
+    use super::{descendants_of, exe_name_is_wallpaper, exe_name_matches, WALLPAPER_IMAGE_NAMES};
 
     fn wide(name: &str) -> Vec<u16> {
         name.encode_utf16().chain(std::iter::once(0)).collect()
@@ -457,13 +327,18 @@ mod tests {
 
     #[test]
     fn wallpaper_image_names_cover_scene_web_video_and_bits() {
-        assert!(image_name_is_wallpaper("wallpaper64.exe"));
-        assert!(image_name_is_wallpaper("Wallpaper32.EXE"));
-        assert!(image_name_is_wallpaper("webwallpaper32.exe"));
-        assert!(image_name_is_wallpaper("webwallpaper64.exe"));
-        assert!(!image_name_is_wallpaper("wallpaper_engine.exe"));
-        assert!(!image_name_is_wallpaper("mineradio-desktop.exe"));
-        assert!(!image_name_is_wallpaper(""));
+        let listed = |name: &str| {
+            WALLPAPER_IMAGE_NAMES
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(name))
+        };
+        assert!(listed("wallpaper64.exe"));
+        assert!(listed("Wallpaper32.EXE"));
+        assert!(listed("webwallpaper32.exe"));
+        assert!(listed("webwallpaper64.exe"));
+        assert!(!listed("wallpaper_engine.exe"));
+        assert!(!listed("mineradio-desktop.exe"));
+        assert!(!listed(""));
     }
 
     #[test]
@@ -506,53 +381,5 @@ mod tests {
         let mut tree = descendants_of(4, &pairs);
         tree.sort_unstable();
         assert_eq!(tree, vec![3, 4, 5]);
-    }
-
-    /// 真机验证：要求 Wallpaper Engine 壁纸正在放声音。
-    /// `cargo test -p mineradio-native real_machine_ -- --ignored --nocapture`
-    #[test]
-    #[ignore = "真机：需要 wallpaper64.exe 正在运行"]
-    fn real_machine_mutes_running_wallpaper_engine() {
-        let pids = super::processes_named("wallpaper64.exe");
-        assert!(!pids.is_empty(), "wallpaper64.exe 未运行");
-        let mut before_total = 0usize;
-        let mut after_total = 0usize;
-        for root in &pids {
-            let before = super::muted_session_count(*root).unwrap();
-            let muted = super::mute_process_tree(*root).unwrap();
-            let after = super::muted_session_count(*root).unwrap();
-            eprintln!(
-                "wallpaper64 pid={root} sessions_before={before} muted_now={muted} sessions_after={after}"
-            );
-            before_total += before;
-            after_total += after;
-        }
-        if before_total == 0 && after_total == 0 {
-            eprintln!("当前壁纸没有活跃音频会话，无法断言 mute 生效");
-            return;
-        }
-        assert!(after_total >= 1, "进程树内没有会话处于 mute");
-    }
-
-    /// 只读探针：打印当前 wallpaper64 进程树的会话静音数（不改变状态）。
-    /// `cargo test -p mineradio-native real_machine_reports -- --ignored --nocapture`
-    #[test]
-    #[ignore = "真机：需要 wallpaper64.exe 正在运行"]
-    fn real_machine_reports_wallpaper_mute_state() {
-        for pid in super::processes_named("wallpaper64.exe") {
-            let muted = super::muted_session_count(pid).unwrap_or(usize::MAX);
-            eprintln!("wallpaper64 pid={pid} muted_sessions={muted}");
-        }
-        for name in super::WALLPAPER_IMAGE_NAMES {
-            for pid in super::processes_named(name) {
-                let muted = super::muted_session_count(pid).unwrap_or(usize::MAX);
-                eprintln!("{name} pid={pid} muted_sessions={muted}");
-            }
-        }
-        eprintln!(
-            "wallpaper_audio_pids={:?} muted_wallpaper_sessions={:?}",
-            super::wallpaper_audio_pids(),
-            super::muted_wallpaper_audio_count()
-        );
     }
 }

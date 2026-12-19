@@ -22,7 +22,6 @@ license = "GPL-3.0-only"
 [workspace.dependencies]
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "signal", "sync", "io-util", "time"] }
-serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 anyhow = "1"
 regex = "1"

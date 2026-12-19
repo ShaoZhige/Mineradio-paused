@@ -1,8 +1,8 @@
-//! 桌面原生层：把主窗口嫁接到资源管理器桌面、桌面图标显隐、图标位置读写。
+//! 桌面原生层：桌面图标显隐、图标位置读取、桌面壁纸宿主查询。
 //!
 //! 对照 Electron（`desktop/full-desktop-mode-runtime.js` + `desktop-native-icon-layer-runtime.js`
 //! 与内嵌 C#）：Electron 版通过 `SetParent` 把窗口挂到 WorkerW / Progman，用
-//! `SendMessageTimeout + LVM_GETITEMPOSITION + ReadProcessMemory` 读写桌面图标位置，再
+//! `SendMessageTimeout + LVM_GETITEMPOSITION + ReadProcessMemory` 读取桌面图标位置，再
 //! 自绘图标层覆盖桌面。本模块只提供 Win32 原语；图标层绘制仍由前端负责。
 //!
 //! 约定：
@@ -12,7 +12,6 @@
 
 use serde_json::{json, Value};
 use windows::core::{w, BOOL};
-use windows::Win32::Foundation::RECT;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Memory::{
@@ -22,19 +21,17 @@ use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetSystemMetrics, GetWindow,
-    GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SendMessageTimeoutW, SendMessageW,
-    SetParent, SetWindowPos, ShowWindow, GW_HWNDNEXT, HWND_TOP, SMTO_ABORTIFHUNG,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE,
+    EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetWindow, GetWindowThreadProcessId,
+    IsWindowVisible, SendMessageTimeoutW, SendMessageW, ShowWindow, GW_HWNDNEXT, SMTO_ABORTIFHUNG,
     SW_HIDE, SW_SHOW,
 };
 
 const LVM_GETITEMCOUNT: u32 = 0x1000 + 4;
 const LVM_GETITEMPOSITION: u32 = 0x1000 + 16;
-const LVM_SETITEMPOSITION: u32 = 0x1000 + 15;
 const SMTO_TIMEOUT_MS: u32 = 1000;
 
 /// `MAKELPARAM(x, y)`：LVM_SETITEMPOSITION 用低 16 位 x、高 16 位 y。
+#[cfg(test)]
 pub fn make_item_lparam(x: i32, y: i32) -> isize {
     let low = (x as u16) as u32;
     let high = (y as u16) as u32;
@@ -145,21 +142,6 @@ pub fn wallpaper_host() -> Option<HWND> {
     }
 }
 
-/// 把窗口挂到桌面壁纸宿主下（整桌模式：窗口成为桌面背景表面）。
-pub fn pin_to_desktop(hwnd: isize) -> bool {
-    let Some(host) = wallpaper_host() else {
-        return false;
-    };
-    let window = HWND(hwnd as *mut std::ffi::c_void);
-    unsafe { SetParent(window, Some(host)).is_ok() }
-}
-
-/// 解除整桌模式，把窗口重新挂回顶层（`SetParent(hwnd, None)`）。
-pub fn unpin_from_desktop(hwnd: isize) -> bool {
-    let window = HWND(hwnd as *mut std::ffi::c_void);
-    unsafe { SetParent(window, None).is_ok() }
-}
-
 /// 读图标位置：跨进程 `LVM_GETITEMPOSITION`（远端缓冲区 + `ReadProcessMemory`）。
 /// 返回 `(x, y)` 列表；explorer 不可写或没有桌面时返回空表。
 pub fn read_icon_positions() -> Vec<(i32, i32)> {
@@ -233,74 +215,6 @@ pub fn read_icon_positions() -> Vec<(i32, i32)> {
         let _ = CloseHandle(process);
     }
     positions
-}
-
-/// 设置单个图标位置：`LVM_SETITEMPOSITION` 的 lParam 是坐标本身，无需远端内存。
-pub fn set_icon_position(index: i32, x: i32, y: i32) -> bool {
-    let Some(list) = icon_listview() else {
-        return false;
-    };
-    if index < 0 || index >= icon_count() {
-        return false;
-    }
-    let result = unsafe {
-        SendMessageTimeoutW(
-            list,
-            LVM_SETITEMPOSITION,
-            WPARAM(index as usize),
-            LPARAM(make_item_lparam(x, y)),
-            SMTO_ABORTIFHUNG,
-            SMTO_TIMEOUT_MS,
-            None,
-        )
-    };
-    result.0 != 0
-}
-
-/// 窗口矩形（虚拟屏坐标，像素）。
-#[derive(Clone, Copy, Default)]
-pub struct WindowRect {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-}
-
-/// 把窗口拉到整个虚拟屏（多显示器全拼），返回原矩形供退出时恢复。
-pub fn fill_virtual_screen(hwnd: isize) -> Option<WindowRect> {
-    let window = HWND(hwnd as *mut std::ffi::c_void);
-    unsafe {
-        let mut current = RECT::default();
-        GetWindowRect(window, &mut current).ok()?;
-        let previous = WindowRect {
-            x: current.left,
-            y: current.top,
-            width: current.right - current.left,
-            height: current.bottom - current.top,
-        };
-        let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        let width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        let height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-        SetWindowPos(window, Some(HWND_TOP), x, y, width, height, SWP_NOACTIVATE).ok()?;
-        Some(previous)
-    }
-}
-
-pub fn restore_window_rect(hwnd: isize, rect: WindowRect) -> bool {
-    let window = HWND(hwnd as *mut std::ffi::c_void);
-    unsafe {
-        SetWindowPos(
-            window,
-            Some(HWND_TOP),
-            rect.x,
-            rect.y,
-            rect.width,
-            rect.height,
-            SWP_NOACTIVATE,
-        )
-        .is_ok()
-    }
 }
 
 /// 一次把当前桌面状态打包（诊断/状态回报用）。

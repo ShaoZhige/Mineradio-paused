@@ -11,34 +11,32 @@
 //! - `desktop/desktop-icons.js`：崩溃遗留图标的修复脚本（清 `WS_EX_LAYERED`、背景还原
 //!   `CLR_NONE`、按需 `ShowWindow`）。
 //!
-//! 本文件只放 Win32 薄封装 + 可单测的纯逻辑，不依赖 tauri、不持有锁、不 spawn 线程；
+//! 本模块只放 Win32 薄封装 + 可单测的纯逻辑，不依赖 tauri、不持有锁、不 spawn 线程；
 //! 句柄一律用 `isize` 传，方便放进 `Mutex<State>`（`HWND` 不是 `Send`）。
 //!
 //! 约定：
 //! - 跨进程消息统一 `SendMessageTimeoutW(SMTO_ABORTIFHUNG)`，图标层 guard 用 500ms
 //!   （与 C# guard 的 `SMTO_ABORTIFHUNG, 500` 对齐），普通查询用 1000ms；
 //! - 任何 Win32 失败都降级成 `NativeError` / `false`，绝不 panic；
-//! - 与 `desktop.rs` 的分工：那个模块是「无状态原语」（找窗口、图标位置读写），
-//!   本模块是「有状态的图标层 guard」（快照 + 应用 + 还原 + 控制协议）。
+//! - 与 `desktop.rs` 的分工：那个模块是「无状态原语」（找窗口、读图标位置），
+//!   本模块是「有状态的图标层 guard」（快照 + 应用 + 还原）。
 
-mod commands;
 mod host;
 mod pure;
 
 use serde_json::{json, Value};
 
-pub use commands::{parse_control_line, ControlCommand};
 pub use host::{
     apply_list_view_background, apply_list_view_transparency, attach_main_to_icon_host,
     capture_list_view_snapshot, detach_main_from_icon_host, find_icon_host, host_is_current,
     keep_main_at_bottom, list_view_visible, repair_icon_layer_leak, restore_list_view,
-    set_icons_visible, shell_view, show_list_view, show_no_activate, AttachAck, IconHost,
-    LayeredAttrs, ListViewSnapshot,
+    set_icons_visible, shell_view, show_list_view, AttachAck, IconHost, LayeredAttrs,
+    ListViewSnapshot,
 };
 pub use pure::{
     dip_rect_to_physical, icon_hit_test, normalize_controller_zone, parse_item_lparam,
-    physical_rect_to_dip, sanitize_reason, sanitize_shields, sort_icons_row_major, LockState,
-    PointerRoute, Rect,
+    physical_rect_to_dip, sanitize_reason, sanitize_shields, sort_icons_row_major, PointerRoute,
+    Rect,
 };
 
 // ---------------------------------------------------------------------------
@@ -89,13 +87,8 @@ impl NativeError {
     }
 }
 
-/// 与 JS 侧 `{ ok:false, error, errorDetail }` 一致的错误对象。
-pub fn error_json(code: &str, detail: impl Into<String>) -> Value {
-    NativeError::new(code, detail).to_json()
-}
-
 // ---------------------------------------------------------------------------
-// 图标层 guard（有状态：快照 + 应用 + 控制命令 + 还原）
+// 图标层 guard（有状态：快照 + 应用 + 还原）
 // ---------------------------------------------------------------------------
 
 /// 图标层 guard：对应内嵌 C# 的静态状态 + 控制循环。
@@ -105,12 +98,9 @@ pub struct IconLayerGuard {
     pub snapshot: ListViewSnapshot,
     /// 当前桌面的物理矩形（ACK 里的 `physicalPixels`）。
     pub physical: Rect,
-    pub control_sequence: u64,
-    pub native_locked: bool,
     pub desktop_icons_visible: bool,
     pub transparency_applied: bool,
     pub background_keyed: bool,
-    pub main_window_id: isize,
 }
 
 impl IconLayerGuard {
@@ -127,12 +117,9 @@ impl IconLayerGuard {
             host,
             snapshot,
             physical,
-            control_sequence: 0,
-            native_locked: false,
             desktop_icons_visible: snapshot.visible,
             transparency_applied: false,
             background_keyed: false,
-            main_window_id: 0,
         };
         if let Err(error) = guard.apply_layer() {
             // 透明样式可能已经挂上；失败时立刻按快照回滚，否则图标 ListView 会带着
@@ -152,14 +139,7 @@ impl IconLayerGuard {
         Ok(())
     }
 
-    /// 重新确认顺序（等价 `Z` 命令）：压底 + 透明 + 背景。
-    pub fn ensure_order(&mut self, main: isize) -> Result<(), NativeError> {
-        keep_main_at_bottom(main);
-        self.apply_layer()?;
-        Ok(())
-    }
-
-    /// 可见性控制（等价 `V` 命令）。overlay 模式只 `ShowWindow`。
+    /// 可见性控制。overlay 模式只 `ShowWindow`。
     pub fn set_icons_visible(&mut self, visible: bool) -> Result<bool, NativeError> {
         let actual = show_list_view(&self.host, visible)?;
         self.desktop_icons_visible = actual;

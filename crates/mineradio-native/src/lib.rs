@@ -14,7 +14,6 @@ pub mod desktop;
 pub mod desktop_mode;
 pub mod dwm;
 pub mod hid;
-pub mod spotify_probe;
 pub mod wpe_capture;
 pub mod wpe_surface;
 pub mod wpe_user_props;

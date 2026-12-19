@@ -1,10 +1,3 @@
-#![allow(
-    dead_code,
-    unused_imports,
-    unused_variables,
-    unused_mut,
-    unused_assignments
-)]
 //! P3 桥项：自定义音源宿主（8 条）+ 同步 XHR 宿主 + 文件拖入真实路径。
 //!
 //! Electron 原实现是唯一真相：`desktop/main.js` 的 8 个 `mineradio-custom-source-*`
@@ -56,15 +49,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::util::{js_or_string, js_string_strict as js_string, now_ms_u64};
 use sha2::{Digest, Sha256};
@@ -73,12 +66,9 @@ use sha2::{Digest, Sha256};
 // 常量（逐个对应 Electron 侧的同名常量）
 // ---------------------------------------------------------------------------
 
-const API_VERSION: &str = "2.0.0";
 const INIT_TIMEOUT: Duration = Duration::from_secs(10);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_HTTP_BODY_BYTES: usize = 20 * 1024 * 1024;
-const MAX_ZLIB_INPUT_BYTES: usize = 2 * 1024 * 1024;
-const MAX_ZLIB_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SCRIPT_BYTES: u64 = 5 * 1024 * 1024;
 const HOST_LABEL: &str = "custom-source-host";
 const HOST_PAGE_PATH: &str = "/lx/host.html";
@@ -95,10 +85,6 @@ const META_LIMITS: [(&str, usize); 5] = [
     ("homepage", 1024),
     ("version", 36),
 ];
-
-const EVENT_STATUS: &str = "status";
-const EVENT_UPDATE_ALERT: &str = "updateAlert";
-const EVENT_RUNTIME_ERROR: &str = "runtimeError";
 
 fn actions_for(source: &str) -> &'static [&'static str] {
     match source {
@@ -147,12 +133,6 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-fn wide(text: &str) -> Vec<u16> {
-    let mut buffer: Vec<u16> = text.encode_utf16().collect();
-    buffer.push(0);
-    buffer
 }
 
 fn safe_item_id(value: &str) -> bool {
@@ -830,7 +810,6 @@ struct Runtime {
 struct EngineState {
     loopback: Option<Result<u16, String>>,
     runtime: Option<Runtime>,
-    started: bool,
     alert_out: Option<Value>,
 }
 
@@ -848,7 +827,6 @@ fn engine() -> Arc<Engine> {
                 state: Mutex::new(EngineState {
                     loopback: None,
                     runtime: None,
-                    started: false,
                     alert_out: None,
                 }),
                 cv: Condvar::new(),
@@ -1016,7 +994,6 @@ fn read_host_request(stream: &mut TcpStream) -> Option<HttpRequest> {
         method,
         path,
         query,
-        headers,
         body,
     })
 }
@@ -1803,7 +1780,6 @@ struct HttpRequest {
     method: String,
     path: String,
     query: String,
-    headers: Vec<(String, String)>,
     body: Vec<u8>,
 }
 
