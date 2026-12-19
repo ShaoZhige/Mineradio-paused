@@ -30,7 +30,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use serde_json::{Map, Value};
 
-use crate::js::{js_len, js_string, js_trim, js_truthy};
+use crate::js::{field, text_or_empty};
+use crate::js::{js_len, js_trim};
 
 /// 凭据信封前缀。
 pub const CREDENTIAL_ENVELOPE_MAGIC: &str = "MR1";
@@ -44,17 +45,6 @@ pub const CREDENTIAL_TAG_BYTES: usize = 16;
 pub const CREDENTIAL_KEY_BYTES: usize = 32;
 /// `isEncryptedEnvelope` 的长度门槛（UTF-16 码元）。
 const ENVELOPE_MIN_LEN: usize = 24;
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
-}
-
-fn text_or_empty(value: Option<&Value>) -> String {
-    value
-        .filter(|item| js_truthy(item))
-        .map(js_string)
-        .unwrap_or_default()
-}
 
 fn hex_decode(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();

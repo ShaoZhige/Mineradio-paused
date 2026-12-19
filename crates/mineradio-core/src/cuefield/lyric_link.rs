@@ -22,6 +22,7 @@
 //! - `score` 最终 `Math.round(clamp(score) * 1000) / 1000`；`reasons` 只在对应分支 push。
 
 use super::js_value::{max, min};
+use crate::js::text_or_empty;
 use crate::js::{js_len, js_number, js_round, js_string, js_trim, js_truthy};
 use serde_json::{json, Value};
 
@@ -42,14 +43,6 @@ fn clamp(value: Option<&Value>, min_value: f64, max_value: f64) -> f64 {
 /// `Math.round(clamp(value) * 1000) / 1000`。
 fn round(value: Option<&Value>) -> f64 {
     js_round(clamp(value, 0.0, 1.0) * 1000.0) / 1000.0
-}
-
-/// `String(value || '')`：真值判断在前，`null` / `undefined` / `0` / `''` 都给空串。
-fn text_or_empty(value: Option<&Value>) -> String {
-    match value {
-        Some(value) if js_truthy(value) => js_string(value),
-        _ => String::new(),
-    }
 }
 
 /// `[a-z0-9_\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]`。

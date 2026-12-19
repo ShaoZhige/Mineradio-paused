@@ -14,6 +14,7 @@ pub mod beatmap_cache;
 pub mod credential_store;
 pub mod cuefield;
 pub mod cuefield_feedback;
+mod cuefield_feedback_store;
 pub mod discover_home;
 pub mod dj_analyzer;
 pub mod dj_decoder;

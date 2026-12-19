@@ -20,11 +20,8 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use url::form_urlencoded;
 
+use crate::js::field;
 use crate::js::{js_assign_into, js_number, js_string, js_trim, js_truthy, num};
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
-}
 
 /// `readRequestBody` 里「拿到完整文本之后」的那段：先 `JSON.parse`，失败再按表单解析。
 ///

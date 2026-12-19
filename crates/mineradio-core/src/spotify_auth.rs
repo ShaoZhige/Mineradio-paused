@@ -24,6 +24,7 @@ use sha2::{Digest, Sha256};
 use url::form_urlencoded;
 use url::Url;
 
+use crate::js::field;
 use crate::js::{js_number, js_number_to_string, js_round, js_string, js_truthy, num};
 use crate::qishui_auth::Rng;
 use crate::spotify_mapping::{
@@ -81,10 +82,6 @@ pub fn oauth_state(rng: &dyn Rng) -> String {
 pub const RATE_LIMIT_MIN_COOLDOWN_MS: f64 = 20_000.0;
 /// 冷却上限：30 分钟。固定上限会变成「每 N 分钟撞一次墙」的永动循环，所以连续 429 指数退避。
 pub const RATE_LIMIT_MAX_COOLDOWN_MS: f64 = 30.0 * 60.0 * 1000.0;
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
-}
 
 fn number_or_zero(value: Option<&Value>) -> f64 {
     match value.map(js_number) {

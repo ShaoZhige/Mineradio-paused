@@ -27,6 +27,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 use sha1::{Digest, Sha1};
 
+use crate::js::field;
 use crate::js::{
     first_populated_object, is_js_whitespace, js_len, js_number, js_object_keys, js_string,
     js_trim, js_truthy, num,
@@ -36,17 +37,9 @@ use crate::qq_vip::{
 };
 use crate::server_common::playback_restriction;
 
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
-}
-
 /// `String(x || '')`：假值一律空串。
 fn text_or_empty(value: &Value) -> String {
-    if js_truthy(value) {
-        js_string(value)
-    } else {
-        String::new()
-    }
+    crate::js::text_or_empty(Some(value))
 }
 
 fn text_field(source: &Value, key: &str) -> String {

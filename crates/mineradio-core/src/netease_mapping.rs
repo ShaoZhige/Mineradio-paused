@@ -36,14 +36,11 @@ use regex::Regex;
 use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::js::field;
 use crate::js::{
     is_js_whitespace, js_assign_into, js_number, js_round, js_string, js_trim, js_truthy, num,
 };
 use crate::server_common::playback_restriction;
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
-}
 
 /// `x || ''`：返回原值（可能是对象），不是字符串。
 fn or_empty(value: Option<&Value>) -> Value {

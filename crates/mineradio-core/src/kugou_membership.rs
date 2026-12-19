@@ -33,8 +33,8 @@
 //!    真实接口的到期字段都是数字秒，这条只影响手写 payload。
 
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 
+use crate::js::sha256_hex;
 use crate::js::{js_number, js_object_keys, js_string, js_trim, js_truthy, num};
 use crate::kugou_credentials::{
     extract_auth, first_positive_number, object_has_membership_signal, object_user_id,
@@ -1037,17 +1037,6 @@ pub fn vip_cache_key(auth: &KugouAuth) -> String {
     ]
     .join("\n");
     format!("vip|{}", sha256_hex(&identity))
-}
-
-fn sha256_hex(text: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(text.as_bytes());
-    let digest = hasher.finalize();
-    let mut out = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
 }
 
 // ---------- 已验证会员的历史（抗抖动） ----------

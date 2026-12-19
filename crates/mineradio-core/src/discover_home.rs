@@ -21,6 +21,7 @@
 
 use serde_json::{Map, Value};
 
+use crate::js::field;
 use crate::js::js_truthy;
 use crate::netease_mapping::map_song_record;
 
@@ -53,10 +54,6 @@ pub trait DiscoverIo {
 
     /// `recommend_songs({ cookie })`。
     async fn recommend_songs(&self) -> Result<Value, String>;
-}
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
 }
 
 /// `a.b || a.c || …`：返回第一个真值，没有就 `None`。

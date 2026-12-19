@@ -20,18 +20,8 @@ use regex::Regex;
 use serde_json::{Map, Value};
 use sha1::{Digest, Sha1};
 
-use crate::js::{js_len, js_string, js_trim, js_truncate, js_truthy};
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
-}
-
-fn text_or_empty(value: Option<&Value>) -> String {
-    value
-        .filter(|item| js_truthy(item))
-        .map(js_string)
-        .unwrap_or_default()
-}
+use crate::js::{field, text_or_empty};
+use crate::js::{js_len, js_trim, js_truncate};
 
 fn unsafe_label_regex() -> &'static Regex {
     static CELL: OnceLock<Regex> = OnceLock::new();

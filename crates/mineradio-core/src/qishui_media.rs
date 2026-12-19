@@ -42,6 +42,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::js::field;
 use crate::js::{is_js_whitespace, js_len, js_number, js_object_keys, js_string, js_truthy, num};
 use crate::qishui_profile::{
     convert_lyric, first_image_url, first_url, normalize_lyric_body, normalize_text, pick_object,
@@ -55,11 +56,6 @@ use crate::qishui_stream::{
 
 /// 输出对象里保持 JS 字面量的键序。
 type Obj = Map<String, Value>;
-
-/// `obj.key`：非对象（含数组、null）一律取不到。
-fn field<'a>(obj: &'a Value, key: &str) -> Option<&'a Value> {
-    obj.as_object().and_then(|map| map.get(key))
-}
 
 /// `a || b || c`：第一个真值。
 fn first_truthy<'a>(values: &[Option<&'a Value>]) -> Option<&'a Value> {

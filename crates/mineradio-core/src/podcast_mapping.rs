@@ -25,12 +25,9 @@
 
 use serde_json::{Map, Value};
 
+use crate::js::field;
 use crate::js::{js_len, js_string, js_truthy, num};
 use crate::netease_mapping::map_artists;
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
-}
 
 /// `a.b || a.c || …`：返回原值（可能是对象），没有就 `None`。
 fn chain(source: &Value, keys: &[&str]) -> Option<Value> {

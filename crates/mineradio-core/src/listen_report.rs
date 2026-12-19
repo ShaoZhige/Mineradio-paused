@@ -20,20 +20,9 @@
 //! `tests/listen_report_recorded.rs`。
 
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 
+use crate::js::{field, sha256_hex, text_or_empty};
 use crate::js::{js_len, js_round, js_string, js_trim, js_truncate, js_truthy, num};
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
-}
-
-fn text_or_empty(value: Option<&Value>) -> String {
-    value
-        .filter(|item| js_truthy(item))
-        .map(js_string)
-        .unwrap_or_default()
-}
 
 /// `a.b || a.c || …`
 fn chain(source: &Value, keys: &[&str]) -> Option<Value> {
@@ -169,16 +158,6 @@ pub fn validate_listen_report(body: &Value) -> Value {
     out.insert("eligible".to_string(), Value::Bool(eligible));
     out.insert("context".to_string(), context);
     Value::Object(out)
-}
-
-fn sha256_hex(text: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(text.as_bytes());
-    hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 /// `listenSyncAccountKey(provider, credential)`：`<provider>:<sha256 前 16 位>`。

@@ -26,6 +26,7 @@
 use base64::Engine as _;
 use serde_json::{json, Map, Value};
 
+use crate::js::field;
 use crate::js::{
     collapse_whitespace, js_len, js_number, js_number_to_string, js_round, js_string, js_trim,
     js_truthy, num,
@@ -42,10 +43,6 @@ fn empty_object() -> Map<String, Value> {
 
 fn as_object(value: &Value) -> Option<&Map<String, Value>> {
     value.as_object()
-}
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    as_object(value).and_then(|map| map.get(key))
 }
 
 /// `String(value == null ? '' : value)` 之后压空白、trim。

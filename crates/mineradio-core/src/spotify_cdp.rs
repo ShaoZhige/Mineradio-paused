@@ -17,7 +17,8 @@ use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 
-use crate::js::{is_js_whitespace, js_string, js_stringify, js_truthy};
+use crate::js::text_or_empty;
+use crate::js::{is_js_whitespace, js_stringify, js_truthy};
 
 /// 一次 `Runtime.evaluate` 取回全部字段（见 `server/spotify-cdp.js` 的 `STATE_EXPRESSION`）。
 ///
@@ -292,14 +293,6 @@ fn quotes() -> &'static Regex {
 fn spaces() -> &'static Regex {
     static CELL: OnceLock<Regex> = OnceLock::new();
     CELL.get_or_init(|| Regex::new(&format!("{}+", JS_WS)).expect("空白"))
-}
-
-/// JS 的 `String(v || '')`：假值一律成空串。
-fn text_or_empty(value: Option<&Value>) -> String {
-    match value {
-        Some(item) if js_truthy(item) => js_string(item),
-        _ => String::new(),
-    }
 }
 
 /// `payload && typeof payload === 'object' ? payload : {}`。

@@ -30,6 +30,7 @@ use futures_util::future::join_all;
 use serde_json::{json, Value};
 use url::form_urlencoded;
 
+use crate::js::field;
 use crate::js::{js_number, js_string, js_truthy};
 use crate::qq_common::{map_qq_smart_song, map_qq_track, qq_search_sign};
 use crate::qq_login::parse_json_text;
@@ -93,10 +94,6 @@ pub trait QqSearchIo {
         headers: &[(&'static str, String)],
         body: &str,
     ) -> Result<String, String>;
-}
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
 }
 
 /// `a.b || a.c || …`：第一个真值。

@@ -23,6 +23,7 @@
 
 use serde_json::{Map, Value};
 
+use crate::js::field;
 use crate::js::{js_number, js_string, js_truthy, num};
 use crate::qq_common::{
     audio_probe_magic, classify_qq_restriction, decode_qq_lyric_text, map_qq_comment,
@@ -158,10 +159,6 @@ pub trait QqPlaybackIo {
     fn now_ms(&self) -> i64;
 
     fn random(&self) -> f64;
-}
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
 }
 
 /// JS 数字里的「整数」在 JSON 里不带小数点，这里转成同形的 `Value`。

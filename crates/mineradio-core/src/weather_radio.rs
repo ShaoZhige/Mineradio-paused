@@ -30,6 +30,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+use crate::js::{field, text_or_empty};
 use crate::js::{js_number, js_string, js_trim, js_truthy, num};
 use crate::netease_mapping::unique_songs_by_key;
 
@@ -38,10 +39,6 @@ macro_rules! ws_inner {
     () => {
         r"\t\n\x0B\x0C\r \u{00A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}"
     };
-}
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
 }
 
 /// `weather && weather[key]`：`weather` 为假值时把 `weather` 本身当结果（`None` = `undefined`）。
@@ -69,14 +66,6 @@ fn number_or_zero(value: Option<Value>) -> f64 {
     } else {
         0.0
     }
-}
-
-/// `(x || '')`，falsy 一律空串。
-fn text_or_empty(value: Option<&Value>) -> String {
-    value
-        .filter(|item| js_truthy(item))
-        .map(js_string)
-        .unwrap_or_default()
 }
 
 fn any_of(text: &str, needles: &[&str]) -> bool {

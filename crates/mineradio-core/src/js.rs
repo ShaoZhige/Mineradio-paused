@@ -7,6 +7,7 @@
 //! 公开路径不变：`qq_vip::js_number` 之类仍可用（那边做了 re-export）。
 
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 /// JS 的 `Number(v)`。
 ///
@@ -536,6 +537,41 @@ pub(crate) fn num(value: f64) -> Value {
         return Value::from(value as i64);
     }
     Value::from(value)
+}
+
+// ---------- JSON 字段 / 文本 / 哈希的共享 helper ----------
+//
+// 这三类逻辑在 core 里原本各有十几份逐字复制的副本（平台映射、缓存、上报、
+// cuefield 反馈等），语义完全一致；统一放这里，避免将来只修了其中一份。
+// 语义不同的变体（如 `Map` 版 `field`、`&Value` 版 `text_or_empty`、按 key
+// 取字段的 `qishui_auth::text_or_empty`）仍留在各自模块，不要盲目套用。
+
+/// `value[key]`：只在 `value` 是 JSON 对象时取值，非对象/缺失返回 `None`。
+pub(crate) fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    value.as_object().and_then(|map| map.get(key))
+}
+
+/// JS 的 `js_truthy(value) ? js_string(value) : ""`；`None` 视作缺失，返回空串。
+///
+/// 和 `&Value` 版（`Some(value)` 时等价）共用同一实现；注意和“只判 `null`”的
+/// 变体不同：`0` / `""` / `false` 在这里按 JS falsy 归为空串。
+pub(crate) fn text_or_empty(value: Option<&Value>) -> String {
+    value
+        .filter(|item| js_truthy(item))
+        .map(js_string)
+        .unwrap_or_default()
+}
+
+/// 小写十六进制 SHA-256；上报 journal key 与酷狗会员签名共用。
+pub(crate) fn sha256_hex(text: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
 }
 
 // ---------- localeCompare ----------

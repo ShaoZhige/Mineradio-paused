@@ -23,6 +23,7 @@
 
 use serde_json::{json, Value};
 
+use crate::js::field;
 use crate::js::{js_number, js_string, js_truthy};
 use crate::qq_common::{map_qq_playlist_track, map_qq_track, qq_album_cover, qq_singer_avatar};
 
@@ -42,10 +43,6 @@ pub trait QqArtistAlbumIo {
 
     /// `qqMusicRequest(payload, { cookie: true })`。
     async fn musicu(&self, payload: &Value, cookie: bool) -> Result<Value, String>;
-}
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
 }
 
 /// `a.b || a.c || …`：第一个真值。

@@ -24,6 +24,7 @@ use serde_json::{json, Map, Value};
 
 use crate::cuefield::cue_profile::{round_cue, round_cue_digits, to_number_opt};
 use crate::cuefield::js_value::{and_prop_opt, max, min};
+use crate::js::text_or_empty;
 use crate::js::{js_round, js_string, js_truthy, json_number};
 
 /// JS 里「可信高潮段」的类型集合。
@@ -32,14 +33,6 @@ const TRUSTED_CLIMAX_TYPES: [&str; 2] = ["hook", "drop"];
 /// `clamp(value)`：`Math.max(0, Math.min(1, toNumber(value)))`，`toNumber` 缺省是 0。
 fn clamp01(value: f64) -> f64 {
     max(0.0, min(1.0, value))
-}
-
-/// JS 的 `String(x || '')`。
-fn text_or_empty(value: Option<&Value>) -> String {
-    match value {
-        Some(value) if js_truthy(value) => js_string(value),
-        _ => String::new(),
-    }
 }
 
 /// `candidate.type || candidate.landingType || ''` 的小写形式。

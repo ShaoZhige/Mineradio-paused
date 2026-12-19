@@ -24,16 +24,9 @@
 
 use super::js_value::{finite_or_null, max, min};
 use super::planner_contracts::round;
-use crate::js::{js_string, js_trim, js_truthy, json_number};
+use crate::js::text_or_empty;
+use crate::js::{js_trim, js_truthy, json_number};
 use serde_json::{json, Value};
-
-/// `String(value || '')`：真值判断在前，`null` / `undefined` / `0` / `''` 都给空串。
-fn text_or_empty(value: Option<&Value>) -> String {
-    match value {
-        Some(value) if js_truthy(value) => js_string(value),
-        _ => String::new(),
-    }
-}
 
 /// `sourceFamily(value)`：把来源标签归到固定的证据家族，认不出给空串。
 fn source_family(value: Option<&Value>) -> &'static str {

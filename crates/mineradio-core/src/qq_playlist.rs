@@ -28,6 +28,7 @@
 
 use serde_json::{json, Value};
 
+use crate::js::field;
 use crate::js::{js_number, js_string, js_truthy};
 use crate::qq_common::{
     is_qq_favorite_playlist, is_qq_liked_playlist_id, is_qzone_background_playlist,
@@ -74,10 +75,6 @@ pub trait QqPlaylistIo {
 
     /// `rememberQQLikedPlaylistCover(info, cover)`：空串表示删除。
     fn remember_liked_cover(&self, user_key: &str, cover: &str);
-}
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
 }
 
 /// `a.b || a.c || …`：第一个真值。

@@ -30,19 +30,8 @@ use regex::Regex;
 use serde_json::{Map, Value};
 use url::Url;
 
+use crate::js::{field, text_or_empty};
 use crate::js::{is_js_whitespace, js_len, js_string, js_trim, js_truncate, js_truthy};
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
-}
-
-/// `x || ''` 的字符串化版本。
-fn text_or_empty(value: Option<&Value>) -> String {
-    value
-        .filter(|item| js_truthy(item))
-        .map(js_string)
-        .unwrap_or_default()
-}
 
 /// `a.b || a.c || …`
 fn chain(source: &Value, keys: &[&str]) -> Option<Value> {

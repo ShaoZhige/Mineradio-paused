@@ -972,11 +972,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// JS 的 `String(v || '')`：falsy 当空串，其余走 `String()`。
 fn text_or_empty(value: &Value) -> String {
-    if js_truthy(value) {
-        js_string(value)
-    } else {
-        String::new()
-    }
+    crate::js::text_or_empty(Some(value))
 }
 
 /// `typeof v === 'string' ? v.slice(0, limit) : ''`。

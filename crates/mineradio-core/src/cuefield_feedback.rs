@@ -1432,47 +1432,9 @@ pub fn parse_feedback_lines(raw: &str) -> Vec<Value> {
 /// `readCuefieldFeedbackStats(filePath)` 的完整形态：读文件 + 解析 + 聚合。
 ///
 /// 文件不存在时按空内容处理（JS 的 `fs.existsSync(filePath) ? read : ''`）。
-pub fn read_feedback_stats(file_path: &std::path::Path) -> Result<Value, String> {
-    let raw = match std::fs::read_to_string(file_path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(error.to_string()),
-    };
-    feedback_stats_from_records(&parse_feedback_lines(&raw))
-}
-
-/// `appendCuefieldFeedback(filePath, input, now)` 的纯计算部分：构造记录 + 落盘串。
-///
-/// 返回 `(record, 要追加的文本)`。文本是 `JSON.stringify(record) + '\n'`。
-pub fn append_feedback(input: &Value, created_at_millis: i64) -> Result<(Value, String), String> {
-    let record = build_feedback_record(input, created_at_millis)?;
-    let mut text = crate::js::js_stringify(&record);
-    text.push('\n');
-    Ok((record, text))
-}
-
-/// `fs.appendFileSync` 的等价：目录不存在先建（`mkdirSync(..., { recursive: true })`）。
-pub fn append_feedback_to_file(
-    file_path: &std::path::Path,
-    input: &Value,
-    created_at_millis: i64,
-) -> Result<Value, String> {
-    let (record, text) = append_feedback(input, created_at_millis)?;
-    if let Some(parent) = file_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-    }
-    use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(file_path)
-        .map_err(|error| error.to_string())?;
-    file.write_all(text.as_bytes())
-        .map_err(|error| error.to_string())?;
-    Ok(record)
-}
+pub use crate::cuefield_feedback_store::{
+    append_feedback, append_feedback_to_file, read_feedback_stats,
+};
 
 #[cfg(test)]
 mod tests {

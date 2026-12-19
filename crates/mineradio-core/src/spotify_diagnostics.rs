@@ -12,6 +12,7 @@
 
 use serde_json::{json, Map, Value};
 
+use crate::js::field;
 use crate::spotify_auth;
 use crate::spotify_extra::{SpotifyContext, SpotifyGet, SpotifyWebIo};
 use crate::spotify_mapping::{normalize_text, wait_label};
@@ -38,10 +39,6 @@ const REQUIRED_READ_SCOPES: [&str; 3] = [
     "user-library-read",
     "playlist-read-private",
 ];
-
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.get(key)
-}
 
 fn text(value: &Value, key: &str) -> String {
     match field(value, key) {

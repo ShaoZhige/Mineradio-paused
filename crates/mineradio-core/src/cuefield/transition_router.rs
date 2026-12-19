@@ -25,7 +25,8 @@
 //! 这里把非对象 opts 按空对象处理（录制器只喂对象，回放不受影响）。
 
 use super::js_value::{and_prop_opt, finite_or_null, max, min};
-use crate::js::{js_string, js_truthy, json_number};
+use crate::js::text_or_empty;
+use crate::js::{js_truthy, json_number};
 use serde_json::{json, Value};
 
 /// `firstFinite(...values)`：返回第一个 `finiteOrNull` 非 null 的值。
@@ -71,14 +72,6 @@ fn nearest_bar(profile: &Value, time: f64) -> Option<&Value> {
         }
     }
     nearest
-}
-
-/// `String(value || '')`：真值判断在前，`null` / `undefined` / `0` / `''` 都给空串。
-fn text_or_empty(value: Option<&Value>) -> String {
-    match value {
-        Some(value) if js_truthy(value) => js_string(value),
-        _ => String::new(),
-    }
 }
 
 struct Chosen {

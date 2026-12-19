@@ -66,6 +66,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
+use crate::js::field;
 use crate::js::{is_js_whitespace, js_number, js_string, js_truthy, num};
 
 // ---------- 常量 ----------
@@ -392,11 +393,6 @@ fn set_header(headers: &mut Vec<(String, String)>, key: &str, value: &str) {
 }
 
 // ---------- 纯映射 ----------
-
-/// 取字段（对象才有）。
-fn field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.as_object().and_then(|map| map.get(key))
-}
 
 /// 取字符串字段：不是字符串时给 `""`（JS 的 `typeof x === 'string' ? x : ''`）。
 fn text_field(value: &Value, key: &str) -> String {
