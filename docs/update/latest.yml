@@ -23,5 +23,5 @@
 ## 而包版本已到 2.4.3，于是备用线路读到「没有新版本」，静默失效且无任何报错。现在
 ## ## `version` must match package.json. It was once left at 2.2.0 while the package had reached
 ## 2.4.3, so the fallback path silently reported "up to date". `scripts/check-versions.mjs` (the gate `version` step) now pins it.
-version: 4.0.1
-releaseDate: '2026-12-19T07:20:00.000Z'
+version: 4.0.2
+releaseDate: '2026-12-19T10:25:00.000Z'
