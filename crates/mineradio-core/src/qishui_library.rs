@@ -19,17 +19,19 @@
 //!   并发时可能多打一次上游。回放测试是串行的，不影响判定。
 //! - JS 的墙钟 deadline 由宿主 HTTP 层负责（`timeoutMs` 字段原样带给宿主）。
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Map, Value};
 
 use crate::js::{js_string, js_truthy};
 use crate::qishui_media::{
-    build_feed_playlist, build_virtual_playlist, extract_media_list, extract_playlist_cards,
-    map_media_list, playlist_cover_from_item, playlist_name_from_item, playlist_primary_like_name,
-    unknown_membership, DiscardLyrics, QISHUI_FEED_PLAYLIST_ID,
+    build_feed_playlist, build_virtual_playlist_slice, extract_media_list_ref,
+    extract_playlist_cards, map_media_list_slice, playlist_cover_from_item,
+    playlist_name_from_item, playlist_primary_like_name, unknown_membership, DiscardLyrics,
+    QISHUI_FEED_PLAYLIST_ID,
 };
 use crate::qishui_profile::profile_from_me_data;
 
@@ -85,10 +87,12 @@ struct CacheInner {
 
 #[derive(Clone)]
 struct CursorState {
-    raw_items: Vec<Value>,
+    /// 跨页累计的原始条目；`Arc` 让 `cursor()`/`set_cursor()` 的克隆变成引用计数。
+    raw_items: Arc<Vec<Value>>,
     cursor: String,
     has_more: bool,
-    last_json: Value,
+    /// 最近一页的原始响应（用于取歌单元信息）；同样用 `Arc` 避免整段深拷贝。
+    last_json: Arc<Value>,
     updated_at: f64,
 }
 
@@ -594,8 +598,9 @@ pub async fn web_library<I: QishuiLibraryIo + ?Sized>(
                 playlists.push(pl);
             }
         }
-        let songs = map_media_list(
-            &extract_media_list(&json),
+        let raw_items = extract_media_list_ref(&json);
+        let songs = map_media_list_slice(
+            raw_items.as_array().map(Vec::as_slice).unwrap_or(&[]),
             label,
             true,
             &mut DiscardLyrics,
@@ -778,10 +783,10 @@ pub(crate) async fn web_playlist_tracks<I: QishuiLibraryIo + ?Sized>(
     let target_count = offset + limit;
     let cursor_key = format!("{}|{}", cookie_fingerprint(&cookie), id);
     let mut state = cache.cursor(&cursor_key, now_ms).unwrap_or(CursorState {
-        raw_items: Vec::new(),
+        raw_items: Arc::new(Vec::new()),
         cursor: String::new(),
         has_more: true,
-        last_json: Value::Null,
+        last_json: Arc::new(Value::Null),
         updated_at: now_ms,
     });
 
@@ -804,52 +809,63 @@ pub(crate) async fn web_playlist_tracks<I: QishuiLibraryIo + ?Sized>(
         );
         let json =
             web_request_json(io, &cookie, "/luna/pc/playlist/detail", &params, 9000.0).await?;
-        state.last_json = json.clone();
-        let page_raw = extract_media_list(&json);
-        if let Some(items) = page_raw.as_array() {
-            state.raw_items.extend(items.iter().cloned());
+        // 先并入条目；`extract_media_list_ref` 命中已知数组时只借用 `json`，
+        // 只有深度扫描得到的数组才整体移交。
+        match extract_media_list_ref(&json) {
+            Cow::Borrowed(value) => {
+                if let Some(items) = value.as_array() {
+                    Arc::make_mut(&mut state.raw_items).extend(items.iter().cloned());
+                }
+            }
+            Cow::Owned(Value::Array(items)) => {
+                Arc::make_mut(&mut state.raw_items).extend(items);
+            }
+            Cow::Owned(_) => {}
         }
-        let page_data = if js_truthy(get(&json, "data")) {
-            get(&json, "data").clone()
+        let last_json = Arc::new(json);
+        // 本页分页信息直接借用 `last_json`，不再克隆 `json` / `data`。
+        let page_data = if js_truthy(get(&last_json, "data")) {
+            get(&last_json, "data")
         } else {
-            json.clone()
+            last_json.as_ref()
         };
         let next_cursor = {
-            let a = truthy_text(get(&page_data, "next_cursor"));
+            let a = truthy_text(get(page_data, "next_cursor"));
             if a.is_empty() {
-                truthy_text(get(&page_data, "nextCursor"))
+                truthy_text(get(page_data, "nextCursor"))
             } else {
                 a
             }
         };
-        state.cursor = next_cursor.clone();
-        state.has_more = (js_truthy(get(&page_data, "has_more"))
-            || js_truthy(get(&page_data, "hasMore")))
+        state.has_more = (js_truthy(get(page_data, "has_more"))
+            || js_truthy(get(page_data, "hasMore")))
             && !next_cursor.is_empty();
+        state.cursor = next_cursor;
         state.updated_at = now_ms;
         if state.raw_items.is_empty() {
             state.has_more = false;
         }
+        state.last_json = last_json;
     }
     cache.set_cursor(&cursor_key, state.clone());
 
-    let all_raw_items = Value::Array(state.raw_items.clone());
-    let last_json = state.last_json.clone();
+    // 以下只读：直接借用游标状态里的 `Arc`，不再复制整份条目/响应。
     let upstream_has_more = state.has_more;
-    let data = if js_truthy(get(&last_json, "data")) {
-        get(&last_json, "data").clone()
+    let last_json = state.last_json.as_ref();
+    let data = if js_truthy(get(last_json, "data")) {
+        get(last_json, "data")
     } else {
-        last_json.clone()
+        last_json
     };
     let meta = pick_object(&[
-        get(&data, "playlist"),
-        get(&last_json, "playlist"),
-        get(&data, "playlist_info"),
-        get(&last_json, "playlist_info"),
+        get(data, "playlist"),
+        get(last_json, "playlist"),
+        get(data, "playlist_info"),
+        get(last_json, "playlist_info"),
     ]);
     let playlist_cover = playlist_cover_from_item(&meta);
-    let all_tracks = map_media_list(
-        &all_raw_items,
+    let all_tracks = map_media_list_slice(
+        state.raw_items.as_slice(),
         "web-playlist",
         true,
         &mut DiscardLyrics,
@@ -892,17 +908,14 @@ pub(crate) async fn web_playlist_tracks<I: QishuiLibraryIo + ?Sized>(
     let total = first_nonzero_number(&[
         get(&meta, "count_tracks"),
         get(&meta, "track_count"),
-        get(&data, "total"),
-        get(&data, "count"),
-        get(&data, "total_num"),
-        &json!(all_raw_items
-            .as_array()
-            .map(|items| items.len())
-            .unwrap_or(0)),
+        get(data, "total"),
+        get(data, "count"),
+        get(data, "total_num"),
+        &json!(state.raw_items.len()),
         &json!(all_tracks.as_array().map(|items| items.len()).unwrap_or(0)),
     ]);
 
-    let mut playlist = build_virtual_playlist(
+    let mut playlist = build_virtual_playlist_slice(
         &id,
         &{
             let name = playlist_name_from_item(&meta);
@@ -912,7 +925,7 @@ pub(crate) async fn web_playlist_tracks<I: QishuiLibraryIo + ?Sized>(
                 name
             }
         },
-        &Value::Array(tracks.clone()),
+        &tracks,
         &json!({
             "cover": playlist_cover,
             "trackCount": total,
@@ -924,10 +937,7 @@ pub(crate) async fn web_playlist_tracks<I: QishuiLibraryIo + ?Sized>(
         map.insert("virtual".into(), json!(false));
     }
 
-    let raw_count = all_raw_items
-        .as_array()
-        .map(|items| items.len())
-        .unwrap_or(0);
+    let raw_count = state.raw_items.len();
     let has_more = upstream_has_more || (offset + tracks.len() as f64) < total;
     let body = json!({
         "provider": "qishui",
@@ -1035,10 +1045,10 @@ async fn user_playlists_body<I: QishuiLibraryIo + ?Sized>(
                         json!(nickname)
                     }
                 };
-                playlists.push(build_virtual_playlist(
+                playlists.push(build_virtual_playlist_slice(
                     WEB_LIKED_PLAYLIST_ID,
                     "汽水我的喜欢",
-                    &Value::Array(liked_list.clone()),
+                    &liked_list,
                     &json!({
                         "subscribed": false,
                         "shelfPane": "mine",
@@ -1061,10 +1071,10 @@ async fn user_playlists_body<I: QishuiLibraryIo + ?Sized>(
                     playlists.push(pl);
                 }
                 if !recent_list.is_empty() {
-                    playlists.push(build_virtual_playlist(
+                    playlists.push(build_virtual_playlist_slice(
                         WEB_RECENT_PLAYLIST_ID,
                         "汽水最近播放",
-                        &Value::Array(recent_list),
+                        &recent_list,
                         &json!({
                             "subscribed": false,
                             "shelfPane": "mine",
@@ -1166,15 +1176,15 @@ async fn playlist_tracks_body<I: QishuiLibraryIo + ?Sized>(
     if js_truthy(get(status, "webSession")) {
         if id == WEB_LIKED_PLAYLIST_ID || id == "liked" || id == "favorite" {
             let library = web_library(io, cookie_raw, cache, now_ms).await?;
-            let all_songs = get(&library, "likedTracks")
+            let all_songs: &[Value] = get(&library, "likedTracks")
                 .as_array()
-                .cloned()
-                .unwrap_or_default();
-            let liked_card = get(&library, "likedCard").clone();
-            if all_songs.is_empty() && !text(get(&liked_card, "id")).is_empty() {
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let liked_card = get(&library, "likedCard");
+            if all_songs.is_empty() && !text(get(liked_card, "id")).is_empty() {
                 let detail = web_playlist_tracks(
                     io,
-                    &text(get(&liked_card, "id")),
+                    &text(get(liked_card, "id")),
                     cookie_raw,
                     limit,
                     offset,
@@ -1185,9 +1195,12 @@ async fn playlist_tracks_body<I: QishuiLibraryIo + ?Sized>(
                 .ok();
                 if let Some(detail) = detail {
                     if detail.get("tracks").and_then(Value::as_array).is_some() {
-                        let detail_tracks = get(&detail, "tracks").clone();
+                        let detail_tracks: &[Value] = get(&detail, "tracks")
+                            .as_array()
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
                         let detail_cover = {
-                            let cover = text(get(&liked_card, "cover"));
+                            let cover = text(get(liked_card, "cover"));
                             if cover.is_empty() {
                                 get(&detail, "playlist")
                                     .get("cover")
@@ -1202,17 +1215,17 @@ async fn playlist_tracks_body<I: QishuiLibraryIo + ?Sized>(
                             if total > 0.0 {
                                 json!(total)
                             } else {
-                                get(&liked_card, "trackCount").clone()
+                                get(liked_card, "trackCount").clone()
                             }
                         };
                         let detail_creator = get(&library, "profile")
                             .get("nickname")
                             .cloned()
                             .unwrap_or(Value::Null);
-                        let playlist = build_virtual_playlist(
+                        let playlist = build_virtual_playlist_slice(
                             WEB_LIKED_PLAYLIST_ID,
                             "汽水我的喜欢",
-                            &detail_tracks,
+                            detail_tracks,
                             &json!({
                                 "subscribed": false,
                                 "shelfPane": "mine",
@@ -1228,10 +1241,7 @@ async fn playlist_tracks_body<I: QishuiLibraryIo + ?Sized>(
                             if t > 0.0 {
                                 t
                             } else {
-                                detail_tracks
-                                    .as_array()
-                                    .map(|a| a.len() as f64)
-                                    .unwrap_or(0.0)
+                                detail_tracks.len() as f64
                             }
                         };
                         return Ok(json!({
@@ -1256,17 +1266,17 @@ async fn playlist_tracks_body<I: QishuiLibraryIo + ?Sized>(
                 .take(limit as usize)
                 .cloned()
                 .collect();
-            let playlist = build_virtual_playlist(
+            let playlist = build_virtual_playlist_slice(
                 WEB_LIKED_PLAYLIST_ID,
                 "汽水我的喜欢",
-                &Value::Array(all_songs.clone()),
+                all_songs,
                 &json!({
                     "subscribed": false,
                     "shelfPane": "mine",
                     "owned": true,
                     "webSession": true,
-                    "cover": get(&liked_card, "cover").clone(),
-                    "trackCount": if !all_songs.is_empty() { json!(all_songs.len()) } else { get(&liked_card, "trackCount").clone() },
+                    "cover": get(liked_card, "cover").clone(),
+                    "trackCount": if !all_songs.is_empty() { json!(all_songs.len()) } else { get(liked_card, "trackCount").clone() },
                     "creator": get(&library, "profile").get("nickname").cloned().unwrap_or(Value::Null),
                 }),
             );
@@ -1286,20 +1296,20 @@ async fn playlist_tracks_body<I: QishuiLibraryIo + ?Sized>(
         }
         if id == WEB_RECENT_PLAYLIST_ID || id == "recent" {
             let library = web_library(io, cookie_raw, cache, now_ms).await?;
-            let all_songs = get(&library, "recentTracks")
+            let all_songs: &[Value] = get(&library, "recentTracks")
                 .as_array()
-                .cloned()
-                .unwrap_or_default();
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             let tracks: Vec<Value> = all_songs
                 .iter()
                 .skip(offset as usize)
                 .take(limit as usize)
                 .cloned()
                 .collect();
-            let playlist = build_virtual_playlist(
+            let playlist = build_virtual_playlist_slice(
                 WEB_RECENT_PLAYLIST_ID,
                 "汽水最近播放",
-                &Value::Array(all_songs.clone()),
+                all_songs,
                 &json!({
                     "subscribed": false,
                     "shelfPane": "mine",

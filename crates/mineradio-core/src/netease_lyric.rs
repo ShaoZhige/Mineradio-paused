@@ -20,8 +20,8 @@
 //! 「正在进行」标记 + 完成后回读缓存：并发调用会各自发请求，但**结果一致**。
 //! 单线程 axum handler 下，实际并发窗口极窄；真要省那一趟，等有 `futures` 依赖时再改。
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
 
@@ -121,15 +121,22 @@ pub fn lyric_payload_from_body(body: &Value, source: &str) -> Value {
 #[derive(Debug, Clone)]
 struct CacheEntry {
     at: f64,
-    payload: Value,
+    /// 命中时只克隆 `Arc`；大 payload 的深拷贝在锁外进行。
+    payload: Arc<Value>,
+}
+
+/// 单锁保护的缓存内容：条目表 + 插入序（对应 JS `Map` 的迭代顺序）。
+#[derive(Debug, Default)]
+struct CacheInner {
+    entries: HashMap<String, CacheEntry>,
+    /// 插入序（用于按「最早写入」淘汰，对应 JS `Map` 的迭代顺序）。
+    order: VecDeque<String>,
 }
 
 /// 短时缓存（10 分钟 / 200 条）。与 handler 共享时用 `Arc<LyricCache>`。
 #[derive(Debug, Default)]
 pub struct LyricCache {
-    entries: Mutex<HashMap<String, CacheEntry>>,
-    /// 插入序（用于按「最早写入」淘汰，对应 JS `Map` 的迭代顺序）。
-    order: Mutex<Vec<String>>,
+    inner: Mutex<CacheInner>,
 }
 
 impl LyricCache {
@@ -139,15 +146,18 @@ impl LyricCache {
 
     /// `readLyricResponseCache(id)`：命中且未过期才返回。
     pub fn read(&self, id: &str, now_ms: f64) -> Option<Value> {
-        let mut entries = lock(&self.entries);
-        let entry = entries.get(id)?;
-        if now_ms - entry.at > LYRIC_RESPONSE_TTL_MS {
-            entries.remove(id);
-            drop(entries);
-            lock(&self.order).retain(|key| key != id);
-            return None;
-        }
-        Some(entry.payload.clone())
+        // 条目表与插入序在同一把锁下读写；锁内只做 `Arc` 克隆，返回前才深拷贝。
+        let payload = {
+            let mut inner = lock(&self.inner);
+            let entry = inner.entries.get(id)?;
+            if now_ms - entry.at > LYRIC_RESPONSE_TTL_MS {
+                inner.entries.remove(id);
+                inner.order.retain(|key| key != id);
+                return None;
+            }
+            Arc::clone(&entry.payload)
+        };
+        Some((*payload).clone())
     }
 
     /// `writeLyricResponseCache(id, payload, body)`：空结果不缓存，超过上限按插入序淘汰。
@@ -156,35 +166,34 @@ impl LyricCache {
         if !lyric_body_has_primary(body) && !lyric_body_has_translation(body) {
             return;
         }
-        {
-            let mut entries = lock(&self.entries);
-            entries.insert(
+        let mut inner = lock(&self.inner);
+        let payload = Arc::new(payload);
+        // `Map.set` 对已有键**不改插入序**（JS 语义），所以重复写不重复 push。
+        if let Some(entry) = inner.entries.get_mut(id) {
+            entry.at = now_ms;
+            entry.payload = payload;
+        } else {
+            inner.entries.insert(
                 id.to_string(),
                 CacheEntry {
                     at: now_ms,
                     payload,
                 },
             );
-        }
-        let mut order = lock(&self.order);
-        // `Map.set` 对已有键**不改插入序**（JS 语义），所以重复写不重复 push。
-        if !order.iter().any(|key| key == id) {
-            order.push(id.to_string());
+            inner.order.push_back(id.to_string());
         }
         // `while (lyricResponseCache.size > LIMIT) delete(oldest)`
-        let mut entries = lock(&self.entries);
-        while entries.len() > LYRIC_RESPONSE_CACHE_LIMIT {
-            if order.is_empty() {
+        while inner.entries.len() > LYRIC_RESPONSE_CACHE_LIMIT {
+            let Some(oldest) = inner.order.pop_front() else {
                 break;
-            }
-            let oldest = order.remove(0);
-            entries.remove(&oldest);
+            };
+            inner.entries.remove(&oldest);
         }
     }
 
     /// 当前条目数（测试用）。
     pub fn len(&self) -> usize {
-        lock(&self.entries).len()
+        lock(&self.inner).entries.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -439,5 +448,74 @@ mod tests {
         assert!(cache.read("0", 0.0).is_none(), "最早的五条被淘汰");
         assert!(cache.read("4", 0.0).is_none());
         assert!(cache.read("5", 0.0).is_some(), "第六条还在");
+    }
+
+    #[test]
+    fn an_expired_read_removes_the_id_from_the_eviction_order() {
+        let cache = LyricCache::new();
+        let body = json!({ "lrc": { "lyric": "x" } });
+        cache.write("a", json!({ "lyric": "a" }), &body, 0.0);
+        cache.write("b", json!({ "lyric": "b" }), &body, 0.0);
+        assert!(cache.read("a", 600_001.0).is_none(), "过期即删");
+        // 过期删除后，`b` 是仅剩的最早条目；补满到上限时它应当被淘汰。
+        for index in 0..LYRIC_RESPONSE_CACHE_LIMIT {
+            cache.write(&format!("f{index}"), json!({ "lyric": "f" }), &body, 0.0);
+        }
+        assert_eq!(cache.len(), 200);
+        assert!(cache.read("b", 0.0).is_none(), "b 才是最老的剩余条目");
+        assert!(
+            cache.read("f0", 0.0).is_some(),
+            "新写入的条目不受过期删除影响"
+        );
+    }
+
+    #[test]
+    fn concurrent_reads_and_writes_keep_entries_and_order_consistent() {
+        let cache = LyricCache::new();
+        let body = json!({ "lrc": { "lyric": "x" } });
+        std::thread::scope(|scope| {
+            for writer in 0..4 {
+                let cache = &cache;
+                let body = &body;
+                scope.spawn(move || {
+                    for index in 0..150 {
+                        let id = format!("w{writer}-{index}");
+                        cache.write(&id, json!({ "lyric": id }), body, index as f64);
+                        if index % 3 == 0 {
+                            let _ = cache.read(&id, index as f64);
+                        }
+                    }
+                });
+            }
+            for _reader in 0..4 {
+                let cache = &cache;
+                scope.spawn(move || {
+                    for index in 0..300 {
+                        let id = format!("w{}-{}", index % 4, index % 150);
+                        if let Some(payload) = cache.read(&id, (index % 150) as f64) {
+                            assert_eq!(
+                                payload["lyric"],
+                                json!(id),
+                                "读到的 payload 必须来自同一 id"
+                            );
+                        }
+                        let _ = cache.len();
+                    }
+                });
+            }
+        });
+        assert!(
+            cache.len() <= LYRIC_RESPONSE_CACHE_LIMIT,
+            "并发下也不能超过上限"
+        );
+        for writer in 0..4 {
+            for index in 0..150 {
+                let id = format!("w{writer}-{index}");
+                if let Some(payload) = cache.read(&id, index as f64) {
+                    assert_eq!(payload["lyric"], json!(id));
+                }
+            }
+        }
+        assert!(cache.len() <= LYRIC_RESPONSE_CACHE_LIMIT);
     }
 }

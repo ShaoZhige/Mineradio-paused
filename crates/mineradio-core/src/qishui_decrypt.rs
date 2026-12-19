@@ -24,9 +24,9 @@
 //! - `spade` 的 `paddingLength` 为负时 Node 的 `subarray(1, len - negative)` 会读成"到末尾"，
 //!   这里直接判为解不出（返回空串）。输入是自家服务端生成的，不会出现这种形状。
 
-use aes::cipher::{KeyIvInit, StreamCipher};
+use aes::cipher::{InnerIvInit, KeyInit, KeyIvInit, StreamCipher, StreamCipherCoreWrapper};
 use aes::Aes128;
-use ctr::Ctr128BE;
+use ctr::{flavors::Ctr128BE as Ctr128BEFlavor, Ctr128BE, CtrCore};
 
 /// `aes-128-ctr`：16 字节密钥 + 16 字节 IV（计数器按大端整体进位，与 OpenSSL 一致）。
 type Aes128Ctr = Ctr128BE<Aes128>;
@@ -216,6 +216,27 @@ pub fn aes_ctr_decrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>, De
     let mut cipher = Aes128Ctr::new(key_bytes.into(), iv_bytes.into());
     cipher.apply_keystream(&mut buffer);
     Ok(buffer)
+}
+
+/// 用已展开的 key schedule 为单个样本构造 CTR 流加密器（每次只克隆密钥表，不重复 key expansion）。
+fn ctr_cipher(template: &Aes128, iv: &[u8; 16]) -> Aes128Ctr {
+    let core = CtrCore::<Aes128, Ctr128BEFlavor>::inner_iv_init(template.clone(), iv.into());
+    StreamCipherCoreWrapper::from_core(core)
+}
+
+/// 延迟校验 key 长度：原实现的 `decrypt_samples` 在空样本表上不校验 key。
+fn ensure_cipher<'a>(
+    template: &'a mut Option<Aes128>,
+    key: &[u8],
+) -> Result<&'a Aes128, DecryptError> {
+    if template.is_none() {
+        if key.len() != 16 {
+            return Err(DecryptError::new("Invalid key length"));
+        }
+        let key_bytes: &[u8; 16] = key.try_into().expect("长度已在上面校验");
+        *template = Some(Aes128::new(key_bytes.into()));
+    }
+    Ok(template.as_ref().expect("上面已初始化"))
 }
 
 /// `bitCount`：32 位 popcount。注意原实现是用在**下标**上的。
@@ -429,64 +450,87 @@ fn resolve_key(spade_a: &str) -> Result<Vec<u8>, DecryptError> {
     hex_to_buffer(&key_hex)
 }
 
-fn decrypt_samples(
-    file: &[u8],
+fn build_flac_file(
+    encrypted: &[u8],
     key: &[u8],
     sample_sizes: &[u32],
     ivs: &[[u8; 16]],
     mdat_offset: usize,
-) -> Result<Vec<Vec<u8>>, DecryptError> {
-    let mut decrypted = Vec::with_capacity(sample_sizes.len());
-    let mut sample_offset = mdat_offset + 8;
-    for (index, size) in sample_sizes.iter().enumerate() {
-        let Some(iv) = ivs.get(index) else {
-            return Err(DecryptError::new(format!("Missing IV for sample {index}.")));
-        };
-        let size = *size as usize;
-        // Node 的 `subarray` 越界会静默截断，这里照做（真实文件不会越界，畸形文件别崩）。
-        let end = (sample_offset + size).min(file.len());
-        let encrypted = if sample_offset < end {
-            &file[sample_offset..end]
-        } else {
-            &[]
-        };
-        decrypted.push(aes_ctr_decrypt(key, iv, encrypted)?);
-        sample_offset += size;
-    }
-    Ok(decrypted)
-}
-
-fn build_flac_file(flac_metadata: &[u8], decrypted_samples: &[Vec<u8>]) -> Vec<u8> {
+    flac_metadata: &[u8],
+) -> Result<Vec<u8>, DecryptError> {
     // `dfLa` 内容的头 4 字节是 full box 的 version/flags，要丢掉再补 `fLaC` 魔数。
     let metadata_body = if flac_metadata.len() > 4 {
         &flac_metadata[4..]
     } else {
         flac_metadata
     };
-    let mut out = Vec::with_capacity(
-        4 + metadata_body.len() + decrypted_samples.iter().map(Vec::len).sum::<usize>(),
-    );
+    // 每个样本的明文长度不会超过源文件剩余长度；用这个上界预分配，避免按 `sample_sizes`
+    // 求和时被畸形的大样本表放大，也把每个样本的复制合并成「拷入最终缓冲 + 原地 XOR」。
+    let data_capacity = encrypted
+        .len()
+        .saturating_sub(mdat_offset.saturating_add(8));
+    let mut out = Vec::with_capacity(4 + metadata_body.len() + data_capacity);
     out.extend_from_slice(b"fLaC");
     out.extend_from_slice(metadata_body);
-    for sample in decrypted_samples {
-        out.extend_from_slice(sample);
+    let mut cipher_template = None;
+    let mut sample_offset = mdat_offset + 8;
+    for (index, size) in sample_sizes.iter().enumerate() {
+        let Some(iv) = ivs.get(index) else {
+            return Err(DecryptError::new(format!("Missing IV for sample {index}.")));
+        };
+        let template = ensure_cipher(&mut cipher_template, key)?;
+        let size = *size as usize;
+        // Node 的 `subarray` 越界会静默截断，这里照做（真实文件不会越界，畸形文件别崩）。
+        let end = (sample_offset + size).min(encrypted.len());
+        if sample_offset < end {
+            let start = out.len();
+            out.extend_from_slice(&encrypted[sample_offset..end]);
+            ctr_cipher(template, iv).apply_keystream(&mut out[start..]);
+        }
+        sample_offset += size;
     }
-    out
+    Ok(out)
 }
 
-fn build_m4a_file(file: &[u8], decrypted_samples: &[Vec<u8>], mdat: Atom, stsd: Atom) -> Vec<u8> {
+fn build_m4a_file(
+    file: &[u8],
+    key: &[u8],
+    sample_sizes: &[u32],
+    ivs: &[[u8; 16]],
+    mdat: Atom,
+    stsd: Atom,
+) -> Result<Vec<u8>, DecryptError> {
     let mut output = file.to_vec();
+    let mut sample_offset = mdat.offset + 8;
     let mut write_pointer = mdat.offset + 8;
-    for sample in decrypted_samples {
-        let end = (write_pointer + sample.len()).min(output.len());
-        if write_pointer >= end {
-            break;
+    let mut writing = true;
+    let mut cipher_template = None;
+    // 原地解密：`decrypt_samples` 先校验/解密**全部**样本，再由 build_m4a 按序写回；
+    // 空样本会让写回循环 `break`，但后续样本的 IV/key 校验仍必须发生（错误优先级不变）。
+    for (index, size) in sample_sizes.iter().enumerate() {
+        let Some(iv) = ivs.get(index) else {
+            return Err(DecryptError::new(format!("Missing IV for sample {index}.")));
+        };
+        let template = ensure_cipher(&mut cipher_template, key)?;
+        let size = *size as usize;
+        let end = (sample_offset + size).min(file.len());
+        let decrypted_len = end.saturating_sub(sample_offset);
+        if writing {
+            let write_end = (write_pointer + decrypted_len).min(output.len());
+            if write_pointer >= write_end {
+                writing = false;
+            } else {
+                // 写回前 `write_pointer == sample_offset`，因此待解密的密文就是输出缓冲里
+                // 尚未被覆盖的 `[write_pointer..write_end]`。
+                debug_assert_eq!(write_pointer, sample_offset);
+                ctr_cipher(template, iv).apply_keystream(&mut output[write_pointer..write_end]);
+                write_pointer += decrypted_len;
+            }
         }
-        output[write_pointer..end].copy_from_slice(&sample[..end - write_pointer]);
-        write_pointer += sample.len();
+        sample_offset += size;
     }
     replace_enca_with_mp4a(&mut output, stsd.offset, stsd.offset + stsd.size);
-    output
+    Ok(output)
 }
 
 /// 解密一首汽水音乐的加密音频。
@@ -550,13 +594,18 @@ pub fn decrypt(
         )));
     }
 
-    let decrypted_samples = decrypt_samples(encrypted, &key, &sample_sizes, &ivs, mdat.offset)?;
-
     let extension: Extension = if is_flac { ".flac" } else { ".m4a" };
     let buffer = if is_flac {
-        build_flac_file(&flac_metadata, &decrypted_samples)
+        build_flac_file(
+            encrypted,
+            &key,
+            &sample_sizes,
+            &ivs,
+            mdat.offset,
+            &flac_metadata,
+        )?
     } else {
-        build_m4a_file(encrypted, &decrypted_samples, mdat, stsd)
+        build_m4a_file(encrypted, &key, &sample_sizes, &ivs, mdat, stsd)?
     };
 
     Ok(DecryptedTrack {

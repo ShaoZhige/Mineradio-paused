@@ -28,9 +28,9 @@ use serde_json::{json, Map, Value};
 
 use crate::js;
 use crate::spotify_mapping::{
-    apply_playlist_track_counts, dedupe_songs, error_details, library_uri, liked_playlist_card,
-    map_partner_playlist, map_partner_song, map_spotify_playlist, map_spotify_track,
-    playlist_counts_missing, spotify_image, wait_label,
+    apply_playlist_track_counts_slice, dedupe_songs, error_details, library_uri,
+    liked_playlist_card, map_partner_playlist, map_partner_song, map_spotify_playlist,
+    map_spotify_track, playlist_counts_missing_slice, spotify_image, wait_label,
 };
 use crate::spotify_partner::{
     Auth, Partner, PartnerError, Transport, ERR_PARTNER_INVALID_ITEM, ERR_PARTNER_OWN_PLAYLIST,
@@ -862,7 +862,7 @@ where
     }
 
     // 整页都没曲目数时补一次（只补这一页）。
-    if playlist_counts_missing(&Value::Array(playlists.clone())) {
+    if playlist_counts_missing_slice(&playlists) {
         let request = SpotifyGet {
             path: "/v1/me/playlists".to_string(),
             params: vec![
@@ -875,14 +875,9 @@ where
             timeout_ms: 8000,
         };
         if let Ok(json) = io.get(&request).await {
-            let (filled, _) = apply_playlist_track_counts(
-                &Value::Array(playlists.clone()),
-                get_str(&json, "items"),
-            );
-            playlists = match filled {
-                Value::Array(items) => items,
-                _ => playlists,
-            };
+            let (filled, _) =
+                apply_playlist_track_counts_slice(&playlists, get_str(&json, "items"));
+            playlists = filled;
         }
     }
 

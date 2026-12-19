@@ -35,6 +35,7 @@
 //! - 歌词缓存由调用方注入 [`LyricCacheSink`]：JS 的 `qishuiLyricCache` 带 TTL 与容量上限，
 //!   属于宿主状态，这里只产出可落盘的那份 payload（含 `cachedAt`）。
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -176,33 +177,48 @@ fn is_media_like(item: &Value) -> bool {
 
 /// `extractQishuiMediaList(payload)`：先找已知的媒体数组，找不到就深度扫描。
 pub fn extract_media_list(payload: &Value) -> Value {
-    let empty = Value::Null;
-    let data = first_truthy(&[field(payload, "data"), Some(payload)]).unwrap_or(&empty);
-    let direct = pick_array(&[
-        &field(data, "media_resources")
-            .cloned()
-            .unwrap_or(Value::Null),
-        &field(data, "media_list").cloned().unwrap_or(Value::Null),
-        &field(data, "related_media").cloned().unwrap_or(Value::Null),
-        &field(data, "medias").cloned().unwrap_or(Value::Null),
-        &field(data, "media").cloned().unwrap_or(Value::Null),
-        &field(data, "tracks").cloned().unwrap_or(Value::Null),
-        &field(data, "track_list").cloned().unwrap_or(Value::Null),
-        &field(data, "songs").cloned().unwrap_or(Value::Null),
-        &field(data, "items").cloned().unwrap_or(Value::Null),
-        &field(data, "list").cloned().unwrap_or(Value::Null),
-        &field(data, "result").cloned().unwrap_or(Value::Null),
-        &field(data, "song_list").cloned().unwrap_or(Value::Null),
-        &field(data, "recommend_media_list")
-            .cloned()
-            .unwrap_or(Value::Null),
-    ]);
-    if direct.as_array().is_some_and(|items| !items.is_empty()) {
-        return direct;
+    extract_media_list_ref(payload).into_owned()
+}
+
+/// 已知媒体数组的候选键（顺序即 `pickArray(...)` 的实参顺序）。
+const MEDIA_LIST_KEYS: [&str; 13] = [
+    "media_resources",
+    "media_list",
+    "related_media",
+    "medias",
+    "media",
+    "tracks",
+    "track_list",
+    "songs",
+    "items",
+    "list",
+    "result",
+    "song_list",
+    "recommend_media_list",
+];
+
+/// 同 [`extract_media_list`]，但命中已知数组时直接借用 `payload` 里的数组，
+/// 调用方可以只克隆自己真正需要的条目；需要深度扫描时才构造新数组。
+pub(crate) fn extract_media_list_ref(payload: &Value) -> Cow<'_, Value> {
+    // 等价于 `firstTruthy([payload?.data, payload])`：payload 自身总是候选之一，
+    // 因此结果一定借用自 `payload`（不引入局部 fallback 值）。
+    let data = field(payload, "data")
+        .filter(|value| js_truthy(value))
+        .unwrap_or(payload);
+    for key in MEDIA_LIST_KEYS {
+        if let Some(value) = field(data, key) {
+            if value.is_array() {
+                if value.as_array().is_some_and(|items| !items.is_empty()) {
+                    return Cow::Borrowed(value);
+                }
+                // pickArray 只看第一个数组（哪怕是空数组）；空数组时原逻辑会走深度扫描。
+                break;
+            }
+        }
     }
     let mut candidates: Vec<Value> = Vec::new();
     walk_media(data, 0, &mut candidates);
-    Value::Array(candidates)
+    Cow::Owned(Value::Array(candidates))
 }
 
 fn walk_media(node: &Value, depth: usize, candidates: &mut Vec<Value>) {
@@ -828,10 +844,24 @@ pub fn map_media_list(
     sink: &mut dyn LyricCacheSink,
     now_ms: f64,
 ) -> Value {
+    map_media_list_slice(
+        raw_items.as_array().map(Vec::as_slice).unwrap_or(&[]),
+        query,
+        direct_playable,
+        sink,
+        now_ms,
+    )
+}
+
+/// 同 [`map_media_list`]，但直接借用切片（调用方不必为了映射再克隆整个数组）。
+pub fn map_media_list_slice(
+    raw_items: &[Value],
+    query: &str,
+    direct_playable: bool,
+    sink: &mut dyn LyricCacheSink,
+    now_ms: f64,
+) -> Value {
     let mapped: Vec<Value> = raw_items
-        .as_array()
-        .map(|items| items.as_slice())
-        .unwrap_or(&[])
         .iter()
         .enumerate()
         .filter_map(|(index, item)| map_media(item, index, query, direct_playable, sink, now_ms))
@@ -1048,15 +1078,24 @@ fn visit_playlist_node(
 
 /// `buildQishuiVirtualPlaylist(id, name, songs, extra)`。
 pub fn build_virtual_playlist(id: &str, name: &str, songs: &Value, extra: &Value) -> Value {
-    let songs = songs.as_array().cloned().unwrap_or_default();
+    build_virtual_playlist_slice(
+        id,
+        name,
+        songs.as_array().map(Vec::as_slice).unwrap_or(&[]),
+        extra,
+    )
+}
+
+/// 同 [`build_virtual_playlist`]，但直接借用歌曲切片（只需读封面与数量）。
+pub fn build_virtual_playlist_slice(id: &str, name: &str, songs: &[Value], extra: &Value) -> Value {
     let first_cover = songs
         .iter()
         .map(|song| field(song, "cover").unwrap_or(&Value::Null))
         .find(|cover| js_truthy(cover))
-        .cloned();
+        .map(js_string);
     let cover = match first_truthy(&[field(extra, "cover")]) {
         Some(cover) => js_string(cover),
-        None => first_cover.map(|c| js_string(&c)).unwrap_or_default(),
+        None => first_cover.unwrap_or_default(),
     };
     let mut out = Obj::new();
     out.insert("provider".into(), string_value("qishui"));
@@ -1113,7 +1152,7 @@ pub fn build_virtual_playlist(id: &str, name: &str, songs: &Value, extra: &Value
 
 /// `buildQishuiFeedPlaylist(songs)`：虚拟「汽水推荐」歌单。
 pub fn build_feed_playlist(songs: &Value) -> Value {
-    let songs = songs.as_array().cloned().unwrap_or_default();
+    let songs = songs.as_array().map(Vec::as_slice).unwrap_or(&[]);
     let first_cover = songs
         .iter()
         .map(|song| field(song, "cover").unwrap_or(&Value::Null))
@@ -1286,7 +1325,30 @@ pub fn search_comparable(value: &Value) -> String {
 
 /// `qishuiPublicSearchScore(song, keywords)`。
 pub fn public_search_score(song: &Value, keywords: &Value) -> f64 {
+    score_with_search_keywords(song, &prepare_search_keywords(keywords))
+}
+
+/// 一次请求内复用的关键词归一化结果：主查询串 + 归一化后长度 ≥2 的分词。
+struct SearchKeywords {
+    query: String,
+    tokens: Vec<String>,
+}
+
+/// 把 `keywords` 归一化一次（NFKC/小写/去标点）并切出 token；所有候选曲目复用。
+fn prepare_search_keywords(keywords: &Value) -> SearchKeywords {
     let query = search_comparable(keywords);
+    let raw = normalize_text(keywords);
+    let tokens = raw
+        .split(is_js_whitespace)
+        .filter(|token| !token.is_empty())
+        .map(|token| search_comparable(&Value::String(token.to_string())))
+        .filter(|token| js_len(token) >= 2)
+        .collect();
+    SearchKeywords { query, tokens }
+}
+
+fn score_with_search_keywords(song: &Value, keywords: &SearchKeywords) -> f64 {
+    let query = keywords.query.as_str();
     if query.is_empty() {
         return 0.0;
     }
@@ -1296,35 +1358,29 @@ pub fn public_search_score(song: &Value, keywords: &Value) -> f64 {
     let mut score = 0.0;
     if name == query {
         score += 180.0;
-    } else if name.contains(&query) {
+    } else if name.contains(query) {
         score += 120.0;
     } else if !name.is_empty() && query.contains(&name) && js_len(&name) >= 2 {
         score += 70.0;
     }
     if artist == query {
         score += 150.0;
-    } else if artist.contains(&query) {
+    } else if artist.contains(query) {
         score += 105.0;
     }
     if album == query {
         score += 80.0;
-    } else if album.contains(&query) {
+    } else if album.contains(query) {
         score += 45.0;
     }
-    let raw = normalize_text(keywords);
-    for token in raw
-        .split(is_js_whitespace)
-        .filter(|token| !token.is_empty())
-        .map(|token| search_comparable(&Value::String(token.to_string())))
-        .filter(|token| js_len(token) >= 2)
-    {
-        if name.contains(&token) {
+    for token in &keywords.tokens {
+        if name.contains(token) {
             score += 28.0;
         }
-        if artist.contains(&token) {
+        if artist.contains(token) {
             score += 22.0;
         }
-        if album.contains(&token) {
+        if album.contains(token) {
             score += 10.0;
         }
     }
@@ -1333,20 +1389,21 @@ pub fn public_search_score(song: &Value, keywords: &Value) -> f64 {
 
 /// `rankQishuiPublicSongs(songs, keywords, limit)`：同分按原序，`limit` 至少 1。
 pub fn rank_public_songs(songs: &Value, keywords: &Value, limit: &Value) -> Value {
-    let items = songs.as_array().cloned().unwrap_or_default();
-    let scored: Vec<(usize, Value, f64)> = items
+    let items: &[Value] = songs.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let prepared = prepare_search_keywords(keywords);
+    let scored: Vec<(usize, f64)> = items
         .iter()
         .enumerate()
-        .map(|(index, song)| (index, song.clone(), public_search_score(song, keywords)))
+        .map(|(index, song)| (index, score_with_search_keywords(song, &prepared)))
         .collect();
-    let matched: Vec<(usize, Value, f64)> = scored
+    let matched: Vec<(usize, f64)> = scored
         .iter()
-        .filter(|(_, _, score)| *score > 0.0)
-        .cloned()
+        .filter(|(_, score)| *score > 0.0)
+        .copied()
         .collect();
     let mut source = if matched.is_empty() { scored } else { matched };
     source.sort_by(|a, b| {
-        b.2.partial_cmp(&a.2)
+        b.1.partial_cmp(&a.1)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then(a.0.cmp(&b.0))
     });
@@ -1365,7 +1422,7 @@ pub fn rank_public_songs(songs: &Value, keywords: &Value, limit: &Value) -> Valu
         source
             .into_iter()
             .take(take)
-            .map(|(_, song, _)| song)
+            .map(|(index, _)| items[index].clone())
             .collect(),
     )
 }

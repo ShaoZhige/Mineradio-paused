@@ -215,12 +215,15 @@ where
     }
     tap.finish();
 
+    // 先算完依赖 tap 的元数据，再把能量数组 move 出去；避免两条逐帧 f64 数组白白 clone 一次。
+    let duration = tap.duration();
+    let decode = tap.decode_info(chunks);
     Ok(RangeEnergy {
-        low_energy: tap.low_energy.clone(),
-        hit_energy: tap.hit_energy.clone(),
+        low_energy: tap.low_energy,
+        hit_energy: tap.hit_energy,
         hop_sec,
-        duration: tap.duration(),
-        decode: tap.decode_info(chunks),
+        duration,
+        decode,
     })
 }
 
@@ -260,10 +263,17 @@ where
     )
     .await?;
 
-    let trim = plan_intro_trim(decoded.low_energy.len(), decoded.hop_sec, Some(intro_sec));
-    let low = &decoded.low_energy[..trim.frame_limit];
-    let hit = &decoded.hit_energy[..trim.frame_limit];
-    let mut map = build_beat_map(low, hit, decoded.hop_sec, trim.map_duration, analyzed_at);
+    let RangeEnergy {
+        low_energy,
+        hit_energy,
+        hop_sec,
+        duration,
+        decode: decode_value,
+    } = decoded;
+    let trim = plan_intro_trim(low_energy.len(), hop_sec, Some(intro_sec));
+    let low = &low_energy[..trim.frame_limit];
+    let hit = &hit_energy[..trim.frame_limit];
+    let mut map = build_beat_map(low, hit, hop_sec, trim.map_duration, analyzed_at);
     map.retag(trim.map_duration, "podcast-dj-server-intro-offline");
 
     // JS 的赋值顺序：partial → partialUntilSec → fullDuration → decode，
@@ -274,22 +284,27 @@ where
     map.extra
         .push(("fullDuration".into(), json!(requested_duration)));
 
-    let mut decode = decoded.decode.as_object().cloned().unwrap_or_else(Map::new);
+    // decode 已是自有 Value，直接取走 Map，不再 clone 整个对象。
+    let mut decode = match decode_value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
     decode.insert("intro".into(), json!(true));
     decode.insert("requestedDurationSec".into(), json!(requested_duration));
-    decode.insert("effectiveDurationSec".into(), json!(decoded.duration));
+    decode.insert("effectiveDurationSec".into(), json!(duration));
     decode.insert("partialUntilSec".into(), json!(trim.map_duration));
     map.extra.push(("decode".into(), Value::Object(decode)));
 
     // 正常结果里 debug 已在原位（analyzedAt 之后），只在末尾补两个键；
     // 空结果没有 debug 键，JS 会新建一个并落在最未尾 —— 顺序不同，不能混。
-    let mut debug = match &map.debug {
-        Some(Value::Object(m)) => m.clone(),
+    let debug_existed = map.debug.is_some();
+    let mut debug = match map.debug.take() {
+        Some(Value::Object(m)) => m,
         _ => Map::new(),
     };
     debug.insert("intro".into(), json!(true));
     debug.insert("partialUntilSec".into(), json!(trim.map_duration));
-    if map.debug.is_some() {
+    if debug_existed {
         map.debug = Some(Value::Object(debug));
     } else {
         map.extra.push(("debug".into(), Value::Object(debug)));
@@ -360,11 +375,10 @@ where
         analyzed_at,
     );
 
-    let mut decode = tap
-        .decode_info(chunks)
-        .as_object()
-        .cloned()
-        .unwrap_or_else(Map::new);
+    let mut decode = match tap.decode_info(chunks) {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
     decode.insert("requestedDurationSec".into(), json!(duration_hint));
     decode.insert("effectiveDurationSec".into(), json!(effective_duration));
     decode.insert(
@@ -485,8 +499,8 @@ where
         quality.prefer_quality_full_stream = true;
         match analyze_stream_full(io, decoders, url, &quality, analyzed_at).await {
             Ok(mut map) => {
-                let mut debug = match &map.debug {
-                    Some(Value::Object(m)) => m.clone(),
+                let mut debug = match map.debug.take() {
+                    Some(Value::Object(m)) => m,
                     _ => Map::new(),
                 };
                 debug.insert("fullStreamQuality".into(), json!(true));

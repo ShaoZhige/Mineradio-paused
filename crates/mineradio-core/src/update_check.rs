@@ -24,7 +24,8 @@
 //! 录制见 `scripts/record-update-misc.js`（254 条），回放见
 //! `tests/update_check_recorded.rs`。
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -1006,31 +1007,29 @@ pub fn classify_update_error(err: &Value) -> Value {
         out.insert("detail".to_string(), Value::from(detail.clone()));
         Value::Object(out)
     };
-    if regex_contains(r"(?i)HASH|DIGEST|CHECKSUM", &haystack) {
+    let patterns = classify_patterns();
+    if patterns.hash.is_match(&haystack) {
         return build(
             "UPDATE_HASH_MISMATCH",
             "文件校验失败，可能是线路缓存异常，已拦截该安装包。",
         );
     }
-    if regex_contains(r"(?i)SIZE_MISMATCH|content length", &haystack) {
+    if patterns.size.is_match(&haystack) {
         return build(
             "UPDATE_SIZE_MISMATCH",
             "下载文件大小不一致，可能是网络中断或线路缓存不完整。",
         );
     }
-    if regex_contains(r"(?i)AbortError|TIMEOUT|ETIMEDOUT|timeout", &haystack) {
+    if patterns.timeout.is_match(&haystack) {
         return build("UPDATE_TIMEOUT", "连接超时，当前网络到更新线路不稳定。");
     }
-    if regex_contains(
-        r"(?i)ENOTFOUND|EAI_AGAIN|DNS|fetch failed|getaddrinfo",
-        &haystack,
-    ) {
+    if patterns.dns.is_match(&haystack) {
         return build(
             "UPDATE_DNS_FAILED",
             "域名解析失败，可能是当前网络无法连接该更新线路。",
         );
     }
-    if regex_contains(r"(?i)ECONNRESET|ECONNREFUSED|socket|network", &haystack) {
+    if patterns.network.is_match(&haystack) {
         return build(
             "UPDATE_NETWORK_FAILED",
             "网络连接被中断，已尝试切换更新线路。",
@@ -1057,18 +1056,41 @@ pub fn classify_update_error(err: &Value) -> Value {
     build("UPDATE_FAILED", &format!("更新失败：{detail}"))
 }
 
-fn regex_contains(pattern: &str, text: &str) -> bool {
-    Regex::new(pattern)
-        .map(|regex| regex.is_match(text))
-        .unwrap_or(false)
+/// `classifyUpdateError` 的五条错误特征正则。模式是常量，只编译一次；
+/// 每次调用只需对 `"{code} {message}"` 做匹配。
+struct ClassifyPatterns {
+    hash: Regex,
+    size: Regex,
+    timeout: Regex,
+    dns: Regex,
+    network: Regex,
+}
+
+fn classify_patterns() -> &'static ClassifyPatterns {
+    static CELL: OnceLock<ClassifyPatterns> = OnceLock::new();
+    CELL.get_or_init(|| ClassifyPatterns {
+        hash: Regex::new(r"(?i)HASH|DIGEST|CHECKSUM").expect("更新错误分类正则（hash）"),
+        size: Regex::new(r"(?i)SIZE_MISMATCH|content length").expect("更新错误分类正则（size）"),
+        timeout: Regex::new(r"(?i)AbortError|TIMEOUT|ETIMEDOUT|timeout")
+            .expect("更新错误分类正则（timeout）"),
+        dns: Regex::new(r"(?i)ENOTFOUND|EAI_AGAIN|DNS|fetch failed|getaddrinfo")
+            .expect("更新错误分类正则（dns）"),
+        network: Regex::new(r"(?i)ECONNRESET|ECONNREFUSED|socket|network")
+            .expect("更新错误分类正则（network）"),
+    })
 }
 
 /// `message.match(/\bHTTP[_\s-]?(\d{3})\b/i) || message.match(/\b(\d{3})\b/)`。
 fn extract_http_status(message: &str) -> Option<i64> {
-    let with_prefix = Regex::new(r"(?i)\bHTTP[_\s-]?(\d{3})\b").ok()?;
-    let digits = with_prefix
-        .captures(message)
-        .or_else(|| Regex::new(r"\b(\d{3})\b").ok()?.captures(message));
+    static WITH_PREFIX: OnceLock<Regex> = OnceLock::new();
+    static DIGITS: OnceLock<Regex> = OnceLock::new();
+    let with_prefix = WITH_PREFIX
+        .get_or_init(|| Regex::new(r"(?i)\bHTTP[_\s-]?(\d{3})\b").expect("HTTP 状态正则"));
+    let digits = with_prefix.captures(message).or_else(|| {
+        DIGITS
+            .get_or_init(|| Regex::new(r"\b(\d{3})\b").expect("三位状态码正则"))
+            .captures(message)
+    });
     digits?.get(1)?.as_str().parse::<i64>().ok()
 }
 
@@ -1076,15 +1098,8 @@ fn extract_http_status(message: &str) -> Option<i64> {
 pub fn yaml_scalar(text: &Value, key: &Value) -> String {
     let raw = text_or_empty(Some(text));
     let key_text = js_string(key);
-    let escaped = regex_escape(&key_text);
-    let pattern = format!(
-        r"(?m)^{ws}*{escaped}{ws}*:{ws}*(.+?){ws}*$",
-        ws = ws_class(),
-        escaped = escaped
-    );
-    let regex = match Regex::new(&pattern) {
-        Ok(regex) => regex,
-        Err(_) => return String::new(),
+    let Some(regex) = yaml_scalar_regex(&key_text) else {
+        return String::new();
     };
     let Some(captures) = regex.captures(&raw) else {
         return String::new();
@@ -1093,6 +1108,32 @@ pub fn yaml_scalar(text: &Value, key: &Value) -> String {
     js_trim(value)
         .trim_matches(|ch| ch == '\'' || ch == '"')
         .to_string()
+}
+
+/// `yamlScalar` 的键是调用方给的（`version` / `releaseDate` 是固定键，其它键只出现在
+/// 特殊清单与录制用例里），所以按「转义后的键」缓存已编译正则，避免每次解析都编译。
+/// 上限防止长期运行中被任意键撑大；超出后仍然照常编译，只是不再缓存。
+fn yaml_scalar_regex(key: &str) -> Option<Arc<Regex>> {
+    const CACHE_LIMIT: usize = 128;
+    static CACHE: OnceLock<std::sync::Mutex<HashMap<String, Arc<Regex>>>> = OnceLock::new();
+    let escaped = regex_escape(key);
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(regex) = cache.get(&escaped) {
+        return Some(Arc::clone(regex));
+    }
+    let pattern = format!(
+        r"(?m)^{ws}*{escaped}{ws}*:{ws}*(.+?){ws}*$",
+        ws = ws_class(),
+        escaped = escaped
+    );
+    let regex = Arc::new(Regex::new(&pattern).ok()?);
+    if cache.len() < CACHE_LIMIT {
+        cache.insert(escaped, Arc::clone(&regex));
+    }
+    Some(regex)
 }
 
 fn regex_escape(text: &str) -> String {

@@ -44,7 +44,7 @@ use crate::kugou_mapping::{
 };
 use crate::kugou_membership::{
     membership_rights, normalize_vip_payload_v2, stabilize_vip_probe, vip_cache_key,
-    InMemoryVipHistory, VipHistoryStore,
+    InMemoryVipHistory, VipHistoryEntry, VipHistoryStore, VIP_HISTORY_LIMIT,
 };
 
 /// 安卓网关（VIP 探头 + 大部分业务接口）。
@@ -101,12 +101,100 @@ pub trait KugouLoginIo {
 ///
 /// 只有 `stabilize_vip_probe` 会写它；跨请求共享才有意义（"上一次说他是会员"）。
 ///
-/// 用 `tokio::sync::Mutex` 而不是 `std::sync::Mutex`：调用方要**持着锁**跨
-/// `await`（整段编排都在锁里），std 的 guard 不是 `Send`，axum 的 handler 就编不过。
-/// `tokio` 的 `sync` feature 已经在依赖里（不拉 runtime）。
+/// 共享入口 [`login_info_shared`] / [`fetch_vip_info_shared`] 只在这个锁里做
+/// 「读快照 / 提交差异」的短暂临界区，网络与探测都在锁外跑；仍保留
+/// `tokio::sync::Mutex` 是为了兼容旧的调用形态（直接 `lock().await` 后把 guard
+/// 交给 [`login_info`] / [`fetch_vip_info`]）。
 pub fn shared_history() -> &'static tokio::sync::Mutex<InMemoryVipHistory> {
     static HISTORY: OnceLock<tokio::sync::Mutex<InMemoryVipHistory>> = OnceLock::new();
     HISTORY.get_or_init(|| tokio::sync::Mutex::new(InMemoryVipHistory::default()))
+}
+
+/// 一次探测用的历史工作副本：锁外照常走 `stabilize_vip_probe`，最后只回写差异。
+///
+/// 字段与 [`InMemoryVipHistory`] 同构（保插入序的 `Vec`），语义直接对照
+/// `kugou_membership` 里的默认实现。
+#[derive(Debug)]
+struct SnapshottedHistory {
+    items: Vec<(String, VipHistoryEntry)>,
+}
+
+impl VipHistoryStore for SnapshottedHistory {
+    fn get(&self, key: &str) -> Option<VipHistoryEntry> {
+        self.items
+            .iter()
+            .find(|(existing, _)| existing == key)
+            .map(|(_, entry)| entry.clone())
+    }
+
+    fn set(&mut self, key: &str, entry: VipHistoryEntry) {
+        if let Some(slot) = self.items.iter_mut().find(|(existing, _)| existing == key) {
+            slot.1 = entry;
+            return;
+        }
+        self.items.push((key.to_string(), entry));
+    }
+
+    fn delete(&mut self, key: &str) {
+        self.items.retain(|(existing, _)| existing != key);
+    }
+
+    fn clear(&mut self) {
+        self.items.clear();
+    }
+
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    fn entries(&self) -> Vec<(String, VipHistoryEntry)> {
+        self.items.clone()
+    }
+}
+
+/// 在全局历史锁里取一份快照（只做内存拷贝，立即释放锁）。
+async fn snapshot_history() -> Vec<(String, VipHistoryEntry)> {
+    shared_history().lock().await.entries()
+}
+
+/// 把锁外探测产生的工作副本按差异回写到全局历史。
+///
+/// - 只回写被删 / 被改 / 新增的键，不覆盖并发请求对**其他身份**的改动；
+/// - 更新已有键保持其原插入位置，新键按发生顺序追加（对齐 `Map.set` 语义）；
+/// - 最后按 `stabilize_vip_probe` 的同一规则（`at` 最老优先、相等时先插入优先）
+///   把全局历史上限压回 `VIP_HISTORY_LIMIT`。
+async fn commit_history(
+    before: &[(String, VipHistoryEntry)],
+    after: Vec<(String, VipHistoryEntry)>,
+) {
+    let mut guard = shared_history().lock().await;
+    for (key, _) in before {
+        if !after.iter().any(|(existing, _)| existing == key) {
+            guard.delete(key);
+        }
+    }
+    for (key, entry) in after {
+        let unchanged = before
+            .iter()
+            .any(|(existing, previous)| existing == &key && previous == &entry);
+        if !unchanged {
+            guard.set(&key, entry);
+        }
+    }
+    while guard.len() > VIP_HISTORY_LIMIT {
+        let mut ranked = guard.entries();
+        ranked.sort_by(|left, right| {
+            left.1
+                .at
+                .partial_cmp(&right.1.at)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let Some((oldest, _)) = ranked.first() else {
+            break;
+        };
+        let oldest = oldest.clone();
+        guard.delete(&oldest);
+    }
 }
 
 // ---------------------------------------------------------------- 请求拼装
@@ -513,6 +601,25 @@ pub async fn fetch_vip_info<I: KugouLoginIo>(
     stabilize_vip_probe(history, &cache_key, &resolved, Some(auth), now_ms)
 }
 
+/// [`fetch_vip_info`] 的进程共享历史入口：锁外探测，结束后只回写历史差异。
+///
+/// 旧调用方可以继续持 `shared_history().lock().await` 把 guard 传进来；新调用方
+/// 用这个入口可避免整个网络探测（最多 6 条网关探头，各 2.5s 超时）串行在全局锁上。
+pub async fn fetch_vip_info_shared<I: KugouLoginIo>(
+    io: &I,
+    cookie: &str,
+    auth: &KugouAuth,
+    now_ms: f64,
+) -> Value {
+    let before = snapshot_history().await;
+    let mut history = SnapshottedHistory {
+        items: before.clone(),
+    };
+    let value = fetch_vip_info(io, cookie, auth, now_ms, &mut history).await;
+    commit_history(&before, history.items).await;
+    value
+}
+
 // ---------------------------------------------------------------- 合流
 
 /// `Number(x) || 0`：`NaN`、`0`、非数字统统变 `0`。
@@ -712,6 +819,17 @@ pub async fn login_info<I: KugouLoginIo>(
     Value::Object(out)
 }
 
+/// [`login_info`] 的进程共享历史入口：锁外探测，结束后只回写历史差异。
+pub async fn login_info_shared<I: KugouLoginIo>(io: &I, cookie: &str, now_ms: f64) -> Value {
+    let before = snapshot_history().await;
+    let mut history = SnapshottedHistory {
+        items: before.clone(),
+    };
+    let value = login_info(io, cookie, now_ms, &mut history).await;
+    commit_history(&before, history.items).await;
+    value
+}
+
 // ---------------------------------------------------------------- 路由前置校验
 
 /// `POST /api/kugou/login/cookie` 归一化 + 校验的结论。
@@ -896,5 +1014,86 @@ mod tests {
             serde_json::to_string(&rejection_body()).unwrap(),
             r#"{"provider":"kugou","loggedIn":false,"error":"INVALID_KUGOU_COOKIE","message":"酷狗 cookie 无效或缺少登录标识"}"#
         );
+    }
+
+    fn history_entry(at: f64) -> VipHistoryEntry {
+        VipHistoryEntry {
+            payload: json!({ "at": at }),
+            stale_until: at + 600_000.0,
+            at,
+        }
+    }
+
+    /// 这两条测试会读写进程级 `shared_history`，串行跑以免互相清场。
+    static HISTORY_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[tokio::test]
+    async fn shared_history_commit_writes_only_the_diff() {
+        let _serial = HISTORY_TEST_LOCK.lock().await;
+        {
+            let mut guard = shared_history().lock().await;
+            guard.clear();
+            guard.set("keep", history_entry(1.0));
+            guard.set("update", history_entry(2.0));
+            guard.set("remove", history_entry(3.0));
+        }
+        let before = snapshot_history().await;
+        assert_eq!(before.len(), 3);
+        let mut local = SnapshottedHistory {
+            items: before.clone(),
+        };
+        local.delete("remove");
+        local.set("update", history_entry(20.0));
+        local.set("new", history_entry(30.0));
+        commit_history(&before, local.items).await;
+
+        let after = snapshot_history().await;
+        let keys: Vec<&str> = after.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["keep", "update", "new"],
+            "更新保持原位置、新键追加、删除生效"
+        );
+        let at = |key: &str| {
+            after
+                .iter()
+                .find(|(existing, _)| existing == key)
+                .unwrap()
+                .1
+                .at
+        };
+        assert_eq!(at("keep"), 1.0);
+        assert_eq!(at("update"), 20.0);
+        assert_eq!(at("new"), 30.0);
+
+        // 清场，避免污染同进程的其他测试。
+        shared_history().lock().await.clear();
+    }
+
+    #[tokio::test]
+    async fn shared_history_commit_trims_the_global_store_to_the_limit() {
+        let _serial = HISTORY_TEST_LOCK.lock().await;
+        {
+            let mut guard = shared_history().lock().await;
+            guard.clear();
+            for index in 0..VIP_HISTORY_LIMIT {
+                guard.set(&format!("k{index}"), history_entry(index as f64 + 1.0));
+            }
+        }
+        let before = snapshot_history().await;
+        assert_eq!(before.len(), VIP_HISTORY_LIMIT);
+        let mut local = SnapshottedHistory {
+            items: before.clone(),
+        };
+        local.set("k-new", history_entry(100.0));
+        commit_history(&before, local.items).await;
+
+        let after = snapshot_history().await;
+        assert_eq!(after.len(), VIP_HISTORY_LIMIT, "提交后仍受全局上限约束");
+        assert!(!after.iter().any(|(key, _)| key == "k0"), "at 最老的被淘汰");
+        assert!(after.iter().any(|(key, _)| key == "k-new"));
+        assert!(after.iter().any(|(key, _)| key == "k1"));
+
+        shared_history().lock().await.clear();
     }
 }

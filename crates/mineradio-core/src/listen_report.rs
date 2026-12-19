@@ -329,7 +329,9 @@ mod tests {
 //    `status_info.status_msg || message || status_msg || fallback`。
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::netease_playlist_edit::{normalize_api_code, normalize_api_message, EditResponse};
 use crate::netease_request::{
@@ -409,6 +411,16 @@ impl RouteError {
 pub struct ListenJournal {
     file: PathBuf,
     value: Value,
+    /// 已通过重复判定、正在等待平台响应的 journal key。
+    ///
+    /// 同一个 `&Mutex<ListenJournal>` 上的并发请求若命中同一个 key，后来者会等待
+    /// 先到者提交完毕后再按 journal 结果返回 duplicate（或在其失败后重试），
+    /// 不会两次并发地 POST 到上游。条目在内存提交时移除；RAII guard 负责在
+    /// 提前返回 / 出错 / future 被取消时释放占位。
+    pending: std::collections::HashSet<String>,
+    /// 串行化「修改内存 journal → 整份落盘 → rename」的写入闸；只在持有 std
+    /// `Mutex<ListenJournal>` 之外获取，写盘期间不阻塞读 journal 的短临界区。
+    write_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl ListenJournal {
@@ -416,14 +428,20 @@ impl ListenJournal {
     pub fn open(file: impl Into<PathBuf>) -> Self {
         let file = file.into();
         let value = read_journal(&file);
-        ListenJournal { file, value }
+        ListenJournal::with_value(file, value)
     }
 
     /// 直接给一份已解析的 journal（测试用；`entries` 的形状仍会被归一）。
     pub fn from_value(file: impl Into<PathBuf>, value: Value) -> Self {
+        ListenJournal::with_value(file.into(), normalize_journal(value))
+    }
+
+    fn with_value(file: PathBuf, value: Value) -> Self {
         ListenJournal {
-            file: file.into(),
-            value: normalize_journal(value),
+            file,
+            value,
+            pending: std::collections::HashSet::new(),
+            write_gate: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -449,6 +467,12 @@ impl ListenJournal {
     /// 插入后立刻按 `submittedAt` 降序裁剪到 600 条并整份落盘；**落盘失败只吞掉**
     /// （JS 是 `console.warn`），返回值仅用于测试与日志。
     pub fn remember(&mut self, key: &str, result: &Value, now_ms: f64) -> Result<(), String> {
+        self.stage_remember(key, result, now_ms);
+        self.persist()
+    }
+
+    /// 只改内存中的 journal（插入 + 按 `submittedAt` 裁剪到 600 条），不落盘。
+    fn stage_remember(&mut self, key: &str, result: &Value, now_ms: f64) {
         let entry = build_listen_sync_entry(result, now_ms);
         if !self.value.is_object() {
             self.value = empty_journal();
@@ -468,26 +492,35 @@ impl ListenJournal {
         let pruned =
             prune_listen_sync_journal(&Value::Object(entries.clone()), LISTEN_SYNC_JOURNAL_LIMIT);
         *entries = pruned.as_object().cloned().unwrap_or_default();
-        self.persist()
     }
 
     /// `persistListenSyncJournal`：`mkdir -p` → 写临时文件 → rename。
     pub fn persist(&self) -> Result<(), String> {
-        if let Some(parent) = self.file.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-            }
-        }
-        let temp = PathBuf::from(format!(
-            "{}.tmp-{}",
-            self.file.display(),
-            std::process::id()
-        ));
-        let text = serde_json::to_string_pretty(&self.value).map_err(|error| error.to_string())?;
-        std::fs::write(&temp, text).map_err(|error| error.to_string())?;
-        std::fs::rename(&temp, &self.file).map_err(|error| error.to_string())?;
-        Ok(())
+        persist_value(&self.file, &self.value)
     }
+}
+
+/// 每次落盘用不同的临时文件名：即使有绕过写闸的并发 `persist`（例如外部直接
+/// 调用公开的 `remember`），也不会争抢同一个 `.tmp-<pid>` 文件互相覆盖/rename。
+static PERSIST_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn persist_value(file: &Path, value: &Value) -> Result<(), String> {
+    if let Some(parent) = file.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+    }
+    let sequence = PERSIST_TEMP_SEQUENCE.fetch_add(1, AtomicOrdering::Relaxed);
+    let temp = PathBuf::from(format!(
+        "{}.tmp-{}-{}",
+        file.display(),
+        std::process::id(),
+        sequence
+    ));
+    let text = serde_json::to_string_pretty(value).map_err(|error| error.to_string())?;
+    std::fs::write(&temp, text).map_err(|error| error.to_string())?;
+    std::fs::rename(&temp, file).map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 /// `loadListenSyncJournal()`：读不到 / 解析不了 / 形状不对都是空表。
@@ -917,11 +950,32 @@ pub async fn handle_platform_listen_report<I: ListenReportIo>(
     );
 
     // 重复判定在登录判定之前，且命中后**不再落盘**。
-    let previous = {
-        let guard = journal
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.entry(&journal_key)
+    //
+    // 并发语义：单线程 JS 里「查 journal → 等上游 → 写 journal」是原子的；Rust 版
+    // 在等上游期间不能一直持有 `std::sync::Mutex`，所以先用 `pending` 占位：
+    // 同 key 的后来者等先到者结束，再按已提交的 journal 返回 duplicate；先到者
+    // 失败/被取消时释放占位，后来者可以正常重试，不会并发重复提交。
+    let previous = loop {
+        // `guard` 严格限制在不含 await 的内层块里，保证 future 的 Send 性。
+        let wait_for_pending = {
+            let mut guard = journal
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(previous) = guard.entry(&journal_key) {
+                break Some(previous);
+            }
+            if guard.pending.contains(&journal_key) {
+                true
+            } else {
+                guard.pending.insert(journal_key.clone());
+                false
+            }
+        };
+        if wait_for_pending {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            continue;
+        }
+        break None;
     };
     if let Some(previous) = previous {
         merge_into(&mut base, &previous);
@@ -930,6 +984,11 @@ pub async fn handle_platform_listen_report<I: ListenReportIo>(
         base.insert("platformSubmitted".to_string(), Value::Bool(true));
         return Ok(Value::Object(base));
     }
+    // 持有占位直到本函数退出：任何提前 return、`?` 错误或 future 取消都会释放。
+    let _reservation = PendingReservation {
+        journal,
+        key: journal_key.clone(),
+    };
 
     if provider == "netease" {
         let info = io
@@ -1012,7 +1071,7 @@ pub async fn handle_platform_listen_report<I: ListenReportIo>(
         );
         base.insert("platformCode".to_string(), num(code));
         let submitted = Value::Object(base);
-        remember_submission(journal, &journal_key, &submitted, now_ms);
+        commit_submission(journal, &journal_key, &submitted, now_ms).await;
         return Ok(submitted);
     }
 
@@ -1050,7 +1109,7 @@ pub async fn handle_platform_listen_report<I: ListenReportIo>(
             ),
         );
         let submitted = Value::Object(base);
-        remember_submission(journal, &journal_key, &submitted, now_ms);
+        commit_submission(journal, &journal_key, &submitted, now_ms).await;
         return Ok(submitted);
     }
 
@@ -1083,10 +1142,44 @@ fn merge_into(target: &mut Map<String, Value>, source: &Value) {
     }
 }
 
+/// 一次进行中的上报占位；离开作用域时释放 pending key（幂等）。
+struct PendingReservation<'a> {
+    journal: &'a Mutex<ListenJournal>,
+    key: String,
+}
+
+impl Drop for PendingReservation<'_> {
+    fn drop(&mut self) {
+        let mut guard = self
+            .journal
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.pending.remove(&self.key);
+    }
+}
+
 /// `rememberListenSyncSubmission`：落盘失败只吞掉，**不影响**上报结果。
-fn remember_submission(journal: &Mutex<ListenJournal>, key: &str, result: &Value, now_ms: f64) {
-    let mut guard = journal
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _ = guard.remember(key, result, now_ms);
+///
+/// 与旧实现不同，这里不把整份 journal 的写盘放在 `std::sync::Mutex` 临界区里：
+/// 先拿写闸（串行化并发 rename）、在短临界区内提交内存并拍快照，再在锁外写盘。
+/// 失败语义仍是 `let _ = ...`（内存条目已提交，落盘失败不影响响应）。
+async fn commit_submission(journal: &Mutex<ListenJournal>, key: &str, result: &Value, now_ms: f64) {
+    let write_gate = {
+        let guard = journal
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(&guard.write_gate)
+    };
+    let _gate_guard = write_gate.lock().await;
+    let (file, value) = {
+        let mut guard = journal
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // 先提交内存并撤销 pending，让等待中的重复请求马上能看到已提交条目；
+        // 写盘顺序由 write_gate 保证（后提交者必须等前一次 rename 完成）。
+        guard.pending.remove(key);
+        guard.stage_remember(key, result, now_ms);
+        (guard.file.clone(), guard.value.clone())
+    };
+    let _ = persist_value(&file, &value);
 }

@@ -33,7 +33,7 @@ use crate::kugou_credentials::{
     playback_trial, resolve_album_audio_id, sign_key, KugouAuth,
 };
 use crate::kugou_login::{
-    fetch_vip_info, KugouLoginIo, KugouRequest, KUGOU_GATEWAY, KUGOU_GATEWAY_UA, KUGOU_H5_UA,
+    fetch_vip_info_shared, KugouLoginIo, KugouRequest, KUGOU_GATEWAY, KUGOU_GATEWAY_UA, KUGOU_H5_UA,
 };
 use crate::kugou_mapping::hash_candidates_from_song;
 use crate::kugou_membership::{
@@ -142,10 +142,9 @@ impl KugouPlaybackState {
                 return value.clone();
             }
         }
-        // 会员探测要写「已验证会员」历史；锁只在这一段持有（与 login 路由一致）。
-        let mut history = crate::kugou_login::shared_history().lock().await;
-        let value = fetch_vip_info(io, cookie, auth, now_ms, &mut *history).await;
-        drop(history);
+        // 会员探测要写「已验证会员」历史；`_shared` 只在读快照/提交差异时短暂持锁，
+        // 网络探测在锁外跑（旧实现整段持锁，会把不同用户的探测也串行化）。
+        let value = fetch_vip_info_shared(io, cookie, auth, now_ms).await;
         let ttl = vip_ttl(&value, auth, now_ms);
         let mut items = self.vip.lock().unwrap();
         items.retain(|(_, expires_at, _)| *expires_at > now_ms);

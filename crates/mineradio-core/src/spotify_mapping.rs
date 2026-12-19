@@ -1020,14 +1020,30 @@ pub fn playlist_counts_missing(playlists: &Value) -> bool {
     let Some(list) = playlists.as_array() else {
         return false;
     };
-    !list.is_empty()
-        && list
+    playlist_counts_missing_slice(list)
+}
+
+/// 同 [`playlist_counts_missing`]，但直接借用切片（调用方不必为了判空构造
+/// `Value::Array` 的整数组深拷贝）。
+pub fn playlist_counts_missing_slice(playlists: &[Value]) -> bool {
+    !playlists.is_empty()
+        && playlists
             .iter()
             .all(|item| js_number(field(item, "trackCount").unwrap_or(&Value::Null)) <= 0.0)
 }
 
 /// `applySpotifyPlaylistTrackCounts`：按 id 贴回曲目数，返回 (新列表, 补了几张)。
 pub fn apply_playlist_track_counts(playlists: &Value, items: &Value) -> (Value, f64) {
+    let Some(list) = playlists.as_array() else {
+        return (Value::Array(Vec::new()), 0.0);
+    };
+    let (out, filled) = apply_playlist_track_counts_slice(list, items);
+    (Value::Array(out), filled)
+}
+
+/// 同 [`apply_playlist_track_counts`]，但直接借用切片，只克隆需要输出的歌单；
+/// 返回 `(新列表, 补了几张)`。
+pub fn apply_playlist_track_counts_slice(playlists: &[Value], items: &Value) -> (Vec<Value>, f64) {
     let mut counts: Vec<(String, f64)> = Vec::new();
     if let Some(list) = items.as_array() {
         for item in list {
@@ -1045,11 +1061,8 @@ pub fn apply_playlist_track_counts(playlists: &Value, items: &Value) -> (Value, 
         }
     }
     let mut filled = 0.0;
-    let mut out: Vec<Value> = Vec::new();
-    let Some(list) = playlists.as_array() else {
-        return (Value::Array(out), filled);
-    };
-    for playlist in list {
+    let mut out: Vec<Value> = Vec::with_capacity(playlists.len());
+    for playlist in playlists {
         let mut next = playlist.clone();
         let id = normalize_text(field(playlist, "id").unwrap_or(&Value::Null));
         if let Some((_, total)) = counts.iter().find(|(key, _)| key == &id) {
@@ -1063,7 +1076,7 @@ pub fn apply_playlist_track_counts(playlists: &Value, items: &Value) -> (Value, 
         }
         out.push(next);
     }
-    (Value::Array(out), filled)
+    (out, filled)
 }
 
 /// `spotifyLibraryUri(type, value)`：把各种形状的入参折成 `spotify:<type>:<id>`。

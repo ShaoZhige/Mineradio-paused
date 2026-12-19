@@ -337,11 +337,41 @@ pub struct CachedDecryptedAudio {
     pub content_type: String,
 }
 
+/// 一条链上的缓存槽。`payload` 为 `None` 表示槽位已回收、等待复用。
+struct CacheSlot {
+    key: String,
+    payload: Option<CachedDecryptedAudio>,
+    prev: Option<usize>,
+    next: Option<usize>,
+}
+
 /// `qishuiAudioDecryptCache`：按 (cleanUrl, auth) 的 sha1 存解密结果，超 96 MB 按 at 淘汰。
-#[derive(Default)]
+///
+/// 生产路径的 `now` 来自 `Date.now()`，单调递增，因此「淘汰最小 at」等价于 LRU：
+/// 命中 / 覆盖都把条目移到队尾，淘汰从队头取。内部用 `HashMap + 侵入式双向链表`
+/// 实现 O(1) 命中刷新、插入与淘汰（旧实现每次淘汰都全表扫描并 clone key）。
 pub struct QishuiAudioDecryptCache {
-    entries: std::collections::HashMap<String, (CachedDecryptedAudio, u64)>,
+    entries: std::collections::HashMap<String, usize>,
+    slots: Vec<CacheSlot>,
+    free: Vec<usize>,
+    head: Option<usize>,
+    tail: Option<usize>,
     bytes: usize,
+    max_bytes: usize,
+}
+
+impl Default for QishuiAudioDecryptCache {
+    fn default() -> Self {
+        Self {
+            entries: std::collections::HashMap::new(),
+            slots: Vec::new(),
+            free: Vec::new(),
+            head: None,
+            tail: None,
+            bytes: 0,
+            max_bytes: QISHUI_AUDIO_DECRYPT_CACHE_MAX_BYTES,
+        }
+    }
 }
 
 impl QishuiAudioDecryptCache {
@@ -349,28 +379,114 @@ impl QishuiAudioDecryptCache {
         Self::default()
     }
 
+    #[cfg(test)]
+    fn with_max_bytes(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            ..Self::default()
+        }
+    }
+
+    fn unlink(&mut self, index: usize) {
+        let (prev, next) = {
+            let slot = &mut self.slots[index];
+            (slot.prev.take(), slot.next.take())
+        };
+        match prev {
+            Some(prev) => self.slots[prev].next = next,
+            None => self.head = next,
+        }
+        match next {
+            Some(next) => self.slots[next].prev = prev,
+            None => self.tail = prev,
+        }
+    }
+
+    fn push_back(&mut self, index: usize) {
+        self.slots[index].prev = self.tail;
+        self.slots[index].next = None;
+        match self.tail {
+            Some(tail) => self.slots[tail].next = Some(index),
+            None => self.head = Some(index),
+        }
+        self.tail = Some(index);
+    }
+
+    fn move_to_back(&mut self, index: usize) {
+        if self.tail == Some(index) {
+            return;
+        }
+        self.unlink(index);
+        self.push_back(index);
+    }
+
+    fn place_slot(&mut self, index: usize, key: String, payload: CachedDecryptedAudio) {
+        let slot = CacheSlot {
+            key,
+            payload: Some(payload),
+            prev: None,
+            next: None,
+        };
+        if index == self.slots.len() {
+            self.slots.push(slot);
+        } else {
+            self.slots[index] = slot;
+        }
+    }
+
     /// 命中时刷新 `at`（JS 的 `cached.at = Date.now()`），淘汰按最旧 at。
     pub fn get(&mut self, key: &str, now: u64) -> Option<CachedDecryptedAudio> {
-        let (payload, at) = self.entries.get_mut(key)?;
-        *at = now;
-        Some(payload.clone())
+        // `now` 只影响 at 排序；在单调时钟下等价于 LRU 队尾，因此不再单独存 at。
+        let _ = now;
+        let &index = self.entries.get(key)?;
+        self.move_to_back(index);
+        self.slots[index].payload.clone()
     }
 
     pub fn insert(&mut self, key: String, payload: CachedDecryptedAudio, now: u64) {
-        self.bytes += payload.buffer.len();
-        self.entries.insert(key, (payload, now));
-        while self.bytes > QISHUI_AUDIO_DECRYPT_CACHE_MAX_BYTES && self.entries.len() > 1 {
-            let Some(oldest) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, (_, at))| *at)
-                .map(|(key, _)| key.clone())
-            else {
+        let _ = now;
+        let new_len = payload.buffer.len();
+        if let Some(&index) = self.entries.get(&key) {
+            // 覆盖同 key：先扣掉旧 payload 的占用，再记新的；并刷新到队尾。
+            let old_len = self.slots[index]
+                .payload
+                .as_ref()
+                .map_or(0, |old| old.buffer.len());
+            self.slots[index].payload = Some(payload);
+            self.bytes = self.bytes.saturating_sub(old_len).saturating_add(new_len);
+            self.move_to_back(index);
+        } else {
+            let index = match self.free.pop() {
+                Some(index) => index,
+                None => {
+                    self.slots.push(CacheSlot {
+                        key: String::new(),
+                        payload: None,
+                        prev: None,
+                        next: None,
+                    });
+                    self.slots.len() - 1
+                }
+            };
+            self.place_slot(index, key.clone(), payload);
+            self.entries.insert(key, index);
+            self.bytes += new_len;
+            self.push_back(index);
+        }
+        while self.bytes > self.max_bytes && self.entries.len() > 1 {
+            let Some(index) = self.head else {
                 break;
             };
-            if let Some((removed, _)) = self.entries.remove(&oldest) {
-                self.bytes = self.bytes.saturating_sub(removed.buffer.len());
-            }
+            let old_len = self.slots[index]
+                .payload
+                .as_ref()
+                .map_or(0, |old| old.buffer.len());
+            let old_key = std::mem::take(&mut self.slots[index].key);
+            self.entries.remove(&old_key);
+            self.unlink(index);
+            self.slots[index].payload = None;
+            self.free.push(index);
+            self.bytes = self.bytes.saturating_sub(old_len);
         }
     }
 
@@ -554,6 +670,115 @@ mod tests {
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.bytes(), 10);
         assert!(cache.get("missing", 5).is_none());
+    }
+
+    fn cached_audio(len: usize, fill: u8) -> CachedDecryptedAudio {
+        CachedDecryptedAudio {
+            buffer: std::sync::Arc::new(vec![fill; len]),
+            content_type: "audio/mp4".into(),
+        }
+    }
+
+    #[test]
+    fn qishui_cache_overwrite_replaces_bytes_accounting() {
+        let mut cache = QishuiAudioDecryptCache::new();
+        cache.insert("k".into(), cached_audio(80, 1), 1);
+        assert_eq!(cache.bytes(), 80);
+        // 旧实现会把旧 payload 的长度也累加进去（80 + 30 = 110），覆盖后 bytes 虚高。
+        cache.insert("k".into(), cached_audio(30, 2), 2);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.bytes(), 30);
+        let hit = cache.get("k", 3).expect("覆盖后的条目应命中");
+        assert_eq!(hit.buffer.len(), 30);
+        assert_eq!(hit.buffer[0], 2);
+        assert_eq!(cache.bytes(), 30);
+    }
+
+    #[test]
+    fn qishui_cache_evicts_oldest_insertions_when_over_limit() {
+        let mut cache = QishuiAudioDecryptCache::with_max_bytes(100);
+        cache.insert("a".into(), cached_audio(40, 1), 1);
+        cache.insert("b".into(), cached_audio(40, 2), 2);
+        assert_eq!(cache.bytes(), 80);
+        cache.insert("c".into(), cached_audio(40, 3), 3);
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.bytes(), 80);
+        assert!(cache.get("a", 4).is_none(), "最旧的 a 应被淘汰");
+        assert!(cache.get("b", 4).is_some());
+        assert!(cache.get("c", 4).is_some());
+    }
+
+    #[test]
+    fn qishui_cache_get_refreshes_recency() {
+        let mut cache = QishuiAudioDecryptCache::with_max_bytes(100);
+        cache.insert("a".into(), cached_audio(40, 1), 1);
+        cache.insert("b".into(), cached_audio(40, 2), 2);
+        // a 被访问后比 b 新；再插入 c 应淘汰 b。
+        assert!(cache.get("a", 10).is_some());
+        cache.insert("c".into(), cached_audio(40, 3), 11);
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.bytes(), 80);
+        assert!(cache.get("b", 12).is_none(), "b 才是被刷新后的最旧项");
+        assert!(cache.get("a", 12).is_some());
+        assert!(cache.get("c", 12).is_some());
+    }
+
+    #[test]
+    fn qishui_cache_overwrite_moves_entry_to_back_before_eviction() {
+        let mut cache = QishuiAudioDecryptCache::with_max_bytes(100);
+        cache.insert("a".into(), cached_audio(30, 1), 1);
+        cache.insert("b".into(), cached_audio(30, 2), 2);
+        // 覆盖 a 使其成为最新，淘汰时先出 b。
+        cache.insert("a".into(), cached_audio(30, 3), 3);
+        cache.insert("c".into(), cached_audio(50, 4), 4);
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.bytes(), 80);
+        assert!(cache.get("b", 5).is_none());
+        let a = cache.get("a", 5).expect("a 应保留");
+        assert_eq!(a.buffer[0], 3);
+        assert!(cache.get("c", 5).is_some());
+    }
+
+    #[test]
+    fn qishui_cache_keeps_single_oversized_entry_and_evicts_until_fit() {
+        let mut cache = QishuiAudioDecryptCache::with_max_bytes(100);
+        // len == 1 时不淘汰，即使单条超过上限。
+        cache.insert("big".into(), cached_audio(150, 1), 1);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.bytes(), 150);
+        // 插入第二条后必须淘汰最旧的 big，直到回到上限内。
+        cache.insert("small".into(), cached_audio(10, 2), 2);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.bytes(), 10);
+        assert!(cache.get("big", 3).is_none());
+        assert!(cache.get("small", 3).is_some());
+
+        // 多条连续超限：逐条从队头淘汰到 bytes <= max。
+        let mut cache = QishuiAudioDecryptCache::with_max_bytes(100);
+        cache.insert("a".into(), cached_audio(60, 1), 1);
+        cache.insert("b".into(), cached_audio(60, 2), 2);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.bytes(), 60);
+        cache.insert("c".into(), cached_audio(60, 3), 3);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.bytes(), 60);
+        assert!(cache.get("c", 4).is_some());
+        cache.insert("d".into(), cached_audio(10, 4), 4);
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.bytes(), 70);
+        assert!(cache.get("c", 5).is_some());
+        assert!(cache.get("d", 5).is_some());
+    }
+
+    #[test]
+    fn qishui_cache_overwrite_with_oversized_payload_counts_new_only() {
+        let mut cache = QishuiAudioDecryptCache::with_max_bytes(100);
+        cache.insert("k".into(), cached_audio(40, 1), 1);
+        cache.insert("k".into(), cached_audio(150, 2), 2);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.bytes(), 150);
+        let hit = cache.get("k", 3).expect("单条超限仍保留");
+        assert_eq!(hit.buffer.len(), 150);
     }
 
     #[test]

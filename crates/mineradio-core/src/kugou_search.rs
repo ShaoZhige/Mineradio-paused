@@ -23,6 +23,9 @@
 //!   token < in JSON at position 0`），逐字复刻不了；实现与录制器统一成
 //!   `Invalid JSON from <url>`（与 QQ 那一刀同一约定）。
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use serde_json::{Map, Value};
 
 use crate::js::{js_number, js_string, js_truthy};
@@ -60,9 +63,18 @@ pub trait KugouSearchIo {
 
 #[derive(Debug)]
 struct CacheEntry {
-    key: String,
     at: f64,
-    value: Vec<Value>,
+    /// 插入序号：`at` 相同时按「先写入者先被淘汰」，复刻原 Vec 线性 `min_by` 的稳定语义。
+    seq: u64,
+    /// 命中时只克隆 `Arc`；`Vec<Value>` 的深拷贝在锁外进行。
+    value: Arc<Vec<Value>>,
+}
+
+/// 单锁保护的缓存内容：条目表 + 插入序号计数器。
+#[derive(Debug, Default)]
+struct CacheInner {
+    entries: HashMap<String, CacheEntry>,
+    next_seq: u64,
 }
 
 /// `kugouSearchCache`：结果缓存，2 分钟 / 120 条，按「身份 + 关键词 + 分页」分键。
@@ -70,7 +82,7 @@ struct CacheEntry {
 /// 淘汰规则照 JS：写入后若 `size > 120`，删掉 `at` 最老的一条（不是 LRU，是「最老」）。
 #[derive(Debug, Default)]
 pub struct KugouSearchCache {
-    entries: std::sync::Mutex<Vec<CacheEntry>>,
+    inner: Mutex<CacheInner>,
 }
 
 impl KugouSearchCache {
@@ -80,44 +92,60 @@ impl KugouSearchCache {
 
     /// 命中返回 `Some`（`now - at > ttl` 才算过期 —— JS 是严格大于）。
     pub fn read(&self, key: &str, now_ms: f64) -> Option<Vec<Value>> {
-        let guard = self.entries.lock().ok()?;
-        let hit = guard
-            .iter()
-            .find(|entry| entry.key == key && now_ms - entry.at <= CACHE_TTL_MS)?;
-        Some(hit.value.clone())
+        let value = {
+            let guard = self.inner.lock().ok()?;
+            let hit = guard.entries.get(key)?;
+            if now_ms - hit.at > CACHE_TTL_MS {
+                return None;
+            }
+            Arc::clone(&hit.value)
+        };
+        Some((*value).clone())
     }
 
     pub fn write(&self, key: &str, value: &[Value], now_ms: f64) {
-        let Ok(mut guard) = self.entries.lock() else {
+        let Ok(mut guard) = self.inner.lock() else {
             return;
         };
-        // `Map.set` 是**替换**同一个键，不是追加。
-        if let Some(entry) = guard.iter_mut().find(|entry| entry.key == key) {
+        let value = Arc::new(value.to_vec());
+        // `Map.set` 是**替换**同一个键，不是追加；替换不改变它原来的插入位置。
+        if let Some(entry) = guard.entries.get_mut(key) {
             entry.at = now_ms;
-            entry.value = value.to_vec();
+            entry.value = value;
             return;
         }
-        guard.push(CacheEntry {
-            key: key.to_string(),
-            at: now_ms,
-            value: value.to_vec(),
-        });
-        if guard.len() > CACHE_MAX_ENTRIES {
+        let seq = guard.next_seq;
+        guard.next_seq = seq.wrapping_add(1);
+        guard.entries.insert(
+            key.to_string(),
+            CacheEntry {
+                at: now_ms,
+                seq,
+                value,
+            },
+        );
+        if guard.entries.len() > CACHE_MAX_ENTRIES {
+            // 淘汰「`at` 最老」的一条；`at` 相等时淘汰最先写入的（原 Vec 的稳定 `min_by`）。
             let oldest = guard
+                .entries
                 .iter()
-                .enumerate()
-                .min_by(|a, b| a.1.at.total_cmp(&b.1.at))
-                .map(|(index, _)| index);
-            if let Some(index) = oldest {
-                guard.remove(index);
+                .min_by(|a, b| {
+                    a.1.at
+                        .total_cmp(&b.1.at)
+                        .then_with(|| a.1.seq.cmp(&b.1.seq))
+                })
+                .map(|(key, _)| key.clone());
+            if let Some(key) = oldest {
+                guard.entries.remove(&key);
             }
         }
     }
 
     /// `kugouSearchCache.clear()`（`clearKugouSessionCaches()` 的一部分）。
     pub fn clear(&self) {
-        if let Ok(mut guard) = self.entries.lock() {
-            guard.clear();
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.entries.clear();
+            guard.next_seq = 0;
         }
     }
 }
@@ -482,6 +510,44 @@ mod tests {
         }
         assert!(cache.read("k0", 0.0).is_none(), "最老的一条被淘汰");
         assert!(cache.read("k1", 0.0).is_some());
+    }
+
+    #[test]
+    fn replacing_a_key_keeps_its_original_eviction_position() {
+        let cache = KugouSearchCache::new();
+        for index in 0..CACHE_MAX_ENTRIES {
+            cache.write(&format!("k{index}"), &[json!(index)], index as f64);
+        }
+        // 重写 k0：它的 `at` 变新，但插入位置不变。
+        cache.write("k0", &[json!("new")], 10_000.0);
+        cache.write("k-new", &[json!("new")], 10_001.0);
+        assert_eq!(cache.read("k0", 10_000.0), Some(vec![json!("new")]));
+        assert!(
+            cache.read("k1", 0.0).is_none(),
+            "k1 的 at 最老，应被淘汰（不是被重写的 k0）"
+        );
+        assert!(cache.read("k-new", 10_001.0).is_some());
+    }
+
+    #[test]
+    fn equal_timestamps_evict_the_first_written_entry() {
+        let cache = KugouSearchCache::new();
+        for index in 0..=CACHE_MAX_ENTRIES {
+            cache.write(&format!("k{index}"), &[json!(index)], 0.0);
+        }
+        assert!(cache.read("k0", 0.0).is_none(), "同一时间戳下先写先淘汰");
+        assert!(cache.read("k1", 0.0).is_some());
+        assert!(cache.read(&format!("k{CACHE_MAX_ENTRIES}"), 0.0).is_some());
+    }
+
+    #[test]
+    fn clear_drops_entries_and_resets_the_insertion_counter() {
+        let cache = KugouSearchCache::new();
+        cache.write("k0", &[json!(0)], 0.0);
+        cache.clear();
+        assert!(cache.read("k0", 0.0).is_none());
+        cache.write("k0", &[json!(1)], 0.0);
+        assert_eq!(cache.read("k0", 0.0), Some(vec![json!(1)]));
     }
 
     #[test]
