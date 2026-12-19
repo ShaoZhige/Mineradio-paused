@@ -823,9 +823,12 @@ fn create_surface(inner: &Inner, host: isize, source: isize) -> Result<(HWND, Th
 
     let visual = inner.visual();
     let destination = visual.destination(width, height);
+    // 显式传源矩形：不传时 DWM 会把「源窗口客户区」按调用时刻的大小缓存下来，
+    // 源窗口随后变尺寸不会自动跟随（全屏→窗口快速往返时缩略图会按旧尺寸缩放）。
+    let source_client = (0, 0, width, height);
     if !thumbnail.update(
         Some(destination),
-        None,
+        Some(source_client),
         Some(visual.opacity_u8()),
         Some(true),
     ) {
@@ -872,6 +875,56 @@ fn pump_messages() {
     }
 }
 
+/// DWM 缩略图属性缓存。
+///
+/// 只在「目标矩形 / 源窗口尺寸 / 透明度」变化时调用 `DwmUpdateThumbnailProperties`；
+/// 旧实现每 tick 都调（60ms 空闲 / 16ms 跟随），即使宿主与视觉参数完全没变；隐藏时
+/// 清空缓存，重新显示后的第一帧必定重新下发。
+///
+/// 源窗口尺寸必须进入缓存签名：`DwmUpdateThumbnailProperties` 省略 `TNP_RECTSOURCE`
+/// 时，DWM 会沿用上一次（或注册时）的源矩形；若签名漏掉尺寸，全屏↔窗口往返后目标
+/// 矩形虽已更新，源矩形仍停留在旧尺寸，画面会被缩到窗口左上角（WPE 壁纸重影/只显示
+/// 2/3 的回归）。`follow_loop` 下发时已显式带源矩形 `(0, 0, w, h)`，这里再保证尺寸
+/// 变化一定触发重新下发。
+#[derive(Default)]
+struct ThumbnailCache {
+    destination: Option<(i32, i32, i32, i32)>,
+    size: Option<(i32, i32)>,
+    opacity: Option<u8>,
+}
+
+impl ThumbnailCache {
+    fn needs_update(
+        &self,
+        destination: (i32, i32, i32, i32),
+        width: i32,
+        height: i32,
+        opacity: u8,
+    ) -> bool {
+        self.destination != Some(destination)
+            || self.size != Some((width, height))
+            || self.opacity != Some(opacity)
+    }
+
+    fn remember(
+        &mut self,
+        destination: (i32, i32, i32, i32),
+        width: i32,
+        height: i32,
+        opacity: u8,
+    ) {
+        self.destination = Some(destination);
+        self.size = Some((width, height));
+        self.opacity = Some(opacity);
+    }
+
+    fn clear(&mut self) {
+        self.destination = None;
+        self.size = None;
+        self.opacity = None;
+    }
+}
+
 fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbnail: Thumbnail) {
     let host_hwnd = raw_hwnd(host);
     let source_hwnd = raw_hwnd(source);
@@ -881,11 +934,7 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
     let mut parked = false;
     let mut ticks: u64 = 0u64;
     let mut last_radius: u32 = u32::MAX;
-    // DWM 缩略图属性缓存：只有 destination/opacity 变化时才调用 DwmUpdateThumbnailProperties。
-    // 旧实现每 tick 都调（60ms 空闲 / 16ms 跟随），即使宿主与视觉参数完全没变；停泊/隐藏时
-    // 清空缓存，重新显示后的第一帧必定重新下发。
-    let mut last_thumbnail_destination: Option<(i32, i32, i32, i32)> = None;
-    let mut last_thumbnail_opacity: Option<u8> = None;
+    let mut thumbnail_cache = ThumbnailCache::default();
     loop {
         pump_messages();
         if inner.stop.load(Ordering::SeqCst) {
@@ -938,20 +987,6 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
                     );
                 }
             }
-            let thumbnail_changed = last_thumbnail_destination != Some(destination)
-                || last_thumbnail_opacity != Some(opacity);
-            let updated_now = if thumbnail_changed {
-                let ok = thumbnail.update(Some(destination), None, Some(opacity), Some(true));
-                if ok {
-                    last_thumbnail_destination = Some(destination);
-                    last_thumbnail_opacity = Some(opacity);
-                }
-                ok
-            } else {
-                // 属性未变：跳过 DWM 调用，视为本 tick 更新成功（不触发 mark_failed）。
-                true
-            };
-            updated = updated_now;
             if park_source {
                 // 捕获渲染：源窗口留在屏幕外并按宿主尺寸重排，WE 在离屏窗口里按新尺寸
                 // 重渲染，抓帧拿到的就是原生分辨率（不随窗口变化拉伸糊掉）。
@@ -961,6 +996,8 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
             } else if size_changed || parked || ticks.is_multiple_of(ZORDER_REASSERT_TICKS) {
                 // DWM 模式：源窗口跟着宿主矩形和尺寸走（Electron `FollowHost` 同款），
                 // 缩略图按 1:1 裁出来，不放大不裁切；源窗口压在 surface 下方不可见。
+                // 先移源窗口再更新缩略图（同 Electron 的 FollowHost 顺序），避免源窗口
+                // 还是旧尺寸时下发新的目标矩形。
                 unsafe {
                     let _ = SetWindowPos(
                         source_hwnd,
@@ -973,6 +1010,22 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
                     );
                 }
             }
+            let updated_now = if thumbnail_cache.needs_update(destination, width, height, opacity) {
+                let ok = thumbnail.update(
+                    Some(destination),
+                    Some((0, 0, width, height)),
+                    Some(opacity),
+                    Some(true),
+                );
+                if ok {
+                    thumbnail_cache.remember(destination, width, height, opacity);
+                }
+                ok
+            } else {
+                // 属性未变：跳过 DWM 调用，视为本 tick 更新成功（不触发 mark_failed）。
+                true
+            };
+            updated = updated_now;
             if parked != park_source {
                 inner.set_source_parked(park_source);
                 parked = park_source;
@@ -1001,8 +1054,7 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
             if shown {
                 let _ = thumbnail.hide();
                 // 隐藏期间不保留 thumbnail 属性缓存；下次显示第一帧必须重新 update。
-                last_thumbnail_destination = None;
-                last_thumbnail_opacity = None;
+                thumbnail_cache.clear();
                 unsafe {
                     let _ = ShowWindow(surface, SW_HIDE);
                 }
@@ -1367,5 +1419,29 @@ mod tests {
         let flags = park_move_flags();
         assert_ne!(flags & WANT_NOSIZE.0, 0);
         assert_eq!(flags & SWP_NOZORDER.0, 0);
+    }
+
+    #[test]
+    fn thumbnail_cache_invalidates_when_source_window_resizes() {
+        let mut cache = ThumbnailCache::default();
+        // 首次必然下发。
+        assert!(cache.needs_update((0, 0, 1920, 1080), 1920, 1080, 255));
+        cache.remember((0, 0, 1920, 1080), 1920, 1080, 255);
+        // 同一参数重复 tick 不调 DWM（空闲时零调用）。
+        assert!(!cache.needs_update((0, 0, 1920, 1080), 1920, 1080, 255));
+        // 回归：全屏 1920x1080 退出到窗口 1280x800。即使目标矩形恰好碰巧相同，
+        // 源窗口尺寸变化也必须重新下发，否则 DWM 沿用旧的 1920x1080 源矩形，
+        // 缩略图会把画面缩到窗口左上角（WPE 壁纸重影 / 只显示 2/3）。
+        assert!(cache.needs_update((0, 0, 1920, 1080), 1280, 800, 255));
+        cache.remember((0, 0, 1280, 800), 1280, 800, 255);
+        assert!(!cache.needs_update((0, 0, 1280, 800), 1280, 800, 255));
+        // 窗口移动或视觉平移改变目标矩形：要更新。
+        assert!(cache.needs_update((10, 20, 1290, 820), 1280, 800, 255));
+        cache.remember((0, 0, 1280, 800), 1280, 800, 255);
+        // 透明度变化：要更新。
+        assert!(cache.needs_update((0, 0, 1280, 800), 1280, 800, 200));
+        // 隐藏后清空缓存：重新显示的第一帧必定重新下发。
+        cache.clear();
+        assert!(cache.needs_update((0, 0, 1280, 800), 1280, 800, 255));
     }
 }
