@@ -1,8 +1,8 @@
 //! `/api` 的分发判定。
 //!
 //! 这一层只做**判定**，不碰 handler：给定「路径 + 方法 + 彩蛋门是否解锁」，
-//! 返回一个 [`ApiOutcome`]，由 `lib.rs` 转成 HTTP 响应。这样判定本身可以纯函数测试，
-//! 不用起服务。
+//! 返回一个 [`ApiOutcome`]，由 `lib.rs` 转成 HTTP 响应（放行时交给
+//! `handlers::dispatch`）。这样判定本身可以纯函数测试，不用起服务。
 //!
 //! 判定顺序照抄 `server.js`（顺序在彩蛋门与方式守卫之间有可观测差别，虽然当前
 //! 两个集合没有交集 —— 将来加了交集就会踩到，所以别调换）：
@@ -10,7 +10,11 @@
 //! 1. 路径不在表里 → 掉到静态分支（JS 也是这样，最终是 404 `Not Found`）
 //! 2. 受彩蛋门保护且门未解锁 → 423
 //! 3. 方法守卫不符 → 405 + 该路由自己的应答体
-//! 4. 否则 → 501（Rust 侧尚未搬该 handler）
+//! 4. 否则 → 放行，由 `handlers::dispatch` 按 `handlers::routes::ROUTES` 调 handler
+//!    （路由表与 `API_ROUTES` 的一致性由 `handlers::routes` 的单测钉住）。
+//!
+//! 501 只保留在两处**真实**未实现的地方：网易云 `/api/listen/total`（等登录态/上游
+//! 调用搬完）与没有 QR 宿主时的汽水扫码两条；由 handler 自己回，不再作为分发兜底。
 //!
 //! `/` 与 `/favicon.ico` 也在表里，但它们由静态兜底处理；这个模块只接 `/api` 前缀。
 
@@ -33,8 +37,8 @@ pub(crate) enum ApiOutcome {
     MethodNotAllowed(Value),
     /// 登录彩蛋未解锁。
     EasterEggLocked,
-    /// 已登记，但 Rust 侧还没搬 handler。
-    NotImplemented,
+    /// 判定通过：交给 `handlers::dispatch` 调用路由表里的 handler。
+    Allow,
 }
 
 /// 纯判定：路径 + 方法 + 门状态 → 该走哪条分支。
@@ -49,7 +53,7 @@ pub(crate) fn resolve_api(path: &str, method: &str, gate_unlocked: bool) -> ApiO
         let body = route.guard_payload().unwrap_or_else(|| json!({}));
         return ApiOutcome::MethodNotAllowed(body);
     }
-    ApiOutcome::NotImplemented
+    ApiOutcome::Allow
 }
 
 /// 门文件路径（环境变量为空 = 未配置 = 恒放行）。
@@ -122,7 +126,10 @@ pub(crate) fn easter_egg_locked() -> Response {
     )
 }
 
-/// 已登记但未搬移的应答（501）。
+/// 尚未实现的应答（501）。
+///
+/// 只给两处真实兼容桩用：网易云 `listen/total` 与无宿主时的汽水扫码；另外
+/// `handlers::dispatch` 在路由表失配时用它做防御性兜底（单测保证不会发生）。
 pub(crate) fn not_implemented(path: &str, method: &str) -> Response {
     send_json(
         json!({
@@ -179,12 +186,12 @@ mod tests {
     fn guard_accepts_the_matching_method() {
         assert_eq!(
             resolve_api("/api/listen/report", "POST", true),
-            ApiOutcome::NotImplemented
+            ApiOutcome::Allow
         );
         // 大小写不敏感 —— Node 的 `req.method` 恒大写，但如果哪天变了别在这里炸
         assert_eq!(
             resolve_api("/api/listen/report", "post", true),
-            ApiOutcome::NotImplemented
+            ApiOutcome::Allow
         );
     }
 
@@ -197,13 +204,10 @@ mod tests {
         );
         assert_eq!(
             resolve_api("/api/login/cookie", "GET", true),
-            ApiOutcome::NotImplemented
+            ApiOutcome::Allow
         );
         // 不受保护的路由不看门
-        assert_eq!(
-            resolve_api("/api/search", "GET", false),
-            ApiOutcome::NotImplemented
-        );
+        assert_eq!(resolve_api("/api/search", "GET", false), ApiOutcome::Allow);
     }
 
     #[test]
