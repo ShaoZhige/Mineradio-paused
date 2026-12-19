@@ -20,6 +20,8 @@
 //! - `suffixLinked` 的后缀比较按 JS 的 `length`（UTF-16 码元）；`normalize` 只留下
 //!   BMP 字符与 ASCII，所以按 `char` 计数等价。
 //! - `score` 最终 `Math.round(clamp(score) * 1000) / 1000`；`reasons` 只在对应分支 push。
+//! - `containsPronoun` 自 2026-12-20 起对齐上游 PR #496：仅单字符 CJK 表意文字做子串匹配，
+//!   拉丁代词（含单字母 `i`）一律按空格整词匹配，避免 `this` 里的 `i` 被误当成第一人称。
 
 use super::js_value::{max, min};
 use crate::js::text_or_empty;
@@ -176,11 +178,16 @@ fn lines_at_climax(lines: Option<&Value>, time: f64) -> Vec<Value> {
         .collect()
 }
 
-/// `containsPronoun(text, values)`：单字符子串、多字符按词边界匹配。
+/// `/[\u3400-\u9fff]/`：CJK 统一表意文字（含扩展 A）。
+fn is_cjk_ideograph(ch: char) -> bool {
+    matches!(ch as u32, 0x3400..=0x9fff)
+}
+
+/// `containsPronoun(text, values)`：单字符 CJK 按子串、其余（含拉丁单字母 `i`）按整词匹配。
 fn contains_pronoun(text: &str, values: &[&str]) -> bool {
     let normalized = format!(" {} ", normalize(Some(&Value::String(text.to_string()))));
     values.iter().any(|value| {
-        if js_len(value) == 1 {
+        if js_len(value) == 1 && value.chars().any(is_cjk_ideograph) {
             normalized.contains(value)
         } else {
             normalized.contains(&format!(" {value} "))
@@ -308,4 +315,71 @@ pub fn score_lyric_link(options: &Value) -> Value {
         "score": crate::js::json_number(round(Some(&Value::from(score)))),
         "reasons": Value::Array(reasons),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn score(from_text: &str, to_text: &str) -> Value {
+        score_lyric_link(&json!({
+            "fromLines": [{"time": 0, "text": from_text, "normalized": from_text}],
+            "toLines": [{"time": 10, "text": to_text, "normalized": to_text}],
+            "exitTime": 5,
+            "climaxTime": 10,
+        }))
+    }
+
+    fn has_reason(result: &Value, reason: &str) -> bool {
+        result["reasons"]
+            .as_array()
+            .map(|items| items.iter().any(|item| item.as_str() == Some(reason)))
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn latin_i_inside_a_word_is_not_a_first_person_pronoun() {
+        let result = score("this rhythm moves", "you know the way");
+        assert!(
+            !has_reason(&result, "call-response"),
+            "`this` 中的 i 不应被当成第一人称：{result}"
+        );
+        assert_eq!(
+            result["score"].as_f64(),
+            Some(0.0),
+            "不应白加 0.18 分：{result}"
+        );
+    }
+
+    #[test]
+    fn genuine_call_response_still_matches_whole_word_pronouns() {
+        let result = score("i will go", "you know");
+        assert!(
+            has_reason(&result, "call-response"),
+            "整词 i / you 仍应判为 call-response：{result}"
+        );
+        assert_eq!(result["score"].as_f64(), Some(0.18));
+    }
+
+    #[test]
+    fn single_char_cjk_pronouns_still_match_as_substrings() {
+        let result = score("我在这里", "你在那里");
+        assert!(
+            has_reason(&result, "call-response"),
+            "中文单字代词 我 / 你 仍应命中：{result}"
+        );
+    }
+
+    #[test]
+    fn latin_pronouns_match_whole_words_only() {
+        for word in ["time", "week", "user", "mine"] {
+            assert!(
+                !contains_pronoun(word, &["我", "i", "me", "we", "us"]),
+                "{word} 不应命中任何英文代词"
+            );
+        }
+        assert!(contains_pronoun("i", &["我", "i", "me", "we", "us"]));
+        assert!(contains_pronoun("you", &["你", "you"]));
+        assert!(contains_pronoun("我在这里", &["我", "i", "me", "we", "us"]));
+    }
 }
