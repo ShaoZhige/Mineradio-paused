@@ -1,6 +1,6 @@
 {
   "name": "mineradio",
-  "version": "4.0.2",
+  "version": "4.1.0",
   "private": true,
   "description": "Mineradio — Windows 桌面沉浸式音乐播放器（Tauri 2 + Rust 实现）",
   "scripts": {
