@@ -95,10 +95,6 @@ pub const BDMS_VERSION: &str = "1.0.0.41";
 /// `webSecurity: false`，共用分区会把别的窗口也拖下水。
 pub const AUTH_PARTITION: &str = "persist:mineradio-qishui-auth-v6";
 
-/// 要拦下来换成本地副本的 `bdms` 地址（线上那份会校验来源）。
-pub const OFFICIAL_BDMS_URL: &str =
-    "https://lf-headquarters-speed.yhgfb-cn-static.com/obj/rc-client-security/web/stable/1.0.0.41/bdms.js";
-
 /// 登录窗口的 UA。**必须**是汽水客户端自己的 UA，换成浏览器 UA 会被风控。
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) SodaMusic/3.2.1 Chrome/136.0.7103.59 Electron/36.4.0-rs.22.release.main.1 TTElectron/36.4.0-rs.22.release.main.1 Safari/537.36";
 
@@ -114,9 +110,6 @@ pub const A_BOGUS_LENGTH: usize = 44;
 
 /// 请求超时（毫秒）。这是页面里 `fetch` 的上限。
 pub const REQUEST_TIMEOUT_MS: u64 = 30_000;
-
-/// 二次验证的网络日志最多留多少条（宿主实现里用）。
-pub const MFA_LOG_LIMIT: usize = 100;
 
 // ---------- 错误 ----------
 

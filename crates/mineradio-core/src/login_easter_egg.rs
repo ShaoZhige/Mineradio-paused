@@ -11,10 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::js::js_string;
 
-/// `login-easter-egg.json`，与 JS 版同一个文件名（同一个 userdata 目录）。
-pub const LOGIN_EASTER_EGG_STATE_FILE: &str = "login-easter-egg.json";
-
-/// Tauri 开发期**专用**的状态文件，生产版（Electron）读的是上面那个。
+/// Tauri 开发期**专用**的状态文件；生产版（Electron）读的是 `login-easter-egg.json`。
 ///
 /// 为什么不共用：JS 版的 `initialize()` 只要发现「版本号对不上 / `resetComplete` 不齐 /
 /// `unlocked` 不是 true」就会**清空全部登录凭据**（`.cookie`、`.spotify-token.json`、

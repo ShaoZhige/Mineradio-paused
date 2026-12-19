@@ -2321,7 +2321,6 @@ dependencies = [
  "mineradio-core",
  "mineradio-http",
  "mineradio-log",
- "serde",
  "serde_json",
  "tokio",
  "url",

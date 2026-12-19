@@ -41,8 +41,6 @@ pub const MASTER_KEY_ENVELOPE_MAGIC: &str = "MRK1:";
 pub const CREDENTIAL_IV_BYTES: usize = 12;
 /// AES-GCM 的认证标签长度。
 pub const CREDENTIAL_TAG_BYTES: usize = 16;
-/// AES-256 的密钥长度。
-pub const CREDENTIAL_KEY_BYTES: usize = 32;
 /// `isEncryptedEnvelope` 的长度门槛（UTF-16 码元）。
 const ENVELOPE_MIN_LEN: usize = 24;
 

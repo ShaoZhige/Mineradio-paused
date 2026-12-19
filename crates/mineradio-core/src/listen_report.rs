@@ -380,15 +380,6 @@ impl RouteError {
         }
     }
 
-    /// `Number(err.statusCode) === 401 ? 401 : 502`。
-    pub fn http_status(&self) -> u16 {
-        if self.status_code == Some(401.0) {
-            401
-        } else {
-            502
-        }
-    }
-
     /// 路由 catch 分支回给前端的体（字段顺序也是 `JSON.stringify` 的顺序）。
     pub fn body(&self) -> Value {
         let mut out = Map::new();

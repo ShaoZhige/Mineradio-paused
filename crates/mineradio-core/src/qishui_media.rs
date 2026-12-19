@@ -50,7 +50,7 @@ use crate::qishui_profile::{
 };
 use crate::qishui_stream::{
     bitrate_for_ui, collect_video_model_streams, maybe_parse_json, normalize_duration_seconds,
-    object_string, pick_array, playback_level, stream_from_object,
+    pick_array, playback_level, stream_from_object,
 };
 
 // ---------- 小型助手 ----------
@@ -1176,8 +1176,6 @@ pub fn build_feed_playlist(songs: &Value) -> Value {
 }
 
 pub const QISHUI_FEED_PLAYLIST_ID: &str = "qishui-feed";
-pub const QISHUI_LIKED_PLAYLIST_ID: &str = "qishui-liked";
-pub const QISHUI_RECENT_PLAYLIST_ID: &str = "qishui-recent";
 
 // ---------- 公开目录与搜索 ----------
 
@@ -1973,19 +1971,6 @@ pub fn seo_playback_result(seo: &Value, extra: &Value) -> Value {
         },
     );
     Value::Object(out)
-}
-
-// ---------- 提示：SEO 里那条"完整时长"字段 ----------
-
-/// `qishuiObjectNumber(track, ['duration_ms','durationMs','duration'])` 的便捷封装。
-pub fn track_full_duration(track: &Value) -> f64 {
-    let text = object_string(track, &["duration_ms", "durationMs", "duration"]);
-    let number = js_number(&Value::String(text));
-    if number.is_finite() {
-        number
-    } else {
-        0.0
-    }
 }
 
 #[cfg(test)]

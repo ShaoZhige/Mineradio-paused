@@ -121,28 +121,6 @@ pub struct QqHttpCall {
     pub timeout_ms: u64,
 }
 
-impl QqHttpCall {
-    /// 录制器/Fixture 的比较形状：`{url, method, headers, body}`。
-    pub fn to_record(&self) -> Value {
-        let mut headers = Map::new();
-        for (key, value) in &self.headers {
-            headers.insert(key.clone(), Value::String(value.clone()));
-        }
-        let mut map = Map::new();
-        map.insert("url".to_string(), Value::String(self.url.clone()));
-        map.insert("method".to_string(), Value::String(self.method.to_string()));
-        map.insert("headers".to_string(), Value::Object(headers));
-        map.insert(
-            "body".to_string(),
-            match &self.body {
-                Some(body) => Value::String(body.clone()),
-                None => Value::Null,
-            },
-        );
-        Value::Object(map)
-    }
-}
-
 #[allow(async_fn_in_trait)]
 pub trait QqPlaybackIo {
     /// 发一次请求并回原文。实现应把非 2xx 变成 `Err("HTTP <status>")`，

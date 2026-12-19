@@ -19,7 +19,6 @@ pub mod discover_home;
 pub mod dj_analyzer;
 pub mod dj_decoder;
 pub mod dj_pipeline;
-pub mod dj_worker;
 pub mod js;
 pub mod kugou_credentials;
 pub mod kugou_library;

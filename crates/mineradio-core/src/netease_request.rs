@@ -80,8 +80,6 @@ pub const OS_IPHONE: OsProfile = OsProfile {
 
 pub const UA_WEAPI_PC: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0";
 pub const UA_LINUXAPI: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36";
-pub const UA_API_PC: &str = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.0.18.203152";
-pub const UA_API_ANDROID: &str = "NeteaseMusic/9.1.65.240927161425(9001065);Dalvik/2.1.0 (Linux; U; Android 14; 23013RK75C Build/UKQ1.230804.001)";
 pub const UA_API_IPHONE: &str = "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)";
 
 /// 构造请求时需要的全部「外部世界」输入。
@@ -380,18 +378,6 @@ fn pick_ua(override_value: &str, fallback: &'static str) -> String {
         fallback.to_string()
     } else {
         override_value.to_string()
-    }
-}
-
-/// `chooseUserAgent(crypto, uaType)`。只在需要 pc/android 变体时用得上，Mineradio 全走 pc/iphone。
-pub fn choose_user_agent(crypto: &str, ua_type: &str) -> &'static str {
-    match (crypto, ua_type) {
-        ("weapi", "pc") => UA_WEAPI_PC,
-        ("linuxapi", "linux") => UA_LINUXAPI,
-        ("api", "pc") => UA_API_PC,
-        ("api", "android") => UA_API_ANDROID,
-        ("api", "iphone") => UA_API_IPHONE,
-        _ => "",
     }
 }
 

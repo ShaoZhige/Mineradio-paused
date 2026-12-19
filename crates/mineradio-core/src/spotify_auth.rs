@@ -101,16 +101,6 @@ pub fn first_env(env: &Value, keys: &[&str]) -> String {
     String::new()
 }
 
-/// `DEFAULT_SPOTIFY_SCOPES` 的 `Value` 形态，省得调用方每次自己拼数组。
-pub fn default_scopes_value() -> Value {
-    Value::Array(
-        DEFAULT_SCOPES
-            .iter()
-            .map(|scope| Value::from(*scope))
-            .collect(),
-    )
-}
-
 /// `getSpotifyOAuthConfig()` 去掉文件 I/O 之后的部分。
 ///
 /// `env` 是一个普通对象（键为环境变量名，值同 `process.env`）；`file_config` 是

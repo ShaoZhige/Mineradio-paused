@@ -61,16 +61,6 @@ pub struct QishuiIoError {
     pub code: Option<String>,
 }
 
-impl QishuiIoError {
-    pub fn message_only(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            status: None,
-            code: None,
-        }
-    }
-}
-
 /// 网络 + CLI 注入面。核心只发请求、不碰 socket。
 #[allow(async_fn_in_trait)]
 pub trait QishuiLibraryIo: Send + Sync {

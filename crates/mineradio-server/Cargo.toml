@@ -12,7 +12,6 @@ axum = { workspace = true }
 tokio = { workspace = true, features = ["fs"] }
 # 仅用 `stream::unfold` 把文件分块包成 `Body::from_stream` 需要的流；不引新 crate。
 futures-util = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
 # 静态资源语义（MIME 表 / 弱 ETag / If-None-Match）搬在 core 里，server 只负责拼 HTTP。

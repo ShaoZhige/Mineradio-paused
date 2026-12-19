@@ -42,7 +42,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
-use crate::js::{js_number, js_string, js_stringify, js_trim, js_truthy, json_number};
+use crate::js::{js_number, js_string, js_trim, js_truthy, json_number};
 use crate::weather_radio::{
     build_weather_mood, fallback_weather_for_radio, open_meteo_weather_label, order_weather_songs,
     weather_radio_seed_queries, WEATHER_DEFAULT_LOCATION_NAME, WEATHER_DEFAULT_LOCATION_TIMEZONE,
@@ -572,11 +572,6 @@ pub fn weather_radio_failure(error: &str) -> Value {
     Value::Object(out)
 }
 
-/// 天气拿不到时的兜底（`buildWeatherRadio` 里那个 `try/catch`）。
-pub fn weather_radio_fallback_weather(params: &Value, error: &str, now_ms: f64) -> Value {
-    fallback_weather_for_radio(params, error, now_ms)
-}
-
 /// `Date.now()`。
 pub fn now_ms() -> f64 {
     SystemTime::now()
@@ -633,11 +628,6 @@ pub fn system_local_hour() -> i64 {
         .map(|duration| duration.as_secs())
         .unwrap_or(0);
     ((secs / 3600) % 24) as i64
-}
-
-/// 调试用：把参数对象序列化（回放失败时打日志）。
-pub fn debug_params(params: &Value) -> String {
-    js_stringify(params)
 }
 
 #[cfg(test)]

@@ -1075,12 +1075,6 @@ fn take_digits<'a>(text: &mut &'a str) -> &'a str {
     head
 }
 
-/// 仅供测试与文档引用：`%uXXXX` 里的代理项行为。
-#[doc(hidden)]
-pub fn expand_percent_u_for_docs(text: &str) -> String {
-    expand_percent_u(text)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

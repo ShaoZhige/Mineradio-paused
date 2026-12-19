@@ -29,12 +29,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Map, Value};
 
-/// 拉音频时的默认 UA（网易云认这个 referer 组合）。
-pub const DEFAULT_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 /// 超过这个长度的整曲分析会退化成抽样分段。
 pub const FULL_STREAM_QUALITY_LIMIT_SEC: f64 = 7200.0;
-/// 时长超过这个值就该走抽样分段，别整曲解码。
-pub const FULL_STREAM_LIMIT_SEC: f64 = 3300.0;
 
 /// `Math.max(0, Math.min(1, Number(v) || 0))`。
 pub fn clamp01(v: f64) -> f64 {

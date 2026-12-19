@@ -996,25 +996,6 @@ pub fn liked_playlist_card(profile: &Value, head: &Value) -> Value {
     })
 }
 
-/// 「Spotify 喜欢的歌曲」卡片：取不到时仍要给出可点的行，外加原因。
-pub fn liked_playlist_error_card(profile: &Value, detail: &Value) -> Value {
-    let mut card = liked_playlist_card(profile, &json!({ "cover": "", "total": 0 }));
-    let map = card.as_object_mut().expect("刚构造的对象");
-    map.insert(
-        "warning".into(),
-        field(detail, "message").cloned().unwrap_or(Value::Null),
-    );
-    map.insert(
-        "error".into(),
-        field(detail, "error").cloned().unwrap_or(Value::Null),
-    );
-    map.insert(
-        "message".into(),
-        field(detail, "message").cloned().unwrap_or(Value::Null),
-    );
-    card
-}
-
 /// `spotifyPlaylistCountsMissing`：一页里只要有一张带数，就不值得再补。
 pub fn playlist_counts_missing(playlists: &Value) -> bool {
     let Some(list) = playlists.as_array() else {

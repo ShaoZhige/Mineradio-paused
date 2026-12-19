@@ -34,8 +34,6 @@ use crate::server_common::{normalize_api_code, normalize_api_message};
 
 /// `NETEASE_LOGIN_INFO_CACHE_TTL_MS`（30 秒）。
 pub const LOGIN_INFO_CACHE_TTL_MS: f64 = 30.0 * 1000.0;
-/// `fetchNeteaseVipInfo` 里的 5 分钟缓存。
-pub const VIP_INFO_CACHE_TTL_MS: f64 = 5.0 * 60.0 * 1000.0;
 
 /// `login_status` 走的 URI（weapi）。
 pub const LOGIN_STATUS_URI: &str = "/api/w/nuser/account/get";
