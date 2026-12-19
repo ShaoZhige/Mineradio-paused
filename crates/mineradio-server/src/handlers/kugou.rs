@@ -79,10 +79,8 @@ pub(super) async fn kugou_login_cookie(state: &AppState, body: Option<&[u8]>) ->
         );
     };
     let io = ReqwestKugouIo { client };
-    // 会员历史要跨请求共享，所以整段编排持着锁跑（JS 是单线程，语义一致）。
-    let mut history = kugou_login::shared_history().lock().await;
-    let mut info = kugou_login::login_info(&io, &check.normalized, now_ms(), &mut *history).await;
-    drop(history);
+    // 会员历史跨请求共享；`_shared` 只在读写历史时短暂持锁，网络在锁外跑。
+    let mut info = kugou_login::login_info_shared(&io, &check.normalized, now_ms()).await;
     // `{ ...info, saved: true, partial: auth.loggedIn && !auth.playbackReady }`
     if let Value::Object(map) = &mut info {
         map.insert("saved".to_string(), Value::Bool(true));
@@ -104,9 +102,7 @@ pub(super) async fn kugou_login_status(state: &AppState) -> Response {
         );
     };
     let io = ReqwestKugouIo { client };
-    let mut history = kugou_login::shared_history().lock().await;
-    let info = kugou_login::login_info(&io, &cookie, now_ms(), &mut *history).await;
-    drop(history);
+    let info = kugou_login::login_info_shared(&io, &cookie, now_ms()).await;
     send_json(info, StatusCode::OK)
 }
 

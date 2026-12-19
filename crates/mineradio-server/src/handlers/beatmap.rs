@@ -53,11 +53,7 @@ pub(super) fn cuefield_feedback_file(state: &AppState) -> std::path::PathBuf {
 ///
 /// `pair` / `transition` 收到显式 `null` 时 JS 抛 V8 的 `TypeError`（文本随版本变），
 /// 这里回稳定的 `CUEFIELD_NULL_ARGUMENT`。行为（拒绝 null）一致，只有消息文本不同。
-pub(super) fn cuefield_feedback(
-    state: &AppState,
-    method: &Method,
-    body: Option<&[u8]>,
-) -> Response {
+fn cuefield_feedback_blocking(state: &AppState, method: &Method, body: Option<&[u8]>) -> Response {
     let file = cuefield_feedback_file(state);
     match *method {
         Method::GET => match mineradio_core::cuefield_feedback::read_feedback_stats(&file) {
@@ -136,7 +132,7 @@ impl mineradio_core::cuefield::mineradio_bridge::BeatMapCache for FileBeatMapCac
 /// 参数 clamp 在路由层（与 JS 逐字对齐）：`exitBias` 假值→`late`、
 /// `maxEntryTime` 按 `Number(x) || 32` 再夹到 [8,32]、`recentRecipes` 只留最后两条、
 /// 两个开关要求严格 `=== true`。缓存经 [`FileBeatMapCache`] 注入，编排本身不碰磁盘。
-pub(super) fn cuefield_transition(state: &AppState, body: Option<&[u8]>) -> Response {
+fn cuefield_transition_blocking(state: &AppState, body: Option<&[u8]>) -> Response {
     use mineradio_core::cuefield::mineradio_bridge::plan_cuefield_transition_from_cache;
     use mineradio_core::js::{js_number, js_string, js_truthy};
 
@@ -226,7 +222,7 @@ pub(super) fn cuefield_transition(state: &AppState, body: Option<&[u8]>) -> Resp
 /// 缓存文件不是合法 JSON 时，JS 把 `JSON.parse` 的 `SyntaxError.message` 原样塞进
 /// `reason`（文本随 V8 版本变），这里统一给 `BEAT_CACHE_READ_FAILED`。前端只把它当诊断
 /// 字符串用，不影响命中判定。
-pub(super) fn beatmap_cache(
+fn beatmap_cache_blocking(
     state: &AppState,
     method: &Method,
     query: &Map<String, Value>,
@@ -366,7 +362,7 @@ pub(super) fn beatmap_cache(
 /// 与 JS 一致：**没有方法守卫** —— 任何方法都回 200（路由表里 `guard: None`）。
 /// 与上面的 `beatmap_cache` 一样各自算一次 `beat_cache_dir` + `beat_cache_root_info`：
 /// 抽公共 helper 只省两行，多一层间接反而不值。
-pub(super) fn beatmap_cache_status(state: &AppState) -> Response {
+fn beatmap_cache_status_blocking(state: &AppState) -> Response {
     let platform = path_platform();
     let dir = beat_cache_dir(state, platform);
     let root = node_path_root(&dir, platform);
@@ -509,4 +505,59 @@ pub(super) async fn podcast_dj_beatmap(state: &AppState, query: &Map<String, Val
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
     }
+}
+
+/// 把同步文件 I/O 挪到 blocking 线程池（P3 性能项）。
+///
+/// `beatmap_cache` 的 GET/POST 会同步读写最多 ~8 MiB 的缓存文件，`cuefield_transition`
+/// 也会同步读节拍图缓存；直接在 async worker 里跑会把运行时线程占住整个磁盘 I/O 期间。
+/// 这里在进入 `spawn_blocking` 前把借用参数转成 owned（查询串很小；请求体最多 8 MiB，
+/// 仅 POST 时复制一次），同步实现本身完全不变，返回的 JSON/状态码逐字节一致。
+/// blocking 任务 panic（正常不可能）时回 `INTERNAL_ERROR` 500，而不是让请求悬空。
+async fn run_blocking<F>(work: F) -> Response
+where
+    F: FnOnce() -> Response + Send + 'static,
+{
+    match tokio::task::spawn_blocking(work).await {
+        Ok(response) => response,
+        Err(_) => send_json(
+            json!({ "ok": false, "error": "INTERNAL_ERROR" }),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+pub(super) async fn cuefield_feedback(
+    state: &AppState,
+    method: &Method,
+    body: Option<&[u8]>,
+) -> Response {
+    let state = state.clone();
+    let method = method.clone();
+    let body = body.map(|bytes| bytes.to_vec());
+    run_blocking(move || cuefield_feedback_blocking(&state, &method, body.as_deref())).await
+}
+
+pub(super) async fn cuefield_transition(state: &AppState, body: Option<&[u8]>) -> Response {
+    let state = state.clone();
+    let body = body.map(|bytes| bytes.to_vec());
+    run_blocking(move || cuefield_transition_blocking(&state, body.as_deref())).await
+}
+
+pub(super) async fn beatmap_cache(
+    state: &AppState,
+    method: &Method,
+    query: &Map<String, Value>,
+    body: Option<&[u8]>,
+) -> Response {
+    let state = state.clone();
+    let method = method.clone();
+    let query = query.clone();
+    let body = body.map(|bytes| bytes.to_vec());
+    run_blocking(move || beatmap_cache_blocking(&state, &method, &query, body.as_deref())).await
+}
+
+pub(super) async fn beatmap_cache_status(state: &AppState) -> Response {
+    let state = state.clone();
+    run_blocking(move || beatmap_cache_status_blocking(&state)).await
 }

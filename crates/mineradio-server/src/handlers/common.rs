@@ -1,5 +1,11 @@
 //! 各域 handler 共用的小工具：查询参数、时间、cookie 文件定位、JSON 头与 HTTP client。
 
+use std::collections::HashMap;
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::SystemTime;
+
 use crate::AppState;
 use axum::http::header;
 use axum::http::HeaderValue;
@@ -49,19 +55,94 @@ pub(super) fn data_file_with_env(
     user_data_file(state, file_name)
 }
 
+/// 凭据文件的读缓存：路径 → `(mtime, len)` 签名 + 上次读到的文本。
+///
+/// cookie / 令牌文件在每个相关请求里都会被读一次（有时一个请求读两三个），
+/// 文件通常只在登录/登出时变。这里把「读盘 + UTF-8 解码」换成「`metadata` 比对
+/// 签名，命中就复用上次内容」；文件被外部改写（登录、测试里直接 `fs::write`）
+/// 时 mtime/len 会变，下一次读即刷新，语义与逐请求重读一致。
+///
+/// 条目上限 64：路径来自固定的数据目录 + 少量环境变量覆盖，正常只有个位数；
+/// 超过就整体清空，避免异常调用方把内存撑大。
+const READ_CACHE_CAP: usize = 64;
+
+type FileSig = Option<(Option<SystemTime>, u64)>;
+
+struct ReadCacheEntry {
+    sig: FileSig,
+    text: Option<String>,
+}
+
+static READ_CACHE: Mutex<Option<HashMap<PathBuf, ReadCacheEntry>>> = Mutex::new(None);
+
+fn file_sig(path: &Path) -> FileSig {
+    std::fs::metadata(path)
+        .ok()
+        .map(|meta| (meta.modified().ok(), meta.len()))
+}
+
+/// 读文本文件（缓存）：不存在 / 读失败返回 `None`。
+pub(super) fn read_raw_file_cached(path: &Path) -> Option<String> {
+    let sig = file_sig(path);
+    {
+        let guard = READ_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = guard.as_ref().and_then(|cache| cache.get(path)) {
+            if entry.sig == sig {
+                return entry.text.clone();
+            }
+        }
+    }
+    // 先取签名再读内容：读的瞬间文件若又被改写，下一请求会看到新签名并重读。
+    // 读盘期间不持全局锁（避免一个慢盘读挡住其它 cookie 读取）。
+    let text = if sig.is_some() {
+        std::fs::read_to_string(path).ok()
+    } else {
+        None
+    };
+    let mut guard = READ_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cache = guard.get_or_insert_with(HashMap::new);
+    if cache.len() >= READ_CACHE_CAP {
+        cache.clear();
+    }
+    cache.insert(
+        path.to_path_buf(),
+        ReadCacheEntry {
+            sig,
+            text: text.clone(),
+        },
+    );
+    text
+}
+
+fn invalidate_read_cache(path: &Path) {
+    if let Ok(mut guard) = READ_CACHE.lock() {
+        if let Some(cache) = guard.as_mut() {
+            cache.remove(path);
+        }
+    }
+}
+
 /// 读一个文本凭据文件并去掉首尾空白；缺文件 / 读失败 / 空文件都返回空串。
-pub(super) fn read_trimmed_file(path: &std::path::Path) -> String {
-    std::fs::read_to_string(path)
+pub(super) fn read_trimmed_file(path: &Path) -> String {
+    read_raw_file_cached(path)
         .map(|text| text.trim().to_string())
         .unwrap_or_default()
 }
 
 /// 写文本凭据文件：先建父目录；失败吞掉（JS 的 `save*Cookie` 也吞异常）。
-pub(super) fn write_text_file(path: &std::path::Path, text: &str) {
+///
+/// 写完立即让该路径的读缓存失效：同长度的快速覆写即使 mtime 撞了粒度，
+/// 也不会让紧随其后的请求读到旧 cookie。
+pub(super) fn write_text_file(path: &Path, text: &str) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     let _ = std::fs::write(path, text);
+    invalidate_read_cache(path);
 }
 
 /// `query.mid || query.id` 这类「取第一个非空」的语义。
@@ -212,4 +293,39 @@ pub(super) fn parse_json_or_form(bytes: &[u8]) -> Value {
         out.insert(key.into_owned(), Value::String(value.into_owned()));
     }
     Value::Object(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_trimmed_file_cache_tracks_rewrites_and_writes() {
+        let dir = std::env::temp_dir().join(format!(
+            "mineradio-cookie-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cookie.txt");
+        // 文件不存在 → 空串（并记下 None 签名）；文件出现后必须重读。
+        assert_eq!(read_trimmed_file(&path), "");
+        std::fs::write(&path, "  MUSIC_U=first  ").unwrap();
+        assert_eq!(read_trimmed_file(&path), "MUSIC_U=first");
+        // 外部改写（长度变化 → 签名失配）自动重读。
+        std::fs::write(&path, "MUSIC_U=external-rewrite-longer").unwrap();
+        assert_eq!(read_trimmed_file(&path), "MUSIC_U=external-rewrite-longer");
+        // 进程内同长度覆盖：write_text_file 成功即失效缓存，下一次读到新值。
+        write_text_file(&path, "MUSIC_U=second");
+        assert_eq!(read_trimmed_file(&path), "MUSIC_U=second");
+        write_text_file(&path, "MUSIC_U=third!");
+        assert_eq!(read_trimmed_file(&path), "MUSIC_U=third!");
+        // 删除后不能读回缓存里的旧 cookie。
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(read_trimmed_file(&path), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

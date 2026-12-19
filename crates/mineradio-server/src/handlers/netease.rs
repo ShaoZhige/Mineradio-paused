@@ -1257,11 +1257,9 @@ pub(super) async fn netease_search(state: &AppState, query: &Map<String, Value>)
     let mut params = SearchParams::from_query(query, DESKTOP_CHROME_UA.to_string());
     // `handleSearch` 的 cookie 来自 `userCookie`：读 `.cookie`（只读）。
     let cookie_file = cookie_path(state);
-    if let Ok(text) = std::fs::read_to_string(&cookie_file) {
-        let trimmed = text.trim();
-        if !trimmed.is_empty() {
-            params.cookie = Value::String(trimmed.to_string());
-        }
+    let trimmed = read_trimmed_file(&cookie_file);
+    if !trimmed.is_empty() {
+        params.cookie = Value::String(trimmed);
     }
 
     let io = ReqwestNeteaseIo { client };

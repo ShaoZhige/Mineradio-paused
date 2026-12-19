@@ -2317,6 +2317,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "futures-util",
  "mineradio-core",
  "mineradio-http",
  "mineradio-log",

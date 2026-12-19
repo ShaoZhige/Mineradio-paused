@@ -331,6 +331,48 @@ async fn head_has_length_but_no_body() {
 }
 
 #[tokio::test]
+async fn large_static_file_streams_intact_with_length_and_etag() {
+    let dir = fixture_dir();
+    let handle = start_with_port(0, dir.clone()).await.unwrap();
+    let port = handle.addr.port();
+    let host = format!("127.0.0.1:{port}");
+
+    // 远大于单块（256 KiB），且不是块大小的整数倍：覆盖多块 + 尾块。
+    let expected: Vec<u8> = (0..300_000u32)
+        .map(|i| (i.wrapping_mul(31) ^ (i >> 8)) as u8)
+        .collect();
+    std::fs::write(dir.join("big.bin"), &expected).unwrap();
+
+    let (status, headers, body) = request(port, &host, "/big.bin", &[]).await;
+    assert_eq!(status, 200);
+    assert_eq!(body.len(), expected.len());
+    assert!(body == expected, "流式回读的内容必须逐字节一致");
+    assert_eq!(
+        header_of(&headers, "content-length").as_deref(),
+        Some(expected.len().to_string().as_str()),
+        "流式响应仍要带实体长度"
+    );
+    let etag = header_of(&headers, "etag").expect("应带 ETag");
+
+    // 条件请求仍命中 304，且不带实体。
+    let (status, _, body) = request(port, &host, "/big.bin", &[("if-none-match", &etag)]).await;
+    assert_eq!(status, 304);
+    assert!(body.is_empty(), "304 不能带实体");
+
+    // HEAD 不发实体，但 Content-Length 仍是完整实体长度。
+    let (status, headers, body) = request(port, &host, "/big.bin", &[(":head", "")]).await;
+    assert_eq!(status, 200);
+    assert!(body.is_empty(), "HEAD 不应带实体");
+    assert_eq!(
+        header_of(&headers, "content-length").as_deref(),
+        Some(expected.len().to_string().as_str())
+    );
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn rejects_bad_host_and_guards_internal_token() {
     let dir = fixture_dir();
     let handle = start_with_port(0, dir.clone()).await.unwrap();

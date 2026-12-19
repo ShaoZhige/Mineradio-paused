@@ -83,13 +83,58 @@ const LOGIN_EASTER_EGG_GATE_VERSION_ENV_NAME: &str = "MINERADIO_LOGIN_EASTER_EGG
 ///
 /// 文件读失败按「拒绝」处理（与 JS 的 `catch => false` 一致）；文件为 `None`
 /// （未配置）时恒放行，且**不读盘**。
+///
+/// 配置了门文件时，每个 `/api` 请求原本都要 `read_to_string` + 解析一遍 JSON。
+/// 这里按「路径 + 版本 + mtime + 文件大小」做签名缓存：文件未变直接复用上次的
+/// 判定结果（只多一次 `metadata`），文件一变（或消失/出现）签名不同即重读重算，
+/// 行为与逐请求重读一致。门锁状态是外部进程写的，不能只靠进程内失效。
 pub(crate) fn gate_unlocked(file: Option<&std::path::Path>, version: &str) -> bool {
     let Some(path) = file else {
         return login_easter_egg_gate_unlocked("", None, version);
     };
-    let text = std::fs::read_to_string(path).ok();
-    login_easter_egg_gate_unlocked(&path.to_string_lossy(), text.as_deref(), version)
+    // 读失败（不存在/无权限）记为 `None` 签名；文件出现或恢复后签名会变。
+    let sig = std::fs::metadata(path)
+        .ok()
+        .map(|meta| (meta.modified().ok(), meta.len()));
+    let cache = GATE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(cached) = cache.as_ref() {
+        if cached.path == path && cached.version == version && cached.sig == sig {
+            return cached.unlocked;
+        }
+    }
+    // 读盘 + 解析期间不持锁：只让同路径/同版本/同签名的命中走快路径。
+    drop(cache);
+    let text = if sig.is_some() {
+        std::fs::read_to_string(path).ok()
+    } else {
+        None
+    };
+    let unlocked =
+        login_easter_egg_gate_unlocked(&path.to_string_lossy(), text.as_deref(), version);
+    let mut cache = GATE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *cache = Some(GateCache {
+        path: path.to_path_buf(),
+        version: version.to_string(),
+        sig,
+        unlocked,
+    });
+    unlocked
 }
+
+/// [`gate_unlocked`] 的缓存项：门文件路径、门版本、文件签名与上次判定。
+struct GateCache {
+    path: std::path::PathBuf,
+    version: String,
+    /// `(mtime, len)`；`None` 表示 `metadata` 失败（文件不存在/无权限）。
+    sig: Option<(Option<std::time::SystemTime>, u64)>,
+    unlocked: bool,
+}
+
+static GATE_CACHE: std::sync::Mutex<Option<GateCache>> = std::sync::Mutex::new(None);
 
 /// [`JSON_HEADERS`] 的键全小写版本 —— `HeaderName` 只接受小写字面量，而 `JSON_HEADERS`
 /// 里的键是给人看的（`Content-Type`）。两边的对应关系由单测钉住。
@@ -270,5 +315,46 @@ mod tests {
         );
         assert_eq!(res.headers().get(header::PRAGMA).unwrap(), "no-cache");
         assert_eq!(res.headers().get(header::EXPIRES).unwrap(), "0");
+    }
+
+    #[test]
+    fn gate_unlocked_refreshes_when_file_signature_changes() {
+        let dir = std::env::temp_dir().join(format!(
+            "mineradio-gate-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("gate.json");
+        let version = LOGIN_EASTER_EGG_GATE_VERSION;
+        let unlocked_body = format!(
+            r#"{{"gateVersion":"{version}","cookieResetVersion":"{version}","resetComplete":true,"unlocked":true}}"#
+        );
+        let locked_body = format!(
+            r#"{{"gateVersion":"{version}","cookieResetVersion":"{version}","resetComplete":true,"unlocked":false}}"#
+        );
+
+        // 文件不存在 → 拒绝（与逐请求重读的语义一致）。
+        assert!(!gate_unlocked(Some(&path), version));
+        // 写入未解锁内容（长度与解锁内容只差 1 字节）→ 仍拒绝。
+        std::fs::write(&path, &locked_body).unwrap();
+        assert!(!gate_unlocked(Some(&path), version));
+        // 原地改成解锁内容 → 签名变化，必须刷新为放行。
+        std::fs::write(&path, &unlocked_body).unwrap();
+        assert!(gate_unlocked(Some(&path), version));
+        // 同样的内容、同样的签名 → 命中缓存仍然是放行。
+        assert!(gate_unlocked(Some(&path), version));
+        // 改回解锁态但版本不符 → 版本参与缓存键，必须重新判定为拒绝。
+        std::fs::write(&path, &unlocked_body).unwrap();
+        assert!(!gate_unlocked(Some(&path), "other-version"));
+        assert!(gate_unlocked(Some(&path), version));
+        // 删掉门文件 → metadata 失败，签名变化，回到拒绝。
+        std::fs::remove_file(&path).unwrap();
+        assert!(!gate_unlocked(Some(&path), version));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

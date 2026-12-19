@@ -53,7 +53,7 @@ pub(super) fn read_qishui_token(state: &AppState) -> (String, String) {
         }
     }
     let file = qishui_token_path(state);
-    let Ok(raw) = std::fs::read_to_string(&file) else {
+    let Some(raw) = read_raw_file_cached(&file) else {
         return (String::new(), String::new());
     };
     let trimmed = raw.trim();

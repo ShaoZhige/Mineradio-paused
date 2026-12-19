@@ -37,11 +37,10 @@ pub(super) const DJ_BEATMAP_TIMEOUT_MS: u64 = 300_000;
 
 /// `dj_pipeline::AudioIo` 的 reqwest 实现。
 ///
-/// 与 JS 的差别只有一处：JS 用 `resp.body.getReader()` 流式喂解码器，这里
-/// [`HttpClient::request_bytes`] 会把整份音频一次性读进内存，再按 64 KiB 切成「块」交给
-/// 编排层（`decode.chunks` 这个调试字段因此与 Node 的流块数同量级）。
-/// 一首 2 小时 128 kbps 的播客约 115 MB —— 与 `/api/audio` 那条整段缓冲同一笔账，
-/// 流式改造留到 P4 的音频链路专项。
+/// `fetch` 走 [`HttpClient::request_stream`] 边收边切 64 KiB 块：不再先把整份音频读进
+/// 一个 `Vec` 再复制成块数组（一首 2 小时 128 kbps 的播客约 115 MB，旧路径峰值约 2 倍）。
+/// 输出仍是 `Vec<Vec<u8>>`（`dj_pipeline::FetchedAudio` 的形状），切块边界与
+/// `.chunks(64 KiB)` 完全一致，`decode.chunks` 调试字段语义不变。
 pub(super) struct ReqwestAudioIo<'a> {
     pub(super) client: &'a HttpClient,
 }
@@ -79,17 +78,40 @@ impl mineradio_core::dj_pipeline::AudioIo for ReqwestAudioIo<'_> {
         user_agent: Option<&str>,
         range: Option<&str>,
     ) -> Result<mineradio_core::dj_pipeline::FetchedAudio, String> {
+        use futures_util::StreamExt;
+        const CHUNK: usize = 64 * 1024;
+
         let request = self.request(user_agent, range);
-        let raw = self
+        let mut raw = self
             .client
-            .request_bytes(url, &request)
+            .request_stream(url, &request)
             .await
             .map_err(|error| error.message())?;
-        let body = raw.body;
-        let chunks = body
-            .chunks(64 * 1024)
-            .map(|chunk| chunk.to_vec())
-            .collect::<Vec<_>>();
+        // 单缓冲累积：`pending` 里只留不足一块的尾巴，凑满 64 KiB 就切出一块。
+        // 上游一次给的 `Bytes` 若已 ≥ 一块，直接按块切走，不再经 `pending` 复制。
+        let mut chunks: Vec<Vec<u8>> = Vec::new();
+        let mut pending: Vec<u8> = Vec::with_capacity(CHUNK + 8 * 1024);
+        while let Some(item) = raw.stream.next().await {
+            let bytes = item.map_err(|error| error.message())?;
+            let mut slice: &[u8] = &bytes;
+            while !slice.is_empty() {
+                if pending.is_empty() && slice.len() >= CHUNK {
+                    chunks.push(slice[..CHUNK].to_vec());
+                    slice = &slice[CHUNK..];
+                    continue;
+                }
+                let take = (CHUNK - pending.len()).min(slice.len());
+                pending.extend_from_slice(&slice[..take]);
+                slice = &slice[take..];
+                if pending.len() == CHUNK {
+                    chunks.push(std::mem::take(&mut pending));
+                    pending.reserve(CHUNK + 8 * 1024);
+                }
+            }
+        }
+        if !pending.is_empty() {
+            chunks.push(pending);
+        }
         Ok(mineradio_core::dj_pipeline::FetchedAudio {
             status: raw.status,
             // JS 判的是 `resp.body` 存不存在：只有 204 / 205 这类「规范上不许带体」的
@@ -294,22 +316,36 @@ pub(super) async fn decrypted_audio_payload(
     Ok(payload)
 }
 
+/// `Bytes::from_owner` 的所有者适配：`Arc<Vec<u8>>` 自身没有 `AsRef<[u8]>`，
+/// 这里借一层薄包装让响应体与缓存共享同一份解密字节（不复制）。
+struct SharedAudioBytes(std::sync::Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for SharedAudioBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
 /// `sendAudioBuffer`：按 [`audio_range_plan`] 切 buffer 并铺响应头（416 只有 Content-Range）。
 pub(super) fn send_audio_buffer(payload: CachedDecryptedAudio, range: &str) -> Response {
     let total = payload.buffer.len();
     let plan = audio_range_plan(total, range, &payload.content_type);
     let status = StatusCode::from_u16(plan["status"].as_u64().unwrap_or(200) as u16)
         .unwrap_or(StatusCode::OK);
-    let body = match (
+    // 命中缓存时 `payload.buffer` 是 `Arc<Vec<u8>>`（最大 96 MB）：旧实现在 200 分支
+    // `buffer.as_ref().clone()` 会把整段再复制一遍。`Bytes::from_owner` 直接接管
+    // Arc 的共享所有权（零拷贝），206 分支再对同一份 `Bytes` 切区间。
+    let body: axum::body::Bytes = match (
         status.as_u16(),
         plan["start"].as_u64(),
         plan["end"].as_u64(),
     ) {
         (206, Some(start), Some(end)) if (end as usize) < total => {
-            payload.buffer[start as usize..=end as usize].to_vec()
+            axum::body::Bytes::from_owner(SharedAudioBytes(payload.buffer.clone()))
+                .slice(start as usize..=end as usize)
         }
-        (200, _, _) => payload.buffer.as_ref().clone(),
-        _ => Vec::new(),
+        (200, _, _) => axum::body::Bytes::from_owner(SharedAudioBytes(payload.buffer.clone())),
+        _ => axum::body::Bytes::new(),
     };
     let mut res = (status, body).into_response();
     if let Some(headers) = plan["headers"].as_object() {
@@ -323,4 +359,64 @@ pub(super) fn send_audio_buffer(payload: CachedDecryptedAudio, range: &str) -> R
         }
     }
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::StreamExt;
+
+    fn payload(bytes: &[u8]) -> CachedDecryptedAudio {
+        CachedDecryptedAudio {
+            buffer: std::sync::Arc::new(bytes.to_vec()),
+            content_type: "audio/mpeg".to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn send_audio_buffer_shares_cache_bytes_without_copying() {
+        let data: Vec<u8> = (0..32u8).collect();
+
+        // 200 整段：响应体与缓存 `Arc` 是同一块内存（零拷贝），头保持不变。
+        let p = payload(&data);
+        let arc = p.buffer.clone();
+        let res = send_audio_buffer(p, "");
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()["content-type"], "audio/mpeg");
+        assert_eq!(res.headers()["accept-ranges"], "bytes");
+        let chunk = res
+            .into_body()
+            .into_data_stream()
+            .next()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&chunk[..], &data[..]);
+        assert_eq!(chunk.as_ptr(), arc.as_ptr());
+
+        // 206：同一块内存上的切片（指针 = 缓存基址 + start）。
+        let p = payload(&data);
+        let arc = p.buffer.clone();
+        let res = send_audio_buffer(p, "bytes=4-9");
+        assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(res.headers()["content-range"], "bytes 4-9/32");
+        let chunk = res
+            .into_body()
+            .into_data_stream()
+            .next()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&chunk[..], &data[4..=9]);
+        assert_eq!(chunk.as_ptr() as usize, arc.as_ptr() as usize + 4);
+
+        // 416：空 body + `bytes */total`。
+        let res = send_audio_buffer(payload(&data), "bytes=100-200");
+        assert_eq!(res.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(res.headers()["content-range"], "bytes */32");
+        let rest = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(rest.is_empty());
+    }
 }

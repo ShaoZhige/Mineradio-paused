@@ -17,7 +17,9 @@
 //! 3. **写盘是"临时文件 + rename"**：`writeJsonFile` 就是这么做的，避免掉电写出半个 JSON。
 //!    权限用 0600（Unix）/ 默认 ACL（Windows），与凭据文件的既有待遇一致。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -138,11 +140,41 @@ pub fn config_candidates(env: &Value, root: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// 读一个 JSON 凭据文件。
+/// 凭据文件读缓存（P3 性能项）。
 ///
-/// `Ok(None)` 表示"文件不在，或是一份读不出来的 `MR1` 信封"。**不把信封当错误**：
-/// 调用方看到的语义就是"这里没有可用配置"，与文件不存在完全一样。
-pub fn read_json_credential(path: &Path) -> Option<Value> {
+/// 一次 Spotify Web API 请求里，`spotify_status_value` → `get_config`（配置候选 3 条 + 令牌）
+/// → `read_stored_token` → `spotify_web_context` 的 scope 读取 → `SpotifyWebApi::access_token`
+/// 会把同一份 `.spotify-token.json` 读并解析 4 次、`.spotify-credentials.json` 读 1 次
+/// （候选路径每个还各试一次）。这里按 `(mtime, size)` 签名缓存**已解析**的结果：
+/// 签名不变直接复用；文件被外部改写、删除或新建时签名变化会自动重读。
+///
+/// 进程内写路径（[`write_json_file`] / [`clear_token`]）另做显式失效，覆盖"同一时钟粒度内
+/// 同长度覆盖"的极端情况。对外语义不变：损坏 / `MR1` 信封仍然得到 `None`。
+const CREDENTIAL_CACHE_CAP: usize = 64;
+
+struct CredentialCacheEntry {
+    sig: Option<(Option<SystemTime>, u64)>,
+    value: Option<Value>,
+}
+
+static CREDENTIAL_CACHE: Mutex<Option<HashMap<PathBuf, CredentialCacheEntry>>> = Mutex::new(None);
+
+fn credential_signature(path: &Path) -> Option<(Option<SystemTime>, u64)> {
+    std::fs::metadata(path)
+        .ok()
+        .map(|meta| (meta.modified().ok(), meta.len()))
+}
+
+fn invalidate_credential_cache(path: &Path) {
+    let mut cache = CREDENTIAL_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(entries) = cache.as_mut() {
+        entries.remove(path);
+    }
+}
+
+fn read_json_credential_uncached(path: &Path) -> Option<Value> {
     let text = std::fs::read_to_string(path).ok()?;
     let text = text.trim_start_matches('\u{feff}').trim();
     if text.is_empty() {
@@ -157,6 +189,43 @@ pub fn read_json_credential(path: &Path) -> Option<Value> {
         return None;
     }
     None
+}
+
+/// 读一个 JSON 凭据文件。
+///
+/// `Ok(None)` 表示"文件不在，或是一份读不出来的 `MR1` 信封"。**不把信封当错误**：
+/// 调用方看到的语义就是"这里没有可用配置"，与文件不存在完全一样。
+///
+/// 走 `(mtime, size)` 签名缓存（见 [`CREDENTIAL_CACHE`]）：文件未变时只花一次 `metadata`
+/// 加一次 `Value` clone，不再重复 open/read/parse；文件一变签名即失配并重读。
+pub fn read_json_credential(path: &Path) -> Option<Value> {
+    let sig = credential_signature(path);
+    {
+        let cache = CREDENTIAL_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = cache.as_ref().and_then(|entries| entries.get(path)) {
+            if entry.sig == sig {
+                return entry.value.clone();
+            }
+        }
+    }
+    let value = read_json_credential_uncached(path);
+    let mut cache = CREDENTIAL_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let entries = cache.get_or_insert_with(HashMap::new);
+    if entries.len() >= CREDENTIAL_CACHE_CAP {
+        entries.clear();
+    }
+    entries.insert(
+        path.to_path_buf(),
+        CredentialCacheEntry {
+            sig,
+            value: value.clone(),
+        },
+    );
+    value
 }
 
 /// `readSpotifyFileConfig()`：逐个候选读，第一个"有内容"的胜出。
@@ -216,6 +285,9 @@ pub fn write_json_file(path: &Path, payload: &Value) -> std::io::Result<()> {
     std::fs::write(&tmp, text.as_bytes())?;
     let _ = restrict_permissions(&tmp);
     std::fs::rename(&tmp, path)?;
+    // 同长度覆盖在同一时钟粒度内可能得到相同的 (mtime, size)；写成功后显式失效，
+    // 下一次读取一定重新解析（而不是等到 mtime 跳到下一个刻度）。
+    invalidate_credential_cache(path);
     Ok(())
 }
 
@@ -600,6 +672,7 @@ pub fn clear_token(env: &Value, root: &Path) -> Value {
     if file.exists() {
         let _ = std::fs::remove_file(&file);
     }
+    invalidate_credential_cache(&file);
     json!({ "ok": true, "provider": "spotify", "loggedIn": false })
 }
 
@@ -882,6 +955,44 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().contains(".mr1-backup-"))
             .collect();
         assert_eq!(backups.len(), 1, "覆盖信封前必须留一份副本");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn credential_cache_follows_rewrites_and_clear_token() {
+        let root = temp_root("cred-cache");
+        let env = json!({});
+        let token_file = token_path(&env, &root);
+        std::fs::write(&token_file, "{\"accessToken\":\"token-one\"}").expect("写令牌");
+        assert_eq!(
+            read_stored_token(&env, &root)["accessToken"],
+            json!("token-one")
+        );
+        // 第二次读命中缓存，值不变。
+        assert_eq!(
+            read_stored_token(&env, &root)["accessToken"],
+            json!("token-one")
+        );
+
+        // 进程内同长度覆盖：write_json_file 成功后显式失效缓存。
+        write_json_file(&token_file, &json!({ "accessToken": "token-two" })).expect("覆盖令牌");
+        assert_eq!(
+            read_stored_token(&env, &root)["accessToken"],
+            json!("token-two")
+        );
+
+        // 外部改写（size 变化）：签名失配，自动重读。
+        std::fs::write(&token_file, "{\"accessToken\":\"token-external-longer\"}")
+            .expect("外部改写");
+        assert_eq!(
+            read_stored_token(&env, &root)["accessToken"],
+            json!("token-external-longer")
+        );
+
+        // 删除后不能读回缓存里的旧令牌。
+        clear_token(&env, &root);
+        assert_eq!(read_stored_token(&env, &root)["accessToken"], json!(""));
+        assert_eq!(read_stored_token(&env, &root)["invalid"], Value::Null);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

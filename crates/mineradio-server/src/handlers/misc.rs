@@ -39,9 +39,7 @@ use serde_json::Value;
 ///
 /// 表在 [`mineradio_core::platform_capabilities`]（10 条回放钉着），这里只补当前汽水登录态。
 pub(super) fn platform_capabilities(state: &AppState) -> Response {
-    let qishui_cookie = std::fs::read_to_string(qishui_cookie_path(state))
-        .map(|text| text.trim().to_string())
-        .unwrap_or_default();
+    let qishui_cookie = read_trimmed_file(&qishui_cookie_path(state));
     send_json(
         platform_capabilities_body(api_has_login_cookie(&qishui_cookie)),
         StatusCode::OK,
@@ -529,9 +527,7 @@ impl mineradio_core::listen_report::ListenReportIo for ReqwestListenReportIo<'_>
 pub(super) async fn listen_report(state: &AppState, body: Option<&[u8]>) -> Response {
     let payload = mineradio_core::request_body::parse_request_body(body);
     let netease_cookie = read_cookie(state);
-    let qishui_cookie = std::fs::read_to_string(qishui_cookie_path(state))
-        .map(|text| text.trim().to_string())
-        .unwrap_or_default();
+    let qishui_cookie = read_trimmed_file(&qishui_cookie_path(state));
     let io = ReqwestListenReportIo {
         state,
         client: state.http.as_deref(),

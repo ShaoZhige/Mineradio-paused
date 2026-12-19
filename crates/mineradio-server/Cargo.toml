@@ -8,7 +8,10 @@ description = "Mineradio 的本地 HTTP 服务：静态托管 public/ + /api + /
 
 [dependencies]
 axum = { workspace = true }
-tokio = { workspace = true }
+# `fs` 供静态资源流式读取（`tokio::fs::File` + `AsyncReadExt`）；workspace 默认不含该 feature。
+tokio = { workspace = true, features = ["fs"] }
+# 仅用 `stream::unfold` 把文件分块包成 `Body::from_stream` 需要的流；不引新 crate。
+futures-util = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
