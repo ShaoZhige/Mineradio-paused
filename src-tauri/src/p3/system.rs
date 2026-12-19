@@ -18,9 +18,11 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
+
+use crate::storage::cache_settings_root;
+use crate::util::{js_number, js_string_or, js_string_or_empty, now_ms};
 
 use windows::core::{s, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
@@ -83,13 +85,6 @@ const STATUS_PRIVILEGE_NOT_HELD: i32 = -1_073_741_727; // 0xC0000061
 // 通用小工具
 // ===========================================================================
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -104,66 +99,6 @@ fn path_text(path: &Path) -> String {
 
 fn resolve_path(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
-fn user_data_dir() -> PathBuf {
-    crate::locate_user_data_dir().unwrap_or_else(std::env::temp_dir)
-}
-
-/// 把 JSON 值按 JS `Number(...)` 的语义转成 f64。
-fn js_number(value: &Value) -> f64 {
-    match value {
-        Value::Number(number) => number.as_f64().unwrap_or(f64::NAN),
-        Value::String(text) => {
-            let trimmed = text.trim();
-            if trimmed.is_empty() {
-                0.0
-            } else {
-                trimmed.parse::<f64>().unwrap_or(f64::NAN)
-            }
-        }
-        Value::Bool(true) => 1.0,
-        Value::Bool(false) => 0.0,
-        Value::Null => 0.0,
-        _ => f64::NAN,
-    }
-}
-
-/// 复刻 `String(x || '')` 对常见标量的行为（剪贴板写入用）。
-fn js_string_or_empty(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Number(number) => {
-            let float = number.as_f64().unwrap_or(0.0);
-            if float == 0.0 {
-                String::new()
-            } else {
-                number.to_string()
-            }
-        }
-        Value::Bool(true) => "true".to_string(),
-        Value::Bool(false) => String::new(),
-        Value::Null => String::new(),
-        Value::Array(items) => items
-            .iter()
-            .map(js_string_or_empty)
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_string(),
-    }
-}
-
-/// 复刻 `String(x || fallback)`（空串也走 fallback）。
-fn js_string_or(value: &Value, fallback: &str) -> String {
-    let text = match value {
-        Value::Array(_) | Value::Object(_) => js_string_or_empty(value),
-        other => js_string_or_empty(other),
-    };
-    if text.is_empty() {
-        fallback.to_string()
-    } else {
-        text
-    }
 }
 
 fn option_or<'a>(value: Option<&'a Value>, fallback: &'a Value) -> &'a Value {
@@ -233,22 +168,7 @@ fn chromium_session_path(settings: &CacheSettings) -> PathBuf {
 }
 
 fn read_cache_settings(user_data: &Path) -> CacheSettings {
-    let fallback = default_cache_root(user_data);
-    let file = user_data.join(CACHE_SETTINGS_FILE);
-    let raw = match fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(_) => return CacheSettings::from_root(fallback),
-    };
-    let parsed: Value = match serde_json::from_str(&raw) {
-        Ok(value) => value,
-        Err(_) => return CacheSettings::from_root(fallback),
-    };
-    let root_text = parsed
-        .get("rootPath")
-        .map(js_string_or_empty)
-        .unwrap_or_default();
-    let root = normalize_cache_root(&root_text, &fallback);
-    CacheSettings::from_root(root)
+    CacheSettings::from_root(cache_settings_root(user_data))
 }
 
 fn ensure_cache_dirs(settings: CacheSettings, user_data: &Path) -> CacheSettings {
@@ -284,19 +204,11 @@ fn ensure_cache_dirs(settings: CacheSettings, user_data: &Path) -> CacheSettings
 
 fn write_cache_settings(user_data: &Path, root: &Path) -> Result<(), String> {
     let file = user_data.join(CACHE_SETTINGS_FILE);
-    let parent = file
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| user_data.to_path_buf());
-    fs::create_dir_all(&parent).map_err(|error| error.to_string())?;
     let payload = json!({
         "version": 1,
         "rootPath": path_text(root),
     });
-    let text = serde_json::to_string_pretty(&payload).map_err(|error| error.to_string())?;
-    let temporary = PathBuf::from(format!("{}.tmp", file.to_string_lossy()));
-    fs::write(&temporary, text.as_bytes()).map_err(|error| error.to_string())?;
-    fs::rename(&temporary, &file).map_err(|error| error.to_string())
+    crate::storage::write_json_atomic(&file, &payload).map_err(|error| error.to_string())
 }
 
 fn cache_paths_for(user_data: &Path) -> CachePaths {
@@ -504,7 +416,7 @@ fn normalize_mask(mask: Option<&Value>) -> u32 {
     let Some(value) = mask else {
         return MEMORY_MASK_DEFAULT;
     };
-    let number = js_number(value);
+    let number = js_number(Some(value));
     if !number.is_finite() || number <= 0.0 {
         return MEMORY_MASK_DEFAULT;
     }
@@ -535,7 +447,7 @@ fn normalize_memory_state(
     };
 
     let interval_raw = match payload.get("intervalMin") {
-        Some(value) if !value.is_null() => js_number(value),
+        Some(value) if !value.is_null() => js_number(Some(value)),
         _ => previous.interval_min as f64,
     };
     let interval_base = if !interval_raw.is_finite() || interval_raw == 0.0 {
@@ -546,7 +458,7 @@ fn normalize_memory_state(
     let interval_min = (interval_base.round() as i64).clamp(5, 180) as u32;
 
     let threshold_raw = match payload.get("thresholdPercent") {
-        Some(value) if !value.is_null() => js_number(value),
+        Some(value) if !value.is_null() => js_number(Some(value)),
         _ => previous.threshold_percent as f64,
     };
     let threshold_base = if !threshold_raw.is_finite() || threshold_raw == 0.0 {
@@ -1238,7 +1150,7 @@ fn sanitize_log_value(value: &Value, depth: usize) -> Value {
 }
 
 fn renderer_log_path() -> PathBuf {
-    user_data_dir().join("renderer.log")
+    crate::storage::data_root_or_temp().join("renderer.log")
 }
 
 fn append_renderer_log(line: &str) {
@@ -1868,14 +1780,14 @@ fn gm_delete_root(root_subkey: &str) {
 /// channel: mineradio-cache-get-settings
 #[tauri::command]
 pub fn get_cache_settings() -> Value {
-    let user_data = user_data_dir();
+    let user_data = crate::storage::data_root_or_temp();
     cache_snapshot(&user_data)
 }
 
 /// channel: mineradio-cache-set-settings（JS 传入 `{rootPath}`）
 #[tauri::command]
 pub fn set_cache_settings(root_path: Option<Value>) -> Value {
-    let user_data = user_data_dir();
+    let user_data = crate::storage::data_root_or_temp();
     let root = root_path
         .as_ref()
         .map(js_string_or_empty)
@@ -2088,7 +2000,7 @@ pub fn get_windows_game_mode_status() -> Value {
 #[tauri::command]
 pub fn enable_windows_game_mode() -> Value {
     let exec_path = current_exec_path();
-    let user_data = user_data_dir();
+    let user_data = crate::storage::data_root_or_temp();
     gm_enable(GAME_STORE_ROOT, &exec_path, &user_data)
 }
 
@@ -2096,7 +2008,7 @@ pub fn enable_windows_game_mode() -> Value {
 #[tauri::command]
 pub fn disable_windows_game_mode() -> Value {
     let exec_path = current_exec_path();
-    let user_data = user_data_dir();
+    let user_data = crate::storage::data_root_or_temp();
     gm_disable(GAME_STORE_ROOT, &exec_path, &user_data)
 }
 

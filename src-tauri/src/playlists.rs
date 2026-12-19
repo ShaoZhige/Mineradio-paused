@@ -15,16 +15,20 @@
 //! - 内存里保留一份 `Mutex<Vec<Map>>`，等价于 JS 的 `this.playlists`；同进程内的变更
 //!   由 `mutation` 锁串行化，跨进程并发写不做隔离（JS 版同样只靠进程内串行化）。
 //! - Electron 在 `page()` 里会按 `localFileId` 回查本地曲库、刷新 `localUrl`/`cover`
-//!   （`resolveBuiltInPlaylistLocalTracks`）。本地曲库还没进 Tauri，这里跳过该步：
-//!   带 local provider 的曲目会保留导入时刻的快照 URL，直到本地曲库搬完。
+//!   （`resolveBuiltInPlaylistLocalTracks`）。Tauri 版本地曲库已由 `p3::files` 接管，
+//!   但歌单页目前仍跳过回查：带 local provider 的曲目会保留导入时刻的快照 URL，
+//!   直到补齐与 `resolveBuiltInPlaylistLocalTracks` 对等的逻辑。
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
+
+use crate::util::{
+    clean_text, clean_text_value, clean_value, js_number, js_string, now_ms, take_chars, truthy,
+};
 
 /// 歌单索引文件名；与 Electron 的 `BUILT_IN_PLAYLIST_FILE` 相同。
 pub const BUILT_IN_PLAYLIST_FILE: &str = "built-in-playlists.json";
@@ -117,138 +121,6 @@ const TRACK_FIELDS: [&str; 66] = [
     "appleMusicId",
     "storefront",
 ];
-
-const FORBIDDEN_KEYS: [&str; 3] = ["__proto__", "prototype", "constructor"];
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|span| span.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-/// JS `String(value == null ? '' : value)` 的近似实现。
-fn js_string(value: &Value) -> String {
-    match value {
-        Value::Null => String::new(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => js_number_string(number.as_f64().unwrap_or(0.0)),
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items.iter().map(js_string).collect::<Vec<_>>().join(","),
-        Value::Object(_) => "[object Object]".to_string(),
-    }
-}
-
-fn js_number_string(number: f64) -> String {
-    if number.is_nan() {
-        "NaN".to_string()
-    } else if number.is_infinite() {
-        if number.is_sign_negative() {
-            "-Infinity".to_string()
-        } else {
-            "Infinity".to_string()
-        }
-    } else if number.fract() == 0.0 && number.abs() < 1e15 {
-        format!("{}", number as i64)
-    } else {
-        format!("{number}")
-    }
-}
-
-/// JS `Number(value)`：非法/缺失返回 `NaN`，`null` 返回 0。
-fn js_number(value: Option<&Value>) -> f64 {
-    match value {
-        None | Some(Value::Null) => 0.0,
-        Some(Value::Bool(flag)) => {
-            if *flag {
-                1.0
-            } else {
-                0.0
-            }
-        }
-        Some(Value::Number(number)) => number.as_f64().unwrap_or(f64::NAN),
-        Some(Value::String(text)) => {
-            let text = text.trim();
-            if text.is_empty() {
-                0.0
-            } else {
-                text.parse::<f64>().unwrap_or(f64::NAN)
-            }
-        }
-        Some(Value::Array(_)) | Some(Value::Object(_)) => f64::NAN,
-    }
-}
-
-/// JS 真值判断（空串、0、null、undefined、false、NaN 为假）。
-fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(Value::Array(_)) | Some(Value::Object(_)) => true,
-    }
-}
-
-fn take_chars(text: &str, max_length: usize) -> String {
-    text.chars().take(max_length).collect()
-}
-
-fn clean_text_value(value: &Value, fallback: &str, max_length: usize) -> String {
-    let text = js_string(value);
-    let text: String = text.chars().filter(|ch| *ch != '\0').collect();
-    let text = text.trim();
-    let chosen = if text.is_empty() { fallback } else { text };
-    take_chars(chosen, max_length)
-}
-
-/// JS `String(value == null ? '' : value)` 后 trim（用于 id 这类本来就是字符串的值）。
-fn clean_text(value: Option<&Value>, fallback: &str, max_length: usize) -> String {
-    match value {
-        Some(value) => clean_text_value(value, fallback, max_length),
-        None => take_chars(fallback, max_length),
-    }
-}
-
-/// JS `cleanValue`：限深 2、数组 20 项、对象 24 键；`depth >= 2` 的标量丢弃。
-fn clean_value(value: &Value, depth: usize) -> Option<Value> {
-    match value {
-        Value::Null => Some(Value::Null),
-        Value::Bool(_) => Some(value.clone()),
-        Value::Number(number) => Some(if number.as_f64().is_some_and(f64::is_finite) {
-            value.clone()
-        } else {
-            Value::from(0)
-        }),
-        Value::String(_) => Some(Value::String(clean_text_value(value, "", 4096))),
-        Value::Array(items) => {
-            if depth >= 2 {
-                return None;
-            }
-            let cleaned: Vec<Value> = items
-                .iter()
-                .take(20)
-                .filter_map(|item| clean_value(item, depth + 1))
-                .collect();
-            Some(Value::Array(cleaned))
-        }
-        Value::Object(object) => {
-            if depth >= 2 {
-                return None;
-            }
-            let mut output = Map::new();
-            for (key, item) in object.iter().take(24) {
-                if FORBIDDEN_KEYS.contains(&key.as_str()) {
-                    continue;
-                }
-                if let Some(cleaned) = clean_value(item, depth + 1) {
-                    output.insert(key.clone(), cleaned);
-                }
-            }
-            Some(Value::Object(output))
-        }
-    }
-}
 
 fn pick_truthy(track: &Value, keys: &[&str]) -> Value {
     for key in keys {
@@ -602,16 +474,8 @@ impl BuiltInPlaylistLibrary {
         if text.len() > MAX_INDEX_BYTES as usize {
             return Err("BUILT_IN_PLAYLIST_INDEX_TOO_LARGE".to_string());
         }
-        let mut temporary = self.index_path.as_os_str().to_os_string();
-        temporary.push(format!(".{}.{}.tmp", std::process::id(), now_ms()));
-        let temporary = PathBuf::from(temporary);
-        let result =
-            fs::write(&temporary, text).and_then(|_| fs::rename(&temporary, &self.index_path));
-        if let Err(error) = result {
-            let _ = fs::remove_file(&temporary);
-            return Err(error.to_string());
-        }
-        Ok(())
+        crate::storage::write_text_atomic(&self.index_path, &text)
+            .map_err(|error| error.to_string())
     }
 
     /// JS `mutate`：串行化地「拷贝 → 改 → 落盘 → 换内存」。

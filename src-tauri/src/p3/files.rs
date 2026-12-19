@@ -30,11 +30,12 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::util::{clean_text_scalar as clean_text, now_ms_u64, truncate_chars};
 use tauri::{Emitter, Manager};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::HWND;
@@ -102,13 +103,6 @@ const S_FALSE: i32 = 1;
 // 通用小工具
 // ---------------------------------------------------------------------------
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 fn hex_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -129,8 +123,9 @@ fn random_token() -> String {
     if getrandom::fill(&mut buffer).is_err() {
         // 极端情况下（系统 RNG 不可用）退化成时间 + 进程内计数，至少保证本次运行内唯一。
         static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let entropy =
-            now_ms() ^ (std::process::id() as u64) << 32 ^ COUNTER.fetch_add(1, Ordering::Relaxed);
+        let entropy = now_ms_u64()
+            ^ (std::process::id() as u64) << 32
+            ^ COUNTER.fetch_add(1, Ordering::Relaxed);
         for (index, byte) in buffer.iter_mut().enumerate() {
             *byte = (entropy >> ((index % 8) * 8)) as u8;
         }
@@ -140,29 +135,6 @@ fn random_token() -> String {
 
 fn is_valid_token(value: &str) -> bool {
     value.len() == 48 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn clean_text(value: Option<&Value>, fallback: &str, max_length: usize) -> String {
-    let raw = match value {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Null) | None => String::new(),
-        Some(other) => other.to_string(),
-    };
-    let cleaned = raw.replace('\0', "");
-    let trimmed = cleaned.trim();
-    let text = if trimmed.is_empty() {
-        fallback
-    } else {
-        trimmed
-    };
-    truncate_chars(text, max_length)
-}
-
-fn truncate_chars(text: &str, max_length: usize) -> String {
-    if text.chars().count() <= max_length {
-        return text.to_string();
-    }
-    text.chars().take(max_length).collect()
 }
 
 fn map_str<'a>(map: &'a Map<String, Value>, key: &str) -> &'a str {
@@ -248,13 +220,6 @@ fn is_path_inside(parent: &Path, child: &Path) -> bool {
         format!("{parent_text}\\")
     };
     child_text.starts_with(&prefix)
-}
-
-/// 用户数据根（安装目录下的 `data/`；不可写时回退 `%APPDATA%\Mineradio`）。
-///
-/// 登录凭据、偏好、缓存、日志都按原有文件名直接放在这个根下。
-fn user_data_dir() -> PathBuf {
-    crate::locate_user_data_dir().unwrap_or_else(std::env::temp_dir)
 }
 
 fn project_root() -> PathBuf {
@@ -645,7 +610,7 @@ fn qishui_file_paths() -> Vec<PathBuf> {
     let root = project_root();
     paths.push(root.join(".qishui-cookie"));
     paths.push(root.join(".qishui-token"));
-    let user_data = user_data_dir();
+    let user_data = crate::storage::data_root_or_temp();
     paths.push(user_data.join(".qishui-cookie"));
     paths.push(user_data.join(".qishui-token"));
     paths
@@ -664,7 +629,7 @@ fn truncate_qishui_files(paths: &[PathBuf]) -> Value {
 }
 
 fn login_cookie_meta(provider: &str) -> Option<(&'static str, Vec<PathBuf>)> {
-    let user_data = user_data_dir();
+    let user_data = crate::storage::data_root_or_temp();
     let cookie_file = |env_name: &str, file_name: &str| {
         let mut files = Vec::new();
         if let Some(path) = env_path(env_name) {
@@ -740,7 +705,7 @@ fn export_login_cookie_value(provider: &str) -> Value {
         }
         Err(CookieExportError::Io(message)) => return json!({ "ok": false, "error": message }),
     };
-    let export_directory = user_data_dir().join("exports");
+    let export_directory = crate::storage::data_root_or_temp().join("exports");
     if let Err(error) = fs::create_dir_all(&export_directory) {
         return json!({ "ok": false, "error": error.to_string() });
     }
@@ -799,7 +764,7 @@ fn sanitize_export_default_name(name: &str) -> String {
 fn normalize_root_path(path: &Path) -> String {
     let raw = path.to_string_lossy().trim().to_string();
     let resolved = if raw.is_empty() {
-        user_data_dir().join("cache")
+        crate::storage::data_root_or_temp().join("cache")
     } else {
         absolute_path(Path::new(&raw))
     };
@@ -829,7 +794,7 @@ fn build_transfer_payload(name: &str, tracks: &[Value]) -> Value {
         "format": PLAYLIST_TRANSFER_FORMAT,
         "version": PLAYLIST_TRANSFER_VERSION,
         "name": truncate_chars(name.trim(), 80),
-        "exportedAt": now_ms(),
+        "exportedAt": now_ms_u64(),
         "count": cleaned.len(),
         "tracks": cleaned,
         "total": cleaned.len(),
@@ -1640,7 +1605,7 @@ fn save_library(base: &Path, library: &Library) -> Result<(), String> {
     fs::create_dir_all(base).map_err(|error| error.to_string())?;
     let payload = json!({
         "version": LOCAL_LIBRARY_VERSION,
-        "updatedAt": now_ms(),
+        "updatedAt": now_ms_u64(),
         "mediaToken": library.media_token,
         "records": library.records,
     });
@@ -2026,7 +1991,7 @@ fn build_record(
         Value::String(truncate_chars(&lyric, MAX_LYRIC_BYTES)),
     );
     let _ = record.insert("lyricSource".to_string(), Value::String(lyric_source));
-    let _ = record.insert("importedAt".to_string(), json!(now_ms()));
+    let _ = record.insert("importedAt".to_string(), json!(now_ms_u64()));
     Ok((record, None))
 }
 
@@ -2382,7 +2347,7 @@ static LOOPBACK: OnceLock<Result<LoopbackInfo, String>> = OnceLock::new();
 fn ensure_loopback() -> Result<LoopbackInfo, String> {
     LOOPBACK
         .get_or_init(|| {
-            let base = user_data_dir();
+            let base = crate::storage::data_root_or_temp();
             for offset in 0..LOOPBACK_PORT_COUNT {
                 let port = LOOPBACK_PORT_START + offset;
                 match TcpListener::bind(("127.0.0.1", port)) {
@@ -3051,7 +3016,7 @@ fn watched_directories(base: &Path) -> (Vec<PathBuf>, usize) {
 }
 
 fn start_watcher(app: tauri::AppHandle) -> Value {
-    let base = user_data_dir();
+    let base = crate::storage::data_root_or_temp();
     let (directories, skipped) = watched_directories(&base);
     let guard = match watcher_slot().lock() {
         Ok(guard) => guard,
@@ -3346,17 +3311,17 @@ pub async fn import_playlist_file() -> Value {
 
 #[tauri::command]
 pub fn list_local_music_library() -> Value {
-    list_tracks_with_port(&user_data_dir(), port_or_zero())
+    list_tracks_with_port(&crate::storage::data_root_or_temp(), port_or_zero())
 }
 
 #[tauri::command]
 pub fn read_local_music_lyric(local_file_id: String) -> Value {
-    lyric_for_track(&user_data_dir(), &local_file_id)
+    lyric_for_track(&crate::storage::data_root_or_temp(), &local_file_id)
 }
 
 #[tauri::command]
 pub fn resolve_local_music_track(local_file_id: String) -> Value {
-    resolve_track_value(&user_data_dir(), &local_file_id)
+    resolve_track_value(&crate::storage::data_root_or_temp(), &local_file_id)
 }
 
 #[tauri::command]
@@ -3365,7 +3330,7 @@ pub async fn import_local_music_files(
     paths: Option<Value>,
     replace: Option<bool>,
 ) -> Value {
-    let base = user_data_dir();
+    let base = crate::storage::data_root_or_temp();
     let replace = replace.unwrap_or(false);
     let port = port_or_zero();
     let provided: Vec<String> = match paths {
@@ -3429,7 +3394,7 @@ pub fn remove_local_music_tracks(ids: Option<Value>) -> Value {
         Some(Value::String(id)) => vec![id],
         _ => Vec::new(),
     };
-    remove_tracks_at(&user_data_dir(), &ids, port_or_zero())
+    remove_tracks_at(&crate::storage::data_root_or_temp(), &ids, port_or_zero())
 }
 
 #[tauri::command]
@@ -3444,22 +3409,22 @@ pub fn stop_local_music_library_watching() -> Value {
 
 #[tauri::command]
 pub fn read_current_fx_autosave_sync() -> Value {
-    json!({ "ok": true, "payload": read_fx_autosave_at(&user_data_dir()) })
+    json!({ "ok": true, "payload": read_fx_autosave_at(&crate::storage::data_root_or_temp()) })
 }
 
 #[tauri::command]
 pub fn read_current_fx_autosave() -> Value {
-    json!({ "ok": true, "payload": read_fx_autosave_at(&user_data_dir()) })
+    json!({ "ok": true, "payload": read_fx_autosave_at(&crate::storage::data_root_or_temp()) })
 }
 
 #[tauri::command]
 pub fn save_current_fx_autosave(payload: Value) -> Value {
-    write_fx_autosave_at(&user_data_dir(), &payload)
+    write_fx_autosave_at(&crate::storage::data_root_or_temp(), &payload)
 }
 
 #[tauri::command]
 pub fn save_current_fx_autosave_sync(payload: Value) -> Value {
-    write_fx_autosave_at(&user_data_dir(), &payload)
+    write_fx_autosave_at(&crate::storage::data_root_or_temp(), &payload)
 }
 
 // ---------------------------------------------------------------------------
@@ -3476,7 +3441,7 @@ mod tests {
         let directory = std::env::temp_dir().join(format!(
             "mineradio-p3-files-{tag}-{}-{unique}-{}",
             std::process::id(),
-            now_ms()
+            now_ms_u64()
         ));
         fs::create_dir_all(&directory).expect("create temp dir");
         directory

@@ -21,6 +21,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::util::now_ms;
+
 /// 与 `desktop/main.js:150` 的 `LYRIC_CACHE_VERSION` 一致。
 pub const LYRIC_CACHE_VERSION: i64 = 1;
 /// 与 `desktop/main.js:152` 的 `LYRIC_CACHE_ENTRY_MAX_BYTES` 一致。
@@ -30,42 +32,11 @@ pub const LYRIC_CACHE_MAX_BYTES: u64 = 96 * 1024 * 1024;
 /// 与 `desktop/main.js:149` 的 `CACHE_SETTINGS_FILE` 一致。
 pub const CACHE_SETTINGS_FILE: &str = "cache-settings.json";
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|span| span.as_millis() as i64)
-        .unwrap_or(0)
-}
-
-/// 缓存根设置里的 `rootPath`：空值 / 非法值回落到 `<userData>/cache`（与 JS 的
-/// `normalizeRootPath` 同一套回落），相对路径按当前工作目录解析（对应 `path.resolve`）。
-fn normalize_root_path(candidate: &str) -> Option<PathBuf> {
-    let trimmed = candidate.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let path = PathBuf::from(trimmed);
-    if path.is_absolute() {
-        Some(path)
-    } else {
-        std::env::current_dir().ok().map(|cwd| cwd.join(path))
-    }
-}
-
-/// 歌词目录：`<rootPath>/lyrics`。`user_data` 只给测试用，生产传 data 根。
+/// 歌词目录：`<rootPath>/lyrics`。`rootPath` 统一由
+/// [`crate::storage::cache_settings_root`] 从 `<user_data>/cache-settings.json` 解析；
+/// `user_data` 只给测试用，生产传 data 根。
 fn lyrics_dir_in(user_data: &Path) -> PathBuf {
-    let default_root = user_data.join("cache");
-    let root = std::fs::read_to_string(user_data.join(CACHE_SETTINGS_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|settings| {
-            settings
-                .get("rootPath")
-                .and_then(Value::as_str)
-                .and_then(normalize_root_path)
-        })
-        .unwrap_or(default_root);
-    root.join("lyrics")
+    crate::storage::cache_settings_root(user_data).join("lyrics")
 }
 
 fn sha256_hex(text: &str) -> String {
@@ -166,15 +137,7 @@ fn write_lyric_cache_in(user_data: &Path, key: &Value, payload: &Value) -> Value
         return write_failure(error);
     }
     let file = lyric_cache_path(&lyrics, key);
-    let mut temporary = file.clone().into_os_string();
-    temporary.push(".tmp");
-    let temporary = PathBuf::from(temporary);
-    if let Err(error) = std::fs::write(&temporary, text.as_bytes()) {
-        let _ = std::fs::remove_file(&temporary);
-        return write_failure(error);
-    }
-    if let Err(error) = std::fs::rename(&temporary, &file) {
-        let _ = std::fs::remove_file(&temporary);
+    if let Err(error) = crate::storage::write_text_atomic(&file, &text) {
         return write_failure(error);
     }
     prune_lyric_cache(&lyrics);
@@ -217,18 +180,11 @@ fn prune_lyric_cache(lyrics: &Path) {
 
 /// 生产入口：用真实的 data 根（安装目录 `data/`，不可写时回退 `%APPDATA%\Mineradio`）。
 pub fn read_lyric_cache(key: &Value) -> Value {
-    read_lyric_cache_in(
-        &crate::locate_user_data_dir().unwrap_or_else(std::env::temp_dir),
-        key,
-    )
+    read_lyric_cache_in(&crate::storage::data_root_or_temp(), key)
 }
 
 pub fn write_lyric_cache(key: &Value, payload: &Value) -> Value {
-    write_lyric_cache_in(
-        &crate::locate_user_data_dir().unwrap_or_else(std::env::temp_dir),
-        key,
-        payload,
-    )
+    write_lyric_cache_in(&crate::storage::data_root_or_temp(), key, payload)
 }
 
 #[cfg(test)]

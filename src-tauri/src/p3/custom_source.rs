@@ -60,12 +60,13 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+use crate::util::{js_or_string, js_string_strict as js_string, now_ms_u64};
 use sha2::{Digest, Sha256};
 
 // ---------------------------------------------------------------------------
@@ -132,13 +133,6 @@ fn quality_level(quality: &str) -> Option<&'static str> {
 // 小工具
 // ---------------------------------------------------------------------------
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 fn random_hex(bytes: usize) -> String {
     let mut buffer = vec![0u8; bytes];
     let _ = getrandom::fill(&mut buffer);
@@ -161,39 +155,12 @@ fn wide(text: &str) -> Vec<u16> {
     buffer
 }
 
-/// JS 的 `String(value)`（只实现脚本元信息会用到的标量分支）。
-fn js_string(value: &Value) -> String {
-    match value {
-        Value::Null => "null".to_string(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => number.to_string(),
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items.iter().map(js_string).collect::<Vec<_>>().join(","),
-        Value::Object(_) => "[object Object]".to_string(),
-    }
-}
-
-/// JS 的 `value || fallback`（用于 `item.name || key` 这类写法）。
-fn js_or_string(value: Option<&Value>, fallback: &str) -> String {
-    match value {
-        Some(Value::String(text)) if !text.is_empty() => text.clone(),
-        Some(Value::Number(number)) if number.as_f64() != Some(0.0) => number.to_string(),
-        Some(Value::Bool(true)) => "true".to_string(),
-        Some(Value::Array(items)) if !items.is_empty() => js_string(&Value::Array(items.clone())),
-        _ => fallback.to_string(),
-    }
-}
-
 fn safe_item_id(value: &str) -> bool {
     !value.is_empty() && !value.contains('/') && !value.contains('\\') && !value.contains('\0')
 }
 
-fn user_data_dir() -> PathBuf {
-    crate::locate_user_data_dir().unwrap_or_else(std::env::temp_dir)
-}
-
 fn store_base() -> PathBuf {
-    user_data_dir().join("custom-sources")
+    crate::storage::data_root_or_temp().join("custom-sources")
 }
 
 // ---------------------------------------------------------------------------
@@ -264,7 +231,10 @@ fn parse_script_info(script: &str) -> Result<Value, String> {
     match info.get("name").and_then(Value::as_str) {
         Some(name) if !name.is_empty() => {}
         _ => {
-            let _ = info.insert("name".to_string(), json!(format!("user_api_{}", now_ms())));
+            let _ = info.insert(
+                "name".to_string(),
+                json!(format!("user_api_{}", now_ms_u64())),
+            );
         }
     }
     Ok(Value::Object(info))
@@ -603,7 +573,7 @@ fn read_state(base: &Path) -> Value {
             // 损坏索引：按 JS 的做法备份后重建空状态（不退化成启动失败）。
             let backup = base.join(format!(
                 "sources.json.corrupt.{}_{}",
-                now_ms(),
+                now_ms_u64(),
                 random_hex(3)
             ));
             let _ = fs::copy(&file, &backup);
@@ -753,7 +723,7 @@ fn import_script_at(base: &Path, original_path: &str, script: &str) -> Result<Va
     if duplicated {
         return Err("IMPORT_INVALID: duplicate script".to_string());
     }
-    let id = format!("user_api_{}_{}", now_ms(), random_hex(3));
+    let id = format!("user_api_{}_{}", now_ms_u64(), random_hex(3));
     let mut item = Map::new();
     let _ = item.insert("id".to_string(), json!(id));
     if let Some(info) = info.as_object() {
@@ -2990,7 +2960,7 @@ pub async fn custom_source_import(window: tauri::WebviewWindow) -> Result<Value,
         return Ok(snapshot(Some(json!({ "canceled": true }))));
     };
     let info = parse_script_info(&script)?;
-    let placeholder = format!("import_{}", now_ms());
+    let placeholder = format!("import_{}", now_ms_u64());
     let candidate = merge_json(json!({ "id": placeholder, "allowUpdateAlert": true }), info);
     if let Err(error) = start_runtime(&app, &placeholder, &candidate, &script, true).await {
         stop_runtime(&app, &placeholder);

@@ -45,10 +45,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
+use crate::util::{js_number_or_zero, js_truthy, now_ms};
 use mineradio_native::hid::{self as native_hid, HidDevice};
 
 /// `desktop/main.js:4894` 的 `HALO_CONFIG_FILE`，落在 `<userData>/halo-sync.json`。
@@ -114,33 +114,6 @@ fn ambient_brightness(name: &str) -> u8 {
 // ===========================================================================
 // JS 语义小工具（`||` / `Number()` / `Math.round` / `String.prototype.trim`）
 // ===========================================================================
-
-/// JS truthiness：`null` / `false` / `0` / `NaN` / `""` / `undefined` 为假，其余为真。
-fn js_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|x| x != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
-    }
-}
-
-/// `Number(x) || 0`：非数字、`null`、`NaN` 都折成 0。
-fn js_number_or_zero(value: Option<&Value>) -> f64 {
-    match value {
-        Some(Value::Number(number)) => number.as_f64().filter(|x| x.is_finite()).unwrap_or(0.0),
-        Some(Value::Bool(flag)) => {
-            if *flag {
-                1.0
-            } else {
-                0.0
-            }
-        }
-        Some(Value::String(text)) => text.trim().parse::<f64>().unwrap_or(0.0),
-        _ => 0.0,
-    }
-}
 
 /// `Math.round(x)`（对负数也与 JS 的「向 +∞ 取整」一致）。
 fn js_round(value: f64) -> f64 {
@@ -453,14 +426,6 @@ fn feature_of(config_key: &str) -> Option<&'static str> {
         "idleScene" => "clock",
         _ => return None,
     })
-}
-
-/// 毫秒时间戳，与 JS 的 `Date.now()` 同一个基准。
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|span| span.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 // ===========================================================================
@@ -1044,7 +1009,7 @@ static HALO_STATE: OnceLock<Mutex<HaloState>> = OnceLock::new();
 
 /// `<userData>/halo-sync.json`，与 Electron 的 `haloConfigPath()` 同一个文件。
 fn halo_config_path() -> Option<PathBuf> {
-    crate::locate_user_data_dir().map(|dir| dir.join(CONFIG_FILE))
+    crate::storage::data_root().map(|dir| dir.join(CONFIG_FILE))
 }
 
 fn halo_state() -> &'static Mutex<HaloState> {

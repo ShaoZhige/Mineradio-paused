@@ -24,7 +24,9 @@ mod qishui_assets;
 mod qishui_auth_host;
 mod qishui_qr;
 mod spotify_login;
+mod storage;
 mod sysinfo;
+mod util;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -49,25 +51,11 @@ fn locate_public_dir() -> PathBuf {
         .join("public")
 }
 
-/// 桌面端所有用户数据的根目录。
-///
-/// 默认是**安装目录下的 `data/`**（`<exe 目录>\data`），这样：
-///
-/// - 用户数据不进 C 盘（`%APPDATA%` / `%LOCALAPPDATA%` 都不再落东西）；
-/// - 安装覆盖/升级不会动它，卸载时由用户勾选是否一起删；
-/// - 重装到同一个安装目录能直接读到原来的 data。
-///
-/// 解析规则、布局与迁移见 [`data_dir`] 模块的文档。`MINERADIO_DATA_DIR` 可覆盖
-/// （测试/开发隔离用）；安装目录不可写时回退 `%APPDATA%\Mineradio`。
-pub(crate) fn locate_user_data_dir() -> Option<PathBuf> {
-    data_dir::resolve_data_root()
-}
-
 /// Spotify 的凭据目录：data root（`.spotify-credentials.json` / `.spotify-token.json`）。
 ///
 /// 旧版放在项目根（`public/` 的上一级）；data root 不可用时退回那里，保证还能用。
 fn spotify_root(public_dir: &std::path::Path) -> PathBuf {
-    data_dir::resolve_data_root().unwrap_or_else(|| {
+    storage::data_root().unwrap_or_else(|| {
         public_dir
             .parent()
             .map(std::path::Path::to_path_buf)
@@ -85,7 +73,7 @@ fn locate_qishui_config(public_dir: &std::path::Path) -> PathBuf {
             return PathBuf::from(custom);
         }
     }
-    if let Some(root) = data_dir::resolve_data_root() {
+    if let Some(root) = storage::data_root() {
         return root.join(".qishui-qr-login.json");
     }
     public_dir
@@ -100,7 +88,7 @@ fn locate_qishui_config(public_dir: &std::path::Path) -> PathBuf {
 /// 校验才肯递归删除（防止以后有人改路径时把整个 `userdata/` 交出去）。
 /// 位置是 `<data>\webview\qishui-auth-v6`，随其它 WebView2 profile 一起留在安装目录内。
 fn locate_qishui_profile() -> PathBuf {
-    data_dir::resolve_data_root()
+    storage::data_root()
         .map(|root| data_dir::qishui_webview_dir(&root))
         .unwrap_or_else(|| {
             std::env::temp_dir()
@@ -285,7 +273,7 @@ fn main() {
     // 指向的是 `login-easter-egg.dev.json`，**不是**正式版那个 `login-easter-egg.json`：
     // 都放在 data root，但生产版的 `initialize()` 会按状态文件决定要不要
     // 清空全部登录凭据 —— 让开发版写坏那份状态等于删用户凭据，绝不能共用。
-    if let Some(dir) = locate_user_data_dir() {
+    if let Some(dir) = storage::data_root() {
         let gate_file = dir.join(mineradio_core::login_easter_egg::LOGIN_EASTER_EGG_DEV_STATE_FILE);
         std::env::set_var(
             mineradio_core::api_routes::LOGIN_EASTER_EGG_GATE_ENV,
@@ -522,30 +510,30 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::window_minimize,
-            commands::window_toggle_fullscreen,
-            commands::window_close,
-            commands::window_get_state,
-            commands::login_easter_egg_status,
-            commands::login_easter_egg_unlock,
-            commands::login_easter_egg_reset,
-            commands::builtin_playlists_list,
-            commands::builtin_playlist_page,
-            commands::builtin_playlist_create,
-            commands::builtin_playlist_rename,
-            commands::builtin_playlist_delete,
-            commands::builtin_playlist_add_track,
-            commands::builtin_playlist_add_tracks,
-            commands::builtin_playlist_remove_track,
-            commands::builtin_playlist_reorder_track,
-            commands::get_close_behavior,
-            commands::set_close_behavior,
-            commands::set_locale,
-            commands::installer_language,
-            commands::open_update_page,
-            commands::restart_app,
-            commands::lyric_cache_read,
-            commands::lyric_cache_write,
+            commands::window::window_minimize,
+            commands::window::window_toggle_fullscreen,
+            commands::window::window_close,
+            commands::window::window_get_state,
+            commands::easter_egg::login_easter_egg_status,
+            commands::easter_egg::login_easter_egg_unlock,
+            commands::easter_egg::login_easter_egg_reset,
+            commands::playlists::builtin_playlists_list,
+            commands::playlists::builtin_playlist_page,
+            commands::playlists::builtin_playlist_create,
+            commands::playlists::builtin_playlist_rename,
+            commands::playlists::builtin_playlist_delete,
+            commands::playlists::builtin_playlist_add_track,
+            commands::playlists::builtin_playlist_add_tracks,
+            commands::playlists::builtin_playlist_remove_track,
+            commands::playlists::builtin_playlist_reorder_track,
+            commands::app::get_close_behavior,
+            commands::app::set_close_behavior,
+            commands::app::set_locale,
+            commands::app::installer_language,
+            commands::app::open_update_page,
+            commands::app::restart_app,
+            commands::lyrics::lyric_cache_read,
+            commands::lyrics::lyric_cache_write,
             login_window::open_provider_login_window,
             spotify_login::spotify_open_login,
             spotify_login::spotify_verify_setup,

@@ -137,7 +137,7 @@ pub async fn open_provider_login_window(app: AppHandle, provider: String) -> Res
     // （极端环境：既没有安装目录可写、也没有 %APPDATA%）时，才交给 WebView2 默认目录。
     let login_data_dir = {
         let base = login_base.clone().or_else(|| {
-            crate::locate_user_data_dir().map(|root| crate::data_dir::login_webview_dir(&root))
+            crate::storage::data_root().map(|root| crate::data_dir::login_webview_dir(&root))
         });
         base.map(|dir| dir.join(provider.data_dir_name()))
     };
