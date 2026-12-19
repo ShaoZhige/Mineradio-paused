@@ -111,10 +111,11 @@ async fn redirects_are_not_followed() {
 async fn timeout_is_idle_not_total() {
     let port = serve_once(|stream: &mut TcpStream| {
         let _ =
-            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 30\r\nConnection: close\r\n\r\n");
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 49\r\nConnection: close\r\n\r\n");
         let _ = stream.flush();
-        // 每 100ms 一块，共 5 块 → 总耗时 ~500ms，但任何一次间隔都远小于 250ms 的超时。
-        for index in 0..5 {
+        // 每 100ms 一块，共 7 块 → 总耗时 ~700ms（> 600ms 超时），但正常间隔远小于 600ms，
+        // 留出并行跑测试时线程调度的抖动余量。
+        for index in 0..7 {
             thread::sleep(Duration::from_millis(100));
             let _ = stream.write_all(format!("chunk{index}\n").as_bytes());
             let _ = stream.flush();
@@ -125,7 +126,7 @@ async fn timeout_is_idle_not_total() {
     let text = client()
         .request_text(
             &format!("http://127.0.0.1:{port}/"),
-            &Request::get().timeout(Duration::from_millis(250)),
+            &Request::get().timeout(Duration::from_millis(600)),
         )
         .await
         .expect("持续有数据流动时不该超时");
@@ -133,7 +134,7 @@ async fn timeout_is_idle_not_total() {
 
     assert!(text.starts_with("chunk0"), "实际拿到：{text:?}");
     assert!(
-        elapsed >= Duration::from_millis(400),
+        elapsed >= Duration::from_millis(600),
         "总耗时只有 {elapsed:?}，说明根本没等到数据流结束 —— 用例本身没生效"
     );
 }
