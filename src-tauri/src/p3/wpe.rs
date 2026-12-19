@@ -76,7 +76,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
 
-use mineradio_native::wpe_capture::CaptureSession;
+use mineradio_native::wpe_capture::{CaptureOptions, CaptureSession, DEFAULT_PRINT_FLAGS};
 use mineradio_native::wpe_surface::{self, Visual, WpeSurface};
 
 mod embed;
@@ -2041,10 +2041,14 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
     // 合成层线程接管，中间会闪一下「软件上方多出来的窗口界面」（用户可复现）。
     // DWM 缩略图不要求源窗口在屏幕内，离屏创建后再停泊，视觉上就没有这一段。
     let (x, y) = (OFFSCREEN_LAUNCH_POSITION, OFFSCREEN_LAUNCH_POSITION);
-    let fps = number_field(payload, "fps")
-        .unwrap_or(60.0)
-        .clamp(24.0, 240.0)
-        .round() as i64;
+    // fps：JS 传运行期捕获帧率（vsync→刷新率，固定档 45/60/75/90/120）；0/缺省回落 60。
+    // 存进会话供状态与抓帧上限共用；抓帧实际吞吐由本地 PrintWindow 决定（见下）。
+    let requested_fps = number_field(payload, "fps").unwrap_or(0.0);
+    let fps = if requested_fps > 0.0 {
+        requested_fps.clamp(24.0, 240.0).round() as i64
+    } else {
+        60
+    };
     let launch_file = if native.get("nativeKind").and_then(Value::as_str) == Some("video") {
         value_str(&native, "projectFile")
     } else {
@@ -2166,7 +2170,19 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
             // 抓帧必须成功，否则按 Electron 语义报 `WALLPAPER_CAPTURE_WORKER_FAILED`，
             // 渲染端会 `fallbackWallpaperEngineCaptureRender` 重试（不带 captureRender）。
             if capture_render {
-                match CaptureSession::start(child_hwnd, 40, 70) {
+                // 捕获渲染默认抓帧上限=会话 fps（不再恒 40），自动按目标帧率开 1~3 个抓帧线程；
+                // `MINERADIO_WPE_CAPTURE_WORKERS` 仅供本地诊断覆盖线程数（0=自动）。
+                let grab_workers = std::env::var("MINERADIO_WPE_CAPTURE_WORKERS")
+                    .ok()
+                    .and_then(|value| value.trim().parse::<u32>().ok())
+                    .unwrap_or(0);
+                let capture_options = CaptureOptions {
+                    fps: fps.clamp(15, 240) as u32,
+                    quality: 70,
+                    print_flags: DEFAULT_PRINT_FLAGS,
+                    grab_workers,
+                };
+                match CaptureSession::start_with_options(child_hwnd, capture_options) {
                     Ok(capture) => {
                         if let Ok(mut slot) = ready_session.capture.lock() {
                             *slot = Some(capture);

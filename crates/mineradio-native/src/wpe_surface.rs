@@ -1036,19 +1036,6 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
                 }
                 shown = true;
             }
-            // 圆角裁切：窗口尺寸变了或者半径变了才重设 region（SetWindowRgn 会触发重绘）。
-            // 顺序放在 SetWindowPos 之后，region 用的是最新窗口尺寸。
-            let radius = inner.corner_radius.load(Ordering::SeqCst);
-            if size_changed || radius != last_radius {
-                let surface_ok = apply_corner_region(surface, width, height, radius);
-                // Electron 版对源窗口也裁圆角（DwmSurfaceHost.ApplyCornerRegion(sourceWindow,…)）：
-                // DWM 缩略图按源窗口内容合成，只裁 surface 时方形壁纸会从宿主圆角外漏出来。
-                let _ = apply_corner_region(raw_hwnd(source), width, height, radius);
-                if surface_ok {
-                    last_radius = radius;
-                    inner.set_corner_applied(radius);
-                }
-            }
             inner.set_frame(rect, destination, opacity, true, ticks + 1);
         } else {
             if shown {
@@ -1073,6 +1060,23 @@ fn follow_loop(inner: &Inner, host: isize, source: isize, surface: HWND, thumbna
                 }
             }
             inner.set_frame(rect, destination, opacity, false, ticks + 1);
+        }
+        // 圆角裁切：窗口尺寸变了或者半径变了才重设 region（SetWindowRgn 会触发重绘）。
+        // 顺序放在 SetWindowPos 之后，region 用的是最新窗口尺寸。
+        // **两种可见性都要做**：捕获渲染（want_visible=false、源窗口停泊在屏外）时仍在
+        // 抓源窗口内容，region 若不跟随新尺寸，全屏/缩放后源窗口会被旧尺寸的圆角 region
+        // 裁掉，抓到的帧只剩左上角一块（表现为捕获渲染全屏后画面缩在角落）。
+        let radius = inner.corner_radius.load(Ordering::SeqCst);
+        if size_changed || radius != last_radius {
+            let surface_ok = apply_corner_region(surface, width, height, radius);
+            // Electron 版对源窗口也裁圆角（DwmSurfaceHost.ApplyCornerRegion(sourceWindow,…)）：
+            // DWM 缩略图按源窗口内容合成，只裁 surface 时方形壁纸会从宿主圆角外漏出来；
+            // 捕获渲染时帧本身也带同半径圆角，页面 `<img>` 的圆角裁切与之一致。
+            let _ = apply_corner_region(raw_hwnd(source), width, height, radius);
+            if surface_ok {
+                last_radius = radius;
+                inner.set_corner_applied(radius);
+            }
         }
         if !updated {
             inner.mark_failed("DwmUpdateThumbnailProperties failed");

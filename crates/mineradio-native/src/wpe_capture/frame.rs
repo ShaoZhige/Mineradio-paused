@@ -122,8 +122,21 @@ pub fn frame_part(jpeg: &[u8]) -> Vec<u8> {
     out
 }
 
+/// 抓帧线程与编码线程之间传递的原始 RGB 帧（只保留最新一帧，不排队）。
+///
+/// 抓帧线程把 RGB 缓冲的**所有权**放进这个槽位（`publish_raw`）；编码线程用 [`Shared::take_raw_after`]
+/// 取走并编码，编码完把缓冲还给 [`Shared::recycle_rgb`] 复用，避免每帧分配/释放 3MB 级缓冲。
+pub(super) struct RawFrame {
+    pub(super) seq: u64,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) rgb: Vec<u8>,
+    pub(super) grab_us: u32,
+    pub(super) captured_at: Instant,
+}
+
 // ---------------------------------------------------------------------------
-// 共享状态（抓帧线程 + HTTP 线程 + 调用方之间）
+// 共享状态（抓帧线程 + 编码线程 + HTTP 线程 + 调用方之间）
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Default)]
@@ -147,6 +160,14 @@ pub(super) struct Shared {
     cv: Condvar,
     /// 下一帧序号（从 1 开始，只增不减）。
     next_seq: AtomicU64,
+    /// 最新一帧原始 RGB（抓帧线程 → 编码线程；编码线程取走后槽位为空）。
+    raw: Mutex<Option<RawFrame>>,
+    /// 新原始帧到达 / 请求停止时 notify_all；编码线程等原始帧用。
+    raw_cv: Condvar,
+    /// 原始帧序号（从 1 开始，只增不减）。
+    raw_next_seq: AtomicU64,
+    /// 编码线程用完归还的 RGB 缓冲池（抓帧线程复用，减少每帧 3MB 分配）。
+    rgb_pool: Mutex<Vec<Vec<u8>>>,
     pub(super) stats: StatsAtomics,
     /// 最近一次抓帧失败的原因（成功发布新帧时清空），诊断用。
     last_error: Mutex<Option<String>>,
@@ -162,6 +183,10 @@ impl Shared {
             latest: Mutex::new(None),
             cv: Condvar::new(),
             next_seq: AtomicU64::new(0),
+            raw: Mutex::new(None),
+            raw_cv: Condvar::new(),
+            raw_next_seq: AtomicU64::new(0),
+            rgb_pool: Mutex::new(Vec::new()),
             stats: StatsAtomics::default(),
             last_error: Mutex::new(None),
             connections: Mutex::new(Vec::new()),
@@ -181,6 +206,7 @@ impl Shared {
     pub(super) fn request_stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         self.cv.notify_all();
+        self.raw_cv.notify_all();
         let conns = self
             .connections
             .lock()
@@ -230,6 +256,85 @@ impl Shared {
         }
         self.cv.notify_all();
         seq
+    }
+
+    /// 发布一帧抓好的原始 RGB：序号 +1 → 覆盖 raw 槽位（旧帧缓冲回收进池）→ 唤醒编码线程。
+    ///
+    /// 只保留最新一帧：编码落后时旧帧直接被覆盖丢弃（`frames_skipped` 不记，属于正常追帧）。
+    pub(super) fn publish_raw(
+        &self,
+        width: u32,
+        height: u32,
+        rgb: Vec<u8>,
+        grab_us: u32,
+        captured_at: Instant,
+    ) -> u64 {
+        let seq = self.raw_next_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let previous = {
+            let mut guard = self
+                .raw
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.replace(RawFrame {
+                seq,
+                width,
+                height,
+                rgb,
+                grab_us,
+                captured_at,
+            })
+        };
+        if let Some(previous) = previous {
+            self.recycle_rgb(previous.rgb);
+        }
+        self.raw_cv.notify_one();
+        seq
+    }
+
+    /// 等一帧序号大于 `after_seq` 的原始帧并**取走**（槽位清空）；超时或已停止返回 `None`。
+    pub(super) fn take_raw_after(&self, after_seq: u64, timeout: Duration) -> Option<RawFrame> {
+        let deadline = Instant::now() + timeout;
+        let mut guard = self
+            .raw
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        loop {
+            if guard.as_ref().is_some_and(|raw| raw.seq > after_seq) {
+                return guard.take();
+            }
+            if self.is_stopped() {
+                return None;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let (next, _) = self
+                .raw_cv
+                .wait_timeout(guard, deadline - now)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard = next;
+        }
+    }
+
+    /// 取一个可复用的 RGB 缓冲（池空时返回空 `Vec`，后续 `resize` 会分配）。
+    pub(super) fn take_rgb_buffer(&self) -> Vec<u8> {
+        self.rgb_pool
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pop()
+            .unwrap_or_default()
+    }
+
+    /// 归还一个 RGB 缓冲供后续抓帧复用（池上限 8 个，多出的直接丢弃）。
+    pub(super) fn recycle_rgb(&self, buffer: Vec<u8>) {
+        let mut pool = self
+            .rgb_pool
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if pool.len() < 8 {
+            pool.push(buffer);
+        }
     }
 
     /// 记录一次跳过的抓帧轮次（不覆盖已有 latest，也不影响 HTTP 客户端）。

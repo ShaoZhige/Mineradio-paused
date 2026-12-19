@@ -1515,7 +1515,9 @@ async function startWallpaperEngineNativeBackground(item, token) {
     id: item.id,
     width: Math.max(640, Math.min(3840, Math.round(window.innerWidth || 1920))),
     height: Math.max(360, Math.min(2160, Math.round(window.innerHeight || 1080))),
-    fps: wallpaperEngineCaptureFpsPreference(),
+    // 捕获渲染上限直接按运行期目标帧率（vsync→刷新率，固定档 45/60/75/90/120）传，
+    // 不再传 0 让主进程回落到旧默认值。
+    fps: wallpaperEngineRuntimeCaptureFps(),
     silentWindows: fx.wallpaperEngineSilentWindows !== false,
     // 捕获渲染（默认关）：让主进程把壁纸窗口抓成视频流，改由本进程绘制，绕开跨窗口合成。
     // 只走原生场景这条路（MR 自己播的视频壁纸不经过这里）。

@@ -15,8 +15,10 @@
 //!
 //! 关键约定（与 Electron 版一致）：
 //!
-//! - `fps` 默认 [`DEFAULT_FPS`]（40），夹在 15..=60；`quality` 默认 [`DEFAULT_QUALITY`]（70），夹在 40..=95；
-//! - 抓帧线程只保留「最新一帧」（递增序号），消费慢时直接覆盖旧帧，不排队；
+//! - `fps` 默认 [`DEFAULT_FPS`]（60），夹在 15..=240；`quality` 默认 [`DEFAULT_QUALITY`]（70），夹在 40..=95；
+//! - 只保留「最新一帧」：原始帧与 JPEG 帧都不排队，编码/推流落后时直接覆盖旧帧；
+//! - 抓帧与编码解耦：1..=4 个 `PrintWindow` 抓帧线程并行抓原始 RGB，独立编码线程做 JPEG，
+//!   单线程 PrintWindow 1080p 约 26ms/帧，多线程合计可把实际帧率抬到 ~45fps+（受 `fps` 上限节流）；
 //! - 只监听 `127.0.0.1:<随机端口>`，路径 `GET /stream/<token>`，token 不符/路径不符一律 404；
 //!   响应 `multipart/x-mixed-replace; boundary=frame`，每帧：
 //!   `--frame\r\nContent-Type: image/jpeg\r\nContent-Length: N\r\n\r\n<JPEG>\r\n`；
@@ -25,9 +27,10 @@
 //!   accept 用非阻塞 + 5ms 小睡轮询，不会永久阻塞；
 //! - 窗口无效/最小化/销毁/尺寸变化都不 panic：失败只跳过该帧并保留最近一帧，尺寸变化自动重建位图。
 //!
-//! 线程模型（一条 session = 三类线程，全部在 `stop()` 时 join）：
+//! 线程模型（一条 session = 抓帧线程池 + 编码线程 + HTTP/客户端线程，全部在 `stop()` 时 join）：
 //!
-//! - `wpe-capture-gdi`：`GetClientRect` → `PrintWindow` → `GetDIBits` → BGRA→RGB → JPEG → 发布最新帧；
+//! - `wpe-capture-gdi-<i>`：`GetClientRect` → `PrintWindow` → `GetDIBits` → BGRA→RGB → 发布原始帧（只留最新）；
+//! - `wpe-capture-encoder`：取最新原始帧 → `encode_jpeg` → 发布最新 JPEG 帧并归还 RGB 缓冲；
 //! - `wpe-capture-http`：非阻塞 accept 循环，把每个连接交给 `wpe-capture-client` 线程（最多 [`MAX_STREAM_CLIENTS`] 个）；
 //! - `wpe-capture-client`：读请求头 → 路由 → 写普通响应，或循环写 MJPEG 帧（有新帧才写、按 fps 上限）。
 //!
@@ -67,12 +70,12 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsWindow};
 
-use frame::Shared;
+use frame::{elapsed_us, Shared};
 use grabber::capture_loop;
 use http::{generate_token, spawn_http_server};
 
@@ -88,15 +91,18 @@ pub use jpeg::{encode_jpeg, jpeg_dimensions, DEFAULT_QUALITY, MAX_QUALITY, MIN_Q
 // 可调常量（与 Electron 版 wallpaper-engine-capture-worker.js 对齐）
 // ---------------------------------------------------------------------------
 
-/// 期望 fps 默认值（Electron worker 默认 40；15..=60 之外会被夹取）。
-pub const DEFAULT_FPS: u32 = 40;
-/// fps 下限（与 worker 的 `clamp(fps, 15, 60)` 一致）。
+/// 期望 fps 默认值（渲染端未指定时的兜底；15..=240 之外会被夹取）。
+pub const DEFAULT_FPS: u32 = 60;
+/// fps 下限。
 pub const MIN_FPS: u32 = 15;
-/// fps 上限。
-pub const MAX_FPS: u32 = 60;
+/// fps 上限（渲染端固定帧率档位最高 120；这里放宽到 240，跟随用户设置/高刷屏，实际受抓帧吞吐限制）。
+pub const MAX_FPS: u32 = 240;
 
 /// `PrintWindow` flags 默认 3 = `PW_CLIENTONLY(1) | PW_RENDERFULLCONTENT(2)`（参考脚本默认值）。
 pub const DEFAULT_PRINT_FLAGS: u32 = 3;
+
+/// 并行抓帧线程数上限（每线程一套 GDI 资源 + 3MB 级 RGB 缓冲；实测 2~3 线程收益最大）。
+pub const MAX_GRAB_WORKERS: u32 = 4;
 
 // ---------------------------------------------------------------------------
 // 公共数据类型
@@ -105,13 +111,17 @@ pub const DEFAULT_PRINT_FLAGS: u32 = 3;
 /// 启动抓帧会话的参数（[`CaptureSession::start_with_options`] 用；[`CaptureSession::start`] 用默认 flags）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaptureOptions {
-    /// 期望抓帧/推送上限 fps；超出 15..=60 会被夹取。默认 40。
+    /// 期望抓帧/推送上限 fps；超出 15..=240 会被夹取。默认 60。
     pub fps: u32,
     /// JPEG quality；超出 40..=95 会被夹取。默认 70。
     pub quality: u8,
     /// `PrintWindow` flags；默认 [`DEFAULT_PRINT_FLAGS`]（3 = CLIENTONLY|RENDERFULLCONTENT），夹在 1..=3。
     /// 个别环境可试 1（只 CLIENTONLY）或 2（只 RENDERFULLCONTENT）排查兼容性，通常不需要改。
     pub print_flags: u32,
+    /// 并行抓帧线程数；0 = 自动（按目标 fps 取 1~4），1..=[`MAX_GRAB_WORKERS`] 显式指定，超出夹取。
+    /// 多线程只影响「抓帧吞吐」能否跟上 `fps` 上限，不会突破 `fps` 限速：`PrintWindow`
+    /// 单次耗时受源窗口渲染/系统负载影响（实测 15~65ms），并发几路才能稳定顶到 60+。
+    pub grab_workers: u32,
 }
 
 impl Default for CaptureOptions {
@@ -120,17 +130,34 @@ impl Default for CaptureOptions {
             fps: DEFAULT_FPS,
             quality: DEFAULT_QUALITY,
             print_flags: DEFAULT_PRINT_FLAGS,
+            grab_workers: 0,
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// 选项归一化（fps / quality / PrintWindow flags）
+// 选项归一化（fps / quality / PrintWindow flags / grab workers）
 // ---------------------------------------------------------------------------
 
-/// 把期望 fps 夹到 15..=60。
+/// 把期望 fps 夹到 15..=240。
 fn normalize_fps(fps: u32) -> u32 {
     fps.clamp(MIN_FPS, MAX_FPS)
+}
+
+/// 解析并行抓帧线程数：`requested == 0` 时按目标 fps 自动取（<=30 → 1，<=60 → 3，其余 → 4）；
+/// 显式指定时夹到 1..=[`MAX_GRAB_WORKERS`]。60fps 留 3 路是因为单次抓帧在源窗口繁忙/系统负载
+/// 高时会涨到 30ms+，2 路会掉到 30fps；高目标用满 4 路顶吞吐。
+fn resolve_grab_workers(requested: u32, fps: u32) -> u32 {
+    if requested > 0 {
+        return requested.min(MAX_GRAB_WORKERS);
+    }
+    if fps <= 30 {
+        1
+    } else if fps <= 60 {
+        3
+    } else {
+        4
+    }
 }
 
 /// 把 JPEG quality 夹到 40..=95。
@@ -164,14 +191,17 @@ pub struct CaptureSession {
     pub token: String,
     /// 源窗口句柄。
     pub hwnd: isize,
-    /// 实际生效的 fps（已夹到 15..=60）。
+    /// 实际生效的 fps（已夹到 15..=240，也是 MJPEG 推流上限；实际帧率受抓帧吞吐限制）。
     pub fps: u32,
     /// 实际生效的 JPEG quality（已夹到 40..=95）。
     pub quality: u8,
     /// 实际生效的 `PrintWindow` flags（已夹到 1..=3）。
     pub print_flags: u32,
+    /// 实际生效的并行抓帧线程数（1..=[`MAX_GRAB_WORKERS`]）。
+    pub grab_workers: u32,
     shared: Arc<Shared>,
-    capture_thread: Option<JoinHandle<()>>,
+    capture_threads: Vec<JoinHandle<()>>,
+    encoder_thread: Option<JoinHandle<()>>,
     http_thread: Option<JoinHandle<()>>,
 }
 
@@ -184,13 +214,14 @@ impl fmt::Debug for CaptureSession {
             .field("fps", &self.fps)
             .field("quality", &self.quality)
             .field("print_flags", &self.print_flags)
+            .field("grab_workers", &self.grab_workers)
             .field("running", &self.is_running())
             .finish()
     }
 }
 
 impl CaptureSession {
-    /// 启动抓帧会话（默认 `PrintWindow` flags = 3）：`fps` 夹到 15..=60（默认 40），`quality` 夹到 40..=95（默认 70）。
+    /// 启动抓帧会话（默认 `PrintWindow` flags = 3）：`fps` 夹到 15..=240（默认 60），`quality` 夹到 40..=95（默认 70）。
     ///
     /// 返回 `Err` 的常见原因：`hwnd == 0`、窗口不存在/已销毁、客户区为空（最小化）、GDI 资源创建失败、
     /// 端口绑定或线程创建失败。窗口尺寸暂时过小/过大不算启动失败（抓帧线程会自动等尺寸合法后开始）。
@@ -213,6 +244,7 @@ impl CaptureSession {
         let fps = normalize_fps(options.fps);
         let quality = normalize_quality(options.quality);
         let print_flags = normalize_print_flags(options.print_flags);
+        let grab_workers = resolve_grab_workers(options.grab_workers, fps);
 
         // 启动前先在调用方线程做一次窗口校验：无效句柄/最小化立刻 Err，不让线程默默空转。
         {
@@ -245,25 +277,71 @@ impl CaptureSession {
         let stream_url = format!("http://127.0.0.1:{port}/stream/{token}");
         let shared = Shared::new();
 
-        // 抓帧线程：ready 通道做启动握手（首次 GDI 资源创建失败/窗口消失能立刻把 Err 传回 start）。
+        // 编码线程：从 raw 槽位取最新原始帧做 JPEG 并发布；与 PrintWindow 抓帧并行。
+        let encoder_shared = Arc::clone(&shared);
+        let encoder_thread = thread::Builder::new()
+            .name("wpe-capture-encoder".to_string())
+            .spawn(move || encode_loop(quality, encoder_shared))
+            .map_err(|e| format!("wpe_capture: 启动编码线程失败：{e}"))?;
+
+        // 抓帧线程池：ready 通道做启动握手（首次 GDI 资源创建失败/窗口消失能立刻把 Err 传回 start）。
         let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), String>>(0);
-        let capture_shared = Arc::clone(&shared);
-        let capture_thread = thread::Builder::new()
-            .name("wpe-capture-gdi".to_string())
-            .spawn(move || capture_loop(hwnd, fps, quality, print_flags, capture_shared, ready_tx))
-            .map_err(|e| format!("wpe_capture: 启动抓帧线程失败：{e}"))?;
-        match ready_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(())) => {}
-            Ok(Err(reason)) => {
-                shared.request_stop();
-                let _ = capture_thread.join();
-                return Err(reason);
+        let mut capture_threads = Vec::with_capacity(grab_workers as usize);
+        let mut spawn_failed: Option<String> = None;
+        for index in 0..grab_workers {
+            let capture_shared = Arc::clone(&shared);
+            let ready = ready_tx.clone();
+            let name = match grab_workers {
+                1 => "wpe-capture-gdi".to_string(),
+                _ => format!("wpe-capture-gdi-{index}"),
+            };
+            match thread::Builder::new().name(name).spawn(move || {
+                capture_loop(
+                    hwnd,
+                    fps,
+                    print_flags,
+                    index,
+                    grab_workers,
+                    capture_shared,
+                    ready,
+                )
+            }) {
+                Ok(handle) => capture_threads.push(handle),
+                Err(e) => {
+                    spawn_failed = Some(format!("wpe_capture: 启动抓帧线程失败：{e}"));
+                    break;
+                }
             }
-            Err(e) => {
-                shared.request_stop();
-                let _ = capture_thread.join();
-                return Err(format!("wpe_capture: 抓帧线程启动未就绪：{e}"));
+        }
+        drop(ready_tx);
+        let mut first_error = spawn_failed;
+        if first_error.is_none() {
+            // 每个工作线程就绪后发一条 Ok/Err（sync_channel(0) rendezvous）；收满或首个失败即止。
+            for _ in 0..capture_threads.len() {
+                match ready_rx.recv_timeout(Duration::from_secs(5)) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(reason)) => {
+                        if first_error.is_none() {
+                            first_error = Some(reason);
+                        }
+                    }
+                    Err(e) => {
+                        if first_error.is_none() {
+                            first_error = Some(format!("wpe_capture: 抓帧线程启动未就绪：{e}"));
+                        }
+                        break;
+                    }
+                }
             }
+        }
+        drop(ready_rx);
+        if let Some(reason) = first_error {
+            shared.request_stop();
+            for handle in capture_threads {
+                let _ = handle.join();
+            }
+            let _ = encoder_thread.join();
+            return Err(reason);
         }
 
         // HTTP 线程。
@@ -272,7 +350,10 @@ impl CaptureSession {
             Ok(handle) => handle,
             Err(reason) => {
                 shared.request_stop();
-                let _ = capture_thread.join();
+                for handle in capture_threads {
+                    let _ = handle.join();
+                }
+                let _ = encoder_thread.join();
                 return Err(reason);
             }
         };
@@ -285,18 +366,23 @@ impl CaptureSession {
             fps,
             quality,
             print_flags,
+            grab_workers,
             shared,
-            capture_thread: Some(capture_thread),
+            capture_threads,
+            encoder_thread: Some(encoder_thread),
             http_thread: Some(http_thread),
         })
     }
 
-    /// 停止会话：幂等。置停止标志 → 关闭监听端口与所有在连 socket → join 抓帧/HTTP/连接线程。
+    /// 停止会话：幂等。置停止标志 → 关闭监听端口与所有在连 socket → join 抓帧/编码/HTTP/连接线程。
     ///
     /// 返回后不会再抓到新帧、端口已关闭；`latest_frame()` 仍可读到最后一帧快照。
     pub fn stop(&mut self) {
         self.shared.request_stop();
-        if let Some(handle) = self.capture_thread.take() {
+        for handle in self.capture_threads.drain(..) {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.encoder_thread.take() {
             let _ = handle.join();
         }
         if let Some(handle) = self.http_thread.take() {
@@ -335,6 +421,43 @@ impl CaptureSession {
 impl Drop for CaptureSession {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// 编码线程主体：循环取最新原始帧 → JPEG → 发布；空档/停止时继续等或退出。
+///
+/// 与抓帧线程通过 raw 槽位解耦：编码（实测 ~7ms/帧）与 PrintWindow（~26ms/帧）重叠，
+/// 编码慢时旧原始帧被覆盖丢弃，始终跟最新画面；编码完把 RGB 缓冲归还池复用。
+fn encode_loop(quality: u8, shared: Arc<Shared>) {
+    const WAIT_SLICE: Duration = Duration::from_millis(50);
+    let mut last_raw_seq = 0u64;
+    loop {
+        if shared.is_stopped() {
+            break;
+        }
+        let Some(raw) = shared.take_raw_after(last_raw_seq, WAIT_SLICE) else {
+            continue;
+        };
+        last_raw_seq = raw.seq;
+        let encode_started = Instant::now();
+        match encode_jpeg(&raw.rgb, raw.width, raw.height, quality) {
+            Ok(jpeg) => {
+                let encode_us = elapsed_us(encode_started);
+                shared.recycle_rgb(raw.rgb);
+                shared.publish(
+                    raw.width,
+                    raw.height,
+                    jpeg,
+                    raw.grab_us,
+                    encode_us,
+                    raw.captured_at,
+                );
+            }
+            Err(e) => {
+                shared.recycle_rgb(raw.rgb);
+                shared.record_skip(&format!("JPEG 编码失败：{e}"));
+            }
+        }
     }
 }
 

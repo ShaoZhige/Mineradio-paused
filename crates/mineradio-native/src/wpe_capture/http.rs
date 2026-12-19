@@ -282,8 +282,9 @@ fn stream_frames(stream: &TcpStream, shared: &Shared, fps: u32) {
             continue;
         };
         // fps 上限：距离上次发送不足一个间隔时，等到窗口结束；期间若又出了更新帧，优先发最新帧。
-        if Instant::now() < next_send {
-            if sleep_until(shared, next_send) {
+        let scheduled = next_send;
+        if Instant::now() < scheduled {
+            if sleep_until(shared, scheduled) {
                 break;
             }
             if let Some(newer) = shared.latest_frame() {
@@ -297,12 +298,20 @@ fn stream_frames(stream: &TcpStream, shared: &Shared, fps: u32) {
         }
         header.clear();
         push_frame_header(&mut header, frame.jpeg.len());
+        let send_started = Instant::now();
         if write_frame(stream, &header, &frame.jpeg).is_err() {
             break; // 客户端断开/写超时：结束本连接 worker，等下一个连接。
         }
         shared.stats.frames_sent.fetch_add(1, Ordering::Relaxed);
         last_seq = frame.seq;
-        next_send = Instant::now() + interval;
+        // 下一拍在「上次排定时刻」上累加，而不是本次实际发送时刻：Windows 条件变量
+        // wait_timeout 的唤醒过冲（实测 ~6ms）与 socket 写入耗时若计入周期，都会把
+        // 60fps 的推流压到 ~44fps（120 目标下则因 8.3ms 窗口更大而不明显）。落后超过
+        // 一个周期（发布抖动/卡顿）时再对齐到当前时刻，避免连发追帧。
+        next_send = scheduled + interval;
+        if next_send <= send_started {
+            next_send = send_started + interval;
+        }
     }
 }
 

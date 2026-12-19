@@ -15,7 +15,6 @@ use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic, IsWindow};
 
 use super::frame::{elapsed_us, sleep_until, Shared};
-use super::jpeg::encode_jpeg;
 
 // ---------------------------------------------------------------------------
 // 帧尺寸防御上限与客户区校验
@@ -133,7 +132,6 @@ struct GdiGrabber {
     height: i32,
     print_flags: u32,
     bgra: Vec<u8>,
-    rgb: Vec<u8>,
     bmi: BITMAPINFO,
 }
 
@@ -185,15 +183,14 @@ impl GdiGrabber {
             height,
             print_flags,
             bgra: vec![0u8; pixels * 4],
-            rgb: vec![0u8; pixels * 3],
             bmi: make_bitmap_info(width, height),
         })
     }
 
-    /// 抓一帧：`PrintWindow`（失败时 `BitBlt` 从窗口 DC 兜底一次）→ `GetDIBits` → BGRA→RGB。
+    /// 抓一帧：`PrintWindow`（失败时 `BitBlt` 从窗口 DC 兜底一次）→ `GetDIBits` → BGRA→RGB 写进 `rgb`。
     ///
-    /// 成功后 `self.rgb` 为最新 RGB（length = width*height*3）；失败返回原因，调用方跳过该帧。
-    unsafe fn grab_rgb(&mut self) -> Result<(), String> {
+    /// 成功后 `rgb` 为最新 RGB（length = width*height*3）；失败返回原因，调用方跳过该帧。
+    unsafe fn grab_rgb_into(&mut self, rgb: &mut Vec<u8>) -> Result<(), String> {
         if self.broken {
             return Err("抓帧器已失效，等待重建".to_string());
         }
@@ -262,12 +259,7 @@ impl GdiGrabber {
             ));
         }
 
-        bgra_to_rgb_into(
-            &self.bgra,
-            self.width as u32,
-            self.height as u32,
-            &mut self.rgb,
-        );
+        bgra_to_rgb_into(&self.bgra, self.width as u32, self.height as u32, rgb);
         Ok(())
     }
 }
@@ -322,16 +314,17 @@ unsafe fn init_grabber(
     Ok(Some(grabber))
 }
 
-/// 抓帧循环的一轮：窗口状态检查 → （必要时重建）抓帧器 → PrintWindow/GetDIBits → JPEG → 发布。
+/// 抓帧循环的一轮：窗口状态检查 → （必要时重建）抓帧器 → PrintWindow/GetDIBits → BGRA→RGB → 发布原始帧。
 ///
-/// `Ok(())` 表示已发布一帧；`Err(reason)` 表示本轮跳过（保留最近一帧）。
-fn capture_step(
+/// `Ok(())` 表示已把一帧原始 RGB 放进共享 raw 槽位（JPEG 编码由独立编码线程异步完成）；
+/// `Err(reason)` 表示本轮跳过（保留最近一帧，缓冲留在 `rgb` 里下轮复用）。
+fn grab_and_publish_raw(
     hwnd: HWND,
     hwnd_raw: isize,
     grabber: &mut Option<GdiGrabber>,
-    quality: u8,
     print_flags: u32,
     shared: &Shared,
+    rgb: &mut Vec<u8>,
 ) -> Result<(), String> {
     // SAFETY: 只在抓帧线程调用；句柄来自 start 校验过的源窗口，所有 GDI 调用失败只返回 Err。
     unsafe {
@@ -364,8 +357,7 @@ fn capture_step(
         let Some(g) = grabber.as_mut() else {
             return Err("抓帧器未就绪".to_string());
         };
-        let grab_result = g.grab_rgb();
-        if let Err(reason) = grab_result {
+        if let Err(reason) = g.grab_rgb_into(rgb) {
             let broken = g.broken;
             if broken {
                 *grabber = None;
@@ -373,23 +365,24 @@ fn capture_step(
             return Err(reason);
         }
         let grab_us = elapsed_us(started);
-
-        let encode_started = Instant::now();
-        let jpeg = encode_jpeg(&g.rgb, frame_w, frame_h, quality)
-            .map_err(|e| format!("JPEG 编码失败：{e}"))?;
-        let encode_us = elapsed_us(encode_started);
-
-        shared.publish(frame_w, frame_h, jpeg, grab_us, encode_us, started);
+        // 把 RGB 缓冲所有权交给编码线程（编码完归还缓冲池，避免每帧 3MB 级分配/释放）。
+        let owned = std::mem::take(rgb);
+        shared.publish_raw(frame_w, frame_h, owned, grab_us, started);
         Ok(())
     }
 }
 
-/// 抓帧线程主体：初始化（ready 握手）→ 循环抓帧并按 fps 节流；任何单帧失败只记 skip，不退出、不 panic。
+/// 抓帧工作线程主体：初始化（ready 握手）→ 按目标帧率错峰节流抓帧 → 把原始帧交给编码线程。
+///
+/// 单线程 PrintWindow 1080p 约 26ms/帧；并行 `worker_count` 个线程可把聚合抓帧率抬到 ~45fps+。
+/// 聚合目标帧率为 `fps`：单线程节拍 = `worker_count / fps`，相位按 `index / fps` 错开，
+/// 因此 `worker_count` 个线程合计不超过 `fps`。任何单帧失败只记 skip，不退出、不 panic。
 pub(super) fn capture_loop(
     hwnd_raw: isize,
     fps: u32,
-    quality: u8,
     print_flags: u32,
+    worker_index: u32,
+    worker_count: u32,
     shared: Arc<Shared>,
     ready: SyncSender<Result<(), String>>,
 ) {
@@ -407,18 +400,26 @@ pub(super) fn capture_loop(
         return;
     }
 
-    let interval = Duration::from_secs_f64(1.0 / f64::from(fps.max(1)));
-    let mut next_due = Instant::now();
+    let count = worker_count.max(1);
+    let index = worker_index.min(count - 1);
+    let fps = fps.max(1);
+    let interval = Duration::from_secs_f64(f64::from(count) / f64::from(fps));
+    let phase = Duration::from_secs_f64(f64::from(index) / f64::from(fps));
+    let mut next_due = Instant::now() + phase;
+    let mut rgb = shared.take_rgb_buffer();
     loop {
         if shared.is_stopped() {
             break;
         }
         if let Err(reason) =
-            capture_step(hwnd, hwnd_raw, &mut grabber, quality, print_flags, &shared)
+            grab_and_publish_raw(hwnd, hwnd_raw, &mut grabber, print_flags, &shared, &mut rgb)
         {
             shared.record_skip(&reason);
         }
-        // 固定节奏：next_due 累加 interval；编码耗时超过 interval 时不留补偿性连发（立即下一轮）。
+        if rgb.is_empty() {
+            rgb = shared.take_rgb_buffer();
+        }
+        // 固定节奏：next_due 累加 interval；单帧耗时超过 interval 时不留补偿性连发（立即下一轮）。
         next_due += interval;
         let now = Instant::now();
         if next_due > now {

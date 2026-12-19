@@ -20,7 +20,9 @@ use super::http::{
     generate_token, method_not_allowed_response, spawn_http_server, text_response, TOKEN_LEN,
 };
 use super::*;
-use super::{normalize_fps, normalize_print_flags, normalize_quality};
+use super::{
+    normalize_fps, normalize_print_flags, normalize_quality, resolve_grab_workers, MAX_GRAB_WORKERS,
+};
 
 // ----- 测试用 HTTP 客户端 -----
 
@@ -235,15 +237,35 @@ fn jpeg_fixture(tag: u8, extra: usize) -> Vec<u8> {
 // ----- 纯逻辑单测 -----
 
 #[test]
-fn normalize_fps_clamps_to_15_60() {
+fn normalize_fps_clamps_to_15_240() {
     assert_eq!(normalize_fps(0), 15);
     assert_eq!(normalize_fps(14), 15);
     assert_eq!(normalize_fps(15), 15);
     assert_eq!(normalize_fps(40), 40);
     assert_eq!(normalize_fps(60), 60);
-    assert_eq!(normalize_fps(61), 60);
-    assert_eq!(normalize_fps(1000), 60);
-    assert_eq!(DEFAULT_FPS, 40);
+    assert_eq!(normalize_fps(61), 61);
+    assert_eq!(normalize_fps(120), 120);
+    assert_eq!(normalize_fps(240), 240);
+    assert_eq!(normalize_fps(241), 240);
+    assert_eq!(normalize_fps(1000), 240);
+    assert_eq!(DEFAULT_FPS, 60);
+}
+
+#[test]
+fn grab_workers_auto_by_fps_and_override_clamped() {
+    // 0 = 自动：低帧率单线程足够，高帧率按抓帧成本开 2~3 个并行抓帧线程。
+    assert_eq!(resolve_grab_workers(0, 15), 1);
+    assert_eq!(resolve_grab_workers(0, 30), 1);
+    assert_eq!(resolve_grab_workers(0, 31), 3);
+    assert_eq!(resolve_grab_workers(0, 60), 3);
+    assert_eq!(resolve_grab_workers(0, 61), 4);
+    assert_eq!(resolve_grab_workers(0, 240), 4);
+    // 显式指定：夹到 1..=MAX_GRAB_WORKERS。
+    assert_eq!(resolve_grab_workers(1, 240), 1);
+    assert_eq!(resolve_grab_workers(2, 60), 2);
+    assert_eq!(resolve_grab_workers(4, 60), 4);
+    assert_eq!(resolve_grab_workers(9, 60), MAX_GRAB_WORKERS);
+    assert_eq!(MAX_GRAB_WORKERS, 4);
 }
 
 #[test]
@@ -270,9 +292,10 @@ fn normalize_print_flags_clamps_to_1_3() {
     assert_eq!(
         CaptureOptions::default(),
         CaptureOptions {
-            fps: 40,
+            fps: 60,
             quality: 70,
-            print_flags: 3
+            print_flags: 3,
+            grab_workers: 0
         }
     );
 }
@@ -820,7 +843,7 @@ fn http_stream_reconnect_and_concurrent_clients() {
 #[test]
 fn http_stream_rate_limited_and_no_duplicate_frames() {
     // 直接用 2fps 起 HTTP 推流循环，把间隔拉长到 500ms，避免计时抖动造成假阴性；
-    // 生产入口的 15..=60 夹取由 normalize_fps_clamps_to_15_60 覆盖。
+    // 生产入口的 15..=240 夹取由 normalize_fps_clamps_to_15_240 覆盖。
     let server = TestServer::start(2);
     let frame_1 = jpeg_fixture(1, 16);
     server
