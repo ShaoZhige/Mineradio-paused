@@ -3,7 +3,7 @@
 > 本仓库是 [XxHuberrr/Mineradio](https://github.com/XxHuberrr/Mineradio) 的**维护延续版本**。
 > 上游原作者已宣布项目长期停更（最后正式版 2.2.0），本仓库在沿用其界面与交互的前提下持续修缺陷、补平台接口。
 >
-> 当前版本 **4.0.0** 起为 **Tauri 2 + Rust** 实现（Rust 本地服务 + 系统 WebView2，前端零构建）。Electron 时代的源码归档在 `Electron` 分支，tag `v3.3.0-electron-final`。
+> 当前版本 **4.2.0**。4.0.0 起为 **Tauri 2 + Rust** 实现（Rust 本地服务 + 系统 WebView2，前端零构建）。Electron 时代的源码归档在 `Electron` 分支，tag `v3.3.0-electron-final`。
 
 **许可证**：整体 **GPL-3.0**；其中「流光」「商籁」两个歌词样式模块源自 **AGPL-3.0** 的 [Folia](https://github.com/chthollyphile/folia-major)，按 GPL-3.0 第 13 条组合分发，详见[版权与授权](#版权与授权)。
 
@@ -19,7 +19,7 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器：搜索播放、歌�
 | 蓝奏云（备用） | 需要提取码 `9izq` | [前往下载](https://wwars.lanzouq.com/b014xlh7gb) |
 | GitHub Releases | 版本说明、源码与安装包 | [查看 Releases](https://github.com/ShaoZhige/Mineradio-paused/releases) |
 
-当前版本：**4.1.0**。Release 里的正式安装包文件名是 `Mineradio-<版本>-Setup.exe`（例如 `Mineradio-4.1.0-Setup.exe`），由 NSIS 制作，当前用户安装，安装器首屏可选 7 种语言。Release 里附带的 `Mineradio-<版本>-SHA256SUMS.txt` 是安装包校验文件，`latest.yml` 是更新检查的备用清单，都不是安装包。
+当前版本：**4.2.0**。Release 里的正式安装包文件名是 `Mineradio-<版本>-Setup.exe`（例如 `Mineradio-4.2.0-Setup.exe`），由 NSIS 制作，当前用户安装，安装器首屏可选 7 种语言。Release 里附带的 `Mineradio-<版本>-SHA256SUMS.txt` 是安装包校验文件，`latest.yml` 是更新检查的备用清单，都不是安装包。
 
 ## 安装被拦截怎么办
 
@@ -34,9 +34,14 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器：搜索播放、歌�
 
 ### 播放与音源
 
-- 跨平台搜索：网易云音乐、QQ 音乐、酷狗音乐、汽水音乐、Spotify
+- 跨平台搜索：网易云音乐、QQ 音乐、酷狗音乐、汽水音乐、Spotify、Apple Music
 - 自动换源：当前音源不可播时按顺序尝试同名歌曲的其它平台；手动换源不会被默认音源切回，换源失败会恢复队列
 - 队列与歌单：当前队列、我的歌单、收藏、播客；内置歌单可跨平台混装
+- 最近播放：记录最近 50 首歌曲与播放进度，可一键恢复上次播放
+- 收听统计：今日 / 本周 / 本月 / 年度收听时长、时段分布，以及最常听的歌曲与艺人
+- 队列增强：按标题 / 歌手 / 时长 / 随机排序，歌曲置顶 / 置底，显示总时长与预计播完时间
+- 本地音乐库：按专辑 / 艺人 / 文件夹浏览本地歌曲与本地歌单，支持导入 / 导出 M3U、M3U8、PLS 歌单
+- 均衡器与睡眠定时：10 段均衡器（5 组预设 + 响度归一化）；到点自动暂停播放，程序保持打开
 - 音质选择与自动降级；VIP / 版权受限曲目提示试听或换源
 - 节奏分析、无缝衔接、DJ 模式与长播客视觉模式
 
@@ -50,28 +55,34 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器：搜索播放、歌�
 
 ### 视觉
 
+![Mineradio 视觉控制台](docs/assets/readme/console.png)
+
 - 粒子、星河、音域地形、故障字效等多套舞台视觉，以及跟随节奏的电影镜头
 - 3D 歌单架（侧栏 / 舞台 / 关闭三种形态）
-- Wallpaper Engine 壁纸原生运行：识别本机已有项目，支持读取你在 Wallpaper Engine 里保存的壁纸属性（文字、雨、音量等），壁纸默认静音；窗口圆角会同步裁切壁纸，全屏 / 小窗 / 移动时壁纸跟随窗口
+- Wallpaper Engine 壁纸原生运行：识别本机已有项目，支持读取你在 Wallpaper Engine 里保存的壁纸属性（文字、雨、音量等），壁纸默认静音；窗口圆角会同步裁切壁纸，全屏 / 小窗 / 移动时壁纸跟随窗口；重新打开应用会自动恢复上次使用的壁纸
 - 本地 MP4 背景
+- 壁纸轮换（按设定间隔切换收藏的壁纸，切歌不会自动换壁纸）与切换时的「燃烧殆尽」过渡效果
+- 用户存档（视觉预设）会一并保存均衡器、壁纸轮换与睡眠定时设置
 
 ### 桌面与壁纸
 
 - 完整桌面模式：把整个播放器放到 Windows 桌面，右上角控制器可显示 / 隐藏桌面图标，并可一键「退出桌面」；整桌模式下不显示全屏和沉浸按钮
 - 桌面歌词置顶显示
+- 桌面悬浮窗：在桌面显示时钟、日期、当前歌曲、封面、歌词与播放控制
 - 壁纸作为背景时，控制栏玻璃可采样壁纸像素
 
 ### 账号与同步
 
-- 网易云音乐、QQ 音乐、酷狗音乐、汽水音乐、Spotify 登录
-- 登录后同步自己的歌单、红心 / 我喜欢、播客、最近播放；汽水登录后同步昵称与头像
+- 网易云音乐、QQ 音乐、酷狗音乐、汽水音乐、Spotify、Apple Music 登录（Apple Music 在应用内的官方窗口登录）
+- 登录后同步自己的歌单、红心 / 我喜欢、播客、最近播放；汽水登录后同步昵称与头像；Apple Music 可读取歌单并在应用内完整播放、逐词歌词
 
 ### 其它
 
 - 洛雪音乐桌面版（LX Music Desktop）`.js` 自定义音源
 - Halo PixelBar 音响同步（歌词、氛围灯、内置场景）
 - 摄像头手势控制（粒子交互与播放控制）
-- 全局 / 局部快捷键
+- 全局 / 局部快捷键：收藏当前歌曲（Ctrl+Alt+H）、打开队列（Ctrl+Alt+Q）、音量加减（Ctrl+Alt+↑/↓）等
+- 系统媒体键（播放 / 暂停、上一首、下一首）与任务栏缩略图播放控制按钮
 - 7 种界面语言，安装器首屏即可选择
 - 应用内更新提示：展示版本说明与下载线路，不静默下载或安装补丁
 
@@ -84,6 +95,7 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器：搜索播放、歌�
 | 酷狗音乐 | 网页 | 支持 | 受版权限制 |
 | 汽水音乐 | 扫码 | 支持 | 主要作为匹配源，多数曲目为试听片段 |
 | Spotify | OAuth | 支持 | 需本机 Spotify 客户端，作为匹配源 |
+| Apple Music | 应用内官方窗口 | 支持 | 支持完整播放与逐词歌词，需已登录 Apple Music |
 
 某个平台不可播时会自动换到其它已登录平台；都不可播则跳过并提示。
 
@@ -146,6 +158,8 @@ Mineradio 请求 GitHub Releases 的 latest 检测版本；GitHub API 不可用�
 
 需要：Rust stable（MSVC 工具链）、Node.js 22+、WebView2。
 
+Apple Music 伴生组件（`build/apple-music-native/windows/`，.NET Framework 4.8 + WebView2 宿主）需先用 `buildCompanion.ps1` 构建并放到 `bin\Release\net48\`；缺少它时安装包仍可使用，只是 Apple Music 会提示组件未安装。
+
 ```bat
 npm ci --ignore-scripts
 npm run dev            :: 调试壳
@@ -167,7 +181,7 @@ npm run js:test        :: 前端小守卫用例
 - `src-tauri/`：桌面壳与 `window.desktopWindow` 桥、capability、NSIS 模板
 - `public/`：前端静态资源（零构建）；`public/fonts/` 为内置歌词字体与授权文本
 - `server/qishui-auth-v6`、`build/apple-music-native/windows`：随安装包分发的运行时资源
-- `docs/`：架构、日志、自定义音源、无边框窗口、第三方移植与授权等文档
+- `docs/`：[架构](docs/ARCHITECTURE.md)、[播放链路术语](docs/PLAYBACK_RUNTIME_TERMS.md)、[日志约定](docs/LOGGING.md)、[自定义音源](docs/LX_CUSTOM_SOURCE.md)、[无边框窗口](docs/FRAMELESS-WINDOW.md)、[第三方移植与授权](docs/THIRD_PARTY_PORTS.md)
 
 详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
