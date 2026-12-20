@@ -3330,23 +3330,26 @@ function initializeWallpaperEngineRotation() {
 // wallpaper (Rust reuses its last-wallpaper cache without a library scan); the scan afterwards
 // only refreshes metadata and never starts the engine twice.
 function wallpaperEngineSelectionRestoreItem(selection) {
-  if (!selection || !selection.id) return null;
+  // 只对「引擎场景」做免扫描首启：Rust 侧 last-wallpaper 缓存按 id 还原完整目标；
+  // 直接媒体/预览依赖扫描后的 URL 元数据，仍走扫描完成后的原路径。
+  // Only engine scenes can start from the cached target by id; direct media and previews need
+  // URL metadata from the scan, so they keep the original after-scan path.
+  if (!selection || !selection.id || selection.kind !== 'engine') return null;
   var known = wallpaperEngineProjectById(selection.id);
   if (known) return known;
-  var kind = selection.kind === 'engine' ? 'engine' : (selection.kind === 'media' ? 'media' : 'preview');
-  var projectType = selection.projectType || (kind === 'engine' ? 'scene' : 'unknown');
+  var projectType = selection.projectType || 'scene';
   var mediaType = selection.mediaType === 'video' || selection.mediaType === 'image'
     ? selection.mediaType
-    : (kind === 'engine' ? 'video' : '');
+    : 'video';
   return normalizeWallpaperEngineProject({
     id: selection.id,
     title: selection.title || '',
     projectType: projectType,
     mediaType: mediaType,
     mediaAnimated: selection.mediaAnimated === true,
-    playable: kind === 'media' && mediaType === 'video',
-    enginePlayable: kind === 'engine' && projectType === 'scene',
-    nativeVideoPlayable: kind === 'engine' && mediaType === 'video',
+    playable: false,
+    enginePlayable: projectType === 'scene',
+    nativeVideoPlayable: mediaType === 'video',
     hasPreview: selection.hasPreview === true,
     previewAnimated: selection.previewAnimated === true,
     updatedAt: selection.updatedAt || 0
@@ -3371,7 +3374,12 @@ function initializeWallpaperEngineLibrary() {
   setTimeout(function () {
     loadWallpaperEngineLibrary(false, false).then(function () {
       var item = wallpaperEngineProjectById(wallpaperEngineSelection.id);
-      if (!item || !wallpaperEngineSelection.active || wallpaperEngineSelection.id !== restoredId) return;
+      if (!wallpaperEngineSelection.active || wallpaperEngineSelection.id !== restoredId) return;
+      if (!item) {
+        wallpaperEngineRuntimeError = wallpaperEngineLibraryText('we_project_offline');
+        updateWallpaperEngineEntryUi(wallpaperEngineLibraryText('we_offline_showing_original'));
+        return;
+      }
       if (firstAttemptStarted) {
         updateWallpaperEngineEntryUi();
         return;
