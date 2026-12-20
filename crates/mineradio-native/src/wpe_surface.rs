@@ -59,13 +59,14 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetSystemMetrics,
-    GetWindowRect, IsIconic, IsWindow, IsWindowVisible, PeekMessageW, PostQuitMessage,
-    RegisterClassW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TranslateMessage,
-    HCURSOR, HICON, HTTRANSPARENT, HWND_BOTTOM, LWA_COLORKEY, MSG, PM_REMOVE, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_DESTROY,
-    WM_NCHITTEST, WNDCLASSW, WNDCLASS_STYLES, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, PeekMessageW,
+    PostQuitMessage, RegisterClassW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, TranslateMessage, GWL_EXSTYLE, HCURSOR, HICON, HTTRANSPARENT, HWND_BOTTOM,
+    LWA_COLORKEY, MSG, PM_REMOVE, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WM_DESTROY,
+    WM_NCHITTEST, WNDCLASSW, WNDCLASS_STYLES, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::dwm::Thumbnail;
@@ -89,6 +90,45 @@ pub fn surface_ex_style() -> u32 {
 /// surface 的普通样式：顶层弹出窗、无边框。`WS_VISIBLE` 由 `ShowWindow` 打开。
 pub fn surface_window_style() -> u32 {
     WS_POPUP.0
+}
+
+/// WE 源窗口（`Mineradio Wallpaper <sessionId>`，wallpaper64.exe 的顶层弹出窗）的扩展样式：
+/// 引擎默认不给它 `WS_EX_TOOLWINDOW`，于是「启用壁纸后任务栏多出一个壁纸窗口图标」。
+/// 补 `WS_EX_TOOLWINDOW`、去掉 `WS_EX_APPWINDOW`（若以后引擎加上），只保留 Mineradio 自己的图标；
+/// 窗口仍是可见的顶层弹出窗，DWM 缩略图与 PrintWindow 捕获照常工作。
+pub fn scene_source_ex_style(ex_style: isize) -> isize {
+    let ex = ex_style as u32;
+    ((ex & !WS_EX_APPWINDOW.0) | WS_EX_TOOLWINDOW.0) as isize
+}
+
+/// 把 WE 源窗口从任务栏/Alt-Tab 摘掉（跨进程改 exstyle 是 Win32 允许的；只改样式，不动
+/// 位置/尺寸/z-order/可见性）。失败只返回 false，调用方不中断合成。
+pub fn hide_source_window_from_taskbar(source: isize) -> bool {
+    if source == 0 {
+        return false;
+    }
+    let hwnd = HWND(source as *mut core::ffi::c_void);
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return false;
+        }
+        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let next = scene_source_ex_style(current);
+        if next == current {
+            return true;
+        }
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        GetWindowLongPtrW(hwnd, GWL_EXSTYLE) == next
+    }
 }
 
 /// 跟随主窗口的轮询：静止 60ms，检测到尺寸/位置变化后 16ms 追帧（C# 的
@@ -1143,6 +1183,21 @@ mod tests {
         assert_eq!(style & 0x0000_0001, 0); // WS_EX_DLGMODALFRAME
         assert_eq!(surface_window_style() & WS_POPUP.0, WS_POPUP.0);
         assert_eq!(surface_window_style() & 0x8000_0000, 0x8000_0000); // WS_POPUP
+    }
+
+    #[test]
+    fn scene_source_style_hides_taskbar_button_but_keeps_other_bits() {
+        // 引擎源窗口默认 exstyle 实测是 0：应补 TOOLWINDOW。
+        let styled = scene_source_ex_style(0) as u32;
+        assert_eq!(styled & WS_EX_TOOLWINDOW.0, WS_EX_TOOLWINDOW.0);
+        assert_eq!(styled & WS_EX_APPWINDOW.0, 0);
+        // 不碰其它位（例如引擎自己可能带的 WS_EX_TOPMOST/LAYERED 等）。
+        let existing: isize = (0x0000_0008 | 0x0000_0100 | 0x0004_0000) as isize; // TOPMOST|WINDOWEDGE|APPWINDOW
+        let kept = scene_source_ex_style(existing) as u32;
+        assert_eq!(kept & 0x0000_0008, 0x0000_0008);
+        assert_eq!(kept & 0x0000_0100, 0x0000_0100);
+        assert_eq!(kept & WS_EX_APPWINDOW.0, 0);
+        assert_eq!(kept & WS_EX_TOOLWINDOW.0, WS_EX_TOOLWINDOW.0);
     }
 
     #[test]

@@ -2120,6 +2120,8 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
                         return;
                     }
                     if let Some(raw) = find_scene_window(&guard_title) {
+                        // 抢在第一次可见前就把源窗口从任务栏摘掉，避免任务栏闪出一个壁纸图标。
+                        let _ = wpe_surface::hide_source_window_from_taskbar(raw);
                         let _ = wpe_surface::park_source_window(raw);
                         return;
                     }
@@ -2137,6 +2139,10 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
             "sessionId": session_id,
         });
     };
+    // 源窗口是 wallpaper64.exe 的顶层弹出窗，引擎不设 `WS_EX_TOOLWINDOW` 时任务栏会多出
+    // 一个「Mineradio Wallpaper …」图标；pre-park 已提前设过一次，这里兜底（窗口刚出现或
+    // 引擎重建时样式可能被重置）。只改 exstyle，不动几何/z-order/可见性。
+    let _ = wpe_surface::hide_source_window_from_taskbar(child_hwnd);
 
     // 主路径：DWM 缩略图合成层。**不是** `SetParent` —— WE 场景窗口保持顶层、移到宿主矩形，
     // 再压到 surface 底下；surface 插在宿主后面，用 `DwmRegisterThumbnail` 把 WE 画面铺上去。
