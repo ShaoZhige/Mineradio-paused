@@ -4,7 +4,9 @@
   "description": "Mineradio 开发壳的默认能力：自绘标题栏的三颗按钮 + 窗口状态上报 + 登录彩蛋门的三条命令。Tauri 2 的 ACL 对**应用自己的命令**同样生效，没有这份文件时 invoke 一律回 'not allowed. Plugin not found'。",
   "windows": [
     "main",
-    "desktop-lyrics"
+    "desktop-lyrics",
+    "music-widget",
+    "wpe-burn"
   ],
   "remote": {
     "urls": [
@@ -79,6 +81,8 @@
     "allow-start-local-music-library-watching",
     "allow-remove-local-music-tracks",
     "allow-import-local-music-files",
+    "allow-import-local-playlist-files",
+    "allow-export-local-queue-as-m3u",
     "allow-resolve-local-music-track",
     "allow-read-local-music-lyric",
     "allow-list-local-music-library",
@@ -152,6 +156,23 @@
     "allow-desktop-mode-update",
     "allow-desktop-mode-status",
     "allow-desktop-mode-set-icons-visible",
-    "allow-desktop-mode-update-icon-shields"
+    "allow-desktop-mode-update-icon-shields",
+    "allow-toggle-music-widget",
+    "allow-update-music-widget",
+    "allow-close-music-widget",
+    "allow-music-widget-poll-events",
+    "allow-music-widget-control",
+    "allow-music-widget-seek",
+    "allow-music-widget-start-dragging",
+    "allow-wpe-burn-prepare",
+    "allow-wpe-burn-reveal",
+    "allow-wpe-burn-cancel",
+    "allow-wpe-burn-status",
+    "allow-wpe-burn-snapshot",
+    "allow-wpe-burn-overlay-ready",
+    "allow-wpe-burn-overlay-finished",
+    "allow-p3-media-keys-configure",
+    "allow-p3-media-keys-set-thumbar-playing",
+    "allow-p3-media-keys-status"
   ]
 }

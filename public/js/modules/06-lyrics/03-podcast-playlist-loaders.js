@@ -278,6 +278,9 @@ async function loadPlaylistIntoQueueById(id, autoplay, title, opts) {
       showToast(r && (r.message || r.error) || podcastPlaylistLoadersText('pod_empty'));
       return false;
     }
+    // 记住首页请求的目标歌曲（对象引用），播放顺序被打乱 / 重排后仍能定位回它。
+    var desiredSong = null;
+    if (Number(opts.startIndex) >= 0 && seedTracks[Number(opts.startIndex)]) desiredSong = seedTracks[Number(opts.startIndex)];
     playQueue = seedTracks;
     var catalogPlaylist = userPlaylists.find(function (pl) {
       return normalizePlaylistProvider(pl && pl.provider) === source.provider && String(pl && pl.id || '') === String(source.id || '');
@@ -310,6 +313,10 @@ async function loadPlaylistIntoQueueById(id, autoplay, title, opts) {
       pausedForBuffer: false
     };
     currentIdx = Math.max(0, Math.min(playQueue.length - 1, Number(opts.startIndex) || 0));
+    if (desiredSong) {
+      var restoredIdx = playQueue.indexOf(desiredSong);
+      if (restoredIdx >= 0) currentIdx = restoredIdx;
+    }
     safeRenderQueuePanel('playlist-load-first-page', { animate: true, scrollCurrent: true, deferWhenHidden: false });
     safeSwitchPlaylistTab('queue', 'playlist-load-first-page');
     safeShelfRebuild('playlist-load-first-page', true);

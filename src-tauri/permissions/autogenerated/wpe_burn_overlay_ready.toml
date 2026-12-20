@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-burn-overlay-ready"
+description = "Enables the wpe_burn_overlay_ready command without any pre-configured scope."
+commands.allow = ["wpe_burn_overlay_ready"]
+
+[[permission]]
+identifier = "deny-wpe-burn-overlay-ready"
+description = "Denies the wpe_burn_overlay_ready command without any pre-configured scope."
+commands.deny = ["wpe_burn_overlay_ready"]

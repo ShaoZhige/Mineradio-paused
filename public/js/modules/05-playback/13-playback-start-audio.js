@@ -28,6 +28,18 @@ function playbackStartAudioSentenceEnd() {
   return i18n && typeof i18n.sentenceEnd === 'function' ? i18n.sentenceEnd() : '。';
 }
 
+// 播放历史钩子：成功起播时通知 06-lyrics/07-playback-history.js；切歌前先把上一首的当前进度落盘。
+function safeRecordPlaybackHistory(song) {
+  try {
+    if (typeof recordPlaybackHistory === 'function') recordPlaybackHistory(song);
+  } catch (e) { }
+}
+function safeFlushPlaybackHistory(reason) {
+  try {
+    if (typeof flushPlaybackHistoryProgress === 'function') flushPlaybackHistoryProgress(reason);
+  } catch (e) { }
+}
+
 function albumGaplessSongKey(song) {
   if (!song) return '';
   if (song.__albumGaplessKey) return String(song.__albumGaplessKey);
@@ -1029,6 +1041,7 @@ async function playQueueAt(idx, opts) {
   opts = opts || {};
   if (typeof beginSourceFallbackPlaybackInvocation === 'function' && !beginSourceFallbackPlaybackInvocation(opts)) return false;
   if (idx < 0 || idx >= playQueue.length) return false;
+  safeFlushPlaybackHistory('track-switch');
   if (typeof ensurePlaylistQueueHydratedAhead === 'function') ensurePlaylistQueueHydratedAhead(idx);
   var albumGaplessHandoff = !!(opts.albumGaplessHandoff && opts.preloadedAudio && opts.preloadedData);
   var albumGaplessMixed = !!(albumGaplessHandoff && opts.albumGaplessMixed);
@@ -1241,14 +1254,19 @@ async function playQueueAt(idx, opts) {
     if (song.type === 'local' || song.source === 'local' || song.localUrl) {
       markPlayPhase('local-audio');
       var localStarted = await playLocalQueueSong(song, idx, token, firstVisualPlay, opts, restoreResumeAt);
-      if (localStarted === true && typeof completeSourceFallbackRecovery === 'function') {
-        completeSourceFallbackRecovery(sourceFallbackRecoveryFromOptions(opts));
+      if (localStarted === true) {
+        if (token === trackSwitchToken) safeRecordPlaybackHistory(song);
+        if (typeof completeSourceFallbackRecovery === 'function') {
+          completeSourceFallbackRecovery(sourceFallbackRecoveryFromOptions(opts));
+        }
       }
       return localStarted === true;
     }
     if (isExternalAppleMusicSong(song)) {
       markPlayPhase('apple-music-external');
-      return await startExternalAppleMusicPlayback(song, idx, token, opts);
+      var externalStarted = await startExternalAppleMusicPlayback(song, idx, token, opts);
+      if (externalStarted === true && token === trackSwitchToken) safeRecordPlaybackHistory(song);
+      return externalStarted;
     }
     // Switching away from Apple Music must stop the companion player; otherwise it keeps
     // sounding under the newly started local audio.
@@ -1646,6 +1664,7 @@ async function playQueueAt(idx, opts) {
       }
       markPlayPhase('session-begin');
       safePlaybackStep('listen-session-begin', function () { beginListenSession(song, playbackContext); });
+      if (token === trackSwitchToken) safeRecordPlaybackHistory(song);
       markPlayPhase('lyrics-fetch');
       if (song.type === 'podcast') {
         if (typeof cancelPendingTrackFallbackLyrics === 'function') cancelPendingTrackFallbackLyrics();

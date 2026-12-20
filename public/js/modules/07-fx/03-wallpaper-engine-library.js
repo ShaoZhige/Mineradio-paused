@@ -1795,6 +1795,7 @@ function suspendOriginalBackgroundForWallpaperEngine() {
 
 function wallpaperEngineLayerReady(kind, token) {
   if (token !== wallpaperEngineLayerToken || !wallpaperEngineSelection.active) return;
+  settleWallpaperEngineLayerWaiters(token);
   if (kind === 'dwm') {
     // 原生场景真的上屏了，把自动补试的额度还回去。
     // The native scene is genuinely on screen; return the auto-retry budget.
@@ -1838,6 +1839,7 @@ function wallpaperEngineLayerReady(kind, token) {
 
 function wallpaperEngineLayerFailed(item, attemptedKind, token, failureError) {
   if (token !== wallpaperEngineLayerToken) return;
+  settleWallpaperEngineLayerWaiters(token);
   var nativeStopPromise = Promise.resolve({ ok: true });
   if (attemptedKind === 'engine') {
     cancelWallpaperEngineFirstFrameWait();
@@ -2079,6 +2081,8 @@ function activateWallpaperEngineItem(id, options) {
   // 自动补试用光之后，用户手点的重试再失败也不会再自动补。
   // An explicit activation (including the in-app retry entry) restores the auto-retry budget;
   // otherwise a manual retry that fails would get no automatic second attempt.
+  // 4.x 适配：手动激活也接入燃烧过渡契约（有 helper 才生效；没有时 run... 同步执行原逻辑）。
+  return runWallpaperEngineSwitchWithBurnTransition(function () {
   wallpaperEngineNativeAutoRetryUsed = 0;
   wallpaperEngineMediaNativeFallbackUsed = 0;
   cancelWallpaperEngineNativeAutoRetry();
@@ -2110,6 +2114,8 @@ function activateWallpaperEngineItem(id, options) {
   wallpaperEngineRuntimeError = '';
   applyWallpaperEngineBackground(item, false);
   closeWallpaperEngineLibrary();
+  return true;
+  });
 }
 
 // 预览兜底不会自己变回原生实时运行，光靠一次性 toast 里的"再次点击可重试"用户根本找不到
@@ -2378,10 +2384,12 @@ function renderWallpaperEngineLibrary(preserveRenderLimit) {
   grid.innerHTML = visibleItems.map(function (item) {
     var favorite = favoriteWallpaperEngineIds.has(item.id);
     var active = wallpaperEngineSelection.active && wallpaperEngineSelection.id === item.id;
+    var inRotation = wallpaperEngineRotationSet.has(item.id);
     var preview = item.hasPreview ? wallpaperEngineMediaUrl(item, 'preview') : '';
     return '<article class="wallpaper-engine-card' + (favorite ? ' favorite' : '') + (active ? ' active' : '') + '" tabindex="0" role="button" data-wallpaper-id="' + item.id + '">' +
       (preview ? '<img class="wallpaper-engine-card-preview" data-src="' + escHtml(preview) + '" data-animated="' + (item.previewAnimated ? '1' : '0') + '" alt="" loading="lazy" decoding="async">' : '<div class="wallpaper-engine-card-placeholder"></div>') +
       '<button class="wallpaper-engine-card-star' + (favorite ? ' active' : '') + '" type="button" data-wallpaper-action="favorite" data-wallpaper-id="' + item.id + '" title="' + (favorite ? wallpaperEngineLibraryText('we_unstar') : wallpaperEngineLibraryText('we_star_and_pin')) + '">' + (favorite ? '★' : '☆') + '</button>' +
+      '<button class="wallpaper-engine-card-rotation' + (inRotation ? ' active' : '') + '" type="button" data-wallpaper-action="rotation" data-wallpaper-id="' + item.id + '" title="' + escHtml(inRotation ? rotationText('wallpaper_rotation_remove', '从轮换集合移除') : rotationText('wallpaper_rotation_add', '加入轮换集合')) + '">' + (inRotation ? '✓' : '＋') + '</button>' +
       '<button class="wallpaper-engine-card-settings" type="button" data-wallpaper-action="details" data-wallpaper-id="' + item.id + wallpaperEngineLibraryText('we_settings_btn_suffix') +
       '<button class="wallpaper-engine-card-hide" type="button" data-wallpaper-action="hide" data-wallpaper-id="' + item.id + wallpaperEngineLibraryText('we_hide_btn_suffix') +
       '<div class="wallpaper-engine-card-meta">' + escHtml(item.title) + '<small>' + escHtml(wallpaperEngineProjectLabel(item)) + '</small></div>' +
@@ -2792,6 +2800,7 @@ function bindWallpaperEngineLibraryEvents() {
         var actionName = action.getAttribute('data-wallpaper-action');
         var id = action.getAttribute('data-wallpaper-id');
         if (actionName === 'favorite') toggleFavoriteWallpaperEngineItem(id);
+        else if (actionName === 'rotation') toggleWallpaperEngineRotationItem(id);
         else if (actionName === 'hide') hideWallpaperEngineItem(id);
         else if (actionName === 'details') showWallpaperEngineProjectDetails(id);
         else if (actionName === 'load-more') {
@@ -2896,6 +2905,7 @@ function bindWallpaperEngineLibraryEvents() {
       cancelWallpaperEngineVideoRetry();
       cancelWallpaperEngineFirstFrameWait();
       cancelWallpaperEnginePointerActivity();
+      stopWallpaperEngineRotationTimer();
       ++wallpaperEngineLayerToken;
       stopWallpaperEngineCaptureStream();
       clearWallpaperEngineFreezeFrame(true);
@@ -2903,10 +2913,422 @@ function bindWallpaperEngineLibraryEvents() {
   }
 }
 
+// ── 壁纸轮换（P3-1，移植自二改版 2.1.3 的壁纸库集合轮换）────────────────────────────
+// 二改版把「切歌自动换壁纸」换成了「集合 + 固定间隔」的显式轮换。4.x 原本没有切歌自动换壁纸的
+// 逻辑（全仓只有用户点选激活 / 重试 / 退出整桌模式恢复会调用 applyWallpaperEngineBackground），
+// 所以这里只新增定时轮换，不改任何播放 / 切歌链路。
+// 4.x 适配点：
+//   1. 切换复用本文件的安静链路 applyWallpaperEngineBackground(item, true)——与手动点选激活同一套
+//      原生 WPE 会话（stop_previous_session / 用户属性 / 静音 / 圆角 / DWM·capture 双模式），不关闭库、
+//      不弹 toast；selection 保留视觉字段（缩放/位置/透明度）。
+//   2. 整桌模式（desktopBackdropUsesDesktopWallpaper）下不拉起 WE 窗口：本轮直接跳过；主窗不可见
+//      （最小化/托盘）或隐藏时也跳过（与二改版相同的保守行为）。
+//   3. 燃烧过渡（P3-2）在 4.x 是独立覆盖层窗口（window.MineradioWpeBurn，由 04b-wpe-burn.js 提供）。
+//      这里只按契约调用：prepare({durationMs})（最多等 600ms，reject / 超时 / 不存在都继续切）→ 原切换
+//      → 等新层 wallpaperEngineLayerReady / Failed（上限 4.5s）→ reveal()。helper 不存在时完全走
+//      原来的同步直切、不产生任何额外等待。
+var WALLPAPER_ENGINE_ROTATION_SET_STORE_KEY = 'mineradio-we-rotation-set-v1';
+var WALLPAPER_ENGINE_ROTATION_CONFIG_STORE_KEY = 'mineradio-we-rotation-config-v1';
+var WALLPAPER_ENGINE_ROTATION_INTERVAL_MIN = 1;
+var WALLPAPER_ENGINE_ROTATION_INTERVAL_MAX = 240;
+var WALLPAPER_ENGINE_ROTATION_DEFAULT_INTERVAL_MINUTES = 15;
+var WALLPAPER_ENGINE_ROTATION_BURN_DURATION_MS = 700;
+var WALLPAPER_ENGINE_ROTATION_BURN_PREPARE_TIMEOUT_MS = 600;
+var WALLPAPER_ENGINE_ROTATION_LAYER_SETTLE_TIMEOUT_MS = 4500;
+var WALLPAPER_ENGINE_ROTATION_BURN_REVEAL_TIMEOUT_MS = 4000;
+
+// 轮换文案与壁纸库共用 i18n 约定：缺键时用中文兜底模板（params 由 wallpaperEngineLibraryText 替换）。
+function rotationText(key, fallback, params) {
+  return wallpaperEngineLibraryText(key, fallback, params);
+}
+
+function clampWallpaperEngineRotationMinutes(value) {
+  return Math.max(
+    WALLPAPER_ENGINE_ROTATION_INTERVAL_MIN,
+    Math.min(
+      WALLPAPER_ENGINE_ROTATION_INTERVAL_MAX,
+      Math.round(Number(value) || WALLPAPER_ENGINE_ROTATION_DEFAULT_INTERVAL_MINUTES)
+    )
+  );
+}
+
+function readWallpaperEngineRotationConfig() {
+  var raw = null;
+  try {
+    raw = JSON.parse(localStorage.getItem(WALLPAPER_ENGINE_ROTATION_CONFIG_STORE_KEY) || '{}');
+  } catch (error) {
+    raw = null;
+  }
+  if (!raw || typeof raw !== 'object') raw = {};
+  return {
+    enabled: raw.enabled === true,
+    intervalMinutes: clampWallpaperEngineRotationMinutes(raw.intervalMinutes)
+  };
+}
+
+function saveWallpaperEngineRotationConfig() {
+  try {
+    localStorage.setItem(WALLPAPER_ENGINE_ROTATION_CONFIG_STORE_KEY, JSON.stringify({
+      enabled: wallpaperEngineRotationConfig.enabled === true,
+      intervalMinutes: clampWallpaperEngineRotationMinutes(wallpaperEngineRotationConfig.intervalMinutes)
+    }));
+  } catch (error) { }
+}
+
+// 与二改版一致：set store 是 JSON 数组；config store 是 {enabled, intervalMinutes}。
+// archive-ext（07-fx/00-preset-archive-data.js）按运行时全局名直接读写下面两个变量。
+var wallpaperEngineRotationSet = readWallpaperEngineIdSet(WALLPAPER_ENGINE_ROTATION_SET_STORE_KEY);
+var wallpaperEngineRotationConfig = readWallpaperEngineRotationConfig();
+var wallpaperEngineRotationIntervalTimer = 0;
+var wallpaperEngineRotationSwitching = false;
+var wallpaperEngineLayerSettleWaiters = [];
+
+function wallpaperEngineRotationCandidates() {
+  var list = [];
+  wallpaperEngineRotationSet.forEach(function (id) {
+    var item = wallpaperEngineProjectById(id);
+    if (item && (item.playable || item.enginePlayable || item.nativeVideoPlayable || item.hasPreview)) list.push(item);
+  });
+  return list;
+}
+
+// 至少两张可播项目才有意义；随机池排除当前壁纸（与二改版一致）。
+function wallpaperEngineRotationTargetItem() {
+  var candidates = wallpaperEngineRotationCandidates();
+  if (candidates.length < 2) return null;
+  var currentId = String(wallpaperEngineSelection && wallpaperEngineSelection.id || '');
+  var pool = candidates.filter(function (item) { return item.id !== currentId; });
+  if (!pool.length) pool = candidates;
+  return pool[Math.floor(Math.random() * pool.length)] || null;
+}
+
+function toggleWallpaperEngineRotationItem(id) {
+  var value = String(id || '');
+  if (!/^[a-f0-9]{24}$/i.test(value)) return;
+  if (wallpaperEngineRotationSet.has(value)) wallpaperEngineRotationSet.delete(value);
+  else wallpaperEngineRotationSet.add(value);
+  saveWallpaperEngineIdSet(WALLPAPER_ENGINE_ROTATION_SET_STORE_KEY, wallpaperEngineRotationSet);
+  renderWallpaperEngineLibrary();
+  updateWallpaperEngineRotationUi();
+}
+
+function setWallpaperEngineRotationEnabled(enabled) {
+  wallpaperEngineRotationConfig.enabled = enabled === true;
+  saveWallpaperEngineRotationConfig();
+  restartWallpaperEngineRotationTimer();
+  updateWallpaperEngineRotationUi();
+  if (wallpaperEngineRotationConfig.enabled) {
+    showToast(rotationText('wallpaper_rotation_enabled_toast', '已开启集合轮换：每 {minutes} 分钟随机切换一张', { minutes: wallpaperEngineRotationConfig.intervalMinutes }));
+  } else {
+    showToast(rotationText('wallpaper_rotation_disabled_toast', '已关闭集合轮换'));
+  }
+}
+
+function setWallpaperEngineRotationInterval(value) {
+  wallpaperEngineRotationConfig.intervalMinutes = clampWallpaperEngineRotationMinutes(value);
+  saveWallpaperEngineRotationConfig();
+  restartWallpaperEngineRotationTimer();
+  updateWallpaperEngineRotationUi();
+  showToast(rotationText('wallpaper_rotation_interval_toast', '壁纸轮换间隔已设为 {minutes} 分钟', { minutes: wallpaperEngineRotationConfig.intervalMinutes }));
+}
+
+function clearWallpaperEngineRotationSet() {
+  wallpaperEngineRotationSet.clear();
+  saveWallpaperEngineIdSet(WALLPAPER_ENGINE_ROTATION_SET_STORE_KEY, wallpaperEngineRotationSet);
+  renderWallpaperEngineLibrary();
+  updateWallpaperEngineRotationUi();
+  showToast(rotationText('wallpaper_rotation_cleared_toast', '已清空轮换集合'));
+}
+
+// 二改版里这里还有 1s 的 watcher 只记录当前曲目 key（切歌不再触发轮换）。4.x 没有旧逻辑，
+// 也没有需要跟随曲目重置的状态，所以不移植那个每秒空转的 watcher；轮换只由定时器触发。
+function stopWallpaperEngineRotationTimer() {
+  if (wallpaperEngineRotationIntervalTimer) {
+    clearInterval(wallpaperEngineRotationIntervalTimer);
+    wallpaperEngineRotationIntervalTimer = 0;
+  }
+}
+
+function restartWallpaperEngineRotationTimer() {
+  stopWallpaperEngineRotationTimer();
+  if (wallpaperEngineRotationConfig.enabled !== true) return;
+  var minutes = clampWallpaperEngineRotationMinutes(wallpaperEngineRotationConfig.intervalMinutes);
+  wallpaperEngineRotationConfig.intervalMinutes = minutes;
+  wallpaperEngineRotationIntervalTimer = setInterval(function () {
+    try {
+      var outcome = maybeRotateWallpaperEngineCollection('timer');
+      if (outcome && typeof outcome.catch === 'function') outcome.catch(function () { });
+    } catch (error) { }
+  }, minutes * 60 * 1000);
+}
+
+// 燃烧过渡（wpe-burn）辅助：全部失败/超时都静默继续，绝不阻塞切壁纸。
+function prepareWallpaperEngineBurnTransition(burn) {
+  return new Promise(function (resolve) {
+    var settled = false;
+    var timer = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      resolve();
+    }, WALLPAPER_ENGINE_ROTATION_BURN_PREPARE_TIMEOUT_MS);
+    function finish() {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    }
+    try {
+      Promise.resolve(burn.prepare({ durationMs: WALLPAPER_ENGINE_ROTATION_BURN_DURATION_MS })).then(finish, finish);
+    } catch (error) {
+      finish();
+    }
+  });
+}
+
+function revealWallpaperEngineBurnTransition(burn) {
+  return new Promise(function (resolve) {
+    var settled = false;
+    var timer = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      resolve();
+    }, WALLPAPER_ENGINE_ROTATION_BURN_REVEAL_TIMEOUT_MS);
+    function finish() {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    }
+    try {
+      Promise.resolve(burn.reveal()).then(finish, finish);
+    } catch (error) {
+      finish();
+    }
+  });
+}
+
+// 有 helper 时：prepare → 原切换 → 等新层上屏（或失败/超时）→ reveal。没有 helper 时同步直切（原行为）。
+function runWallpaperEngineSwitchWithBurnTransition(performSwitch) {
+  var burn = (typeof window !== 'undefined' && window.MineradioWpeBurn) || null;
+  if (!burn || typeof burn.prepare !== 'function' || typeof burn.reveal !== 'function') {
+    return performSwitch();
+  }
+  if (typeof burn.isAvailable === 'function') {
+    try {
+      if (!burn.isAvailable()) return performSwitch();
+    } catch (error) {
+      return performSwitch();
+    }
+  }
+  return (async function () {
+    await prepareWallpaperEngineBurnTransition(burn);
+    var tokenBefore = wallpaperEngineLayerToken;
+    var result;
+    try {
+      result = await performSwitch();
+    } catch (error) {
+      await revealWallpaperEngineBurnTransition(burn);
+      throw error;
+    }
+    if (wallpaperEngineLayerToken !== tokenBefore) {
+      await waitForWallpaperEngineLayerSettled(wallpaperEngineLayerToken, WALLPAPER_ENGINE_ROTATION_LAYER_SETTLE_TIMEOUT_MS);
+    }
+    await revealWallpaperEngineBurnTransition(burn);
+    return result;
+  })();
+}
+
+// 原生新层真正上屏（layerReady）或失败（layerFailed）时放行等待者；只认最新 token。
+function settleWallpaperEngineLayerWaiters(token) {
+  if (!wallpaperEngineLayerSettleWaiters.length) return;
+  if (token !== wallpaperEngineLayerToken) return;
+  var waiters = wallpaperEngineLayerSettleWaiters.slice();
+  wallpaperEngineLayerSettleWaiters = [];
+  waiters.forEach(function (waiter) { waiter.finish(); });
+}
+
+function waitForWallpaperEngineLayerSettled(token, timeoutMs) {
+  return new Promise(function (resolve) {
+    var waiter = { token: token, timer: 0 };
+    var settled = false;
+    function finish() {
+      if (settled) return;
+      settled = true;
+      if (waiter.timer) {
+        clearTimeout(waiter.timer);
+        waiter.timer = 0;
+      }
+      var index = wallpaperEngineLayerSettleWaiters.indexOf(waiter);
+      if (index !== -1) wallpaperEngineLayerSettleWaiters.splice(index, 1);
+      resolve();
+    }
+    waiter.finish = finish;
+    wallpaperEngineLayerSettleWaiters.push(waiter);
+    waiter.timer = setTimeout(finish, Math.max(50, Number(timeoutMs) || WALLPAPER_ENGINE_ROTATION_LAYER_SETTLE_TIMEOUT_MS));
+  });
+}
+
+// 轮换切换：与用户点选激活等价的 selection 维护（含视觉字段），但走安静链路、不关库、不弹 toast。
+// 返回 Promise<boolean>（true 表示切换已启动）；切换中重入直接返回 false。
+function applyWallpaperEngineRotationItem(item) {
+  if (!item || wallpaperEngineRotationSwitching) return false;
+  wallpaperEngineRotationSwitching = true;
+  var outcome;
+  try {
+    outcome = runWallpaperEngineSwitchWithBurnTransition(function () {
+      var preferEngine = item.enginePlayable === true;
+      var previous = wallpaperEngineSelection || {};
+      wallpaperEngineSelection = normalizeWallpaperEngineSelection({
+        active: true,
+        id: item.id,
+        title: item.title,
+        kind: preferEngine ? 'engine' : (item.playable ? 'media' : 'preview'),
+        mediaType: preferEngine ? 'video' : (item.playable ? item.mediaType : 'image'),
+        mediaAnimated: item.mediaAnimated,
+        projectType: item.projectType,
+        hasPreview: item.hasPreview,
+        previewAnimated: item.previewAnimated,
+        visualOpacity: previous.visualOpacity,
+        visualPositionX: previous.visualPositionX,
+        visualPositionY: previous.visualPositionY,
+        visualScale: previous.visualScale,
+        updatedAt: item.updatedAt
+      });
+      wallpaperEngineDesktopPreviewActive = false;
+      wallpaperEngineDesktopPreviewUsesAsset = false;
+      cancelWallpaperEngineHostRecovery(true);
+      saveWallpaperEngineSelection();
+      wallpaperEngineRuntimeError = '';
+      var applied = applyWallpaperEngineBackground(item, true);
+      if (applied) updateWallpaperEngineEntryUi(rotationText('wallpaper_rotation_entry_prefix', '集合轮换 · {title}', { title: item.title || 'Wallpaper Engine' }));
+      renderWallpaperEngineLibrary();
+      return applied;
+    });
+  } catch (error) {
+    wallpaperEngineRotationSwitching = false;
+    throw error;
+  }
+  return Promise.resolve(outcome).then(function (applied) {
+    wallpaperEngineRotationSwitching = false;
+    return applied !== false;
+  }, function (error) {
+    wallpaperEngineRotationSwitching = false;
+    throw error;
+  });
+}
+
+function maybeRotateWallpaperEngineCollection(reason) {
+  if (wallpaperEngineRotationSwitching) return false;
+  if (wallpaperEngineRotationConfig.enabled !== true) return false;
+  if (!wallpaperEngineSelection || wallpaperEngineSelection.active !== true) return false;
+  if (typeof document !== 'undefined' && document.hidden) return false;
+  if (typeof wallpaperEngineDesktopHostIsVisible === 'function' && !wallpaperEngineDesktopHostIsVisible()) return false;
+  if (typeof desktopBackdropUsesDesktopWallpaper === 'function' && desktopBackdropUsesDesktopWallpaper()) return false;
+  var target = wallpaperEngineRotationTargetItem();
+  if (!target) return false;
+  return applyWallpaperEngineRotationItem(target);
+}
+
+// ── 轮换 UI（卡片按钮 / 工具栏入口 / 设置条）──────────────────────────────────────
+function wallpaperEngineRotationSettingsBar() {
+  return typeof document !== 'undefined' ? document.getElementById('wallpaper-engine-rotation-settings') : null;
+}
+
+function toggleWallpaperEngineRotationSettingsBar(forceShow) {
+  var bar = wallpaperEngineRotationSettingsBar();
+  if (!bar) return;
+  var show = typeof forceShow === 'boolean' ? forceShow : (bar.style.display === 'none' || !bar.style.display);
+  bar.style.display = show ? 'flex' : 'none';
+  if (show) updateWallpaperEngineRotationUi();
+}
+
+function updateWallpaperEngineRotationUi() {
+  if (typeof document === 'undefined') return;
+  var enabledInput = document.getElementById('wallpaper-engine-rotation-enabled');
+  if (enabledInput) enabledInput.checked = wallpaperEngineRotationConfig.enabled === true;
+  var intervalInput = document.getElementById('wallpaper-engine-rotation-interval');
+  if (intervalInput) intervalInput.value = String(clampWallpaperEngineRotationMinutes(wallpaperEngineRotationConfig.intervalMinutes));
+  var count = document.getElementById('wallpaper-engine-rotation-count');
+  if (count) count.textContent = rotationText('wallpaper_rotation_count', '集合 {count} 张', { count: wallpaperEngineRotationSet.size });
+  var toggleButton = document.getElementById('wallpaper-engine-rotation-toggle-btn');
+  if (toggleButton) {
+    var bar = wallpaperEngineRotationSettingsBar();
+    var expanded = !!(bar && bar.style.display !== 'none');
+    toggleButton.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    if (toggleButton.classList) toggleButton.classList.toggle('active', wallpaperEngineRotationConfig.enabled === true);
+  }
+  var clearButton = document.getElementById('wallpaper-engine-rotation-clear');
+  if (clearButton) clearButton.disabled = wallpaperEngineRotationSet.size === 0;
+}
+
+function injectWallpaperEngineRotationControls() {
+  if (typeof document === 'undefined') return;
+  var toolbar = typeof document.querySelector === 'function'
+    ? document.querySelector('#wallpaper-engine-modal .wallpaper-engine-toolbar') : null;
+  if (toolbar && !document.getElementById('wallpaper-engine-rotation-toggle-btn')) {
+    var toggleButton = document.createElement('button');
+    toggleButton.type = 'button';
+    toggleButton.id = 'wallpaper-engine-rotation-toggle-btn';
+    toggleButton.className = 'fx-mini-btn ghost';
+    toggleButton.textContent = rotationText('wallpaper_rotation_toggle', '轮换');
+    toggleButton.title = rotationText('wallpaper_rotation_toggle_hint', '设置壁纸轮换：勾选卡片加入集合，定时随机切换');
+    toggleButton.setAttribute('aria-controls', 'wallpaper-engine-rotation-settings');
+    toggleButton.setAttribute('aria-expanded', 'false');
+    toggleButton.addEventListener('click', function (event) {
+      if (event) {
+        if (typeof event.preventDefault === 'function') event.preventDefault();
+        if (typeof event.stopPropagation === 'function') event.stopPropagation();
+      }
+      toggleWallpaperEngineRotationSettingsBar();
+    });
+    toolbar.appendChild(toggleButton);
+  }
+  injectWallpaperEngineRotationSettingsBar();
+  updateWallpaperEngineRotationUi();
+}
+
+function injectWallpaperEngineRotationSettingsBar() {
+  if (typeof document === 'undefined') return;
+  if (document.getElementById('wallpaper-engine-rotation-settings')) return;
+  var status = document.getElementById('wallpaper-engine-library-status');
+  if (!status || !status.parentNode) return;
+  var bar = document.createElement('div');
+  bar.id = 'wallpaper-engine-rotation-settings';
+  bar.className = 'wallpaper-engine-rotation-settings';
+  bar.style.display = 'none';
+  bar.innerHTML =
+    '<label title="' + escHtml(rotationText('wallpaper_rotation_enable_hint', '在集合内随机轮换，不会换到当前壁纸')) + '"><input type="checkbox" id="wallpaper-engine-rotation-enabled"> ' + escHtml(rotationText('wallpaper_rotation_enable', '启用集合轮换')) + '</label>' +
+    '<label title="' + escHtml(rotationText('wallpaper_rotation_interval_hint', '定时轮换间隔（分钟，1–240）')) + '">' + escHtml(rotationText('wallpaper_rotation_every_before', '每')) + ' <input type="number" id="wallpaper-engine-rotation-interval" min="1" max="240" step="1"> ' + escHtml(rotationText('wallpaper_rotation_every_after', '分钟')) + '</label>' +
+    '<span class="wallpaper-engine-rotation-count" id="wallpaper-engine-rotation-count"></span>' +
+    '<button type="button" class="fx-mini-btn ghost" id="wallpaper-engine-rotation-clear" title="' + escHtml(rotationText('wallpaper_rotation_clear_hint', '清空已勾选的集合')) + '">' + escHtml(rotationText('wallpaper_rotation_clear', '清空集合')) + '</button>';
+  status.parentNode.insertBefore(bar, status);
+  var enabledInput = document.getElementById('wallpaper-engine-rotation-enabled');
+  if (enabledInput) enabledInput.addEventListener('change', function () {
+    setWallpaperEngineRotationEnabled(enabledInput.checked === true);
+  });
+  var intervalInput = document.getElementById('wallpaper-engine-rotation-interval');
+  if (intervalInput) intervalInput.addEventListener('change', function () {
+    setWallpaperEngineRotationInterval(intervalInput.value);
+  });
+  var clearButton = document.getElementById('wallpaper-engine-rotation-clear');
+  if (clearButton) clearButton.addEventListener('click', function (event) {
+    if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+    clearWallpaperEngineRotationSet();
+  });
+  updateWallpaperEngineRotationUi();
+}
+
+function initializeWallpaperEngineRotation() {
+  injectWallpaperEngineRotationControls();
+  restartWallpaperEngineRotationTimer();
+  updateWallpaperEngineRotationUi();
+}
+
 function initializeWallpaperEngineLibrary() {
   bindWallpaperEngineLibraryEvents();
   applyWallpaperEngineVisualSettings(false);
   updateWallpaperEngineEntryUi();
+  try { initializeWallpaperEngineRotation(); } catch (error) { }
   if (!wallpaperEngineSelection.active) return;
   setTimeout(function () {
     loadWallpaperEngineLibrary(false, false).then(function () {

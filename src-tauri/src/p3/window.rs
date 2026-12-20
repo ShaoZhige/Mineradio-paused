@@ -510,8 +510,11 @@ pub fn desktop_bridge_state(app: AppHandle) -> Value {
 // 桌面歌词（对应 desktop/main.js:4832-4887 + desktop/desktop-lyrics.js）
 // ===========================================================================
 
-#[tauri::command]
-pub fn set_desktop_lyrics_enabled(app: AppHandle, enabled: bool, payload: Option<Value>) -> Value {
+fn set_desktop_lyrics_enabled_on_main(
+    app: &AppHandle,
+    enabled: bool,
+    payload: Option<Value>,
+) -> Value {
     // Electron：enabled ? create(payload||{}) + broadcastEnabled(true) : close()。
     // `create()` 的 `state = {...state, ...payload, enabled: true}` —— enabled 被强制为 true。
     let result = if enabled {
@@ -519,26 +522,66 @@ pub fn set_desktop_lyrics_enabled(app: AppHandle, enabled: bool, payload: Option
             state.lyrics.merge_payload(payload.as_ref());
             state.lyrics.enabled = true;
         });
-        sync_lyrics_window(&app)
+        sync_lyrics_window(app)
     } else {
-        close_lyrics_window(&app);
+        close_lyrics_window(app);
         Ok(())
     };
     lyrics_result(result)
 }
 
+/// 桌面歌词开/关。命令必须 `async` + 派发主线程：`create_lyrics_window` 里的
+/// `WebviewWindowBuilder::build` 不能在同步命令（主线程）里直接调，否则会死锁整个主线程
+/// —— 实测连 `getState` 都会一起超时。做法与 `login_window.rs` 一致。
 #[tauri::command]
-pub fn update_desktop_lyrics(app: AppHandle, payload: Option<Value>) -> Value {
+pub async fn set_desktop_lyrics_enabled(
+    app: AppHandle,
+    enabled: bool,
+    payload: Option<Value>,
+) -> Value {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let app_for_call = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        let result = set_desktop_lyrics_enabled_on_main(&app_for_call, enabled, payload);
+        let _ = tx.send(result);
+    }) {
+        return lyrics_result(Err(format!("MAIN_THREAD_DISPATCH_FAILED: {error}")));
+    }
+    match rx.await {
+        Ok(result) => result,
+        Err(_) => lyrics_result(Err("MAIN_THREAD_TASK_DROPPED".to_string())),
+    }
+}
+
+fn update_desktop_lyrics_on_main(app: &AppHandle, payload: Option<Value>) -> Value {
     // Electron 的 update()：`state={...state,...payload}`；enabled 还是 true 就走 create()
     // （会重建已经关掉的窗口、按 y 变化重排），否则只存状态不碰窗口。
     with_state(|state| state.lyrics.merge_payload(payload.as_ref()));
     let enabled = with_state(|state| state.lyrics.enabled);
     let result = if enabled {
-        sync_lyrics_window(&app)
+        sync_lyrics_window(app)
     } else {
         Ok(())
     };
     lyrics_result(result)
+}
+
+/// 桌面歌词状态推送。与 `set_desktop_lyrics_enabled` 同因：窗口不存在时这里也会建窗，
+/// 所以同样 async + 派发主线程。
+#[tauri::command]
+pub async fn update_desktop_lyrics(app: AppHandle, payload: Option<Value>) -> Value {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let app_for_call = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        let result = update_desktop_lyrics_on_main(&app_for_call, payload);
+        let _ = tx.send(result);
+    }) {
+        return lyrics_result(Err(format!("MAIN_THREAD_DISPATCH_FAILED: {error}")));
+    }
+    match rx.await {
+        Ok(result) => result,
+        Err(_) => lyrics_result(Err("MAIN_THREAD_TASK_DROPPED".to_string())),
+    }
 }
 
 // ---- 歌词窗口自己 invoke 的 overlay 命令（desktop/overlay-preload.js 的等价物）----

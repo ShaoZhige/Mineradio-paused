@@ -204,6 +204,10 @@ var LAST_PLAYBACK_STORE_KEY = 'mineradio-last-playback-v1';
 var STARTUP_AUTOPLAY_STORE_KEY = 'mineradio-startup-autoplay-v1';
 var STARTUP_FAST_SKIP_STORE_KEY = 'mineradio-startup-fast-skip-v1';
 var STARTUP_RESUME_MODE_STORE_KEY = 'mineradio-startup-resume-mode-v1';
+// 当前队列的曲目顺序（queueItemKey 数组）。只记「当前队列」一份，不按歌单/来源分别持久化；
+// 歌单打开时仍按歌单原顺序，只有重启恢复上次播放快照时才把这份顺序套回同一个队列。
+// The current queue's track-key order, one list only (not per playlist/provider).
+var QUEUE_ORDER_STORE_KEY = 'mineradio-queue-order-v1';
 var LOCAL_BEATMAP_STORE_KEY = 'mineradio-local-beatmaps-v1';
 var LOCAL_BEAT_PREF_STORE_KEY = 'mineradio-local-beatmap-prefs-v1';
 var LOCAL_BEAT_COMBOS = ['', 'downbeat', 'push', 'drop', 'rebound', 'accent'];

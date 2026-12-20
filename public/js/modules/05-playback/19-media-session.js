@@ -64,6 +64,9 @@ var MEDIA_SESSION_SEEK_STEP_SECONDS = 10;
 
 var mediaSessionState = {
   initialized: false,
+  // 系统媒体键开关（06-hotkeys.js 的「系统媒体键」开关 / api.configureMediaKeys）。
+  // false 时：注销全部 action handler、清空 metadata / playbackState，并让 sync 停写。
+  enabled: true,
   metadataKey: '',
   playbackState: '',
   positionAt: 0
@@ -71,6 +74,10 @@ var mediaSessionState = {
 
 function mediaSessionSupported() {
   return typeof navigator !== 'undefined' && !!navigator.mediaSession;
+}
+
+function mediaSessionIsEnabled() {
+  return mediaSessionState.enabled !== false;
 }
 
 function mediaSessionMedia() {
@@ -123,7 +130,7 @@ function mediaSessionMetadataFor(song) {
 }
 
 function applyMediaSessionMetadata(song) {
-  if (!mediaSessionSupported()) return false;
+  if (!mediaSessionSupported() || !mediaSessionIsEnabled()) return false;
   var info = mediaSessionMetadataFor(song);
   var key = info ? [info.title, info.artist, info.album, info.artwork].join('|') : '';
   if (key === mediaSessionState.metadataKey) return false;
@@ -156,7 +163,7 @@ function applyMediaSessionMetadata(song) {
 }
 
 function applyMediaSessionPlaybackState() {
-  if (!mediaSessionSupported()) return false;
+  if (!mediaSessionSupported() || !mediaSessionIsEnabled()) return false;
   var state = mediaSessionPlaybackStateText();
   if (state === mediaSessionState.playbackState) return false;
   mediaSessionState.playbackState = state;
@@ -170,7 +177,7 @@ function applyMediaSessionPlaybackState() {
 }
 
 function applyMediaSessionPosition(force) {
-  if (!mediaSessionSupported()) return false;
+  if (!mediaSessionSupported() || !mediaSessionIsEnabled()) return false;
   var now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
   if (!force && now - mediaSessionState.positionAt < MEDIA_SESSION_POSITION_INTERVAL_MS) return false;
   var media = mediaSessionMedia();
@@ -272,11 +279,11 @@ function mediaSessionSeekBy(deltaSeconds) {
   return mediaSessionSeekTo(media.currentTime + deltaSeconds);
 }
 
-function initializeMediaSession() {
-  if (!mediaSessionSupported()) return false;
-  if (mediaSessionState.initialized) return true;
-  mediaSessionState.initialized = true;
-  var handlers = {
+// 需要在关闭媒体键时逐个注销的 action 列表（与 mediaSessionActionHandlers 的键一致）。
+var MEDIA_SESSION_ACTIONS = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto'];
+
+function mediaSessionActionHandlers() {
+  return {
     // play / pause 分开注册：系统发来的动作带明确意图，用 togglePlay 固然能切状态，但只在当前
     // 状态与请求相反时才动，避免连按两次把状态又切回去。
     // play and pause are registered separately: the system states its intent, so only act when the
@@ -301,6 +308,13 @@ function initializeMediaSession() {
       if (details && isFinite(details.seekTime)) mediaSessionSeekTo(details.seekTime);
     }
   };
+}
+
+function initializeMediaSession() {
+  if (!mediaSessionSupported() || !mediaSessionIsEnabled()) return false;
+  if (mediaSessionState.initialized) return true;
+  mediaSessionState.initialized = true;
+  var handlers = mediaSessionActionHandlers();
   for (var action in handlers) {
     if (!Object.prototype.hasOwnProperty.call(handlers, action)) continue;
     // Chromium 对不支持的 action 直接抛异常（不是返回失败），所以逐个 try：注册不上一个
@@ -316,8 +330,68 @@ function initializeMediaSession() {
   return true;
 }
 
-function mediaSessionReady() {
+// 关闭媒体键：注销全部 handler，清掉元数据/播放状态/进度，并把缓存归零。
+// 这样 SMTC（任务栏播放条、锁屏、蓝牙/硬件媒体键）不再出现 Mineradio 的会话；
+// 之后再打开时 initializeMediaSession + syncMediaSession(true) 会重新写入完整状态。
+function clearMediaSessionActions() {
+  if (!mediaSessionSupported()) return;
+  var session = navigator.mediaSession;
+  for (var i = 0; i < MEDIA_SESSION_ACTIONS.length; i++) {
+    try {
+      session.setActionHandler(MEDIA_SESSION_ACTIONS[i], null);
+    } catch (error) {
+      // 未注册/不支持的 action 在部分 Chromium 版本会抛，忽略即可。
+    }
+  }
+  try {
+    session.metadata = null;
+  } catch (error) {
+    console.warn('[MediaSession] metadata clear rejected:', error && (error.message || error) || error);
+  }
+  try {
+    session.playbackState = 'none';
+  } catch (error) {
+    console.warn('[MediaSession] playbackState clear rejected:', error && (error.message || error) || error);
+  }
+  try {
+    if (typeof session.setPositionState === 'function') session.setPositionState();
+  } catch (error) {
+    // 无参 setPositionState 需要较新的 Chromium；旧版本不支持时忽略，隐藏会话不依赖它。
+  }
+  mediaSessionState.initialized = false;
+  mediaSessionState.metadataKey = '';
+  mediaSessionState.playbackState = 'none';
+  mediaSessionState.positionAt = 0;
+}
+
+// 系统媒体键开关（Electron preload.js 的 configureMediaKeys 语义）：
+//   false → 注销 mediaSession action、清空 SMTC 会话，主循环不再写任何媒体状态；
+//   true  → 重新注册 action，立即强制同步一次（不依赖主循环下一帧）。
+// 返回值是切换后的 enabled 状态；不支持 mediaSession 时返回 false（不能启用）。
+function setMediaSessionEnabled(enabled) {
   if (!mediaSessionSupported()) return false;
+  var next = enabled !== false;
+  if (next === mediaSessionIsEnabled()) {
+    if (next) mediaSessionReady();
+    return mediaSessionIsEnabled();
+  }
+  mediaSessionState.enabled = next;
+  if (!next) {
+    clearMediaSessionActions();
+    return false;
+  }
+  mediaSessionState.initialized = false;
+  mediaSessionReady();
+  syncMediaSession(true);
+  return true;
+}
+
+function isMediaSessionEnabled() {
+  return mediaSessionSupported() && mediaSessionIsEnabled();
+}
+
+function mediaSessionReady() {
+  if (!mediaSessionSupported() || !mediaSessionIsEnabled()) return false;
   if (!mediaSessionState.initialized && !initializeMediaSession()) return false;
   return true;
 }

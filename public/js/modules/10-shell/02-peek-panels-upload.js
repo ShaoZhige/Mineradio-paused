@@ -342,6 +342,9 @@ function isPlaylistPanelBridgeHit(panel, ppRect, ex, ey, H) {
 }
 function shouldClosePlaylistPanelFromPointer(ppOn, ex, ppRect, ey, H) {
   if (!ppOn) return false;
+  // P1-1 EQ：均衡器面板打开时左侧播放面板保持展开（用户在 EQ 浮层上调滑杆，
+  // 指针位于面板右侧，不能据此把左侧面板收掉）。isEqPanelOpen 由 21-eq-controls.js 提供。
+  if (typeof isEqPanelOpen === 'function' && isEqPanelOpen()) return false;
   var panel = document.getElementById('playlist-panel');
   var targetRect = playlistPanelTargetRect(panel, ppRect);
   if (isPlaylistPanelBottomControlsConflict(ex, ey, H)) return true;
@@ -363,10 +366,12 @@ function shouldHidePlaylistPanelOnWindowLeave(e) {
   return e.clientX <= 12 || e.clientX >= window.innerWidth - 2 || e.clientY <= 2 || e.clientY >= window.innerHeight - 2;
 }
 document.addEventListener('mouseleave', function (e) {
+  if (typeof isEqPanelOpen === 'function' && isEqPanelOpen()) return;
   if (shouldHidePlaylistPanelOnWindowLeave(e)) closePlaylistPanelSoft('window-leave');
 }, true);
 window.addEventListener('blur', function () {
   if (playlistPanelPinned) return;
+  if (typeof isEqPanelOpen === 'function' && isEqPanelOpen()) return;
   setTimeout(function () { closePlaylistPanelSoft('window-blur'); }, 60);
 });
 // DIY 控制台靠 mousemove 判断指针是否还在面板里；鼠标直接移出窗口时没有 mousemove，

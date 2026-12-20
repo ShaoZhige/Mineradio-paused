@@ -88,7 +88,10 @@ function saveLastPlaybackSnapshot(force, reason) {
     duration: Math.max(0, Number(durationSec) || playbackDurationFromSong(song) || 0),
     playing: !!(audio && !audio.paused && !audio.ended),
     current: playbackRestoreSongSnapshot(song),
-    queue: queue
+    queue: queue,
+    playlistId: (queueHydrationState && queueHydrationState.playlistId) || '',
+    playlistProvider: (queueHydrationState && queueHydrationState.provider) || '',
+    playlistTitle: (queueHydrationState && queueHydrationState.title) || ''
   };
   try {
     localStorage.setItem(LAST_PLAYBACK_STORE_KEY, JSON.stringify(payload));
@@ -152,6 +155,26 @@ function restoreLastPlaybackSnapshot() {
     playQueue = queue;
     currentIdx = idx;
     currentLocalSong = null;
+    // 存档时所属歌单的元信息只用于来源展示 / 续传定位；active/hasMore 保持 false，恢复后绝不自动翻页拉取。
+    if (queueHydrationState) {
+      queueHydrationState.active = false;
+      queueHydrationState.loading = false;
+      queueHydrationState.provider = String(snapshot.playlistProvider || '');
+      queueHydrationState.playlistId = String(snapshot.playlistId || '');
+      queueHydrationState.sourceId = String(snapshot.playlistId || '');
+      queueHydrationState.title = String(snapshot.playlistTitle || '');
+      queueHydrationState.error = '';
+      queueHydrationState.hasMore = false;
+      queueHydrationState.pausedForBuffer = false;
+      queueHydrationState.queueRef = playQueue;
+      queueHydrationState.liked = false;
+      queueHydrationState.total = playQueue.length;
+      queueHydrationState.loaded = playQueue.length;
+      queueHydrationState.nextOffset = playQueue.length;
+      queueHydrationState.promise = null;
+      queueHydrationState.timer = 0;
+      queueHydrationState.warmPagesRemaining = 0;
+    }
   }
   var shownSong = currentCoverSong() || current;
   if (shownSong) {

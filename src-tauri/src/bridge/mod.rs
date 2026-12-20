@@ -12,6 +12,9 @@ pub const COMMANDS_JS: &str = include_str!("commands.js");
 pub const COMMANDS_P3_SYSTEM_JS: &str = include_str!("commands_p3_system.js");
 pub const COMMANDS_P3_WINDOW_JS: &str = include_str!("commands_p3_window.js");
 pub const COMMANDS_P3_FILES_JS: &str = include_str!("commands_p3_files.js");
+/// P2-1 本地歌单（M3U/M3U8/PLS 导入、队列导出 M3U）：只新增 importLocalPlaylistFiles /
+/// exportLocalQueueAsM3u 两个桥项，不覆写既有方法；排在 files 之后即可。
+pub const COMMANDS_P3_PLAYLISTS_JS: &str = include_str!("commands_p3_playlists.js");
 pub const COMMANDS_P3_HALO_JS: &str = include_str!("commands_p3_halo.js");
 pub const COMMANDS_P3_WPE_JS: &str = include_str!("commands_p3_wpe.js");
 pub const COMMANDS_P3_MISC_JS: &str = include_str!("commands_p3_misc.js");
@@ -20,6 +23,14 @@ pub const COMMANDS_P3_CUSTOM_SOURCE_JS: &str = include_str!("commands_p3_custom_
 // 整桌模式：覆写 setWallpaperMode/setDesktopIconsVisible/updateDesktopIconShields 等，
 // 必须排在 wpe/misc 之后，避免被它们的降级实现盖回去。
 pub const COMMANDS_P3_DESKTOP_JS: &str = include_str!("commands_p3_desktop.js");
+/// 桌面悬浮窗（P2-2）：主窗侧开关/状态推送/事件轮询 + 悬浮窗页的 window.desktopWindow 方法。
+pub const COMMANDS_P3_MUSIC_WIDGET_JS: &str = include_str!("commands_p3_music_widget.js");
+/// WPE 燃烧过渡（P3-2）：主窗侧 wpeBurnPrepare/wpeBurnReveal/wpeBurnCancel/wpeBurnStatus 四个桥接方法。
+/// 覆盖页 /wpe-burn.html 自己在脚本里跳过，不依赖这份补丁。
+pub const COMMANDS_P3_WPE_BURN_JS: &str = include_str!("commands_p3_wpe_burn.js");
+/// 系统媒体键开关（SMTC）+ 任务栏缩略图按钮（P3-3）：configureMediaKeys /
+/// setThumbarPlaying / mediaKeysStatus 三个桥接方法；按钮点击复用 `mineradio-global-hotkey` 事件。
+pub const COMMANDS_P3_MEDIA_KEYS_JS: &str = include_str!("commands_p3_media_keys.js");
 
 const PORT_TOKEN: &str = "__MINERADIO_PORT__";
 const RELEASE_TOKEN: &str = "__MINERADIO_SYSTEM_RELEASE__";
@@ -36,11 +47,15 @@ pub fn shim_for(port: u16, system_release: &str) -> String {
     // 补丁必须排在后面：它覆写的是上一段刚定义的 `window.desktopWindow` 上的方法。
     format!(
         "{header}\n{COMMANDS_JS}\n{COMMANDS_P3_SYSTEM_JS}\n{COMMANDS_P3_WINDOW_JS}\n{COMMANDS_P3_FILES_JS}
+{COMMANDS_P3_PLAYLISTS_JS}
 {COMMANDS_P3_HALO_JS}
 {COMMANDS_P3_WPE_JS}
 {COMMANDS_P3_MISC_JS}
 {COMMANDS_P3_CUSTOM_SOURCE_JS}
-{COMMANDS_P3_DESKTOP_JS}"
+{COMMANDS_P3_DESKTOP_JS}
+{COMMANDS_P3_MUSIC_WIDGET_JS}
+{COMMANDS_P3_WPE_BURN_JS}
+{COMMANDS_P3_MEDIA_KEYS_JS}"
     )
 }
 
@@ -126,6 +141,8 @@ mod tests {
             "restart_app",
             "lyric_cache_read",
             "lyric_cache_write",
+            "import_local_playlist_files",
+            "export_local_queue_as_m3u",
         ] {
             assert!(shim.contains(command), "补丁缺少命令 {command}");
         }
@@ -135,5 +152,26 @@ mod tests {
     fn escapes_quotes_in_release_string() {
         assert_eq!(js_escape("a\"b"), "a\\\"b");
         assert_eq!(js_escape("10.0.1"), "10.0.1");
+    }
+
+    #[test]
+    fn media_keys_patch_is_wired_to_registered_commands() {
+        let shim = shim_for(1, "10.0.0.1");
+        for required in [
+            "api.configureMediaKeys = function",
+            "api.setThumbarPlaying = function",
+            "api.mediaKeysStatus = function",
+            "'p3_media_keys_configure'",
+            "'p3_media_keys_set_thumbar_playing'",
+            "'p3_media_keys_status'",
+        ] {
+            assert!(shim.contains(required), "媒体键补丁缺少 {required}");
+        }
+        // 必须拼在 wpe_burn 补丁之后（最后一个补丁），不能影响前面的覆写顺序。
+        let media_at = shim
+            .find("api.configureMediaKeys = function")
+            .expect("媒体键补丁没拼上");
+        let burn_at = shim.find("wpeBurnPrepare").expect("wpe_burn 补丁没拼上");
+        assert!(media_at > burn_at, "媒体键补丁应排在 wpe_burn 之后");
     }
 }

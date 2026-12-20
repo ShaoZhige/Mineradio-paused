@@ -292,6 +292,8 @@ function switchPlaylistTab(tab, opts) {
   }
   if ((tab === 'playlists' || tab === 'podcasts') && opts.refresh !== false) refreshUserPlaylists();
   if (opts.animate !== false) animatePlaylistPanelCurrentTab(document.getElementById('playlist-panel'));
+  // 队列信息条：切到队列页签时刷新并重启 10s 计时，切走时把计时停掉。
+  if (typeof refreshQueueSummaryBar === 'function') refreshQueueSummaryBar();
 }
 function setMiniQueueOpen(open) {
   miniQueueOpen = !!open;
@@ -604,8 +606,251 @@ function setPlaylistSearch(value, sourceEl) {
   if (typeof renderUserPlaylistsList === 'function') renderUserPlaylistsList({ animate: false });
 }
 
+// ============================================================
+//  队列增强（P0-3）：排序工具条 / 队列信息条 / 播放时刷新
+// ============================================================
+// 工具条与信息条动态插在 #queue-pane 里、#queue-list 之前（#queue-list 的 innerHTML 每次渲染都会被
+// 整体替换，所以不能放在列表里面）；它们随 #queue-pane 的 display 一起切换，不需要改 switch 的显隐表。
+// 样式在 public/css/queue-extras.css，不写行内 style。
+var QUEUE_SUMMARY_REFRESH_MS = 10000;
+var queueSummaryTimerId = 0;
+var queueSummaryPlaybackEventsBound = false;
+var queueSummaryVisibilityObserverBound = false;
+
+function queueExtrasAttr(value) {
+  return escHtml(String(value == null ? '' : value)).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function queueSummaryFormatDuration(ms) {
+  var totalSec = Math.round(Math.max(0, Number(ms) || 0) / 1000);
+  var h = Math.floor(totalSec / 3600);
+  var m = Math.floor((totalSec % 3600) / 60);
+  if (h > 0) {
+    if (m > 0) return playlistPanelText('queue_summary_duration_hm', '{h} 小时 {m} 分', { h: h, m: m });
+    return playlistPanelText('queue_summary_duration_h', '{h} 小时', { h: h });
+  }
+  return playlistPanelText('queue_summary_duration_m', '{m} 分钟', { m: m });
+}
+function queueSummaryFormatClock(ms) {
+  var d = new Date(Date.now() + Math.max(0, Number(ms) || 0));
+  var hh = String(d.getHours());
+  var mm = String(d.getMinutes());
+  return (hh.length < 2 ? '0' + hh : hh) + ':' + (mm.length < 2 ? '0' + mm : mm);
+}
+function queueSummaryStats() {
+  var stats = { totalMs: 0, known: 0, count: Array.isArray(playQueue) ? playQueue.length : 0 };
+  if (!Array.isArray(playQueue)) return stats;
+  for (var i = 0; i < playQueue.length; i++) {
+    var ms = typeof queueSortDurationMs === 'function' ? queueSortDurationMs(playQueue[i]) : 0;
+    if (ms > 0) {
+      stats.known += 1;
+      stats.totalMs += ms;
+    }
+  }
+  return stats;
+}
+function queueNextSongSummary() {
+  if (!Array.isArray(playQueue) || currentIdx < 0 || currentIdx + 1 >= playQueue.length) return null;
+  var song = playQueue[currentIdx + 1];
+  if (!song) return null;
+  var name = String(song.name == null ? '' : song.name).trim() || playlistPanelText('queue_summary_untitled', '未知歌曲');
+  var artist = String(song.artist == null ? '' : song.artist).trim();
+  return { name: name, artist: artist, text: name + (artist ? ' - ' + artist : '') };
+}
+// 预计播完 = 现在 + 当前曲剩余 + 后续各曲时长。当前曲时长未知时退回用 audio.duration 估。
+function queueEstimateRemainingMs() {
+  if (!Array.isArray(playQueue) || currentIdx < 0 || currentIdx >= playQueue.length) return -1;
+  if (typeof audio === 'undefined' || !audio) return -1;
+  var elapsed = Number(audio.currentTime);
+  if (!isFinite(elapsed) || elapsed < 0) return -1;
+  var curMs = typeof queueSortDurationMs === 'function' ? queueSortDurationMs(playQueue[currentIdx]) : 0;
+  var remaining = -1;
+  if (curMs > 0) {
+    remaining = curMs - elapsed * 1000;
+  } else if (isFinite(audio.duration) && audio.duration > 0) {
+    remaining = (audio.duration - elapsed) * 1000;
+  }
+  if (!(remaining >= 0)) return -1;
+  for (var i = currentIdx + 1; i < playQueue.length; i++) {
+    remaining += typeof queueSortDurationMs === 'function' ? queueSortDurationMs(playQueue[i]) : 0;
+  }
+  return Math.max(0, remaining);
+}
+function isQueuePaneVisibleForSummary() {
+  var panel = document.getElementById('playlist-panel');
+  var pane = document.getElementById('queue-pane');
+  if (!panel || !pane) return false;
+  if (pane.style.display === 'none') return false;
+  if (typeof queueViewTab !== 'undefined' && queueViewTab !== 'queue') return false;
+  return panel.classList.contains('show') || panel.classList.contains('peek') || panel.classList.contains('pinned');
+}
+// 方案书要求面板收起时把 10s 定时器停掉：只在信息条真正可见时才排下一次 setTimeout，
+// 任何一次 refresh（渲染、切页签、播放事件）都会重建排程；收起后到点自然停住，重开再续上。
+function scheduleQueueSummaryRefresh() {
+  if (queueSummaryTimerId) clearTimeout(queueSummaryTimerId);
+  queueSummaryTimerId = 0;
+  if (!Array.isArray(playQueue) || !playQueue.length) return;
+  if (!isQueuePaneVisibleForSummary()) return;
+  queueSummaryTimerId = setTimeout(function () {
+    queueSummaryTimerId = 0;
+    if (isQueuePaneVisibleForSummary()) refreshQueueSummaryBar();
+  }, QUEUE_SUMMARY_REFRESH_MS);
+}
+function updateQueueSortToolbarActive() {
+  var row = document.getElementById('queue-sort-row');
+  if (!row) return;
+  var mode = typeof queueSortMode === 'string' ? queueSortMode : '';
+  var buttons = row.querySelectorAll('[data-queue-sort]');
+  for (var i = 0; i < buttons.length; i++) {
+    var active = buttons[i].getAttribute('data-queue-sort') === mode;
+    buttons[i].classList.toggle('active', active);
+    buttons[i].setAttribute('aria-pressed', active ? 'true' : 'false');
+  }
+}
+function buildQueueSortToolbar() {
+  if (document.getElementById('queue-sort-row')) return;
+  var pane = document.getElementById('queue-pane');
+  var list = document.getElementById('queue-list');
+  if (!pane || !list || list.parentNode !== pane) return;
+  var row = document.createElement('div');
+  row.id = 'queue-sort-row';
+  row.className = 'queue-toolbar queue-extras-bar queue-extras-sort';
+  var html = '<span class="queue-chip queue-extras-label queue-extras-sort-label" title="'
+    + queueExtrasAttr(playlistPanelText('queue_sort_label_title', '排序仅作用于本地队列，不写回平台歌单')) + '">'
+    + escHtml(playlistPanelText('queue_sort_label', '排序')) + '</span>';
+  html += '<div class="queue-extras-actions">';
+  var modes = [
+    { mode: 'title', key: 'queue_sort_title', fallback: '标题', attrKey: 'queue_sort_title_attr', attrFallback: '按标题排序队列' },
+    { mode: 'artist', key: 'queue_sort_artist', fallback: '歌手', attrKey: 'queue_sort_artist_attr', attrFallback: '按歌手排序队列' },
+    { mode: 'duration', key: 'queue_sort_duration', fallback: '时长', attrKey: 'queue_sort_duration_attr', attrFallback: '按时长排序队列' },
+    { mode: 'random', key: 'queue_sort_random', fallback: '随机', attrKey: 'queue_sort_random_attr', attrFallback: '随机打乱队列' }
+  ];
+  for (var i = 0; i < modes.length; i++) {
+    var m = modes[i];
+    html += '<button type="button" class="fx-mini-btn ghost queue-extras-btn" data-queue-sort="' + m.mode
+      + '" onclick="sortQueueBy(\'' + m.mode + '\')" title="' + queueExtrasAttr(playlistPanelText(m.attrKey, m.attrFallback)) + '">'
+      + escHtml(playlistPanelText(m.key, m.fallback)) + '</button>';
+  }
+  html += '<button type="button" class="fx-mini-btn ghost queue-extras-btn" onclick="moveCurrentQueueSongToTop()" title="'
+    + queueExtrasAttr(playlistPanelText('queue_current_top_attr', '当前播放曲移到队列首位')) + '">'
+    + escHtml(playlistPanelText('queue_current_top', '当前置顶')) + '</button>';
+  html += '<button type="button" class="fx-mini-btn ghost queue-extras-btn" onclick="moveCurrentQueueSongToBottom()" title="'
+    + queueExtrasAttr(playlistPanelText('queue_current_bottom_attr', '当前播放曲移到队列末尾')) + '">'
+    + escHtml(playlistPanelText('queue_current_bottom', '置底')) + '</button>';
+  html += '</div>';
+  row.innerHTML = html;
+  pane.insertBefore(row, list);
+  updateQueueSortToolbarActive();
+}
+function buildQueueSummaryBar() {
+  if (document.getElementById('queue-summary-bar')) return;
+  var pane = document.getElementById('queue-pane');
+  var list = document.getElementById('queue-list');
+  if (!pane || !list || list.parentNode !== pane) return;
+  var bar = document.createElement('div');
+  bar.id = 'queue-summary-bar';
+  bar.className = 'queue-toolbar queue-extras-bar queue-extras-summary';
+  bar.innerHTML = '<span id="queue-summary-meta" class="queue-chip queue-extras-label"></span>'
+    + '<span id="queue-summary-next" class="queue-chip queue-extras-next"></span>'
+    + '<span id="queue-summary-eta" class="queue-chip queue-extras-label"></span>';
+  pane.insertBefore(bar, list);
+  refreshQueueSummaryBar();
+}
+function refreshQueueSummaryBar() {
+  var bar = document.getElementById('queue-summary-bar');
+  if (!bar) return;
+  var meta = document.getElementById('queue-summary-meta');
+  var next = document.getElementById('queue-summary-next');
+  var eta = document.getElementById('queue-summary-eta');
+  if (!meta || !next || !eta) return;
+  if (!Array.isArray(playQueue) || !playQueue.length) {
+    bar.style.display = 'none';
+    bar.setAttribute('aria-hidden', 'true');
+    scheduleQueueSummaryRefresh();
+    return;
+  }
+  bar.style.display = '';
+  bar.removeAttribute('aria-hidden');
+  var stats = queueSummaryStats();
+  meta.textContent = playlistPanelText('queue_summary_meta', '共 {count} 首 · 总时长 {duration}', {
+    count: stats.count,
+    duration: queueSummaryFormatDuration(stats.totalMs)
+  });
+  meta.title = stats.known < stats.count
+    ? playlistPanelText('queue_summary_meta_partial_title', '已计入 {known} 首的已知时长，其余按 0 计', { known: stats.known })
+    : playlistPanelText('queue_summary_meta_title', '队列歌曲总时长');
+  var nextInfo = queueNextSongSummary();
+  if (nextInfo) {
+    var nextText = playlistPanelText('queue_summary_next', '下一首：{song}', { song: nextInfo.text });
+    next.textContent = nextText;
+    next.title = nextText;
+    next.style.display = '';
+  } else {
+    next.textContent = '';
+    next.title = '';
+    next.style.display = 'none';
+  }
+  var remaining = queueEstimateRemainingMs();
+  if (remaining >= 0) {
+    eta.textContent = playlistPanelText('queue_summary_eta', '预计 {time} 播完', { time: queueSummaryFormatClock(remaining) });
+    eta.title = playlistPanelText('queue_summary_eta_title', '按当前曲剩余与后续歌曲时长估算');
+    eta.style.display = '';
+  } else {
+    eta.textContent = '';
+    eta.title = '';
+    eta.style.display = 'none';
+  }
+  scheduleQueueSummaryRefresh();
+}
+function queueSummaryOnPlaybackEvent() {
+  if (isQueuePaneVisibleForSummary()) refreshQueueSummaryBar();
+}
+function bindQueueSummaryPlaybackEvents() {
+  if (queueSummaryPlaybackEventsBound) return;
+  queueSummaryPlaybackEventsBound = true;
+  ['play', 'pause', 'ended', 'seeked', 'loadedmetadata', 'durationchange'].forEach(function (name) {
+    // 媒体事件不冒泡，但捕获阶段仍会经过 document，所以不用改动播放器模块。
+    document.addEventListener(name, queueSummaryOnPlaybackEvent, true);
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && isQueuePaneVisibleForSummary()) refreshQueueSummaryBar();
+  });
+  window.addEventListener('focus', queueSummaryOnPlaybackEvent);
+}
+// 面板可能通过钉住/悬停 peek 直接加 class 打开（不一定会重新渲染队列列表），
+// 所以额外盯住 #playlist-panel 的 class 与 #queue-pane 的 style：一变得可见就刷新并重启 10s 计时，
+// 一收起就把计时清掉 —— 不依赖其它模块在开关面板时记得通知这里。
+function bindQueueSummaryVisibilityObserver() {
+  if (queueSummaryVisibilityObserverBound) return;
+  if (typeof MutationObserver !== 'function') return;
+  var panel = document.getElementById('playlist-panel');
+  var pane = document.getElementById('queue-pane');
+  if (!panel || !pane) return;
+  queueSummaryVisibilityObserverBound = true;
+  var observer = new MutationObserver(function () {
+    if (isQueuePaneVisibleForSummary()) {
+      refreshQueueSummaryBar();
+    } else if (queueSummaryTimerId) {
+      clearTimeout(queueSummaryTimerId);
+      queueSummaryTimerId = 0;
+    }
+  });
+  observer.observe(panel, { attributes: true, attributeFilter: ['class', 'style'] });
+  observer.observe(pane, { attributes: true, attributeFilter: ['style', 'class'] });
+}
+function ensureQueueExtrasUi() {
+  buildQueueSortToolbar();
+  buildQueueSummaryBar();
+  updateQueueSortToolbarActive();
+  refreshQueueSummaryBar();
+  bindQueueSummaryPlaybackEvents();
+  bindQueueSummaryVisibilityObserver();
+}
+if (document.getElementById('queue-list')) ensureQueueExtrasUi();
+else document.addEventListener('DOMContentLoaded', ensureQueueExtrasUi);
+
 function renderQueuePanel(opts) {
   opts = opts || {};
+  ensureQueueExtrasUi();
   var $ql = document.getElementById('queue-list');
   var seq = ++queueRenderSeq;
   if (!playQueue.length) {

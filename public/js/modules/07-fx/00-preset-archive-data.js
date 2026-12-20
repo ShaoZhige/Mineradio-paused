@@ -591,11 +591,13 @@ function readUserFxArchives() {
   return raw.map(function (slot, index) {
     slot = slot && typeof slot === 'object' ? slot : {};
     var snapshot = normalizeFxArchiveSnapshot(slot.snapshot);
+    var ext = normalizeArchiveExtraSettings(slot.ext);
     return {
       name: normalizeUserFxArchiveName(slot.name, index),
       createdAt: Number(slot.createdAt) || (snapshot ? (Number(slot.savedAt) || Date.now()) : 0),
       savedAt: snapshot ? (Number(slot.savedAt) || Date.now()) : 0,
-      snapshot: snapshot
+      snapshot: snapshot,
+      ext: ext || undefined
     };
   }).filter(function (slot) {
     return !!(slot.snapshot || slot.savedAt || slot.createdAt);
@@ -789,6 +791,347 @@ function applyFxArchiveSnapshot(snapshot) {
   applyRendererPowerMode();
   saveLyricLayout({ user: true, reason: 'archiveApply' });
   return true;
+}
+// ── 用户存档扩展设置（P1-2）：EQ / 壁纸轮换 / 睡眠定时 ─────────────────────────
+// 二改版的存档槽位在 snapshot 旁边多一个 ext 字段：
+//   ext.eq       { gains:[10 个数], preset:'flat', loudness:false }
+//   ext.rotation { enabled:false, intervalMinutes:15, ids:[24 位壁纸 id, ...] }
+//   ext.sleep    { enabled:false, minutes:30 }；启用时 { enabled:true, minutes, totalMs, startedAt, deadline }
+// EQ / 轮换 / 睡眠分别由后加载的模块维护（store key 与二改版一致），这里不要求它们先加载：
+// capture 优先读运行时全局，读不到时回退读 localStorage；apply 先写 localStorage，运行时全局存在
+// 再同步并调用其刷新入口。缺失的函数全部用 typeof 守卫；旧存档没有 ext 时完全不碰这些设置。
+var ARCHIVE_EXT_EQ_STORE_KEY = 'mineradio-eq-settings-v1';
+var ARCHIVE_EXT_SLEEP_STORE_KEY = 'mineradio-sleep-timer-v1';
+var ARCHIVE_EXT_ROTATION_SET_STORE_KEY = 'mineradio-we-rotation-set-v1';
+var ARCHIVE_EXT_ROTATION_CONFIG_STORE_KEY = 'mineradio-we-rotation-config-v1';
+var ARCHIVE_EXT_EQ_DEFAULT_BAND_COUNT = 10;
+var ARCHIVE_EXT_EQ_DEFAULT_GAIN_RANGE = 12;
+var ARCHIVE_EXT_ROTATION_DEFAULT_INTERVAL = 15;
+var ARCHIVE_EXT_ROTATION_MIN_INTERVAL = 1;
+var ARCHIVE_EXT_ROTATION_MAX_INTERVAL = 240;
+var ARCHIVE_EXT_SLEEP_DEFAULT_MINUTES = 30;
+var ARCHIVE_EXT_SLEEP_MAX_MINUTES = 999;
+var ARCHIVE_EXT_SLEEP_EXT_MINUTES_CAP = 999;
+
+function archiveExtObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+function archiveExtReadStore(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key) || 'null');
+  } catch (e) {
+    return null;
+  }
+}
+function archiveExtWriteStore(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function archiveExtRemoveStore(key) {
+  try { localStorage.removeItem(key); } catch (e) { }
+}
+function archiveExtEqBandCount() {
+  try {
+    if (typeof EQ_BAND_COUNT === 'number' && isFinite(EQ_BAND_COUNT) && EQ_BAND_COUNT > 0) return Math.round(EQ_BAND_COUNT);
+  } catch (e) { }
+  return ARCHIVE_EXT_EQ_DEFAULT_BAND_COUNT;
+}
+function archiveExtEqGainRange() {
+  try {
+    if (typeof EQ_GAIN_RANGE_DB === 'number' && isFinite(EQ_GAIN_RANGE_DB) && EQ_GAIN_RANGE_DB > 0) return EQ_GAIN_RANGE_DB;
+  } catch (e) { }
+  return ARCHIVE_EXT_EQ_DEFAULT_GAIN_RANGE;
+}
+// 规范化 EQ 扩展：缺字段/坏字段回退默认（10 段全 0、flat、不启用响度）。
+function normalizeArchiveExtEq(raw) {
+  raw = archiveExtObject(raw) || {};
+  var count = archiveExtEqBandCount();
+  var range = archiveExtEqGainRange();
+  var sourceGains = Array.isArray(raw.gains) ? raw.gains : [];
+  var gains = [];
+  for (var i = 0; i < count; i += 1) {
+    var gain = Number(sourceGains[i]);
+    if (!isFinite(gain)) gain = 0;
+    gains.push(Math.max(-range, Math.min(range, Math.round(gain * 10) / 10)));
+  }
+  var preset = typeof raw.preset === 'string' ? raw.preset.trim().slice(0, 32) : '';
+  return {
+    gains: gains,
+    preset: preset || 'flat',
+    loudness: raw.loudness === true
+  };
+}
+function archiveExtNormalizeRotationIds(value) {
+  var list = [];
+  if (Array.isArray(value)) list = value;
+  else if (value && typeof value !== 'string' && typeof value.forEach === 'function') {
+    try { value.forEach(function (id) { list.push(id); }); } catch (e) { list = []; }
+  }
+  var seen = {};
+  var out = [];
+  for (var i = 0; i < list.length; i += 1) {
+    if (list[i] == null) continue;
+    var id = String(list[i]).trim().toLowerCase();
+    if (!/^[a-f0-9]{24}$/.test(id) || seen[id]) continue;
+    seen[id] = true;
+    out.push(id);
+  }
+  return out;
+}
+// 规范化壁纸轮换扩展：{ enabled, intervalMinutes(1–240), ids }。
+function normalizeArchiveExtRotation(raw) {
+  raw = archiveExtObject(raw) || {};
+  var interval = Number(raw.intervalMinutes);
+  var intervalMinutes = isFinite(interval) && interval > 0
+    ? Math.max(ARCHIVE_EXT_ROTATION_MIN_INTERVAL, Math.min(ARCHIVE_EXT_ROTATION_MAX_INTERVAL, Math.round(interval)))
+    : ARCHIVE_EXT_ROTATION_DEFAULT_INTERVAL;
+  return {
+    enabled: raw.enabled === true,
+    intervalMinutes: intervalMinutes,
+    ids: archiveExtNormalizeRotationIds(raw.ids)
+  };
+}
+// 规范化睡眠扩展：二改版形状 { enabled, minutes }；启用时额外保存精确的 totalMs / startedAt / deadline，
+// 这样恢复时能保留原 deadline（只恢复剩余时间）而不是重新计满。缺字段回退默认（未启用 / 30 分钟）。
+function normalizeArchiveExtSleep(raw) {
+  raw = archiveExtObject(raw) || {};
+  var minutesValue = Number(raw.minutes);
+  var totalValue = Number(raw.totalMs);
+  var hasMinutes = raw.minutes != null && raw.minutes !== '' && isFinite(minutesValue) && minutesValue > 0;
+  var hasTotal = raw.totalMs != null && raw.totalMs !== '' && isFinite(totalValue) && totalValue > 0;
+  var minutes = hasMinutes
+    ? Math.max(1, Math.min(ARCHIVE_EXT_SLEEP_EXT_MINUTES_CAP, Math.round(minutesValue)))
+    : ARCHIVE_EXT_SLEEP_DEFAULT_MINUTES;
+  var totalMs = 0;
+  if (hasTotal) {
+    totalMs = Math.max(1000, Math.min(ARCHIVE_EXT_SLEEP_MAX_MINUTES * 60000, Math.round(totalValue)));
+    if (!hasMinutes) minutes = Math.max(1, Math.min(ARCHIVE_EXT_SLEEP_EXT_MINUTES_CAP, Math.round(totalMs / 60000) || ARCHIVE_EXT_SLEEP_DEFAULT_MINUTES));
+  } else if (hasMinutes) {
+    totalMs = minutes * 60000;
+  }
+  if (raw.enabled !== true) return { enabled: false, minutes: minutes };
+  var result = { enabled: true, minutes: minutes, totalMs: totalMs };
+  var deadline = Number(raw.deadline);
+  if (raw.deadline != null && raw.deadline !== '' && isFinite(deadline) && deadline > 0) result.deadline = Math.round(deadline);
+  var startedAt = Number(raw.startedAt);
+  if (raw.startedAt != null && raw.startedAt !== '' && isFinite(startedAt) && startedAt > 0) result.startedAt = Math.round(startedAt);
+  if (!result.totalMs) {
+    if (result.startedAt > 0 && result.deadline > result.startedAt) result.totalMs = result.deadline - result.startedAt;
+    else result.totalMs = result.minutes * 60000;
+  }
+  return result;
+}
+function normalizeArchiveExtraSettings(raw) {
+  raw = archiveExtObject(raw);
+  if (!raw) return null;
+  var ext = {};
+  if (archiveExtObject(raw.eq)) ext.eq = normalizeArchiveExtEq(raw.eq);
+  if (archiveExtObject(raw.rotation)) ext.rotation = normalizeArchiveExtRotation(raw.rotation);
+  if (archiveExtObject(raw.sleep)) ext.sleep = normalizeArchiveExtSleep(raw.sleep);
+  return Object.keys(ext).length ? ext : null;
+}
+function captureArchiveExtEq() {
+  var source = null;
+  try {
+    if (typeof eqGains !== 'undefined' && Array.isArray(eqGains)) {
+      source = {
+        gains: eqGains,
+        preset: typeof eqPreset !== 'undefined' ? eqPreset : 'flat',
+        loudness: typeof eqLoudnessEnabled !== 'undefined' && !!eqLoudnessEnabled
+      };
+    }
+  } catch (e) { }
+  if (!source) source = archiveExtObject(archiveExtReadStore(ARCHIVE_EXT_EQ_STORE_KEY));
+  return normalizeArchiveExtEq(source || {});
+}
+function captureArchiveExtRotation() {
+  var config = null;
+  var ids = null;
+  try {
+    if (typeof wallpaperEngineRotationConfig !== 'undefined') config = archiveExtObject(wallpaperEngineRotationConfig);
+  } catch (e) { }
+  if (!config) config = archiveExtObject(archiveExtReadStore(ARCHIVE_EXT_ROTATION_CONFIG_STORE_KEY));
+  try {
+    if (typeof wallpaperEngineRotationSet !== 'undefined' && wallpaperEngineRotationSet) {
+      if (Array.isArray(wallpaperEngineRotationSet)) ids = wallpaperEngineRotationSet.slice();
+      else if (typeof wallpaperEngineRotationSet.forEach === 'function') {
+        ids = [];
+        wallpaperEngineRotationSet.forEach(function (id) { ids.push(id); });
+      }
+    }
+  } catch (e) { ids = null; }
+  if (!ids) {
+    var storedIds = archiveExtReadStore(ARCHIVE_EXT_ROTATION_SET_STORE_KEY);
+    if (Array.isArray(storedIds)) ids = storedIds;
+    else if (config && Array.isArray(config.ids)) ids = config.ids.slice();
+    else ids = [];
+  }
+  var state = normalizeArchiveExtRotation(config || {});
+  state.ids = archiveExtNormalizeRotationIds(ids);
+  return state;
+}
+function captureArchiveExtSleep() {
+  var source = null;
+  try {
+    if (typeof sleepTimerState !== 'undefined' && archiveExtObject(sleepTimerState)) {
+      source = {
+        enabled: sleepTimerState.enabled === true,
+        minutes: sleepTimerState.minutes,
+        totalMs: sleepTimerState.totalMs,
+        startedAt: sleepTimerState.startedAt,
+        deadline: sleepTimerState.deadline
+      };
+    }
+  } catch (e) { }
+  if (!source) {
+    var persisted = archiveExtObject(archiveExtReadStore(ARCHIVE_EXT_SLEEP_STORE_KEY));
+    if (persisted) {
+      source = {
+        enabled: Number(persisted.deadline) > Date.now(),
+        totalMs: persisted.totalMs,
+        startedAt: persisted.startedAt,
+        deadline: persisted.deadline
+      };
+    }
+  }
+  return normalizeArchiveExtSleep(source || { enabled: false });
+}
+function captureMineradioExtraSettings() {
+  var ext = {};
+  try { ext.eq = captureArchiveExtEq(); } catch (e) { ext.eq = normalizeArchiveExtEq(null); }
+  try { ext.rotation = captureArchiveExtRotation(); } catch (e) { ext.rotation = normalizeArchiveExtRotation(null); }
+  try { ext.sleep = captureArchiveExtSleep(); } catch (e) { ext.sleep = normalizeArchiveExtSleep(null); }
+  return ext;
+}
+function archiveExtWriteSleepStore(deadline, totalMs, startedAt) {
+  archiveExtWriteStore(ARCHIVE_EXT_SLEEP_STORE_KEY, {
+    version: 1,
+    deadline: deadline,
+    totalMs: totalMs,
+    startedAt: startedAt
+  });
+}
+function applyArchiveExtEq(rawEq) {
+  if (!archiveExtObject(rawEq)) return;
+  var state = normalizeArchiveExtEq(rawEq);
+  archiveExtWriteStore(ARCHIVE_EXT_EQ_STORE_KEY, state);
+  var appliedByModule = false;
+  // EQ 模块的统一入口：无参调用会重新读取刚写入的 store，并负责运行中滤波链、AGC loop、保存与 UI。
+  if (typeof applyEqSettings === 'function') {
+    try { applyEqSettings(); appliedByModule = true; } catch (e) { appliedByModule = false; }
+  } else if (typeof window !== 'undefined' && window.MineradioEq && typeof window.MineradioEq.applyEqSettings === 'function') {
+    try { window.MineradioEq.applyEqSettings(); appliedByModule = true; } catch (e) { appliedByModule = false; }
+  }
+  if (appliedByModule) return;
+  // 回退（二改版同名全局）：直接同步运行时值，再尽量调用各刷新函数。
+  try { if (typeof eqGains !== 'undefined') eqGains = state.gains.slice(); } catch (e) { }
+  try { if (typeof eqPreset !== 'undefined') eqPreset = state.preset; } catch (e) { }
+  try { if (typeof eqLoudnessEnabled !== 'undefined') eqLoudnessEnabled = state.loudness; } catch (e) { }
+  var loudnessHandled = false;
+  try {
+    if (typeof setEqLoudnessEnabled === 'function') { setEqLoudnessEnabled(state.loudness); loudnessHandled = true; }
+  } catch (e) { loudnessHandled = false; }
+  if (!loudnessHandled) {
+    try {
+      if (state.loudness) { if (typeof startEqAgcLoop === 'function') startEqAgcLoop(); }
+      else if (typeof stopEqAgcLoop === 'function') stopEqAgcLoop();
+    } catch (e) { }
+  }
+  try { if (typeof saveEqPreference === 'function') saveEqPreference(); } catch (e) { }
+  try { if (typeof applyEqGainsToLiveChain === 'function') applyEqGainsToLiveChain(); } catch (e) { }
+  try { if (typeof updateEqUi === 'function') updateEqUi(); } catch (e) { }
+}
+function applyArchiveExtRotation(rawRotation) {
+  if (!archiveExtObject(rawRotation)) return;
+  var state = normalizeArchiveExtRotation(rawRotation);
+  archiveExtWriteStore(ARCHIVE_EXT_ROTATION_CONFIG_STORE_KEY, { enabled: state.enabled, intervalMinutes: state.intervalMinutes });
+  archiveExtWriteStore(ARCHIVE_EXT_ROTATION_SET_STORE_KEY, state.ids);
+  try {
+    if (typeof wallpaperEngineRotationConfig !== 'undefined' && archiveExtObject(wallpaperEngineRotationConfig)) {
+      wallpaperEngineRotationConfig.enabled = state.enabled;
+      wallpaperEngineRotationConfig.intervalMinutes = state.intervalMinutes;
+    }
+  } catch (e) { }
+  try {
+    if (typeof wallpaperEngineRotationSet !== 'undefined' && wallpaperEngineRotationSet) {
+      if (typeof wallpaperEngineRotationSet.clear === 'function' && typeof wallpaperEngineRotationSet.add === 'function') {
+        wallpaperEngineRotationSet.clear();
+        state.ids.forEach(function (id) { wallpaperEngineRotationSet.add(id); });
+      } else if (Array.isArray(wallpaperEngineRotationSet)) {
+        wallpaperEngineRotationSet.length = 0;
+        state.ids.forEach(function (id) { wallpaperEngineRotationSet.push(id); });
+      }
+    }
+  } catch (e) { }
+  try { if (typeof restartWallpaperEngineRotationTimer === 'function') restartWallpaperEngineRotationTimer(); } catch (e) { }
+  try { if (typeof updateWallpaperEngineRotationUi === 'function') updateWallpaperEngineRotationUi(); } catch (e) { }
+  try { if (typeof renderWallpaperEngineLibrary === 'function') renderWallpaperEngineLibrary(); } catch (e) { }
+}
+function applyArchiveExtSleep(rawSleep) {
+  if (!archiveExtObject(rawSleep)) return;
+  var state = normalizeArchiveExtSleep(rawSleep);
+  var now = Date.now();
+  if (state.enabled) {
+    var totalMs = state.totalMs;
+    var deadline = state.deadline > 0 ? state.deadline : (now + totalMs);
+    if (deadline > now) {
+      var startedAt = state.startedAt > 0 ? state.startedAt : Math.max(0, deadline - totalMs);
+      var restoreRaw = { deadline: deadline, totalMs: totalMs, startedAt: startedAt };
+      // 睡眠模块提供的恢复入口：deadline 未过期才恢复（保留原 deadline＝只恢复剩余时间），过期会清 key。
+      var restoreFn = null;
+      try { if (typeof sleepTimerRestoreState === 'function') restoreFn = sleepTimerRestoreState; } catch (e) { restoreFn = null; }
+      if (restoreFn) {
+        try { restoreFn(restoreRaw); return; } catch (e) { }
+      }
+      var synced = false;
+      try {
+        if (typeof sleepTimerState !== 'undefined' && archiveExtObject(sleepTimerState)) {
+          if (typeof sleepTimerStopTimers === 'function') sleepTimerStopTimers();
+          sleepTimerState.enabled = true;
+          sleepTimerState.deadline = deadline;
+          sleepTimerState.totalMs = totalMs;
+          sleepTimerState.startedAt = startedAt;
+          synced = true;
+          if (typeof sleepTimerSavePersisted === 'function') sleepTimerSavePersisted();
+          else archiveExtWriteSleepStore(deadline, totalMs, startedAt);
+          if (typeof sleepTimerStartTimers === 'function') sleepTimerStartTimers();
+          if (typeof sleepTimerUpdateUi === 'function') sleepTimerUpdateUi();
+        }
+      } catch (e) { synced = false; }
+      if (!synced) archiveExtWriteSleepStore(deadline, totalMs, startedAt);
+      return;
+    }
+    // enabled 但 deadline 已过期：走下面的取消/清理分支（等价于恢复到「没有定时」的状态）。
+  }
+  // 禁用或已过期：停表、清运行时状态与持久化 key（过期清理），不暂停播放。
+  // sleepTimerCancel() 自身幂等且只在原状态为启用时提示；没有该函数时用下面的同名字段兜底。
+  try {
+    if (typeof sleepTimerCancel === 'function') sleepTimerCancel();
+  } catch (e) { }
+  try {
+    if (typeof sleepTimerState !== 'undefined' && archiveExtObject(sleepTimerState)) {
+      if (sleepTimerState.enabled === true && typeof sleepTimerStopTimers === 'function') sleepTimerStopTimers();
+      sleepTimerState.enabled = false;
+      sleepTimerState.deadline = 0;
+      sleepTimerState.totalMs = 0;
+      sleepTimerState.startedAt = 0;
+      if (typeof sleepTimerUpdateUi === 'function') sleepTimerUpdateUi();
+    }
+  } catch (e) { }
+  try { if (typeof sleepTimerClearPersisted === 'function') sleepTimerClearPersisted(); } catch (e) { }
+  archiveExtRemoveStore(ARCHIVE_EXT_SLEEP_STORE_KEY);
+}
+function applyMineradioExtraSettings(ext) {
+  var data = null;
+  try { data = normalizeArchiveExtraSettings(ext); } catch (e) { data = null; }
+  if (!data) return;
+  if (data.eq) { try { applyArchiveExtEq(data.eq); } catch (e) { } }
+  if (data.rotation) { try { applyArchiveExtRotation(data.rotation); } catch (e) { } }
+  if (data.sleep) { try { applyArchiveExtSleep(data.sleep); } catch (e) { } }
 }
 var hadStoredUserFxArchives = hasStoredUserFxArchives();
 var userFxArchives = readUserFxArchives();
@@ -1234,6 +1577,7 @@ function saveUserFxArchive(index) {
   var slot = userFxArchiveAt(index);
   if (!slot) return;
   slot.snapshot = captureFxArchiveSnapshot();
+  slot.ext = captureMineradioExtraSettings();
   slot.savedAt = Date.now();
   slot.createdAt = slot.createdAt || slot.savedAt;
   slot.name = normalizeUserFxArchiveName(slot.name, index);
@@ -1247,7 +1591,14 @@ function applyUserFxArchive(index) {
     showToast(packagedFxArchiveText('archive_err_empty_apply'));
     return;
   }
-  if (applyFxArchiveSnapshot(slot.snapshot)) showToast(packagedFxArchiveText('archive_toast_applied', '已应用 {name}', { name: slot.name }));
+  if (applyFxArchiveSnapshot(slot.snapshot)) {
+    applyMineradioExtraSettings(slot.ext);
+    if (normalizeArchiveExtraSettings(slot.ext)) {
+      showToast(packagedFxArchiveText('archive_toast_applied_ext', '已应用 {name}（含扩展设置）', { name: slot.name }));
+    } else {
+      showToast(packagedFxArchiveText('archive_toast_applied', '已应用 {name}', { name: slot.name }));
+    }
+  }
 }
 function renameUserFxArchive(index) {
   if (!userFxArchiveAt(index)) return;
@@ -1278,7 +1629,7 @@ function removeUserFxArchive(index) {
   showToast(packagedFxArchiveText('archive_toast_deleted'));
 }
 function userFxArchiveExportPayload(slot) {
-  return {
+  var payload = {
     type: USER_FX_ARCHIVE_EXPORT_TYPE,
     schema: USER_FX_ARCHIVE_SCHEMA,
     exportedAt: Date.now(),
@@ -1286,6 +1637,10 @@ function userFxArchiveExportPayload(slot) {
     savedAt: slot.savedAt,
     snapshot: slot.snapshot
   };
+  // 导出/导入可选带上扩展设置（二改版只存在槽位里，导出会丢；这里是增强，旧文件没有 ext 仍可导入）。
+  var ext = normalizeArchiveExtraSettings(slot.ext);
+  if (ext) payload.ext = ext;
+  return payload;
 }
 function safeArchiveFileName(name) {
   return String(name || packagedFxArchiveText('archive_export_title')).replace(/[\\/:*?"<>|]+/g, '-').slice(0, 48) + '.json';
@@ -1319,12 +1674,15 @@ function normalizeImportedFxArchivePayload(payload, fileName) {
   var snapshot = payload.snapshot ? normalizeFxArchiveSnapshot(payload.snapshot) : normalizeFxArchiveSnapshot(payload);
   if (!snapshot) return null;
   var baseName = String(fileName || '').split(/[\\/]/).pop().replace(/\.json$/i, '');
-  return {
+  var slot = {
     name: normalizeUserFxArchiveName(payload.name || baseName, userFxArchives.length),
     createdAt: Date.now(),
     savedAt: Number(payload.savedAt) || Date.now(),
     snapshot: snapshot
   };
+  var ext = normalizeArchiveExtraSettings(payload.ext);
+  if (ext) slot.ext = ext;
+  return slot;
 }
 async function importUserFxArchiveText(text, fileName) {
   if (looksLikeUserFxShareCode(text)) return importUserFxArchiveShareCodeText(text);

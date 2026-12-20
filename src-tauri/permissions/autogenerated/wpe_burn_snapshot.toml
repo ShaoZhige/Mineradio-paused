@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-burn-snapshot"
+description = "Enables the wpe_burn_snapshot command without any pre-configured scope."
+commands.allow = ["wpe_burn_snapshot"]
+
+[[permission]]
+identifier = "deny-wpe-burn-snapshot"
+description = "Denies the wpe_burn_snapshot command without any pre-configured scope."
+commands.deny = ["wpe_burn_snapshot"]

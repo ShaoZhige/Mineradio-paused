@@ -363,6 +363,8 @@ function handleCoverFiles(files) {
 async function handleFiles(files, opts) {
   finishUploadFilePicker(true);
   opts = opts || {};
+  // 纯 .m3u / .m3u8 / .pls → 本地歌单导入（08-local-library-browser.js 提供的全局路由）；混有音频时走原音频导入
+  if (typeof routeLocalPlaylistUploadFiles === 'function' && routeLocalPlaylistUploadFiles(files, opts)) return;
   var audioFiles = sortedAudioUploadFiles(files);
   var imgFile = firstImageUploadFile(files);
   if (audioFiles.length) {

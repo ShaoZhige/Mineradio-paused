@@ -1,0 +1,336 @@
+/* ============================================================
+   P1-1 均衡器（10 段 EQ）+ 响度归一化 AGC  ·  由 21-eq-controls.js 动态注入的 UI
+   入口按钮 #eq-btn 挂在 #controls .control-cluster.modes 内（#volume-control 之后）；
+   浮层 #eq-popover 挂在 body 下（position: fixed），不依赖底栏的层叠/裁剪上下文。
+   z-index 1300：高于播放器 UI（999）与 toast（620），低于 modal（1460+）。
+   ============================================================ */
+
+#eq-control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+#eq-control .eq-btn.ctrl-btn {
+  position: relative;
+  z-index: 2;
+}
+
+#eq-control .eq-btn.ctrl-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+#eq-control .eq-btn.eq-active {
+  color: #00f5d4;
+  text-shadow: 0 0 12px rgba(0, 245, 212, .28);
+}
+
+#eq-control.open .eq-btn {
+  color: #fff;
+  background: rgba(255, 255, 255, .07);
+}
+
+#eq-control .eq-btn:focus-visible {
+  outline: 1px solid rgba(0, 245, 212, .45);
+  outline-offset: 2px;
+}
+
+/* 浮层本体 */
+#eq-popover.eq-popover {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1300;
+  display: none;
+  box-sizing: border-box;
+  width: min(378px, calc(100vw - 16px));
+  padding: 14px 16px 13px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, .11);
+  background: rgba(12, 13, 17, .82);
+  backdrop-filter: blur(calc(26px * var(--glass-blur-scale, 1))) saturate(1.16);
+  -webkit-backdrop-filter: blur(calc(26px * var(--glass-blur-scale, 1))) saturate(1.16);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, .44), inset 0 1px 0 rgba(255, 255, 255, .08);
+  color: rgba(255, 255, 255, .88);
+  font-family: var(--font-sans, "Noto Sans SC", "PingFang SC", system-ui, sans-serif);
+  font-size: 12px;
+  line-height: 1.3;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: eq-pop-in .16s ease-out;
+}
+
+@keyframes eq-pop-in {
+  from { opacity: 0; transform: translateY(6px) scale(.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+#eq-popover .eq-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+#eq-popover .eq-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: #fff;
+}
+
+#eq-popover .eq-mini-btn {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(255, 255, 255, .05);
+  color: rgba(255, 255, 255, .82);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background .16s, color .16s, border-color .16s;
+}
+
+#eq-popover .eq-mini-btn:hover {
+  background: rgba(255, 255, 255, .11);
+  border-color: rgba(0, 245, 212, .35);
+  color: #fff;
+}
+
+#eq-popover .eq-preset-group {
+  order: 3;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+#eq-popover .eq-preset-btn,
+#eq-popover .eq-preset-chip {
+  height: 25px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .10);
+  background: rgba(255, 255, 255, .035);
+  color: rgba(255, 255, 255, .70);
+  font: inherit;
+  font-size: 11px;
+  line-height: 23px;
+  cursor: pointer;
+  transition: background .16s, color .16s, border-color .16s, box-shadow .16s;
+  white-space: nowrap;
+}
+
+#eq-popover .eq-preset-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, .085);
+}
+
+#eq-popover .eq-preset-btn.active {
+  color: #041312;
+  background: linear-gradient(135deg, #6ff7e2, #00d9bd);
+  border-color: transparent;
+  font-weight: 600;
+  box-shadow: 0 0 16px rgba(0, 245, 212, .22);
+}
+
+#eq-popover .eq-preset-chip {
+  cursor: default;
+  color: #ffd98a;
+  border-color: rgba(255, 217, 138, .30);
+  background: rgba(255, 217, 138, .08);
+}
+
+#eq-popover .eq-preset-chip[hidden] {
+  display: none;
+}
+
+/* 10 段滑杆 */
+#eq-popover .eq-bands {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+  padding: 10px 10px 9px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .028);
+  border: 1px solid rgba(255, 255, 255, .055);
+}
+
+#eq-popover .eq-band-row {
+  display: grid;
+  grid-template-columns: 46px 1fr 58px;
+  align-items: center;
+  gap: 8px;
+}
+
+#eq-popover .eq-band-freq {
+  font-family: var(--font-mono, "JetBrains Mono", ui-monospace, monospace);
+  font-size: 11px;
+  color: rgba(255, 255, 255, .62);
+  text-align: left;
+  cursor: pointer;
+}
+
+#eq-popover .eq-band-value {
+  font-family: var(--font-mono, "JetBrains Mono", ui-monospace, monospace);
+  font-size: 11px;
+  color: rgba(255, 255, 255, .76);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#eq-popover input[type="range"].eq-band-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  accent-color: #00f5d4;
+}
+
+#eq-popover input[type="range"].eq-band-slider:focus {
+  outline: none;
+}
+
+#eq-popover input[type="range"].eq-band-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, .20), rgba(0, 245, 212, .42) 50%, rgba(255, 255, 255, .20));
+}
+
+#eq-popover input[type="range"].eq-band-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .92);
+  background: #00d9bd;
+  box-shadow: 0 0 10px rgba(0, 245, 212, .35), 0 2px 5px rgba(0, 0, 0, .35);
+  transition: transform .12s;
+}
+
+#eq-popover input[type="range"].eq-band-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+#eq-popover input[type="range"].eq-band-slider:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid rgba(0, 245, 212, .55);
+  outline-offset: 2px;
+}
+
+#eq-popover input[type="range"].eq-band-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .22);
+}
+
+#eq-popover input[type="range"].eq-band-slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .92);
+  background: #00d9bd;
+}
+
+/* 响度归一化行 */
+#eq-popover .eq-loud-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .028);
+  border: 1px solid rgba(255, 255, 255, .055);
+}
+
+#eq-popover .eq-loud-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  color: rgba(255, 255, 255, .86);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#eq-popover #eq-loudness-toggle {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 17px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  background: rgba(255, 255, 255, .10);
+  cursor: pointer;
+  transition: background .18s, border-color .18s;
+}
+
+#eq-popover #eq-loudness-toggle::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .82);
+  transition: transform .18s, background .18s;
+}
+
+#eq-popover #eq-loudness-toggle:checked {
+  background: rgba(0, 245, 212, .55);
+  border-color: rgba(0, 245, 212, .72);
+}
+
+#eq-popover #eq-loudness-toggle:checked::after {
+  transform: translateX(13px);
+  background: #fff;
+}
+
+#eq-popover #eq-loudness-toggle:focus-visible {
+  outline: 1px solid rgba(0, 245, 212, .6);
+  outline-offset: 2px;
+}
+
+#eq-popover .eq-agc-hint {
+  font-family: var(--font-mono, "JetBrains Mono", ui-monospace, monospace);
+  font-size: 10px;
+  color: rgba(255, 255, 255, .42);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 窄屏（≤ 520px）：收紧内边距与列宽 */
+@media (max-width: 520px) {
+  #eq-popover.eq-popover {
+    padding: 12px 12px 11px;
+  }
+  #eq-popover .eq-band-row {
+    grid-template-columns: 42px 1fr 54px;
+    gap: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #eq-popover.eq-popover {
+    animation: none;
+  }
+}

@@ -29,6 +29,15 @@
   <link rel="stylesheet" href="css/responsive.css?v=20260716-we-continuity-vsync">
   <link rel="stylesheet" href="css/home-dashboard.css?v=20260716-we-continuity-vsync">
   <link rel="stylesheet" href="css/desktop.css?v=20260716-we-continuity-vsync">
+  <!-- 4.2.0 二改版移植新增样式 -->
+  <link rel="stylesheet" href="css/listen-stats-panel.css?v=20261220-port-4.2.0">
+  <link rel="stylesheet" href="css/playback-history.css?v=20261220-port-4.2.0">
+  <link rel="stylesheet" href="css/queue-extras.css?v=20261220-port-4.2.0">
+  <link rel="stylesheet" href="css/equalizer.css?v=20261220-port-4.2.0">
+  <link rel="stylesheet" href="css/sleep-timer.css?v=20261220-port-4.2.0">
+  <link rel="stylesheet" href="css/music-widget-entry.css?v=20261220-port-4.2.0">
+  <link rel="stylesheet" href="css/wpe-rotation.css?v=20261220-port-4.2.0">
+  <link rel="stylesheet" href="css/local-playlists.css?v=20261220-port-4.2.0">
 </head>
 
 <body>
@@ -258,7 +267,10 @@
             <section class="home-insight-card home-listen-card" aria-labelledby="home-listen-heading">
               <div class="home-insight-head">
                 <div id="home-listen-heading" class="home-insight-kicker" data-i18n="home_listening_kicker">LISTENING TODAY · 今日聆听</div>
-                <button class="home-insight-link" type="button" onclick="openHomeInsight()" data-i18n="home_view_prefs">查看偏好</button>
+                <span class="home-insight-links">
+                  <button class="home-insight-link" type="button" onclick="openHomeInsight()" data-i18n="home_view_prefs">查看偏好</button>
+                  <button class="home-insight-link listen-stats-entry" type="button" onclick="openListenStatsPanel()" data-i18n="listen_stats_entry">收听统计</button>
+                </span>
               </div>
               <div class="home-listen-metrics">
                 <div class="home-listen-metric"><strong id="home-today-time" class="home-listen-value" data-i18n="home_0_min">0 分钟</strong><span
@@ -2272,6 +2284,20 @@
         <button class="primary" type="button" onclick="importCustomSource()" data-i18n="custom_source_action_import">导入 .js 音源</button>
       </footer>
     </section>
+  </div>
+
+  <!-- 收听统计面板（P0-1）：主体由 05-playback/12-listen-stats-panel.js 渲染 -->
+  <div id="listen-stats-mask" class="modal-mask" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="listen-stats-title">
+    <div class="modal listen-stats-modal">
+      <div class="listen-stats-head">
+        <div class="listen-stats-head-copy">
+          <h2 id="listen-stats-title" data-i18n="listen_stats_title">收听统计</h2>
+          <div class="listen-stats-subtitle" data-i18n="listen_stats_subtitle">本地播放记录 · 数据仅保存在你的设备上</div>
+        </div>
+        <button id="listen-stats-close" class="fx-mini-btn ghost listen-stats-close" type="button" data-i18n="listen_stats_close_aria" data-i18n-attr="aria-label" aria-label="关闭收听统计">×</button>
+      </div>
+      <div id="listen-stats-body"></div>
+    </div>
   </div>
 
   <script src="js/index-loader.js"></script>

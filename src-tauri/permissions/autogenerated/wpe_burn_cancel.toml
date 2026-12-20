@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-burn-cancel"
+description = "Enables the wpe_burn_cancel command without any pre-configured scope."
+commands.allow = ["wpe_burn_cancel"]
+
+[[permission]]
+identifier = "deny-wpe-burn-cancel"
+description = "Denies the wpe_burn_cancel command without any pre-configured scope."
+commands.deny = ["wpe_burn_cancel"]

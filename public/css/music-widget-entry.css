@@ -1,0 +1,48 @@
+/* ==========================================================================
+   music-widget-entry.css — 桌面悬浮窗入口按钮（仅主窗）
+   --------------------------------------------------------------------------
+   由 05-playback/23-music-widget-sync.js 动态创建：
+     <div id="music-widget-entry" class="music-widget-entry">
+       <button id="music-widget-btn" class="ctrl-btn music-widget-btn" aria-pressed="…">svg</button>
+     </div>
+   默认挂在均衡器按钮（#eq-control）后面（本仓库的均衡器在底部控制区
+   #controls .control-cluster.modes），没有均衡器时退回 #playlist-panel .panel-tabs。
+   布局照二改版入口 row 的内联样式（flex / 居中 / gap 6px / margin-left 4px）；
+   按钮本体复用既有 .ctrl-btn（36px 圆形热区、hover / focus-visible / active）。
+   不参与 /music-widget.html（悬浮窗页面自带全部样式，不引入本文件）。
+   ========================================================================== */
+
+.music-widget-entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  flex: 0 0 auto;
+}
+
+.music-widget-entry .music-widget-btn {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+}
+
+.music-widget-entry .music-widget-btn svg {
+  width: 21px;
+  height: 21px;
+  display: block;
+  pointer-events: none;
+}
+
+/* 悬浮窗开着时（aria-pressed="true"）给一点主题色高亮，和同类开关按钮一致；
+   图标/配色沿用 .ctrl-btn.active 的青色系，不引入新的主题变量。 */
+.music-widget-entry .music-widget-btn[aria-pressed="true"] {
+  color: rgba(210, 244, 241, 0.92);
+  background: rgba(var(--fc-accent-rgb, 0, 245, 212), 0.10);
+  text-shadow: 0 0 12px rgba(0, 245, 212, 0.16);
+}
+
+/* 退回 panel-tabs 兜底落点（极少数没有均衡器按钮的环境）：去掉左侧外边距，
+   让按钮和标签页齐平；尺寸仍保持 36px 热区，避免只靠 21px 图标难以点中。 */
+#playlist-panel .panel-tabs > .music-widget-entry {
+  margin-left: 2px;
+}

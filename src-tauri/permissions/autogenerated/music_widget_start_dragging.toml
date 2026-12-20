@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-music-widget-start-dragging"
+description = "Enables the music_widget_start_dragging command without any pre-configured scope."
+commands.allow = ["music_widget_start_dragging"]
+
+[[permission]]
+identifier = "deny-music-widget-start-dragging"
+description = "Denies the music_widget_start_dragging command without any pre-configured scope."
+commands.deny = ["music_widget_start_dragging"]

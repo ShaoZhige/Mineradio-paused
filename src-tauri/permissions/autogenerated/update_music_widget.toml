@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-music-widget"
+description = "Enables the update_music_widget command without any pre-configured scope."
+commands.allow = ["update_music_widget"]
+
+[[permission]]
+identifier = "deny-update-music-widget"
+description = "Denies the update_music_widget command without any pre-configured scope."
+commands.deny = ["update_music_widget"]

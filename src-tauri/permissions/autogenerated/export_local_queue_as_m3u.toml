@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-local-queue-as-m3u"
+description = "Enables the export_local_queue_as_m3u command without any pre-configured scope."
+commands.allow = ["export_local_queue_as_m3u"]
+
+[[permission]]
+identifier = "deny-export-local-queue-as-m3u"
+description = "Denies the export_local_queue_as_m3u command without any pre-configured scope."
+commands.deny = ["export_local_queue_as_m3u"]

@@ -1,0 +1,77 @@
+/* 队列增强（P0-3）：排序工具条 + 队列信息条。
+   这两条由 06-lyrics/01-playlist-panel-shell.js 动态插进 #queue-pane、#queue-list 之前，
+   所以这里只需管它们自己的布局；显隐跟随 #queue-pane 的 display。
+   基础外观（.queue-toolbar 玻璃底、.queue-chip、.fx-mini-btn/.ghost/.active）沿用 playlist.css。 */
+
+#queue-pane > .queue-extras-bar.queue-toolbar {
+  position: static;
+  top: auto;
+  z-index: auto;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  flex-wrap: wrap;
+  row-gap: 6px;
+  justify-content: flex-start;
+}
+
+/* 排序工具条：左侧「排序」标签 + 右侧 6 个按钮（标题 / 歌手 / 时长 / 随机 / 当前置顶 / 置底）。 */
+#queue-pane > #queue-sort-row.queue-toolbar {
+  gap: 6px;
+}
+
+.queue-extras-sort-label {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-extras-actions {
+  flex: 1 1 180px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: flex-end;
+}
+
+.queue-extras-btn {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+.queue-extras-btn:focus-visible {
+  outline: 1px solid rgba(var(--fc-accent-rgb), .76);
+  outline-offset: 1px;
+}
+
+/* 信息条：共 N 首 · 总时长（不换行） / 下一首：歌名 - 歌手（弹性省略） / 预计 HH:MM 播完。 */
+#queue-pane > #queue-summary-bar.queue-toolbar {
+  gap: 6px;
+  justify-content: flex-start;
+}
+
+#queue-summary-meta,
+#queue-summary-eta {
+  flex: 0 0 auto;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#queue-summary-next {
+  flex: 1 1 110px;
+  min-width: 0;
+  display: inline-block;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 24px;
+}

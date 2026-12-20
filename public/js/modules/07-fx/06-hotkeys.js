@@ -98,6 +98,8 @@ function executeHotkeyAction(actionKey, source) {
   if (actionKey === 'nextTrack') return nextTrack(true);
   if (actionKey === 'volumeUp') return adjustVolumeByKeyboard(0.05);
   if (actionKey === 'volumeDown') return adjustVolumeByKeyboard(-0.05);
+  if (actionKey === 'toggleLike' || actionKey === 'toggle-like') return runToggleLikeHotkey();
+  if (actionKey === 'toggleQueue' || actionKey === 'toggle-queue') return runToggleQueueHotkey();
   if (actionKey === 'toggleFullscreen') return toggleFullscreen();
   if (actionKey === 'toggleDesktopInteraction') {
     var api = getDesktopWindowApi && getDesktopWindowApi();
@@ -120,6 +122,30 @@ function executeHotkeyAction(actionKey, source) {
     }).catch(function () { });
   }
   if (actionKey === 'toggleDesktopLyrics') return toggleFx('desktopLyrics');
+}
+// P0-5：收藏 / 队列。收藏走与红心按钮相同的 toggleLikeCurrent()（内部 → toggleLikeSong → 平台适配器，
+// 会自行 toast「已红心/已取消」或未登录/不支持的提示）；队列走队列按钮同一个 toggleMiniQueue()。
+// 两者都做了存在性守卫，避免模块缺失时热键抛错。
+function runToggleLikeHotkey() {
+  if (typeof toggleLikeCurrent !== 'function') return;
+  var song = typeof currentCoverSong === 'function' ? currentCoverSong() : null;
+  if (!song) {
+    if (typeof showToast === 'function') showToast(hotkeysText('hotkey_toggle_like_no_song', '当前没有可收藏的歌曲'));
+    return;
+  }
+  try {
+    var result = toggleLikeCurrent();
+    if (result && typeof result.catch === 'function') {
+      result.catch(function (err) { console.warn('[Hotkeys] toggleLike failed:', err && (err.message || err)); });
+    }
+    return result;
+  } catch (err) {
+    console.warn('[Hotkeys] toggleLike failed:', err && (err.message || err));
+  }
+}
+function runToggleQueueHotkey() {
+  if (typeof toggleMiniQueue !== 'function') return;
+  try { return toggleMiniQueue(); } catch (err) { console.warn('[Hotkeys] toggleQueue failed:', err && (err.message || err)); }
 }
 function desktopInteractionHotkeyHint() {
   var binding = hotkeySettings && hotkeySettings.global && hotkeySettings.global.toggleDesktopInteraction;
@@ -228,6 +254,8 @@ function ensureHotkeyModal() {
     if (bindBtn) startHotkeyCapture(bindBtn.getAttribute('data-hotkey-action'), bindBtn.getAttribute('data-hotkey-bind'));
     var resetBtn = e.target.closest('[data-hotkey-reset]');
     if (resetBtn) resetHotkeyBinding(resetBtn.getAttribute('data-hotkey-action'), resetBtn.getAttribute('data-hotkey-reset'));
+    var mediaKeysBtn = e.target.closest('[data-hotkey-media-toggle]');
+    if (mediaKeysBtn) toggleMediaKeys();
   });
   return modal;
 }
@@ -283,6 +311,22 @@ function renderHotkeyScope(scope) {
     });
     html += '</div>';
   });
+  // 系统媒体键开关（P3-3）：只出现在全局页签。它不绑组合键，而是控制渲染层 mediaSession
+  // （WebView2 → SMTC / 任务栏播放条 / 锁屏 / 硬件媒体键）是否接收系统媒体控制。
+  if (scope === 'global') {
+    var mediaOn = mediaKeysEnabled();
+    var mediaDesc = hotkeysText('media_keys_desc', '使用系统媒体控制（任务栏播放条 / 锁屏 / 硬件媒体键）。关闭后硬件媒体键不再控制 Mineradio。');
+    html += '<div class="hotkey-group hotkey-media-keys-group">' +
+      '<div class="hotkey-group-title">' + escHtml(hotkeysText('media_keys_title', '系统媒体键')) + '</div>' +
+      '<div class="hotkey-row">' +
+      '<div class="hotkey-name">' + escHtml(hotkeysText('media_keys_title', '系统媒体键')) + '</div>' +
+      '<button class="hotkey-key" type="button" data-hotkey-media-toggle aria-pressed="' + (mediaOn ? 'true' : 'false') + '">' +
+      escHtml(mediaOn ? hotkeysText('media_keys_status_on', '已开启') : hotkeysText('media_keys_status_off', '已关闭')) + '</button>' +
+      '<span></span>' +
+      '<span class="hotkey-status" title="' + escHtml(mediaDesc) + '">' + escHtml(mediaDesc) + '</span>' +
+      '</div>' +
+      '</div>';
+  }
   wrap.innerHTML = html;
 }
 function renderHotkeySettings() {
@@ -377,7 +421,7 @@ function bindHotkeySettings() {
     && typeof window !== 'undefined' && window.MineradioI18n
     && typeof window.MineradioI18n.onLanguageChange === 'function') {
     bindHotkeySettings._relabelBound = true;
-    window.MineradioI18n.onLanguageChange(function () { refreshHotkeyModalShell(); });
+    window.MineradioI18n.onLanguageChange(function () { refreshHotkeyModalShell(); thumbarLastSignature = ''; });
   }
   if (!globalHotkeyListenerBound) {
     var api = getDesktopWindowApi && getDesktopWindowApi();
@@ -390,6 +434,7 @@ function bindHotkeySettings() {
     }
   }
   registerGlobalHotkeys();
+  registerMediaKeys();
 }
 document.addEventListener('keydown', function (e) {
   var hotkeyModal = document.getElementById('hotkey-modal');
@@ -420,3 +465,174 @@ document.addEventListener('keydown', function (e) {
   hotkeyCaptureState = null;
   setHotkeyBinding(target.action, target.scope, combo);
 }, true);
+
+// ============================================================================
+// P0-5 热键扩展（收藏 / 队列）
+// 动作表本体 hotkeyActionsList() 在 00-state/00-core-stores.js（Lead 独占，未改）。这里包一层，
+// 在保留原动作的前提下追加两条；设置弹窗渲染、默认值、冲突校验（hotkeyDuplicateMap）、
+// 全局注册（registerGlobalHotkeys）与 executeHotkeyAction 因此自动包含它们。
+//   toggleLike  默认全局 Ctrl+Alt+KeyH → hotkeyToAccelerator → Control+Alt+H → VK 'H'
+//   toggleQueue 默认全局 Ctrl+Alt+KeyQ → hotkeyToAccelerator → Control+Alt+Q → VK 'Q'
+// local 默认留空：全局热键在窗口聚焦时也会触发，若同时绑局内键，一次按键会执行两遍。
+// 音量 +/- 继续沿用既有 volumeUp/volumeDown → adjustVolumeByKeyboard(±0.05)（已含 0–100% 边界、
+// 静音区间恢复与百分比 toast），默认全局 Ctrl+Alt+ArrowUp/Down 已由 p3/misc.rs 的
+// parse_accelerator/named_key_vk 支持（单字母、up/down 均在表内），Rust 侧无需改动。
+// ============================================================================
+var __mineradioBaseHotkeyActionsList = hotkeyActionsList;
+hotkeyActionsList = function hotkeyActionsList() {
+  var list = __mineradioBaseHotkeyActionsList.apply(this, arguments) || [];
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].key === 'toggleLike') return list;
+  }
+  return list.concat([
+    {
+      key: 'toggleLike',
+      label: hotkeysText('hotkey_toggle_like', '红心收藏 / 取消收藏'),
+      category: hotkeysText('hotkey_cat_playback', '播放'),
+      local: '',
+      global: 'Ctrl+Alt+KeyH'
+    },
+    {
+      key: 'toggleQueue',
+      label: hotkeysText('hotkey_toggle_queue', '显示 / 隐藏播放队列'),
+      category: hotkeysText('hotkey_cat_playback', '播放'),
+      local: '',
+      global: 'Ctrl+Alt+KeyQ'
+    }
+  ]);
+};
+
+// 老用户的 hotkeySettings 是在本模块执行前由 00b-local-readers.readHotkeySettings() 用旧动作表
+// 合并出来的，当时还没有新键 → 这两个 key 缺失，设置弹窗里会显示「未设置」并丢掉默认全局键。
+// 这里只补「缺失」的键（用户主动清空保存成 '' 的不会被覆盖），补完写回一次。
+var HOTKEY_EXTRA_DEFAULTS = {
+  toggleLike: { local: '', global: 'Ctrl+Alt+KeyH' },
+  toggleQueue: { local: '', global: 'Ctrl+Alt+KeyQ' }
+};
+function ensureSleepHotkeyDefaults() {
+  if (typeof hotkeySettings === 'undefined' || !hotkeySettings) {
+    if (typeof getHotkeyDefaults === 'function') hotkeySettings = getHotkeyDefaults();
+    else return;
+  }
+  var changed = false;
+  ['local', 'global'].forEach(function (scope) {
+    if (!hotkeySettings[scope] || typeof hotkeySettings[scope] !== 'object') {
+      hotkeySettings[scope] = {};
+      changed = true;
+    }
+    Object.keys(HOTKEY_EXTRA_DEFAULTS).forEach(function (action) {
+      if (!Object.prototype.hasOwnProperty.call(hotkeySettings[scope], action)) {
+        hotkeySettings[scope][action] = HOTKEY_EXTRA_DEFAULTS[action][scope];
+        changed = true;
+      }
+    });
+  });
+  if (changed && typeof saveHotkeySettings === 'function') saveHotkeySettings();
+}
+ensureSleepHotkeyDefaults();
+
+// ============================================================================
+// P3-3 系统媒体键开关 + 任务栏缩略图按钮同步
+// ----------------------------------------------------------------------------
+// 媒体键本体：WebView2 的 navigator.mediaSession → Windows SMTC（19-media-session.js）。
+// 这里只负责按用户开关调用 setMediaSessionEnabled(enabled)，并经桥接通知 Rust
+// （p3_media_keys_configure 只记录 enabled，不调用 RegisterHotKey）。
+// 任务栏缩略图按钮：每 300ms 比较「playing + 四个 tooltip」签名，变化才调
+// api.setThumbarPlaying(playing, labels)（Rust 侧 ITaskbarList3::ThumbBarUpdateButtons）。
+// 按钮点击由 Rust 以 `mineradio-global-hotkey` {action} 事件送回，bindHotkeySettings() 里
+// 既有的 onGlobalHotkey 订阅会调 executeHotkeyAction(action)（prevTrack / togglePlay / nextTrack）。
+// 开关存独立 localStorage 键（不动 00b-local-readers.readHotkeySettings 的热键设置结构，
+// 避免刷新后被默认值覆盖）；默认开启，与 Electron 原版默认行为一致。
+// ============================================================================
+var MEDIA_KEYS_ENABLED_STORE_KEY = 'mineradio-media-keys-enabled-v1';
+var thumbarLastSignature = '';
+var thumbarWatcherTimer = null;
+
+function mediaKeysEnabled() {
+  try {
+    if (localStorage.getItem(MEDIA_KEYS_ENABLED_STORE_KEY) === '0') return false;
+  } catch (e) { }
+  return true;
+}
+
+function mediaKeysStoreEnabled(enabled) {
+  try { localStorage.setItem(MEDIA_KEYS_ENABLED_STORE_KEY, enabled ? '1' : '0'); } catch (e) { }
+}
+
+// 四个任务栏按钮 tooltip 的本地化文字（新 i18n key 见 D:\Temp\mr-port\i18n\media_keys.json；
+// 缺键时 fallback 与 Rust DEFAULT_TIPS 一致）。
+function mediaKeysThumbarLabels() {
+  return {
+    prev: hotkeysText('media_keys_thumbar_prev', '上一首'),
+    play: hotkeysText('media_keys_thumbar_play', '播放'),
+    pause: hotkeysText('media_keys_thumbar_pause', '暂停'),
+    next: hotkeysText('media_keys_thumbar_next', '下一首')
+  };
+}
+
+function thumbarSignature(playingNow, labels) {
+  return (playingNow ? '1' : '0') + '|' + labels.prev + '|' + labels.play + '|' + labels.pause + '|' + labels.next;
+}
+
+function sendThumbarPlaying(force) {
+  var api = getDesktopWindowApi && getDesktopWindowApi();
+  if (!api || typeof api.setThumbarPlaying !== 'function') return false;
+  var isPlaying = typeof playing !== 'undefined' && !!playing;
+  var labels = mediaKeysThumbarLabels();
+  var signature = thumbarSignature(isPlaying, labels);
+  if (!force && signature === thumbarLastSignature) return false;
+  thumbarLastSignature = signature;
+  try {
+    var pending = api.setThumbarPlaying(isPlaying, labels);
+    if (pending && typeof pending.catch === 'function') pending.catch(function () { });
+  } catch (error) {
+    thumbarLastSignature = '';
+    console.warn('[MediaKeys] setThumbarPlaying failed:', error && (error.message || error));
+    return false;
+  }
+  return true;
+}
+
+function startThumbarPlayingWatcher() {
+  if (thumbarWatcherTimer) return;
+  thumbarWatcherTimer = setInterval(function () { sendThumbarPlaying(false); }, 300);
+  sendThumbarPlaying(false);
+}
+
+// 把当前开关应用到两处：渲染层 SMTC（setMediaSessionEnabled）+ Rust 侧（桥接，只记录）。
+// bindHotkeySettings() 在启动时调用一次（07-bindings-shelf-immersive.js）。
+function registerMediaKeys() {
+  var enabled = mediaKeysEnabled();
+  if (typeof setMediaSessionEnabled === 'function') {
+    try { setMediaSessionEnabled(enabled); } catch (error) {
+      console.warn('[MediaKeys] setMediaSessionEnabled failed:', error && (error.message || error));
+    }
+  }
+  var api = getDesktopWindowApi && getDesktopWindowApi();
+  if (api && typeof api.configureMediaKeys === 'function') {
+    try {
+      var pending = api.configureMediaKeys(enabled);
+      if (pending && typeof pending.catch === 'function') pending.catch(function () { });
+    } catch (error) {
+      console.warn('[MediaKeys] configureMediaKeys failed:', error && (error.message || error));
+    }
+  }
+  // 任务栏缩略图按钮与媒体键开关无关：即使关闭媒体键，缩略图上的播放/暂停等按钮仍可用。
+  // （与 Electron 原版「configureMediaKeys 只影响硬件媒体键」一致。）
+  startThumbarPlayingWatcher();
+  thumbarLastSignature = '';
+  sendThumbarPlaying(true);
+  return enabled;
+}
+
+function setMediaKeysEnabled(enabled) {
+  var next = enabled !== false;
+  mediaKeysStoreEnabled(next);
+  registerMediaKeys();
+  renderHotkeySettings();
+  return next;
+}
+
+function toggleMediaKeys() {
+  return setMediaKeysEnabled(!mediaKeysEnabled());
+}

@@ -282,7 +282,7 @@ function disposeCuefieldPreparedAudioGraph(media) {
   if (!graph || graph.adopted) return;
   [graph.source, graph.filterNode, graph.bassNode, graph.midNode, graph.highNode,
     graph.analyser, graph.beatAnalyser, graph.gainNode, graph.echoSendNode,
-    graph.echoDelayNode, graph.echoFeedbackNode, graph.echoWetNode].forEach(function (node) {
+    graph.echoDelayNode, graph.echoFeedbackNode, graph.echoWetNode].concat(graph.eqFilters || [], [graph.agcGainNode]).forEach(function (node) {
     try { if (node) node.disconnect(); } catch (_) { }
   });
   try { delete media.__mineradioPreparedAudioGraph; } catch (_) { }
@@ -455,7 +455,9 @@ function cuefieldCreatePreparedAudioGraph(media) {
     graph = {
       context: audioCtx, source: null, filterNode: null, bassNode: null, midNode: null, highNode: null,
       analyser: null, beatAnalyser: null, gainNode: null, echoSendNode: null,
-      echoDelayNode: null, echoFeedbackNode: null, echoWetNode: null, adopted: false
+      echoDelayNode: null, echoFeedbackNode: null, echoWetNode: null, adopted: false,
+      // P1-1 EQ（21-eq-controls.js）：预载图自带的 10 段 EQ 链 + AGC 增益节点（待 08 采纳）。
+      eqFilters: null, agcGainNode: null
     };
     graph.source = audioCtx.createMediaElementSource(media);
     // A media element cannot be safely returned to direct-output mode after a
@@ -501,7 +503,20 @@ function cuefieldCreatePreparedAudioGraph(media) {
     graph.midNode.connect(graph.highNode);
     graph.highNode.connect(graph.analyser);
     graph.source.connect(graph.beatAnalyser);
-    graph.analyser.connect(graph.gainNode);
+    // P1-1 EQ：B deck 预载图同样走 analyser → 10 段 EQ → AGC 增益 → gainNode；beatAnalyser
+    // 仍直接取自 source（EQ/AGC 之前）。这套 EQ/AGC 节点是 B deck 专属的（与 21 在主图用的
+    // 全局节点分开），交接时由 08 的 adoptEqChainFromPreparedGraph 采纳为当前主链；
+    // 21 未加载时保持 analyser → gainNode 直连。
+    var eqPrepared = typeof createPreparedEqChain === 'function' ? createPreparedEqChain() : null;
+    if (eqPrepared) {
+      graph.eqFilters = eqPrepared.filters;
+      graph.agcGainNode = eqPrepared.agcGainNode;
+      graph.analyser.connect(graph.eqFilters[0]);
+      graph.eqFilters[graph.eqFilters.length - 1].connect(graph.agcGainNode);
+      graph.agcGainNode.connect(graph.gainNode);
+    } else {
+      graph.analyser.connect(graph.gainNode);
+    }
     graph.gainNode.connect(audioCtx.destination);
     if (graph.echoSendNode) {
       graph.highNode.connect(graph.echoSendNode);
@@ -517,7 +532,7 @@ function cuefieldCreatePreparedAudioGraph(media) {
     if (graph) {
       [graph.source, graph.filterNode, graph.bassNode, graph.midNode, graph.highNode,
         graph.analyser, graph.beatAnalyser, graph.gainNode, graph.echoSendNode,
-        graph.echoDelayNode, graph.echoFeedbackNode, graph.echoWetNode].forEach(function (node) {
+        graph.echoDelayNode, graph.echoFeedbackNode, graph.echoWetNode].concat(graph.eqFilters || [], [graph.agcGainNode]).forEach(function (node) {
         try { if (node) node.disconnect(); } catch (_) { }
       });
     }

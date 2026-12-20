@@ -330,19 +330,19 @@ fn default_export_file_name(name: &str) -> String {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
-enum DialogMode {
+pub(crate) enum DialogMode {
     OpenFile { multiple: bool },
     OpenDirectory,
     SaveFile,
 }
 
-enum DialogOutcome {
+pub(crate) enum DialogOutcome {
     Picked(Vec<PathBuf>),
     Canceled,
     Failed(String),
 }
 
-fn window_owner(window: &tauri::WebviewWindow) -> Option<usize> {
+pub(crate) fn window_owner(window: &tauri::WebviewWindow) -> Option<usize> {
     window.hwnd().ok().map(|handle| handle.0 as usize)
 }
 
@@ -362,7 +362,7 @@ fn is_cancelled(error: &windows::core::Error) -> bool {
 /// 运行一个原生文件选择框。必须从没有 COM 公寓的线程调用（我们一律丢进
 /// spawn_blocking 的阻塞线程里），`owner` 是主窗口的 HWND 裸值，避免把 tauri 的窗口句柄
 /// 跨 crate 版本（tauri 用 windows 0.61，本 crate 用 0.62）传递。
-fn pick_paths(
+pub(crate) fn pick_paths(
     owner: Option<usize>,
     mode: DialogMode,
     title: &str,
@@ -520,7 +520,7 @@ unsafe fn pick_directory(owner: Option<HWND>, title: &str) -> DialogOutcome {
     }
 }
 
-async fn run_blocking<T, F>(work: F) -> Result<T, String>
+pub(crate) async fn run_blocking<T, F>(work: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
@@ -2092,12 +2092,12 @@ fn snapshot_of(library: &Library, port: u16) -> Value {
     })
 }
 
-fn list_tracks_with_port(base: &Path, port: u16) -> Value {
+pub(crate) fn list_tracks_with_port(base: &Path, port: u16) -> Value {
     let cached = load_library_cached(base);
     snapshot_of(&cached.library, port)
 }
 
-fn port_or_zero() -> u16 {
+pub(crate) fn port_or_zero() -> u16 {
     ensure_loopback().map(|info| info.port).unwrap_or(0)
 }
 
@@ -2118,6 +2118,53 @@ fn resolve_track_value(base: &Path, value: &str) -> Value {
         port_or_zero(),
         &cached.library.media_token,
     )
+}
+
+// ---------------------------------------------------------------------------
+// 本地歌单（M3U/M3U8/PLS）复用的小工具。解析器在 `mineradio-core::local_playlists`，
+// 这里只提供「按曲库 id 取绝对路径」与「校验磁盘上确实存在的音频文件」两件 I/O 事。
+// ---------------------------------------------------------------------------
+
+/// 本地歌单导出用：按 id（`local:<24hex>`、裸 24hex 或曲库记录的 `localKey`）取记录的
+/// 绝对音频路径 `audioPath`；id 不合法或曲库里没有这条记录返回 `None`。文件当前是否
+/// 存在不影响返回值（失效记录也会把原路径写进歌单，由下次导入时报告缺失）。
+pub(crate) fn audio_path_for_id(base: &Path, value: &str) -> Option<String> {
+    let id = value
+        .trim()
+        .trim_start_matches("local:")
+        .to_ascii_lowercase();
+    if id.len() != 24 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let cached = load_library_cached(base);
+    let record = cached.find(&id)?;
+    let path = map_str(record, "audioPath").trim();
+    if path.is_empty() {
+        None
+    } else {
+        Some(path.to_string())
+    }
+}
+
+/// 本地歌单导入用：把解析器给出的绝对路径校验为「磁盘上确实存在的受支持音频文件」，
+/// 返回与曲库记录一致的 canonical 绝对路径（已去 Windows verbatim 前缀）。不存在、
+/// 不是普通文件、扩展名不受支持或 canonicalize 失败都返回 `None`。
+pub(crate) fn resolve_existing_audio_file(raw: &str) -> Option<String> {
+    let path = Path::new(raw.trim());
+    if !path.is_absolute() || !is_supported_audio_path(path) {
+        return None;
+    }
+    let canonical = fs::canonicalize(path).ok()?;
+    let canonical = strip_verbatim(canonical);
+    if !canonical.is_file() {
+        return None;
+    }
+    Some(canonical.to_string_lossy().into_owned())
+}
+
+/// 本地歌单导入用：已校验存在的音频绝对路径 → 与本地曲库 `localFileId` 一致的 24hex。
+pub(crate) fn local_file_id_for_path(path: &Path) -> String {
+    local_file_id(path)
 }
 
 fn lyric_for_track(base: &Path, value: &str) -> Value {
@@ -2427,7 +2474,7 @@ fn cleanup_orphan_covers(base: &Path, library: &Library) {
     }
 }
 
-fn import_files_at(base: &Path, paths: &[String], replace: bool, port: u16) -> Value {
+pub(crate) fn import_files_at(base: &Path, paths: &[String], replace: bool, port: u16) -> Value {
     let entries = normalize_import_entries(paths);
     if entries.is_empty() {
         return json!({

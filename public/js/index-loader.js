@@ -134,6 +134,7 @@
     'js/modules/05-playback/00-api-quality-output.js',
     'js/modules/05-playback/01-cover-custom-map.js',
     'js/modules/05-playback/02-listen-stats.js',
+    'js/modules/05-playback/12-listen-stats-panel.js',
     'js/modules/05-playback/03-home-discover-weather.js',
     'js/modules/05-playback/03a-home-dashboard.js',
     'js/modules/05-playback/04-home-empty-wallpaper.js',
@@ -155,6 +156,10 @@
     'js/modules/05-playback/18-cuefield-automix-integration.js',
     'js/modules/05-playback/19-media-session.js',
     'js/modules/05-playback/20-custom-source.js',
+    // 4.2.0 二改版移植：EQ/AGC、睡眠定时、桌面悬浮窗同步（21 必须在 08/18 之后加载；22 自登记 defer；23 自注入入口）。
+    'js/modules/05-playback/21-eq-controls.js',
+    'js/modules/05-playback/22-sleep-timer.js',
+    'js/modules/05-playback/23-music-widget-sync.js',
     'js/modules/06-lyrics/halo-sync-bridge.js',
     'js/modules/06-lyrics/00-lyrics-fetch-parse.js',
     'js/modules/06-lyrics/00-built-in-playlists.js',
@@ -165,13 +170,19 @@
     'js/modules/06-lyrics/05-upload-dragdrop.js',
     'js/modules/06-lyrics/06-lyric-timing-offset.js',
     'js/modules/06-lyrics/07-playlist-multiselect.js',
+    // 4.2.0 二改版移植：最近播放 50 首 + 一键续播（注入我的歌单工具条；依赖 09/13/03 已加载）。
+    'js/modules/06-lyrics/07-playback-history.js',
     // 歌单文件分享（导入/导出）依赖 builtInPlaylistTracksPage、apiJson 与 normalizePlaylistProvider，
     // 所以排在它们之后。/ Playlist file sharing needs those three, so it loads after them.
     'js/modules/06-lyrics/08-playlist-transfer.js',
+    // 4.2.0 二改版移植：本地歌单/M3U 导入导出 UI + 本地音乐库浏览器（依赖 rust-playlists 的 importLocalPlaylistFiles/exportLocalQueueAsM3u 桥与 05-upload-dragdrop 的 routeLocalPlaylistUploadFiles 钩子，须在其后）。
+    'js/modules/06-lyrics/08-local-library-browser.js',
     'js/modules/07-fx/00-preset-archive-data.js',
     'js/modules/07-fx/01-lyric-color-controls.js',
     'js/modules/07-fx/02-accent-background-controls.js',
     'js/modules/07-fx/03-cover-picker-fonts.js',
+    // 4.2.0 二改版移植：壁纸「燃烧殆尽」过渡覆盖层 helper（window.MineradioWpeBurn；须在 03-wallpaper-engine-library.js 首次使用时已加载）。
+    'js/modules/07-fx/04b-wpe-burn.js',
     'js/modules/07-fx/04-preset-grid-uniforms.js',
     'js/modules/07-fx/05-fx-panel-performance.js',
     'js/modules/07-fx/06-hotkeys.js',

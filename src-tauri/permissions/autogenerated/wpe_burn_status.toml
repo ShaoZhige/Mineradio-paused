@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wpe-burn-status"
+description = "Enables the wpe_burn_status command without any pre-configured scope."
+commands.allow = ["wpe_burn_status"]
+
+[[permission]]
+identifier = "deny-wpe-burn-status"
+description = "Denies the wpe_burn_status command without any pre-configured scope."
+commands.deny = ["wpe_burn_status"]

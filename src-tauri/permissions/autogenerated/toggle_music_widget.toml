@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-toggle-music-widget"
+description = "Enables the toggle_music_widget command without any pre-configured scope."
+commands.allow = ["toggle_music_widget"]
+
+[[permission]]
+identifier = "deny-toggle-music-widget"
+description = "Denies the toggle_music_widget command without any pre-configured scope."
+commands.deny = ["toggle_music_widget"]

@@ -356,9 +356,13 @@ fn main() {
             p3::wpe::wallpaper_protocol_response(&request)
         })
         .setup(move |app| {
-            let parsed = url
+            let parsed: tauri::Url = url
                 .parse()
                 .unwrap_or_else(|err| panic!("本地服务 URL 非法（{url}）：{err}"));
+            // 二改版 desktop/main.js `isTrustedMainWindowMediaPermission` 的 WebView2 等价：
+            // 主窗口只对本机本地服务的 origin 放行摄像头（手势识别用），麦克风与其他权限
+            // 一律返回 Default，继续走 WebView2 自己的权限流程（不在这里自动授予）。
+            let main_port = parsed.port();
             let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
                 .title("Mineradio")
                 .inner_size(1280.0, 800.0)
@@ -375,7 +379,24 @@ fn main() {
                 // 1px 白边（见 WindowBuilder::shadow 的平台说明），叠加透明窗口就是
                 // 用户截图里那圈白框。阴影本来也和前端自己画的内描边重复。
                 .shadow(false)
-                .initialization_script(&shim);
+                .initialization_script(&shim)
+                .on_permission_request(move |webview, kind| {
+                    if kind != tauri::webview::PermissionKind::Camera {
+                        return tauri::webview::PermissionResponse::Default;
+                    }
+                    let allowed = matches!(
+                        webview.url(),
+                        Ok(page)
+                            if page.scheme() == "http"
+                                && matches!(page.host_str(), Some("127.0.0.1") | Some("localhost"))
+                                && page.port() == main_port
+                    );
+                    if allowed {
+                        tauri::webview::PermissionResponse::Allow
+                    } else {
+                        tauri::webview::PermissionResponse::Default
+                    }
+                });
             if let Some(args) = &browser_args {
                 builder = builder.additional_browser_args(args);
             }
@@ -456,6 +477,10 @@ fn main() {
                 println!("[mineradio] setup：无边框消息钩子已安装={hooked}");
                 let applied = mineradio_native::dwm::apply_borderless_look(raw, true);
                 println!("[mineradio] setup：DWM 圆角/边框已应用={applied}");
+                // P3-3：任务栏缩略图按钮（ITaskbarList3 + 子类截获 THBN_CLICKED）。
+                // 媒体键默认交给 WebView2 的 Media Session / SMTC，这里不注册原生媒体热键。
+                let media_keys_ready = p3::media_keys::init(app.handle(), raw);
+                println!("[mineradio] setup：任务栏缩略图按钮已初始化={media_keys_ready}");
                 // 透明整桌模式下 DWM 会把残留的标题栏样式画成「Mineradio」灰条，
                 // 这里在启动时直接剥掉标题栏相关样式位（窗口按钮是前端自绘的）。
                 let stripped = mineradio_native::dwm::strip_caption(raw);
@@ -501,6 +526,21 @@ fn main() {
             } else {
                 println!("[mineradio] setup：拿不到主窗口 HWND，跳过 DWM 圆角");
             }
+            // P2-2 桌面悬浮窗：主窗销毁时一并关掉悬浮窗（对齐二改版 mainWindow 'closed' →
+            // closeMusicWidgetWindow）。否则主窗没了、悬浮窗还挂着，进程也不会退出。
+            let widget_app = app.handle().clone();
+            window.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    p3::music_widget::close_on_main_window_closed(&widget_app);
+                }
+            });
+            // P3-2 WPE 燃烧过渡：主窗销毁时一并撤销覆盖窗口并清空过渡状态，避免残留透明置顶窗。
+            let burn_app = app.handle().clone();
+            window.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    p3::wpe_burn::on_main_window_destroyed(&burn_app);
+                }
+            });
             // 启动清扫：上次崩溃/被强杀时遗留的 WE 场景窗口。放后台线程，别拖慢启动。
             std::thread::spawn(p3::wpe::sweep_stale_scenes);
             // 托盘/全局热键/单实例宿主线程：必须在主窗口建好之后起。
@@ -562,6 +602,8 @@ fn main() {
             p3::files::start_local_music_library_watching,
             p3::files::remove_local_music_tracks,
             p3::files::import_local_music_files,
+            p3::local_playlists::import_local_playlist_files,
+            p3::local_playlists::export_local_queue_as_m3u,
             p3::files::resolve_local_music_track,
             p3::files::read_local_music_lyric,
             p3::files::list_local_music_library,
@@ -649,6 +691,25 @@ fn main() {
             p3::desktop::desktop_mode_status,
             p3::desktop::desktop_mode_set_icons_visible,
             p3::desktop::desktop_mode_update_icon_shields,
+            p3::music_widget::toggle_music_widget,
+            p3::music_widget::update_music_widget,
+            p3::music_widget::close_music_widget,
+            p3::music_widget::music_widget_poll_events,
+            p3::music_widget::music_widget_control,
+            p3::music_widget::music_widget_seek,
+            p3::music_widget::music_widget_start_dragging,
+            // P3-2 WPE「燃烧殆尽」过渡（独立覆盖层窗口 wpe-burn）。
+            p3::wpe_burn::wpe_burn_prepare,
+            p3::wpe_burn::wpe_burn_reveal,
+            p3::wpe_burn::wpe_burn_cancel,
+            p3::wpe_burn::wpe_burn_status,
+            p3::wpe_burn::wpe_burn_snapshot,
+            p3::wpe_burn::wpe_burn_overlay_ready,
+            p3::wpe_burn::wpe_burn_overlay_finished,
+            // P3-3 系统媒体键（SMTC 开关记录）+ 任务栏缩略图按钮。
+            p3::media_keys::p3_media_keys_configure,
+            p3::media_keys::p3_media_keys_set_thumbar_playing,
+            p3::media_keys::p3_media_keys_status,
         ])
         .build(tauri::generate_context!())
         .expect("构建 Tauri 应用失败")
@@ -658,6 +719,8 @@ fn main() {
                 // 再放掉本地服务。合成层窗口属于我们的线程，不拆的话进程退出时可能留下
                 // 一个没有缩略图的透明 surface（DWM 随进程回收，但顺序上先拆更干净）。
                 p3::wpe::shutdown_surface();
+                // P3-3：移除任务栏缩略图按钮的窗口子类并释放 4 个 HICON。
+                p3::media_keys::shutdown();
                 // 这里**不能** `runtime.block_on(handle.shutdown())`。
                 //
                 // 实测（20:12）：走 WM_CLOSE 后 WebView2 子进程全部退出、窗口没了，但宿主进程

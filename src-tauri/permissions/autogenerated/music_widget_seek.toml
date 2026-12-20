@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-music-widget-seek"
+description = "Enables the music_widget_seek command without any pre-configured scope."
+commands.allow = ["music_widget_seek"]
+
+[[permission]]
+identifier = "deny-music-widget-seek"
+description = "Denies the music_widget_seek command without any pre-configured scope."
+commands.deny = ["music_widget_seek"]

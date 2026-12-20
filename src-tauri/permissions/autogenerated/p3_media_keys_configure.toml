@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-p3-media-keys-configure"
+description = "Enables the p3_media_keys_configure command without any pre-configured scope."
+commands.allow = ["p3_media_keys_configure"]
+
+[[permission]]
+identifier = "deny-p3-media-keys-configure"
+description = "Denies the p3_media_keys_configure command without any pre-configured scope."
+commands.deny = ["p3_media_keys_configure"]

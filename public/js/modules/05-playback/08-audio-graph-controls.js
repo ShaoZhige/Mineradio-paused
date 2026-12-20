@@ -42,6 +42,9 @@ function disconnectAudioGraphNodes(keepSource) {
     if (!node) return;
     try { node.disconnect(); } catch (e) { }
   });
+  // P1-1 EQ（21-eq-controls.js）：一并断开并丢弃旧图上的 10 段 EQ 链与 AGC 增益节点。
+  // 21 在 08 之后加载，这里只做运行期 typeof 守卫的延迟调用，不在顶层引用 21 的任何标识符。
+  if (typeof eqDisconnectChain === 'function') eqDisconnectChain();
   if (!keepSource) {
     source = null;
     audioSourceMedia = null;
@@ -105,6 +108,8 @@ function replaceAudioElementForGraphRecovery(reason, opts) {
 }
 function resetPlaybackAudioGraphForSourceSwitch(reason) {
   if (!audio) return;
+  // P1-1 AGC：切歌 / 换源时把响度补偿复位为 1.0（同一专辑的无缝衔接除外，由 21 内部判断）。
+  if (typeof eqResetAgcForSourceSwitch === 'function') eqResetAgcForSourceSwitch(reason);
   var preparedGraph = audio.__mineradioPreparedAudioGraph;
   var previousSourceMedia = audioSourceMedia;
   var sourceUsesCapture = !!(source && source.__mineradioUsesCapture);
@@ -147,6 +152,13 @@ function resetPlaybackAudioGraphForSourceSwitch(reason) {
     audio.__mineradioMediaSourceBound = true;
     preparedGraph.adopted = true;
     audioReady = true;
+    // P1-1 EQ：Cuefield 预载图（18-cuefield）已把 analyser → eqFilters → agcGainNode → gainNode
+    // 接好，这里直接采纳那些节点为本轮主链；没有 EQ 节点（或 21 未加载）时回退为直连，
+    // 保证任何情况下 analyser 都能连到 gainNode（否则会无声）。
+    var eqAdopted = typeof adoptEqChainFromPreparedGraph === 'function' ? adoptEqChainFromPreparedGraph(preparedGraph) : false;
+    if (!eqAdopted && typeof applyEqChain === 'function' && !applyEqChain(analyser, gainNode)) {
+      try { analyser.connect(gainNode); } catch (eqFallbackErr) { }
+    }
   }
 }
 function initAudio() {
@@ -228,12 +240,18 @@ function initAudio() {
   beatAnalyser.smoothingTimeConstant = 0.10;
   source.connect(analyser);
   source.connect(beatAnalyser);
-  if (gainNode) {
-    analyser.connect(gainNode);
-    gainNode.connect(audioCtx.destination);
-  } else if (analysisSinkNode) {
-    analyser.connect(analysisSinkNode);
-    analysisSinkNode.connect(audioCtx.destination);
+  // P1-1 EQ：analyser → 10 段 peaking EQ → AGC 增益 → gainNode / analysisSinkNode → destination。
+  // beatAnalyser 直接接在 source 上，保持观察 EQ 之前的原始信号；AGC 只在主输出支路上，
+  // 不会影响 beatAnalyser（节拍/视觉分析）也不在它上面。21 未加载或接线失败时保持原来的
+  // analyser → gainNode / analysisSinkNode 直连，保证不无声。
+  var eqOutput = gainNode || analysisSinkNode;
+  if (eqOutput) {
+    var eqWired = false;
+    if (typeof applyEqChain === 'function') eqWired = applyEqChain(analyser, eqOutput);
+    if (!eqWired) {
+      try { analyser.connect(eqOutput); } catch (eqDirectErr) { }
+    }
+    eqOutput.connect(audioCtx.destination);
   }
   applyVolumeToAudio();
   frequencyData.fill(0);
@@ -241,6 +259,8 @@ function initAudio() {
   beatTimeDomainData.fill(128);
   resetRealtimeBeatEngine();
   audioReady = true;
+  // P1-1 AGC loop：仅在 21 已加载且响度归一化开启时真正起 rAF（21 内部判断并返回）。
+  if (typeof startEqAgcLoop === 'function') startEqAgcLoop();
   applyAudioOutputDevice(audio);
   return true;
 }

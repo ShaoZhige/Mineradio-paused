@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-music-widget-poll-events"
+description = "Enables the music_widget_poll_events command without any pre-configured scope."
+commands.allow = ["music_widget_poll_events"]
+
+[[permission]]
+identifier = "deny-music-widget-poll-events"
+description = "Denies the music_widget_poll_events command without any pre-configured scope."
+commands.deny = ["music_widget_poll_events"]

@@ -30,6 +30,7 @@ pub mod kugou_playback;
 pub mod kugou_search;
 pub mod kugou_social;
 pub mod listen_report;
+pub mod local_playlists;
 pub mod login_easter_egg;
 pub mod login_window;
 pub mod netease_album;

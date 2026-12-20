@@ -1,0 +1,220 @@
+/* ============================================================================
+   睡眠定时（P0-4）— 与 public/js/modules/05-playback/22-sleep-timer.js 配套
+   Sleep timer popover skin. 控件外壳复用 player.css 的 .volume-control /
+   .volume-popover / .ctrl-btn 规则（hover/focus/open 展开、玻璃底、选中态颜色），
+   这里只补睡眠定时独有的排版与按钮。
+   ========================================================================== */
+
+/* 与 #volume-control 一致：沉浸模式、窄屏 DIY 模式下让位（control-bar.css 按 ID 隐藏音量按钮） */
+body.immersive-mode #sleep-timer-control {
+  display: none !important
+}
+
+@media (max-width:940px) {
+  body.diy-mode #sleep-timer-control {
+    display: none !important
+  }
+}
+
+.sleep-timer-control .sleep-timer-btn svg {
+  pointer-events: none
+}
+
+/* 进行中：按钮常亮（.ctrl-btn.active 的青色已由 player.css 提供），再加一圈很淡的呼吸光环 */
+.sleep-timer-btn.active {
+  box-shadow: inset 0 0 2px 1px rgba(0, 245, 212, .22), 0 0 14px rgba(0, 245, 212, .10)
+}
+
+.sleep-timer-popover {
+  width: 252px;
+  padding: 12px 12px 12px;
+  gap: 9px
+}
+
+.sleep-timer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0
+}
+
+.sleep-timer-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: rgba(255, 255, 255, .85);
+  white-space: nowrap
+}
+
+.sleep-timer-status {
+  font-size: 11px;
+  color: rgba(0, 245, 212, .78);
+  white-space: nowrap
+}
+
+.sleep-timer-hint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, .48)
+}
+
+.sleep-timer-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px
+}
+
+.sleep-timer-preset {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 30px;
+  padding: 0 4px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, .10);
+  background: rgba(255, 255, 255, .05);
+  color: rgba(255, 255, 255, .80);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .18s, border-color .18s, color .18s, transform .12s
+}
+
+.sleep-timer-preset:hover,
+.sleep-timer-preset:focus-visible {
+  background: rgba(0, 245, 212, .13);
+  border-color: rgba(0, 245, 212, .34);
+  color: #eafffb;
+  outline: none
+}
+
+.sleep-timer-preset:active {
+  transform: scale(.97)
+}
+
+.sleep-timer-custom {
+  display: flex;
+  align-items: center;
+  gap: 6px
+}
+
+.sleep-timer-custom-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, .10);
+  background: rgba(255, 255, 255, .06);
+  color: rgba(255, 255, 255, .88);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+  color-scheme: dark;
+  transition: border-color .18s, background .18s
+}
+
+.sleep-timer-custom-input::placeholder {
+  color: rgba(255, 255, 255, .38)
+}
+
+.sleep-timer-custom-input:focus {
+  border-color: rgba(0, 245, 212, .42);
+  background: rgba(0, 245, 212, .06)
+}
+
+.sleep-timer-apply {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(0, 245, 212, .30);
+  background: rgba(0, 245, 212, .14);
+  color: #d9fffa;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .18s, border-color .18s
+}
+
+.sleep-timer-apply:hover,
+.sleep-timer-apply:focus-visible {
+  background: rgba(0, 245, 212, .22);
+  border-color: rgba(0, 245, 212, .46);
+  outline: none
+}
+
+.sleep-timer-apply:active {
+  transform: scale(.97)
+}
+
+/* 仅在启用时出现：倒计时 + 目标时刻 + 取消 */
+.sleep-timer-active {
+  display: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 1px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, .08)
+}
+
+.sleep-timer-active.show {
+  display: grid
+}
+
+.sleep-timer-countdown {
+  grid-column: 1;
+  grid-row: 1;
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: .04em;
+  font-variant-numeric: tabular-nums;
+  color: #eafffb;
+  text-shadow: 0 0 16px rgba(0, 245, 212, .18)
+}
+
+.sleep-timer-target {
+  grid-column: 1;
+  grid-row: 2;
+  min-height: 14px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, .50);
+  white-space: nowrap
+}
+
+.sleep-timer-cancel {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  appearance: none;
+  -webkit-appearance: none;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  background: rgba(255, 255, 255, .05);
+  color: rgba(255, 255, 255, .78);
+  font-family: inherit;
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .18s, border-color .18s, color .18s
+}
+
+.sleep-timer-cancel:hover,
+.sleep-timer-cancel:focus-visible {
+  background: rgba(255, 120, 120, .12);
+  border-color: rgba(255, 120, 120, .32);
+  color: #ffe9e9;
+  outline: none
+}

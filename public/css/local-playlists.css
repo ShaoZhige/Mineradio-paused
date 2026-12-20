@@ -1,0 +1,644 @@
+/* ============================================================================
+   local-playlists.css — 本地歌单 / 队列导出 M3U / 本地音乐库浏览器（P2-3 m3u-ui）
+   自注入 UI 的样式；类名前缀 llb-（local library browser）。
+   由 public/index.html（Lead 集成）以 <link rel="stylesheet" href="css/local-playlists.css"> 引入。
+   ========================================================================== */
+
+/* 上传面板里追加的两个入口：沿用 .upload-choice 的既有外观，只补齐内部排版 */
+#import-local-playlist-btn,
+#open-local-library-browser-btn {
+  align-items: center;
+}
+#import-local-playlist-btn > span,
+#open-local-library-browser-btn > span {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+  line-height: 1.25;
+  text-align: left;
+}
+#import-local-playlist-btn svg,
+#open-local-library-browser-btn svg {
+  flex: 0 0 auto;
+}
+
+/* 队列工具栏「导出 M3U」按钮：尺寸沿用邻近的 .fx-mini-btn.ghost，仅防止被挤压 */
+#queue-export-m3u-btn {
+  white-space: nowrap;
+  flex: 0 0 auto;
+  cursor: pointer;
+  font-family: inherit;
+}
+#queue-export-m3u-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* ---------------------------------------------------------------------------
+   本地音乐库浮层
+   --------------------------------------------------------------------------- */
+.llb-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+  background: rgba(4, 5, 8, 0.62);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.18s ease, visibility 0.18s ease;
+  font-family: inherit;
+  color: rgba(255, 255, 255, 0.9);
+}
+.llb-overlay.show {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.llb-card {
+  width: min(960px, 94vw);
+  height: min(680px, 88vh);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background:
+    radial-gradient(120% 90% at 0% 0%, rgba(var(--fc-accent-rgb, 79, 124, 255), 0.14), transparent 55%),
+    linear-gradient(155deg, rgba(24, 26, 34, 0.97), rgba(10, 11, 16, 0.97));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  box-shadow: 0 32px 90px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  transform: translateY(8px) scale(0.992);
+  transition: transform 0.2s ease;
+}
+.llb-overlay.show .llb-card {
+  transform: translateY(0) scale(1);
+}
+
+.llb-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px 10px;
+  flex: 0 0 auto;
+}
+.llb-head-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.llb-title {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.94);
+}
+.llb-subtitle {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.42);
+}
+.llb-count {
+  flex: 0 0 auto;
+  align-self: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(var(--fc-accent-rgb, 79, 124, 255), 0.16);
+  color: rgba(var(--fc-accent-rgb, 120, 156, 255), 0.95);
+  font-size: 10.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.llb-count:empty {
+  display: none;
+}
+.llb-icon-btn {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.llb-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.llb-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 18px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  flex: 0 0 auto;
+}
+.llb-tab {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.52);
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.llb-tab:hover {
+  color: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.05);
+}
+.llb-tab.is-active {
+  color: rgba(255, 255, 255, 0.95);
+  background: rgba(var(--fc-accent-rgb, 79, 124, 255), 0.22);
+  border-color: rgba(var(--fc-accent-rgb, 79, 124, 255), 0.4);
+  font-weight: 600;
+}
+.llb-search {
+  flex: 1 1 180px;
+  min-width: 150px;
+  max-width: 280px;
+  margin-left: auto;
+}
+.llb-search.is-hidden {
+  display: none;
+}
+.llb-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.llb-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.32);
+}
+.llb-search-input:focus {
+  border-color: rgba(var(--fc-accent-rgb, 79, 124, 255), 0.6);
+  background: rgba(0, 0, 0, 0.4);
+}
+.llb-new-playlist {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.llb-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.llb-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.95);
+}
+.llb-btn-primary {
+  border-color: transparent;
+  background: rgba(var(--fc-accent-rgb, 79, 124, 255), 0.92);
+  /* 本应用主题的 --fc-accent-rgb 是白色，主按钮白底必须配深色字，否则白字白底看不清 */
+  color: #0b0d12;
+  font-weight: 600;
+}
+.llb-btn-primary:hover {
+  background: rgba(var(--fc-accent-rgb, 79, 124, 255), 1);
+  color: #0b0d12;
+}
+.llb-btn-danger {
+  border-color: rgba(255, 99, 99, 0.35);
+  color: #ff9b9b;
+}
+.llb-btn-danger:hover {
+  background: rgba(255, 80, 80, 0.16);
+  border-color: rgba(255, 99, 99, 0.5);
+  color: #ffc0c0;
+}
+
+.llb-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 14px 18px 18px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+.llb-body::-webkit-scrollbar {
+  width: 8px;
+}
+.llb-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+.llb-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 列表 / 分组 */
+.llb-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 4px 10px;
+  align-content: start;
+}
+.llb-group {
+  margin-bottom: 16px;
+}
+.llb-group:last-child {
+  margin-bottom: 0;
+}
+.llb-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 6px;
+  min-width: 0;
+}
+.llb-group-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.72);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 70%;
+}
+.llb-group-count {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.llb-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+  outline: none;
+}
+.llb-row:hover,
+.llb-row:focus-visible {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+.llb-row.is-missing {
+  cursor: default;
+  opacity: 0.62;
+}
+.llb-row.is-missing:hover {
+  background: rgba(255, 255, 255, 0.025);
+  border-color: transparent;
+}
+
+.llb-thumb {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.06);
+}
+.llb-thumb-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.38);
+  font-size: 15px;
+  line-height: 1;
+  border-radius: 7px;
+}
+.llb-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+.llb-row-title {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.llb-row-sub {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.42);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.llb-row-duration {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.34);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.llb-mini-btn {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.045);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+.llb-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.llb-mini-btn.llb-mini-icon {
+  width: 24px;
+  padding: 0;
+  font-size: 13px;
+}
+.llb-mini-btn.llb-mini-danger:hover {
+  background: rgba(255, 80, 80, 0.18);
+  border-color: rgba(255, 99, 99, 0.4);
+  color: #ffc0c0;
+}
+
+.llb-chip {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 10px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.llb-chip-virtual {
+  background: rgba(var(--fc-accent-rgb, 79, 124, 255), 0.16);
+  color: rgba(var(--fc-accent-rgb, 140, 170, 255), 0.95);
+}
+.llb-chip-warn {
+  background: rgba(255, 170, 60, 0.14);
+  color: #ffc27a;
+}
+
+/* 本地歌单列表 */
+.llb-playlists {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.llb-playlist-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.035);
+  cursor: pointer;
+  outline: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.llb-playlist-card:hover,
+.llb-playlist-card:focus-visible {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.13);
+}
+.llb-playlist-icon {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(var(--fc-accent-rgb, 79, 124, 255), 0.18);
+  color: rgba(var(--fc-accent-rgb, 150, 178, 255), 0.95);
+  font-size: 15px;
+}
+
+/* 歌单详情头 */
+.llb-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.llb-tab-back {
+  flex: 0 0 auto;
+}
+.llb-detail-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+  max-width: 320px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.llb-detail-spacer {
+  flex: 1 1 auto;
+}
+.llb-detail-meta {
+  margin: 0 2px 10px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.4);
+  word-break: break-all;
+}
+
+/* 空状态 */
+.llb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 54px 16px;
+  text-align: center;
+}
+.llb-empty-icon {
+  width: 54px;
+  height: 54px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(var(--fc-accent-rgb, 79, 124, 255), 0.14);
+  color: rgba(var(--fc-accent-rgb, 150, 178, 255), 0.9);
+  font-size: 22px;
+}
+.llb-empty-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.68);
+}
+.llb-empty-hint {
+  max-width: 380px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: rgba(255, 255, 255, 0.38);
+}
+.llb-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* 小对话框层（新建 / 重命名 / 删除确认 / 选择歌单） */
+.llb-dialog-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 9420;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.42);
+}
+.llb-dialog {
+  width: 320px;
+  max-width: 88vw;
+  padding: 15px 15px 13px;
+  box-sizing: border-box;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #171920;
+  box-shadow: 0 22px 64px rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.88);
+  font-family: inherit;
+}
+.llb-dialog-title {
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-weight: 600;
+  margin-bottom: 9px;
+  word-break: break-word;
+}
+.llb-dialog-input,
+.llb-dialog-select {
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: #0c0d12;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+}
+.llb-dialog-input:focus,
+.llb-dialog-select:focus {
+  border-color: rgba(var(--fc-accent-rgb, 79, 124, 255), 0.65);
+}
+.llb-dialog-error {
+  min-height: 14px;
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #ff9b9b;
+}
+.llb-dialog-error:empty {
+  display: none;
+}
+.llb-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* 键盘焦点 */
+.llb-overlay button:focus-visible,
+.llb-dialog-layer button:focus-visible,
+.llb-dialog-input:focus-visible,
+.llb-dialog-select:focus-visible {
+  outline: 2px solid rgba(var(--fc-accent-rgb, 79, 124, 255), 0.75);
+  outline-offset: 1px;
+}
+
+@media (max-width: 640px) {
+  .llb-overlay {
+    padding: 10px;
+  }
+  .llb-card {
+    width: 100%;
+    height: 92vh;
+  }
+  .llb-list {
+    grid-template-columns: 1fr;
+  }
+  .llb-search {
+    flex: 1 1 100%;
+    max-width: none;
+    order: 5;
+    margin-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .llb-overlay,
+  .llb-card,
+  .llb-row,
+  .llb-mini-btn,
+  .llb-btn {
+    transition: none;
+  }
+}
