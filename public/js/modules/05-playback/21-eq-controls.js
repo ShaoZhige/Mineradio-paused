@@ -437,7 +437,9 @@ function applyEqSettings(settings) {
 
 // ------------------------------------------------------------
 //  均衡器面板 UI（动态注入，不改 14-player-controls.js / index.html）
-//  按钮：#eq-btn 插在播放器控制区 #controls .control-cluster.modes 的 #volume-control 之后；
+//  按钮：#eq-btn 插在左侧歌单面板头部图标行 #playlist-panel .queue-head-act（图钉/随机右侧，
+//        二改版也是把均衡器放左侧面板而非底栏；底栏在 1280 窗口放不下 9 个模式按钮）；
+//        旧布局（无左面板时）退回 #controls .control-cluster.modes；
 //  面板：#eq-popover 挂 document.body（fixed 定位，脱离底栏的层叠/裁剪/backdrop-filter 上下文）。
 // ------------------------------------------------------------
 function eqFreqLabel(hz) {
@@ -710,12 +712,12 @@ function initEqualizerUi() {
     updateEqUi();
     return;
   }
+  var headAct = document.querySelector('#playlist-panel .queue-head-act');
   var modesCluster = document.querySelector('#controls .control-cluster.modes');
-  if (!modesCluster) return;
+  if (!headAct && !modesCluster) return;
   var ui = buildEqualizerDom();
   eqUiRefs = ui;
-  var volumeWrap = document.getElementById('volume-control');
-  if (volumeWrap && volumeWrap.parentNode === modesCluster) modesCluster.insertBefore(ui.wrap, volumeWrap.nextSibling);
+  if (headAct) headAct.appendChild(ui.wrap);
   else modesCluster.appendChild(ui.wrap);
   document.body.appendChild(ui.pop);
 

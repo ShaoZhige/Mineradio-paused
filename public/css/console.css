@@ -258,7 +258,7 @@ body.desktop-shell.diy-mode.controls-visible #fx-fab {
 body.desktop-shell.diy-mode #bottom-bar,
 body.desktop-shell.diy-mode #bottom-bar.stage-mode {
   left: 50%;
-  width: min(1080px, calc(100vw - 72px))
+  width: min(1120px, calc(100vw - 72px))
 }
 
 @media (max-height:760px) {

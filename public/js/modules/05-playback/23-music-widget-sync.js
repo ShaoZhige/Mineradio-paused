@@ -387,8 +387,9 @@
     return row;
   }
 
-  // 二改版挂载规则：插在 `#eq-control` 后面；没有均衡器时 append 到
-  // `#playlist-panel .panel-tabs`。幂等：已经紧挨着 EQ 按钮就不动 DOM。
+  // 二改版挂载规则：插在 `#eq-control` 后面（均衡器在左侧歌单面板头部图标行，所以小组件
+  // 按钮也跟着进图标行）；没有均衡器时 append 到 `#playlist-panel .queue-head-act`，再退回
+  // `.panel-tabs`。幂等：已经紧挨着 EQ 按钮就不动 DOM。
   function musicWidgetPlaceEntryRow(row) {
     if (!row) return false;
     var eqWrap = document.getElementById('eq-control');
@@ -399,6 +400,8 @@
       return true;
     }
     if (row.parentNode) return true;
+    var headAct = document.querySelector('#playlist-panel .queue-head-act');
+    if (headAct) { headAct.appendChild(row); return true; }
     var tabsRow = document.querySelector('#playlist-panel .panel-tabs');
     if (!tabsRow) return false;
     tabsRow.appendChild(row);

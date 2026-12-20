@@ -5,8 +5,8 @@
      <div id="music-widget-entry" class="music-widget-entry">
        <button id="music-widget-btn" class="ctrl-btn music-widget-btn" aria-pressed="…">svg</button>
      </div>
-   默认挂在均衡器按钮（#eq-control）后面（本仓库的均衡器在底部控制区
-   #controls .control-cluster.modes），没有均衡器时退回 #playlist-panel .panel-tabs。
+   默认挂在均衡器按钮（#eq-control）后面（均衡器在左侧歌单面板头部图标行
+   #playlist-panel .queue-head-act），没有均衡器时退回该头部图标行，再退 .panel-tabs。
    布局照二改版入口 row 的内联样式（flex / 居中 / gap 6px / margin-left 4px）；
    按钮本体复用既有 .ctrl-btn（36px 圆形热区、hover / focus-visible / active）。
    不参与 /music-widget.html（悬浮窗页面自带全部样式，不引入本文件）。
@@ -45,4 +45,20 @@
    让按钮和标签页齐平；尺寸仍保持 36px 热区，避免只靠 21px 图标难以点中。 */
 #playlist-panel .panel-tabs > .music-widget-entry {
   margin-left: 2px;
+}
+
+/* 4.2.0 排版：入口随均衡器进入左侧面板头部图标行，缩为 30px 与图钉/随机齐平。 */
+#playlist-panel .queue-head-act > .music-widget-entry {
+  margin-left: 0;
+  gap: 0;
+}
+
+#playlist-panel .queue-head-act > .music-widget-entry .music-widget-btn {
+  width: 30px;
+  height: 30px;
+}
+
+#playlist-panel .queue-head-act > .music-widget-entry .music-widget-btn svg {
+  width: 18px;
+  height: 18px;
 }

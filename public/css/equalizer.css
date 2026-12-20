@@ -1,6 +1,8 @@
 /* ============================================================
    P1-1 均衡器（10 段 EQ）+ 响度归一化 AGC  ·  由 21-eq-controls.js 动态注入的 UI
-   入口按钮 #eq-btn 挂在 #controls .control-cluster.modes 内（#volume-control 之后）；
+   入口按钮 #eq-btn 挂在左侧歌单面板头部图标行（#playlist-panel .queue-head-act，
+   图钉/随机右侧；二改版同样把均衡器放在左侧面板，底栏 1120 宽放不下 9 个模式按钮）；
+   旧布局下退回 #controls .control-cluster.modes；
    浮层 #eq-popover 挂在 body 下（position: fixed），不依赖底栏的层叠/裁剪上下文。
    z-index 1300：高于播放器 UI（999）与 toast（620），低于 modal（1460+）。
    ============================================================ */
@@ -333,4 +335,21 @@
   #eq-popover.eq-popover {
     animation: none;
   }
+}
+
+/* 头部图标行内：与图钉/随机同为 30px 方形热区（浮层仍 fixed 挂 body，按按钮实际 rect 定位）。 */
+#playlist-panel .queue-head-act > #eq-control {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+}
+
+#playlist-panel .queue-head-act > #eq-control .eq-btn.ctrl-btn {
+  width: 30px;
+  height: 30px;
+}
+
+#playlist-panel .queue-head-act > #eq-control .eq-btn.ctrl-btn svg {
+  width: 18px;
+  height: 18px;
 }
