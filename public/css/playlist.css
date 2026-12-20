@@ -175,18 +175,18 @@ html:fullscreen body.desktop-shell #playlist-panel {
   gap: 6px
 }
 
-/* 面板标题行右侧的图标按钮：图钉与随机共用 30px 方槽。随机原来是文字按钮，
-   俄文「Перемешать」/ 日文「シャッフル」这类长词会把这一行撑开，所以也只放图标。
-   两个按钮都用 flex 居中，不靠按钮默认的行盒 —— svg 是行内元素，靠基线摆放会
-   让图钉比随机高出一两个像素，看起来"没摆到中心"。
-   Icon buttons in the panel header share one 30px square slot. Shuffle used to be a text
-   button; long labels (Russian "Перемешать") overran the row, so it is icon-only too.
-   Both centre the glyph with flex: the default inline baseline would leave the pin a
-   pixel or two higher than the shuffle icon. */
+/* 面板标题行右侧四个图标按钮（图钉 / 随机 / 均衡器 / 悬浮窗）：统一用播放栏 .ctrl-btn 的
+   外观（30×30、圆角 11、无边框透明底、svg 18、同款 hover/active）。图钉与随机不再用带边框的
+   .fx-mini-btn —— 此前它俩是 30px 有框方格、均衡器/悬浮窗是 30px 无框圆角，四个摆在一起
+   大小与纹理都不统一。随机用图标是因为俄文「Перемешать」这类长词会把标题行撑爆。
+   The four header icons (pin / shuffle / EQ / widget) now share the player bar's .ctrl-btn
+   look. Pin and shuffle no longer use the bordered .fx-mini-btn, which is what made the row
+   look inconsistent in size and texture. */
 .playlist-pin-btn,
 .playlist-icon-btn {
   width: 30px;
   min-width: 30px;
+  height: 30px;
   flex: 0 0 auto;
   padding: 0;
   display: inline-flex;
@@ -196,14 +196,17 @@ html:fullscreen body.desktop-shell #playlist-panel {
 
 .playlist-pin-btn svg,
 .playlist-icon-btn svg {
+  width: 18px;
+  height: 18px;
   display: block;
   pointer-events: none
 }
 
+/* 常开是开关态：沿用均衡器/悬浮窗按下时的强调色 + 淡青底，不再用旧 mini-btn 的边框。 */
 .playlist-pin-btn.active {
-  border-color: rgba(var(--fc-accent-rgb), .38);
+  color: rgba(210, 244, 241, .92);
   background: rgba(var(--fc-accent-rgb), .10);
-  color: #fff
+  text-shadow: 0 0 12px rgba(0, 245, 212, .16)
 }
 
 .panel-tabs {
@@ -513,62 +516,38 @@ html:fullscreen body.desktop-shell #playlist-panel {
   color: rgba(255, 255, 255, .65)
 }
 
+/* 工具条（队列 / 歌单 / 播客）：一条透明动作行，不再叠一层玻璃卡片。
+   动作行紧贴页签下方、搜索框上面；大块的排序控件已收进 #queue-toolbar 的下拉里。 */
 .queue-toolbar {
-  position: sticky;
-  top: 82px;
-  z-index: 7;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin: 0 -4px 8px;
-  padding: 7px 4px 6px;
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgba(11, 13, 18, var(--playlist-toolbar-a1, .88)), rgba(8, 10, 14, var(--playlist-toolbar-a2, .82)) 74%, rgba(8, 10, 14, var(--playlist-toolbar-a3, .68))), linear-gradient(135deg, rgba(255, 255, 255, .058), rgba(var(--fc-accent-rgb), .042));
-  border: 1px solid rgba(255, 255, 255, .075);
-  backdrop-filter: blur(var(--playlist-toolbar-blur, 28px)) saturate(1.25) brightness(1.05);
-  -webkit-backdrop-filter: blur(var(--playlist-toolbar-blur, 28px)) saturate(1.25) brightness(1.05);
-  box-shadow: 0 13px 30px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .085)
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 0 0 8px;
+  padding: 0 2px
 }
 
-/* 工具条现在固定在滚动区上方，列表从它下面才开始滚：行滚到顶会被滚动框直边裁断，
-   不会再从工具条的圆角或半透明玻璃底下钻出来。 */
+/* 工具条固定在滚动区上方，列表从它下面才开始滚：行滚到顶会被滚动框直边裁断。 */
 #playlist-panel-tools {
   flex: 0 0 auto;
   margin-right: 10px
 }
 
 #playlist-panel-tools .queue-toolbar {
-  position: static;
-  top: auto;
   width: 100%;
-  box-sizing: border-box;
-  margin: 0 0 8px
+  box-sizing: border-box
 }
 
-.queue-toolbar .fx-mini-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  white-space: nowrap;
-  line-height: 1
-}
-
-/* 「我的歌单」工具条在长语言里放不下：俄语的「+ Новый встроенный」一个就 141px，再加导入与
-   刷新，整排实测 455px 塞进 310px 的面板，右边直接被裁掉。允许换行而不是溢出 —— 面板本身是
-   overflow:auto，多一行不会撑破布局，中文与英文仍然是一行。
-   The 我的歌单 toolbar does not fit in long languages: the Russian "new built-in" button alone is
-   141px, and with import and refresh the row measured 455px inside a 310px panel, so the right
-   edge was simply clipped. Wrapping instead of overflowing — the panel scrolls, and Chinese or
-   English still stay on one line. */
+/* 「我的歌单」动作行在长语言里放不下（俄语「+ Новый встроенный」一个就 141px）时允许换行，
+   不裁切；历史图标由脚本追加在本行末尾，靠 space-between 推到右侧。 */
 #pl-toolbar {
-  flex-wrap: wrap;
-  row-gap: 6px
+  min-height: 24px
 }
 
-/* 按钮组是整块，不许被压缩到字里行间；要挤就挤 chip。 */
-/* The button group stays intact; if something has to give, it is the chip. */
-#pl-toolbar > div {
+/* 按钮组是整块，不许被压缩到字里行间。 */
+#pl-toolbar > div,
+#pl-toolbar > .playback-history-control {
   flex: 0 0 auto;
   max-width: 100%
 }

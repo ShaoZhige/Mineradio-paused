@@ -308,50 +308,6 @@ function sortQueueBy(mode) {
   showToast(queueSortModeLabel(mode));
   return true;
 }
-function moveQueueIndexToBottom(idx) {
-  idx = Number(idx);
-  if (!isFinite(idx) || idx < 0 || idx >= playQueue.length) return -1;
-  if (idx === playQueue.length - 1) return idx;
-  var item = playQueue.splice(idx, 1)[0];
-  playQueue.push(item);
-  if (currentIdx === idx) currentIdx = playQueue.length - 1;
-  else if (currentIdx > idx) currentIdx -= 1;
-  saveQueueOrderForCurrentQueue('queue-move-bottom');
-  return playQueue.length - 1;
-}
-function moveCurrentQueueSongToTop() {
-  if (!playQueue.length) return -1;
-  if (currentIdx <= 0) {
-    if (currentIdx === 0) showToast(queueActionsText('queue_current_at_top', '当前曲已在队列首位'));
-    return currentIdx;
-  }
-  var toTop = moveQueueIndexToTop(currentIdx);
-  if (toTop !== 0) return currentIdx;
-  safeRenderQueuePanel('queue-current-top', { animate: true, scrollCurrent: true, deferWhenHidden: false });
-  safeShelfRebuild('queue-current-top', true);
-  if (typeof saveLastPlaybackSnapshot === 'function') saveLastPlaybackSnapshot(true, 'queue-current-top');
-  saveQueueOrderForCurrentQueue('queue-current-top');
-  if (typeof updateQueueSortToolbarActive === 'function') updateQueueSortToolbarActive();
-  showToast(queueActionsText('queue_current_moved_top', '当前曲已移到队列首位'));
-  return 0;
-}
-function moveCurrentQueueSongToBottom() {
-  if (!playQueue.length) return -1;
-  if (currentIdx < 0) return currentIdx;
-  if (currentIdx >= playQueue.length - 1) {
-    showToast(queueActionsText('queue_current_at_bottom', '当前曲已在队列尾部'));
-    return currentIdx;
-  }
-  var toBottom = moveQueueIndexToBottom(currentIdx);
-  if (toBottom < 0) return currentIdx;
-  safeRenderQueuePanel('queue-current-bottom', { animate: true, scrollCurrent: true, deferWhenHidden: false });
-  safeShelfRebuild('queue-current-bottom', true);
-  if (typeof saveLastPlaybackSnapshot === 'function') saveLastPlaybackSnapshot(true, 'queue-current-bottom');
-  saveQueueOrderForCurrentQueue('queue-current-bottom');
-  if (typeof updateQueueSortToolbarActive === 'function') updateQueueSortToolbarActive();
-  showToast(queueActionsText('queue_current_moved_bottom', '当前曲已移到队列队尾'));
-  return toBottom;
-}
 // 启动过程中队列可能在 boot hook 之前被换掉（例如自动续播失败退回首页推荐队列）：
 // 只有当前队列确实还是快照恢复出来的那个（current 对得上），才把旧存序套上去。
 function queueMatchesRestoredSnapshot(snapshot) {

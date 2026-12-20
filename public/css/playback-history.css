@@ -10,30 +10,37 @@
   display: flex;
   align-items: center;
   flex: 0 0 auto;
-  margin-left: 2px;
+  margin-left: auto;
 }
 
+/* 与 #pl-toolbar 里的 .queue-action-btn 同一套小药丸（24px 高、淡边、青绿 hover），
+   不再是 30px 带边框的方按钮。 */
 .playback-history-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 30px;
-  height: 30px;
+  height: 24px;
   padding: 0;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, .12);
-  background: rgba(255, 255, 255, .04);
-  color: rgba(255, 255, 255, .78);
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: rgba(255, 255, 255, .035);
+  color: rgba(255, 255, 255, .64);
   cursor: pointer;
   font-family: inherit;
   transition: background .16s, border-color .16s, color .16s;
 }
 
-.playback-history-btn:hover,
-.playback-history-control.open .playback-history-btn {
-  background: rgba(255, 255, 255, .1);
-  border-color: rgba(255, 255, 255, .2);
+.playback-history-btn:hover {
   color: #fff;
+  background: rgba(var(--fc-accent-rgb), .10);
+  border-color: rgba(var(--fc-accent-rgb), .32);
+}
+
+.playback-history-control.open .playback-history-btn {
+  color: #eafffb;
+  background: rgba(0, 245, 212, .10);
+  border-color: rgba(0, 245, 212, .34);
 }
 
 .playback-history-btn:focus-visible {
@@ -43,6 +50,8 @@
 
 .playback-history-btn svg {
   display: block;
+  width: 15px;
+  height: 15px;
   pointer-events: none;
 }
 

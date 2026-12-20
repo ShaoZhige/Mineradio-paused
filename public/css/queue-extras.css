@@ -1,77 +1,147 @@
-/* 队列增强（P0-3）：排序工具条 + 队列信息条。
-   这两条由 06-lyrics/01-playlist-panel-shell.js 动态插进 #queue-pane、#queue-list 之前，
-   所以这里只需管它们自己的布局；显隐跟随 #queue-pane 的 display。
-   基础外观（.queue-toolbar 玻璃底、.queue-chip、.fx-mini-btn/.ghost/.active）沿用 playlist.css。 */
+/* 队列增强（P0-3）：元信息条 + 精简动作行 + 排序下拉。
+   静态结构在 public/index.html 的 #playlist-panel-tools：
+     页签 → #queue-summary-bar（一行无框细字）→ #queue-toolbar（清空 / 多选 / 导出 M3U + 排序下拉）
+     → #queue-search → #queue-list。
+   信息条的显隐由 06-lyrics/01-playlist-panel-shell.js 的 refreshQueueSummaryBar 按页签控制；
+   动作行与排序下拉的样式集中在这里，不写行内 style。 */
 
-#queue-pane > .queue-extras-bar.queue-toolbar {
-  position: static;
-  top: auto;
-  z-index: auto;
-  box-sizing: border-box;
-  width: 100%;
-  margin: 0 0 6px;
-  padding: 6px 8px;
-  flex-wrap: wrap;
-  row-gap: 6px;
-  justify-content: flex-start;
-}
-
-/* 排序工具条：左侧「排序」标签 + 右侧 6 个按钮（标题 / 歌手 / 时长 / 随机 / 当前置顶 / 置底）。 */
-#queue-pane > #queue-sort-row.queue-toolbar {
-  gap: 6px;
-}
-
-.queue-extras-sort-label {
-  flex: 0 0 auto;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.queue-extras-actions {
-  flex: 1 1 180px;
-  min-width: 0;
+/* ── 元信息：共 N 首 · 总时长 · 下一首 · 预计播完 —— 一条细字，不占卡片 ───────────── */
+.queue-summary-bar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+  min-height: 16px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, .48);
+  letter-spacing: .01em;
+  white-space: nowrap
 }
 
-.queue-extras-btn {
-  flex: 0 0 auto;
-  height: 26px;
-  padding: 0 9px;
-  font-size: 11px;
-}
-
-.queue-extras-btn:focus-visible {
-  outline: 1px solid rgba(var(--fc-accent-rgb), .76);
-  outline-offset: 1px;
-}
-
-/* 信息条：共 N 首 · 总时长（不换行） / 下一首：歌名 - 歌手（弹性省略） / 预计 HH:MM 播完。 */
-#queue-pane > #queue-summary-bar.queue-toolbar {
-  gap: 6px;
-  justify-content: flex-start;
-}
-
-#queue-summary-meta,
-#queue-summary-eta {
+.queue-summary-meta,
+.queue-summary-eta {
   flex: 0 0 auto;
   max-width: 100%;
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: ellipsis
 }
 
-#queue-summary-next {
-  flex: 1 1 110px;
+.queue-summary-meta {
+  color: rgba(255, 255, 255, .58)
+}
+
+/* 下一首占剩余宽度，放不下就省略（title 里有全文）。 */
+.queue-summary-next {
+  flex: 1 1 0;
   min-width: 0;
-  display: inline-block;
-  box-sizing: border-box;
   overflow: hidden;
   text-overflow: ellipsis;
+  color: rgba(255, 255, 255, .38)
+}
+
+.queue-summary-eta {
+  color: rgba(255, 255, 255, .44)
+}
+
+/* ── 动作组：清空 / 多选 / 导出 M3U / 导入 / 新建内置 / 刷新 ────────────────────── */
+.queue-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto
+}
+
+.queue-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: rgba(255, 255, 255, .035);
+  color: rgba(255, 255, 255, .64);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1;
   white-space: nowrap;
-  line-height: 24px;
+  cursor: pointer;
+  transition: color .16s, background .16s, border-color .16s
+}
+
+.queue-action-btn:hover {
+  color: #fff;
+  background: rgba(var(--fc-accent-rgb), .10);
+  border-color: rgba(var(--fc-accent-rgb), .32)
+}
+
+.queue-action-btn:focus-visible {
+  outline: 1px solid rgba(var(--fc-accent-rgb), .76);
+  outline-offset: 1px
+}
+
+/* 多选开启时（#queue-multiselect-btn.active）与页签选中同一套青绿强调。 */
+.queue-action-btn.active {
+  color: #eafffb;
+  background: rgba(0, 245, 212, .10);
+  border-color: rgba(0, 245, 212, .34)
+}
+
+/* ── 排序下拉：一个控件替掉原来的 6 个排序/置顶按钮；选中当前排序模式时高亮 ───────── */
+.queue-sort-select {
+  flex: 0 0 auto;
+  margin-left: auto;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 22px 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background-color: rgba(255, 255, 255, .035);
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-opacity='0.55' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 10px 10px;
+  color: rgba(255, 255, 255, .68);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  -webkit-appearance: none;
+  appearance: none;
+  color-scheme: dark;
+  cursor: pointer;
+  outline: none;
+  transition: color .16s, background-color .16s, border-color .16s
+}
+
+.queue-sort-select:hover {
+  color: #fff;
+  border-color: rgba(var(--fc-accent-rgb), .32);
+  background-color: rgba(var(--fc-accent-rgb), .08)
+}
+
+.queue-sort-select:focus-visible {
+  outline: 1px solid rgba(var(--fc-accent-rgb), .76);
+  outline-offset: 1px
+}
+
+.queue-sort-select.active {
+  color: #eafffb;
+  border-color: rgba(0, 245, 212, .34);
+  background-color: rgba(0, 245, 212, .10)
+}
+
+/* 下拉选项走系统弹层：强制深底浅字，避免浅色系统主题下白底白字。 */
+.queue-sort-select option {
+  background: #101319;
+  color: #eef3fa
+}
+
+/* ── 窄面板 ─────────────────────────────────────────────────────────────────── */
+@media (max-width: 360px) {
+  .queue-summary-bar {
+    gap: 6px
+  }
 }

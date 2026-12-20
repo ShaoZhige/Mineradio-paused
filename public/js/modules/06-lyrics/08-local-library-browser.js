@@ -915,8 +915,7 @@
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.id = 'queue-export-m3u-btn';
-    btn.className = 'fx-mini-btn ghost llb-export-btn';
-    btn.setAttribute('style', 'height:26px;padding:0 10px;font-size:11px;');
+    btn.className = 'queue-action-btn llb-export-btn';
     var titleText = localPlaylistText('local_playlist_export_btn_title', '把当前播放队列导出为 M3U 歌单文件');
     btn.title = titleText;
     btn.setAttribute('aria-label', titleText);
@@ -932,7 +931,9 @@
         if (started && typeof started.then === 'function') started.then(done, done); else done();
       } catch (_) { done(); }
     });
-    var group = toolbar.lastElementChild;
+    // 动作组（清空 / 多选 / 导出 M3U）在 #queue-toolbar 左侧，排序下拉在右侧；
+    // 导出按钮紧跟多选，和其它动作同一套 .queue-action-btn 外观。
+    var group = toolbar.querySelector('.queue-actions') || toolbar.lastElementChild;
     if (!group || group.id === 'play-mode-chip' || (group.classList && group.classList.contains('queue-chip'))) group = toolbar;
     group.appendChild(btn);
     return btn;

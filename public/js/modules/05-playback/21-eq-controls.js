@@ -588,7 +588,8 @@ function isEqPanelOpen() {
   var w = document.getElementById('eq-control');
   return !!(w && w.classList.contains('open'));
 }
-// 面板 fixed 定位在 #eq-btn 正上方居中（视口不够高时翻到按钮下方）；水平方向夹在视口内。
+// 面板 fixed 定位：按钮在左侧歌单面板头部时贴着面板右侧打开（不盖住队列列表）；
+// 否则退回旧规则——按钮正上方居中、不够高翻到下方，水平夹在视口内。
 function positionEqPopover() {
   var btn = (eqUiRefs && eqUiRefs.btn) || document.getElementById('eq-btn');
   var pop = (eqUiRefs && eqUiRefs.pop) || document.getElementById('eq-popover');
@@ -601,12 +602,23 @@ function positionEqPopover() {
   var vw = window.innerWidth || document.documentElement.clientWidth || 1280;
   var vh = window.innerHeight || document.documentElement.clientHeight || 720;
   var gap = 10;
-  var left = Math.round(rect.left + rect.width / 2 - pw / 2);
-  left = Math.max(8, Math.min(left, Math.max(8, vw - pw - 8)));
-  var top = Math.round(rect.top - ph - gap);
-  if (top < 8) {
-    top = Math.round(rect.bottom + gap);
+  var panel = btn.closest ? btn.closest('#playlist-panel') : null;
+  var panelRect = panel ? panel.getBoundingClientRect() : null;
+  var beside = !!(panelRect && panelRect.width > 0 && panelRect.right > 0
+    && panelRect.right + gap + pw <= vw - 8);
+  var left, top;
+  if (beside) {
+    left = Math.round(panelRect.right + gap);
+    top = Math.round(rect.top - 8);
     if (top + ph > vh - 8) top = Math.max(8, vh - ph - 8);
+  } else {
+    left = Math.round(rect.left + rect.width / 2 - pw / 2);
+    left = Math.max(8, Math.min(left, Math.max(8, vw - pw - 8)));
+    top = Math.round(rect.top - ph - gap);
+    if (top < 8) {
+      top = Math.round(rect.bottom + gap);
+      if (top + ph > vh - 8) top = Math.max(8, vh - ph - 8);
+    }
   }
   pop.style.left = left + 'px';
   pop.style.top = top + 'px';

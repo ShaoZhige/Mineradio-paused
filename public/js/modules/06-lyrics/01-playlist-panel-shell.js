@@ -607,19 +607,16 @@ function setPlaylistSearch(value, sourceEl) {
 }
 
 // ============================================================
-//  队列增强（P0-3）：排序工具条 / 队列信息条 / 播放时刷新
+//  队列增强（P0-3）：元信息条 / 排序下拉 / 播放时刷新
 // ============================================================
-// 工具条与信息条动态插在 #queue-pane 里、#queue-list 之前（#queue-list 的 innerHTML 每次渲染都会被
-// 整体替换，所以不能放在列表里面）；它们随 #queue-pane 的 display 一起切换，不需要改 switch 的显隐表。
-// 样式在 public/css/queue-extras.css，不写行内 style。
+// 元信息条与排序下拉现在是静态 HTML（#playlist-panel-tools 内，动作行在搜索上方）：
+// 信息条按 queueViewTab 显隐（refreshQueueSummaryBar 里判断），排序下拉在 #queue-toolbar 里，
+// 选中后走 onQueueSortSelectChange -> sortQueueBy。样式在 public/css/queue-extras.css。
 var QUEUE_SUMMARY_REFRESH_MS = 10000;
 var queueSummaryTimerId = 0;
 var queueSummaryPlaybackEventsBound = false;
 var queueSummaryVisibilityObserverBound = false;
 
-function queueExtrasAttr(value) {
-  return escHtml(String(value == null ? '' : value)).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
 function queueSummaryFormatDuration(ms) {
   var totalSec = Math.round(Math.max(0, Number(ms) || 0) / 1000);
   var h = Math.floor(totalSec / 3600);
@@ -696,64 +693,23 @@ function scheduleQueueSummaryRefresh() {
   }, QUEUE_SUMMARY_REFRESH_MS);
 }
 function updateQueueSortToolbarActive() {
-  var row = document.getElementById('queue-sort-row');
-  if (!row) return;
+  var select = document.getElementById('queue-sort-select');
+  if (!select) return;
   var mode = typeof queueSortMode === 'string' ? queueSortMode : '';
-  var buttons = row.querySelectorAll('[data-queue-sort]');
-  for (var i = 0; i < buttons.length; i++) {
-    var active = buttons[i].getAttribute('data-queue-sort') === mode;
-    buttons[i].classList.toggle('active', active);
-    buttons[i].setAttribute('aria-pressed', active ? 'true' : 'false');
-  }
+  if (mode !== 'title' && mode !== 'artist' && mode !== 'duration' && mode !== 'random') mode = '';
+  select.value = mode;
+  select.classList.toggle('active', !!mode);
 }
-function buildQueueSortToolbar() {
-  if (document.getElementById('queue-sort-row')) return;
-  var pane = document.getElementById('queue-pane');
-  var list = document.getElementById('queue-list');
-  if (!pane || !list || list.parentNode !== pane) return;
-  var row = document.createElement('div');
-  row.id = 'queue-sort-row';
-  row.className = 'queue-toolbar queue-extras-bar queue-extras-sort';
-  var html = '<span class="queue-chip queue-extras-label queue-extras-sort-label" title="'
-    + queueExtrasAttr(playlistPanelText('queue_sort_label_title', '排序仅作用于本地队列，不写回平台歌单')) + '">'
-    + escHtml(playlistPanelText('queue_sort_label', '排序')) + '</span>';
-  html += '<div class="queue-extras-actions">';
-  var modes = [
-    { mode: 'title', key: 'queue_sort_title', fallback: '标题', attrKey: 'queue_sort_title_attr', attrFallback: '按标题排序队列' },
-    { mode: 'artist', key: 'queue_sort_artist', fallback: '歌手', attrKey: 'queue_sort_artist_attr', attrFallback: '按歌手排序队列' },
-    { mode: 'duration', key: 'queue_sort_duration', fallback: '时长', attrKey: 'queue_sort_duration_attr', attrFallback: '按时长排序队列' },
-    { mode: 'random', key: 'queue_sort_random', fallback: '随机', attrKey: 'queue_sort_random_attr', attrFallback: '随机打乱队列' }
-  ];
-  for (var i = 0; i < modes.length; i++) {
-    var m = modes[i];
-    html += '<button type="button" class="fx-mini-btn ghost queue-extras-btn" data-queue-sort="' + m.mode
-      + '" onclick="sortQueueBy(\'' + m.mode + '\')" title="' + queueExtrasAttr(playlistPanelText(m.attrKey, m.attrFallback)) + '">'
-      + escHtml(playlistPanelText(m.key, m.fallback)) + '</button>';
+// 排序下拉：选了模式 -> sortQueueBy（它自己会刷新下拉与 toast）；队列不足两首时 sortQueueBy
+// 提前返回，这里把下拉拨回当前真实模式，不让控件显示一个没生效的选项。
+function onQueueSortSelectChange(select) {
+  var mode = select && select.value ? String(select.value) : '';
+  if (!mode || typeof sortQueueBy !== 'function') {
+    updateQueueSortToolbarActive();
+    return;
   }
-  html += '<button type="button" class="fx-mini-btn ghost queue-extras-btn" onclick="moveCurrentQueueSongToTop()" title="'
-    + queueExtrasAttr(playlistPanelText('queue_current_top_attr', '当前播放曲移到队列首位')) + '">'
-    + escHtml(playlistPanelText('queue_current_top', '当前置顶')) + '</button>';
-  html += '<button type="button" class="fx-mini-btn ghost queue-extras-btn" onclick="moveCurrentQueueSongToBottom()" title="'
-    + queueExtrasAttr(playlistPanelText('queue_current_bottom_attr', '当前播放曲移到队列末尾')) + '">'
-    + escHtml(playlistPanelText('queue_current_bottom', '置底')) + '</button>';
-  html += '</div>';
-  row.innerHTML = html;
-  pane.insertBefore(row, list);
+  sortQueueBy(mode);
   updateQueueSortToolbarActive();
-}
-function buildQueueSummaryBar() {
-  if (document.getElementById('queue-summary-bar')) return;
-  var pane = document.getElementById('queue-pane');
-  var list = document.getElementById('queue-list');
-  if (!pane || !list || list.parentNode !== pane) return;
-  var bar = document.createElement('div');
-  bar.id = 'queue-summary-bar';
-  bar.className = 'queue-toolbar queue-extras-bar queue-extras-summary';
-  bar.innerHTML = '<span id="queue-summary-meta" class="queue-chip queue-extras-label"></span>'
-    + '<span id="queue-summary-next" class="queue-chip queue-extras-next"></span>'
-    + '<span id="queue-summary-eta" class="queue-chip queue-extras-label"></span>';
-  pane.insertBefore(bar, list);
-  refreshQueueSummaryBar();
 }
 function refreshQueueSummaryBar() {
   var bar = document.getElementById('queue-summary-bar');
@@ -762,7 +718,10 @@ function refreshQueueSummaryBar() {
   var next = document.getElementById('queue-summary-next');
   var eta = document.getElementById('queue-summary-eta');
   if (!meta || !next || !eta) return;
-  if (!Array.isArray(playQueue) || !playQueue.length) {
+  // 信息条现在挂在 #playlist-panel-tools 里（不再随 #queue-pane 一起切显隐），
+  // 所以切到歌单/播客页签时要自己收起来；refreshQueueSummaryBar 在 switchPlaylistTab 末尾会被调用。
+  var onQueueTab = (typeof queueViewTab === 'undefined' || queueViewTab === 'queue');
+  if (!Array.isArray(playQueue) || !playQueue.length || !onQueueTab) {
     bar.style.display = 'none';
     bar.setAttribute('aria-hidden', 'true');
     scheduleQueueSummaryRefresh();
@@ -838,8 +797,6 @@ function bindQueueSummaryVisibilityObserver() {
   observer.observe(pane, { attributes: true, attributeFilter: ['style', 'class'] });
 }
 function ensureQueueExtrasUi() {
-  buildQueueSortToolbar();
-  buildQueueSummaryBar();
   updateQueueSortToolbarActive();
   refreshQueueSummaryBar();
   bindQueueSummaryPlaybackEvents();

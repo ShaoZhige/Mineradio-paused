@@ -630,6 +630,18 @@ function playbackHistoryPositionPopover() {
   var vw = window.innerWidth || document.documentElement.clientWidth || 1024;
   var vh = window.innerHeight || document.documentElement.clientHeight || 768;
   var width = Math.min(300, Math.max(200, vw - 16));
+  // 按钮在左侧歌单面板里时，弹层贴着面板右侧打开（不盖住歌单列表）；放不下再退回按钮右对齐。
+  var panel = btn.closest ? btn.closest('#playlist-panel') : null;
+  var panelRect = panel ? panel.getBoundingClientRect() : null;
+  if (panelRect && panelRect.width > 0 && panelRect.right > 0 && panelRect.right + 10 + width <= vw - 8) {
+    pop.style.width = width + 'px';
+    pop.style.left = Math.round(panelRect.right + 10) + 'px';
+    pop.style.right = 'auto';
+    pop.style.bottom = 'auto';
+    pop.style.top = Math.round(rect.top - 4) + 'px';
+    pop.style.maxHeight = Math.round(Math.max(140, Math.min(430, vh - rect.top - 12))) + 'px';
+    return;
+  }
   var left = rect.right - width;
   if (left < 8) left = 8;
   if (left + width > vw - 8) left = Math.max(8, vw - width - 8);
