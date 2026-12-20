@@ -971,10 +971,146 @@ pub(crate) fn wallpaper_protocol_response(
     })
 }
 
+/// 「上一张壁纸」缓存：把上次成功启动的原生目标存进软件缓存目录
+/// （`<data>/cache/wallpaper-engine/last-wallpaper.json`）。下次启动/恢复时优先读它：
+/// 命中且源文件指纹没变就直接返回，跳过库扫描和属性分析；用户更新了壁纸工程（manifest /
+/// 场景包 / 视频 的修改时间或大小变了）时自动失效，回退到正常扫描。
+/// Last-wallpaper cache: the native target of the last successfully started wallpaper lives in
+/// the app cache. A restore can reuse it without rescanning the library; any change to the
+/// project's manifest / scene package / media invalidates it automatically.
+const LAST_WALLPAPER_CACHE_VERSION: u32 = 1;
+
+fn last_wallpaper_cache_path() -> PathBuf {
+    crate::storage::data_root_or_temp()
+        .join("cache")
+        .join("wallpaper-engine")
+        .join("last-wallpaper.json")
+}
+
+/// 源文件指纹：manifest / 场景包 / 视频的修改时间与大小（FNV-1a 混合）。
+fn cached_source_fingerprint(target: &Value) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for key in ["projectFile", "scenePackage", "media"] {
+        let path = value_str(target, key);
+        if path.is_empty() {
+            continue;
+        }
+        let (modified, len) = fs::metadata(&path)
+            .map(|meta| {
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_nanos() as u64)
+                    .unwrap_or(0);
+                (modified, meta.len())
+            })
+            .unwrap_or((0, 0));
+        hash ^= modified;
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+        hash ^= len;
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    hash
+}
+
+fn cached_target_is_usable(target: &Value) -> bool {
+    let id = value_str(target, "id");
+    if !is_opaque_id(&id) {
+        return false;
+    }
+    match target.get("nativeKind").and_then(Value::as_str) {
+        Some("scene") => {
+            let scene_package = value_str(target, "scenePackage");
+            !scene_package.is_empty() && !validate_scene_package(&scene_package).is_empty()
+        }
+        Some("video") => {
+            let media = value_str(target, "media");
+            !media.is_empty() && Path::new(&media).is_file()
+        }
+        _ => false,
+    }
+}
+
+fn read_last_wallpaper_target_at(cache_path: &Path, id: &str) -> Option<Value> {
+    let bytes = fs::read(cache_path).ok()?;
+    let cache: Value = serde_json::from_slice(&bytes).ok()?;
+    if cache.get("version").and_then(Value::as_u64) != Some(LAST_WALLPAPER_CACHE_VERSION as u64)
+        || cache.get("id").and_then(Value::as_str) != Some(id)
+    {
+        return None;
+    }
+    let target = cache.get("target")?.clone();
+    if value_str(&target, "id") != id || !cached_target_is_usable(&target) {
+        return None;
+    }
+    if cache.get("fingerprint").and_then(Value::as_u64) != Some(cached_source_fingerprint(&target))
+    {
+        return None;
+    }
+    Some(target)
+}
+
+fn write_last_wallpaper_cache_at(cache_path: &Path, id: &str, target: &Value) -> bool {
+    if value_str(target, "id") != id || !cached_target_is_usable(target) {
+        return false;
+    }
+    if let Some(parent) = cache_path.parent() {
+        if fs::create_dir_all(parent).is_err() {
+            return false;
+        }
+    }
+    let body = json!({
+        "version": LAST_WALLPAPER_CACHE_VERSION,
+        "id": id,
+        "fingerprint": cached_source_fingerprint(target),
+        "savedAt": now_ms_u64(),
+        "target": target,
+    });
+    let Ok(text) = serde_json::to_vec_pretty(&body) else {
+        return false;
+    };
+    let tmp_path = cache_path.with_extension("json.tmp");
+    if fs::write(&tmp_path, &text).is_err() {
+        return false;
+    }
+    if fs::rename(&tmp_path, cache_path).is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        return false;
+    }
+    true
+}
+
+fn read_last_wallpaper_target(id: &str) -> Option<Value> {
+    read_last_wallpaper_target_at(&last_wallpaper_cache_path(), id)
+}
+
+fn write_last_wallpaper_cache(id: &str, target: &Value) {
+    let saved = write_last_wallpaper_cache_at(&last_wallpaper_cache_path(), id, target);
+    crate::log_app(
+        "wpe-last-wallpaper",
+        mineradio_log::Fields::new()
+            .str("event", "cache-write")
+            .str("id", id.to_string())
+            .str("kind", value_str(target, "nativeKind"))
+            .num("saved", if saved { 1 } else { 0 }),
+    );
+}
+
 /// JS `getNativeSceneTarget`：详情 + 场景包/视频目标（原生启动路径使用）。
 fn native_scene_target(id: &str) -> Result<Value, String> {
     if !is_opaque_id(id) {
         return Err("WALLPAPER_SCENE_ID_INVALID".to_string());
+    }
+    if let Some(cached) = read_last_wallpaper_target(id) {
+        crate::log_app(
+            "wpe-last-wallpaper",
+            mineradio_log::Fields::new()
+                .str("event", "cache-hit")
+                .str("id", id.to_string())
+                .str("kind", value_str(&cached, "nativeKind")),
+        );
+        return Ok(cached);
     }
     let record = find_record(id).ok_or_else(|| "WALLPAPER_SCENE_NOT_FOUND".to_string())?;
     let manifest = read_project_manifest(&record.project_root)
@@ -2229,6 +2365,8 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
                 executable.clone(),
                 merged_properties,
             );
+            // 成功拉起之后才记「上一张壁纸」：失败/被回滚的启动不会污染缓存。
+            write_last_wallpaper_cache(&id, &native);
             let mut result = session_json(&ready_session);
             result["capturePrepared"] = json!(true);
             result["embedded"] = json!(false);
@@ -2272,6 +2410,7 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
                     let mut state = lock_state();
                     state.session = Some(legacy_session.clone());
                 }
+                write_last_wallpaper_cache(&id, &native);
                 let mut result = session_json(&legacy_session);
                 result["capturePrepared"] = json!(false);
                 result["embedded"] = json!(true);
@@ -4061,5 +4200,101 @@ mod tests {
         );
         // 密集重申结束后的稳态补发：5s（原 2s）。
         assert_eq!(MUTE_REASSERT_STEADY_INTERVAL, Duration::from_millis(5000));
+    }
+
+    #[test]
+    fn last_wallpaper_cache_roundtrips_video_target_and_invalidates_on_change() {
+        let dir = test_dir("last-wallpaper-video");
+        let media = dir.join("clip.mp4");
+        write_file(&media, b"video-bytes");
+        let project_file = dir.join("project.json");
+        write_file(&project_file, b"{\"type\":\"video\"}");
+        let id = "0123456789abcdef01234567";
+        let target = json!({
+            "id": id,
+            "nativeKind": "video",
+            "projectFile": project_file.to_string_lossy(),
+            "scenePackage": "",
+            "media": media.to_string_lossy(),
+            "properties": [],
+            "propertyCount": 0,
+            "audioPropertyCount": 0,
+            "mutedAudioPropertyCount": 0,
+        });
+        let cache = dir.join("cache").join("last-wallpaper.json");
+        assert!(write_last_wallpaper_cache_at(&cache, id, &target));
+        let hit = read_last_wallpaper_target_at(&cache, id).expect("cache hit");
+        assert_eq!(hit["nativeKind"], "video");
+        assert_eq!(hit["id"], id);
+        // 别的壁纸 id 不能误用这份缓存。
+        assert!(read_last_wallpaper_target_at(&cache, "fedcba9876543210fedcba98").is_none());
+
+        // 用户更新了视频文件：指纹变化 → 缓存失效，回退到正常扫描。
+        write_file(&media, b"video-bytes-changed");
+        assert!(read_last_wallpaper_target_at(&cache, id).is_none());
+        assert!(write_last_wallpaper_cache_at(&cache, id, &target));
+        assert!(read_last_wallpaper_target_at(&cache, id).is_some());
+
+        // 源文件被删掉：即使文件指纹没变也不可用。
+        fs::remove_file(&media).expect("remove media");
+        assert!(read_last_wallpaper_target_at(&cache, id).is_none());
+    }
+
+    #[test]
+    fn last_wallpaper_cache_accepts_pkgv_scene_target_and_rejects_bad_package() {
+        let dir = test_dir("last-wallpaper-scene");
+        let project_file = dir.join("project.json");
+        write_file(&project_file, b"{\"type\":\"scene\"}");
+        let mut header = Vec::new();
+        header.extend_from_slice(b"PKGV0001");
+        header.extend_from_slice(&[0u8; 16]);
+        let pkg = dir.join("scene.pkg");
+        write_file(&pkg, &header);
+        let id = "aaaaaaaaaaaaaaaaaaaaaaaa";
+        let target = json!({
+            "id": id,
+            "nativeKind": "scene",
+            "projectFile": project_file.to_string_lossy(),
+            "scenePackage": pkg.to_string_lossy(),
+            "properties": [{"key": "volume"}],
+            "propertyCount": 1,
+            "audioPropertyCount": 1,
+            "mutedAudioPropertyCount": 1,
+        });
+        let cache = dir.join("cache").join("last-wallpaper.json");
+        assert!(write_last_wallpaper_cache_at(&cache, id, &target));
+        let hit = read_last_wallpaper_target_at(&cache, id).expect("cache hit");
+        assert_eq!(hit["nativeKind"], "scene");
+        assert_eq!(hit["scenePackage"], target["scenePackage"]);
+
+        // 坏掉的场景包（没有 PKGV 头）→ 缓存判为不可用。
+        write_file(&pkg, b"not-a-pkgv-file");
+        assert!(read_last_wallpaper_target_at(&cache, id).is_none());
+        assert!(!write_last_wallpaper_cache_at(&cache, id, &target));
+    }
+
+    #[test]
+    fn last_wallpaper_cache_rejects_unknown_kind_and_mismatched_id() {
+        let dir = test_dir("last-wallpaper-mismatch");
+        let id = "bbbbbbbbbbbbbbbbbbbbbbbb";
+        let target = json!({ "id": id, "nativeKind": "application" });
+        let cache = dir.join("last-wallpaper.json");
+        assert!(!write_last_wallpaper_cache_at(&cache, id, &target));
+        let other_id = "cccccccccccccccccccccccc";
+        let video = dir.join("m.mp4");
+        write_file(&video, b"x");
+        let video_target = json!({
+            "id": other_id,
+            "nativeKind": "video",
+            "projectFile": "",
+            "scenePackage": "",
+            "media": video.to_string_lossy(),
+        });
+        assert!(write_last_wallpaper_cache_at(
+            &cache,
+            other_id,
+            &video_target
+        ));
+        assert!(!write_last_wallpaper_cache_at(&cache, id, &video_target));
     }
 }

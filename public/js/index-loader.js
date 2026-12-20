@@ -323,9 +323,23 @@
     stub.__mineradioLazyStub = true;
     window[name] = stub;
   });
-  if (WALLPAPER_ENGINE_MODULE && wallpaperEngineLooksActive()) {
-    window.__mineradioEnsureLazyModule(WALLPAPER_ENGINE_MODULE, 'restore-active-selection').catch(function () { });
-  }
+  // 自动恢复探测必须等镜像水合：壁纸选择键由 00d-user-prefs-mirror.js 在模块顶层从
+  // user-prefs.json 回填，而这段惰性运行时在模块执行前就已经同步跑完了——直接读
+  // localStorage 永远读到未水合的状态，自动恢复因此从不触发。
+  // 把探测登记进 boot 钩子：最后一个模块跑完（localStorage 已水合）再查一次，命中才预载 WPE 模块。
+  // The restore probe must wait for the prefs mirror: the selection key is hydrated from
+  // user-prefs.json at the top of 00d-user-prefs-mirror.js, which has not run when this inline
+  // runtime executes. Reading localStorage here always missed, so auto-restore never fired.
+  // Defer the probe to the boot hooks; only preload the WPE module when the hydrated key is active.
+  var probeWallpaperEngineLazyRestore = function () {
+    try {
+      if (WALLPAPER_ENGINE_MODULE && wallpaperEngineLooksActive()) {
+        window.__mineradioEnsureLazyModule(WALLPAPER_ENGINE_MODULE, 'restore-active-selection').catch(function () { });
+      }
+    } catch (error) { }
+  };
+  if (typeof window.__mineradioDefer === 'function') window.__mineradioDefer(probeWallpaperEngineLazyRestore);
+  else window.setTimeout(probeWallpaperEngineLazyRestore, 0);
 })();
 `;
 

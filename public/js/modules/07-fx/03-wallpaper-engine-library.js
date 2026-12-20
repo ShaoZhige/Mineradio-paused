@@ -3324,17 +3324,59 @@ function initializeWallpaperEngineRotation() {
   updateWallpaperEngineRotationUi();
 }
 
+// 冷启动恢复用的最小条目：保存的选中记录本身就够拉起原生壁纸——Rust 侧有「上一张壁纸」
+// 缓存时不需要先完成库扫描；扫描回来后只用真实条目刷新标题/元数据，不重复启动。
+// Minimal item for a cold restore: the saved selection alone is enough to start the native
+// wallpaper (Rust reuses its last-wallpaper cache without a library scan); the scan afterwards
+// only refreshes metadata and never starts the engine twice.
+function wallpaperEngineSelectionRestoreItem(selection) {
+  if (!selection || !selection.id) return null;
+  var known = wallpaperEngineProjectById(selection.id);
+  if (known) return known;
+  var kind = selection.kind === 'engine' ? 'engine' : (selection.kind === 'media' ? 'media' : 'preview');
+  var projectType = selection.projectType || (kind === 'engine' ? 'scene' : 'unknown');
+  var mediaType = selection.mediaType === 'video' || selection.mediaType === 'image'
+    ? selection.mediaType
+    : (kind === 'engine' ? 'video' : '');
+  return normalizeWallpaperEngineProject({
+    id: selection.id,
+    title: selection.title || '',
+    projectType: projectType,
+    mediaType: mediaType,
+    mediaAnimated: selection.mediaAnimated === true,
+    playable: kind === 'media' && mediaType === 'video',
+    enginePlayable: kind === 'engine' && projectType === 'scene',
+    nativeVideoPlayable: kind === 'engine' && mediaType === 'video',
+    hasPreview: selection.hasPreview === true,
+    previewAnimated: selection.previewAnimated === true,
+    updatedAt: selection.updatedAt || 0
+  });
+}
+
 function initializeWallpaperEngineLibrary() {
   bindWallpaperEngineLibraryEvents();
   applyWallpaperEngineVisualSettings(false);
   updateWallpaperEngineEntryUi();
   try { initializeWallpaperEngineRotation(); } catch (error) { }
   if (!wallpaperEngineSelection.active) return;
+  var restoredId = wallpaperEngineSelection.id;
+  // 先用记住的选择直接拉起（命中缓存时不等库扫描）；扫描与启动并行，扫描回来只刷新元数据；
+  // 只有首次没能拉起（缓存未命中、库也还没就绪，或首次启动返回失败）时才用扫描结果补一次。
+  // Start straight from the remembered selection (a cache hit does not wait for the scan); the
+  // scan runs in parallel and only refreshes metadata; retry once with scanned metadata only when
+  // the first attempt did not start anything.
+  var firstAttemptStarted = false;
+  var restoreItem = wallpaperEngineSelectionRestoreItem(wallpaperEngineSelection);
+  if (restoreItem) firstAttemptStarted = applyWallpaperEngineBackground(restoreItem, true) === true;
   setTimeout(function () {
     loadWallpaperEngineLibrary(false, false).then(function () {
       var item = wallpaperEngineProjectById(wallpaperEngineSelection.id);
-      if (item) applyWallpaperEngineBackground(item, true);
-      else {
+      if (!item || !wallpaperEngineSelection.active || wallpaperEngineSelection.id !== restoredId) return;
+      if (firstAttemptStarted) {
+        updateWallpaperEngineEntryUi();
+        return;
+      }
+      if (applyWallpaperEngineBackground(item, true) === false) {
         wallpaperEngineRuntimeError = wallpaperEngineLibraryText('we_project_offline');
         updateWallpaperEngineEntryUi(wallpaperEngineLibraryText('we_offline_showing_original'));
       }
