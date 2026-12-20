@@ -35,6 +35,7 @@ MR Antique Display / MR Fraktur），`lyricFontStackForKey()` 按 family 名
 - 用户配置落盘（统一入口，均在 `<data>`）：
   - `current-fx-autosave.json`：视觉存档（背景、歌词样式、桌面歌词、整桌模式开关等），渲染进程经回环 `/p3/fx-autosave/*` 同步读写。
   - `user-prefs.json`：`localStorage` 里 `mineradio-*` 键的镜像（关闭行为、音源偏好、VIP 审计、用户视觉预设列表等）。渲染进程在模块加载最前面同步读回填缺失键，之后写键时防抖 400ms 回写。这样即使 WebView2 数据目录被重建，偏好也能从磁盘恢复。
+- 整桌模式（`window.desktopWindow` 的 `wallpaperMode`）：进入时由 `src-tauri/src/p3/desktop.rs` 记录窗口快照（位置/尺寸/是否最大化/是否全屏），退出时按快照恢复。若进入时主窗处于**全屏**，先退出全屏再取快照，并把「全屏或铺满整屏的窗口矩形」归一成默认窗口尺寸（1280×800 居中，屏幕更小时收窄）——否则退出桌面模式会得到一块 1920×1080 的"全屏化窗口"（还带圆角）。恢复后主窗只应处于「普通小窗」或「最大化」两种窗口态，全屏态只由全屏/沉浸流程控制。
 
 ## 无边框窗口（失焦不露原生标题栏）
 

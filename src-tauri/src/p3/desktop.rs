@@ -33,7 +33,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
@@ -382,8 +382,8 @@ fn display_state(window: &WebviewWindow) -> DisplayState {
     }
 }
 
-fn capture_window_snapshot(window: &WebviewWindow) -> WindowSnapshot {
-    let bounds = match (window.outer_position(), window.outer_size()) {
+fn window_outer_bounds(window: &WebviewWindow) -> Rect {
+    match (window.outer_position(), window.outer_size()) {
         (Ok(position), Ok(size)) => Rect::new(
             position.x,
             position.y,
@@ -391,13 +391,83 @@ fn capture_window_snapshot(window: &WebviewWindow) -> WindowSnapshot {
             size.height.max(1) as i32,
         ),
         _ => Rect::default(),
-    };
+    }
+}
+
+fn capture_window_snapshot(window: &WebviewWindow) -> WindowSnapshot {
+    let bounds = window_outer_bounds(window);
     WindowSnapshot {
         bounds,
         resizable: window.is_resizable().unwrap_or(true),
         maximized: window.is_maximized().unwrap_or(false),
         fullscreen: window.is_fullscreen().unwrap_or(false),
         minimized: window.is_minimized().unwrap_or(false),
+    }
+}
+
+/// 窗口矩形是否已覆盖整块显示器（视作「全屏化窗口」，不该作为窗口态恢复）。
+/// 留 2% 容差：Windows 全屏时外框偶尔会比显示器物理尺寸大/小几个像素。
+fn bounds_cover_display(bounds: &Rect, display: &Rect) -> bool {
+    if bounds.is_empty() || display.is_empty() {
+        return false;
+    }
+    bounds.width * 100 >= display.width * 98 && bounds.height * 100 >= display.height * 98
+}
+
+/// 退出桌面模式时的兜底窗口态：主窗默认 1280×800（与 `main.rs` 的 `inner_size` 一致），
+/// 居中放在显示器里；显示器比默认窗口还小时按显示器尺寸收窄。
+fn default_windowed_bounds(display: &Rect) -> Rect {
+    if display.is_empty() {
+        return Rect::default();
+    }
+    let width = 1280.min(display.width).max(1);
+    let height = 800.min(display.height).max(1);
+    Rect::new(
+        display.x + (display.width - width) / 2,
+        display.y + (display.height - height) / 2,
+        width,
+        height,
+    )
+}
+
+/// 进入桌面模式时若窗口正处于全屏，先退回窗口态再取快照。
+/// 用户反馈：全屏下进桌面模式、退出后窗口变成一块 1920×1080 的「全屏化窗口」，
+/// 带圆角、既不是全屏也不是正常小窗。先 `set_fullscreen(false)` 让 Windows 把窗口
+/// 还原到进全屏前的窗口矩形，再取快照，退出桌面模式时就恢复成平常的小窗口。
+fn leave_fullscreen_for_snapshot(window: &WebviewWindow, display: &Rect) -> bool {
+    if !window.is_fullscreen().unwrap_or(false) {
+        return false;
+    }
+    let _ = window.set_resizable(true);
+    let _ = window.set_fullscreen(false);
+    let deadline = Instant::now() + Duration::from_millis(500);
+    loop {
+        let fullscreen = window.is_fullscreen().unwrap_or(false);
+        let bounds = window_outer_bounds(window);
+        if !fullscreen && !bounds_cover_display(&bounds, display) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        thread::sleep(Duration::from_millis(16));
+    }
+    false
+}
+
+/// 清洗窗口快照：`fullscreen` 永远不记成要恢复的形态；若快照矩形仍是整屏（例如退出全屏
+/// 还没生效/窗口原本就是无边框整屏），就换成默认小窗口矩形，保证退出桌面模式后
+/// 一定是正常窗口化。最大化态原样保留（由 `restore_window` 的 `maximize()` 恢复）。
+fn sanitize_windowed_snapshot(snapshot: &mut WindowSnapshot, display: &Rect) {
+    if snapshot.maximized {
+        snapshot.fullscreen = false;
+        return;
+    }
+    if snapshot.fullscreen || bounds_cover_display(&snapshot.bounds, display) {
+        snapshot.fullscreen = false;
+        snapshot.bounds = default_windowed_bounds(display);
+    } else {
+        snapshot.fullscreen = false;
     }
 }
 
@@ -498,7 +568,11 @@ fn enable_mode_inner(window: &WebviewWindow, payload: Option<Value>) -> Result<(
         });
         return Err("FULL_DESKTOP_DISPLAY_UNAVAILABLE".to_string());
     }
-    let snapshot = capture_window_snapshot(window);
+    // 从全屏进入桌面模式时，先把窗口退回普通窗口形态再取快照，退出桌面模式时
+    // 才会恢复成平常的小窗口，而不是一块带圆角的 1920×1080「全屏化窗口」。
+    leave_fullscreen_for_snapshot(window, &display.physical_bounds);
+    let mut snapshot = capture_window_snapshot(window);
+    sanitize_windowed_snapshot(&mut snapshot, &display.physical_bounds);
     let hwnd = crate::p3::window::main_hwnd().unwrap_or(0);
     if hwnd == 0 {
         with_runtime(|rt| {
@@ -1025,6 +1099,107 @@ mod tests {
         assert!(!snapshot.fullscreen);
         assert!(!snapshot.minimized);
         assert!(snapshot.bounds.is_empty());
+    }
+
+    #[test]
+    fn fullscreen_snapshot_falls_back_to_default_windowed_bounds() {
+        let display = Rect::new(0, 0, 1920, 1080);
+        let mut snapshot = WindowSnapshot {
+            bounds: Rect::new(0, 0, 1920, 1080),
+            resizable: true,
+            maximized: false,
+            fullscreen: true,
+            minimized: false,
+        };
+        sanitize_windowed_snapshot(&mut snapshot, &display);
+        assert!(!snapshot.fullscreen);
+        assert!(!snapshot.maximized);
+        assert_eq!(snapshot.bounds, Rect::new(320, 140, 1280, 800));
+    }
+
+    #[test]
+    fn fullscreen_rect_without_flag_is_also_sanitized() {
+        let display = Rect::new(0, 0, 1920, 1080);
+        let mut snapshot = WindowSnapshot {
+            bounds: Rect::new(0, 0, 1920, 1080),
+            resizable: true,
+            maximized: false,
+            fullscreen: false,
+            minimized: false,
+        };
+        sanitize_windowed_snapshot(&mut snapshot, &display);
+        assert_eq!(snapshot.bounds, default_windowed_bounds(&display));
+        assert_eq!(snapshot.bounds, Rect::new(320, 140, 1280, 800));
+    }
+
+    #[test]
+    fn normal_window_snapshot_is_preserved() {
+        let display = Rect::new(0, 0, 1920, 1080);
+        let mut snapshot = WindowSnapshot {
+            bounds: Rect::new(52, 52, 1280, 800),
+            resizable: true,
+            maximized: false,
+            fullscreen: false,
+            minimized: false,
+        };
+        sanitize_windowed_snapshot(&mut snapshot, &display);
+        assert_eq!(snapshot.bounds, Rect::new(52, 52, 1280, 800));
+        assert!(!snapshot.fullscreen);
+    }
+
+    #[test]
+    fn maximized_snapshot_stays_maximized() {
+        let display = Rect::new(0, 0, 1920, 1080);
+        let mut snapshot = WindowSnapshot {
+            bounds: Rect::new(0, 0, 1920, 1040),
+            resizable: true,
+            maximized: true,
+            fullscreen: false,
+            minimized: false,
+        };
+        sanitize_windowed_snapshot(&mut snapshot, &display);
+        assert!(snapshot.maximized);
+        assert!(!snapshot.fullscreen);
+        assert_eq!(snapshot.bounds, Rect::new(0, 0, 1920, 1040));
+    }
+
+    #[test]
+    fn default_windowed_bounds_center_and_clamp() {
+        assert_eq!(
+            default_windowed_bounds(&Rect::new(0, 0, 1920, 1080)),
+            Rect::new(320, 140, 1280, 800)
+        );
+        // 第二显示器/负坐标原点同样居中。
+        assert_eq!(
+            default_windowed_bounds(&Rect::new(1920, 0, 2560, 1440)),
+            Rect::new(1920 + 640, 320, 1280, 800)
+        );
+        // 显示器比默认窗口还小时按显示器尺寸收窄。
+        assert_eq!(
+            default_windowed_bounds(&Rect::new(0, 0, 1024, 600)),
+            Rect::new(0, 0, 1024, 600)
+        );
+        assert_eq!(default_windowed_bounds(&Rect::default()), Rect::default());
+    }
+
+    #[test]
+    fn bounds_cover_display_tolerance() {
+        let display = Rect::new(0, 0, 1920, 1080);
+        assert!(bounds_cover_display(&Rect::new(0, 0, 1920, 1080), &display));
+        assert!(bounds_cover_display(&Rect::new(0, 0, 1900, 1070), &display));
+        assert!(!bounds_cover_display(
+            &Rect::new(52, 52, 1280, 800),
+            &display
+        ));
+        // 最大化的任务栏可用区（高 1040）不算整屏，避免误判。
+        assert!(!bounds_cover_display(
+            &Rect::new(0, 0, 1920, 1040),
+            &display
+        ));
+        assert!(!bounds_cover_display(
+            &Rect::new(0, 0, 1920, 1080),
+            &Rect::default()
+        ));
     }
 
     #[test]
