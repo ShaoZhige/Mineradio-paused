@@ -2,6 +2,8 @@
 
 Mineradio 4.0.0 起是 **Tauri 2 + Rust** 实现：一个 Rust 本地 HTTP 服务 + 一个 Tauri 桌面壳 + 一份零构建的前端静态资源。Electron 版源码归档在 `Electron` 分支（tag `v3.3.0-electron-final`）。
 
+相关文档：[README](../README.md)（用户向功能/安装/构建）、[播放链路术语](PLAYBACK_RUNTIME_TERMS.md)、[日志约定](LOGGING.md)、[自定义音源](LX_CUSTOM_SOURCE.md)、[无边框窗口](FRAMELESS-WINDOW.md)、[第三方移植与授权](THIRD_PARTY_PORTS.md)、[隐私与用户数据](../PRIVACY.md)。
+
 ## 目录
 
 | 路径 | 作用 |

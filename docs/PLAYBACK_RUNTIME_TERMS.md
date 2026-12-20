@@ -3,7 +3,8 @@
 > 这份文件定义**本仓库**播放链路的说法，以及每条说法落到哪个实体上。
 > 它不是架构介绍，是给「要改播放、要评审播放、要判断某个不变量是否成立」的人用的对照表。
 >
-> 写完于 2026-11-03。以后改播放链路的结构，请同步改这里；否则下一个人的心智模型会和代码脱节。
+> 写完于 2026-11-03；2026-12-20 更新：Tauri/Rust 是本仓库唯一实现，补充 4.2.0 模块与当前验证入口。
+> 以后改播放链路的结构，请同步改这里；否则下一个人的心智模型会和代码脱节。
 
 ---
 
@@ -64,10 +65,11 @@
 
 ## 4. 与「双甲板 + pending/committed owner」模型的差异（别照搬）
 
-参考实现（Tauri 重写版）用的是另一套：两个长寿命 deck、pending owner 与 committed owner 分离、
-prepared handoff 一次性转移所有权。那套模型适合「先预载再提交」的重写，理由是在双 deck 上做无缝衔接。
+Electron 时代（`Electron` 分支，2.x）的参考实现用的是另一套：两个长寿命 deck、pending owner 与
+committed owner 分离、prepared handoff 一次性转移所有权。那套模型适合「先预载再提交」的实现，
+理由是在双 deck 上做无缝衔接。
 
-**我们的代码不是那样**，直接套用会产生两个误判：
+**本仓库（4.x，Tauri/Rust）不是那样**，直接套用会产生两个误判：
 
 - 把 mirror 或预加载实例当成「pending deck」，进而认为存在 pending/committed 分离 —— 不存在；
 - 认为切歌有「prepared handoff 的提交点」—— 实际提交点是 `trackSwitchToken` 的比对，不是所有权转移。
@@ -90,19 +92,35 @@ prepared handoff 一次性转移所有权。那套模型适合「先预载再提
 | `05-playback/17a-cuefield-bridge-engine.js` | 过渡桥 |
 | `05-playback/18-cuefield-automix-integration.js` | 与播放状态的接线 |
 | `cuefield/` | 规划器与过渡证据（recipe / window / bridge / transition） |
+| `05-playback/19-media-session.js` | 系统媒体键与任务栏缩略图播放控制（Media Session / SMTC） |
+| `05-playback/21-eq-controls.js` | 10 段均衡器与响度归一化（UI 与参数下发） |
+| `05-playback/22-sleep-timer.js` | 睡眠定时（到点暂停播放，程序保持打开） |
+| `05-playback/23-music-widget-sync.js` | 桌面音乐悬浮窗状态同步 |
+| `05-playback/02-listen-stats.js` | 本地收听记录（时长 / 次数 / 时段分布 / 排行） |
+| `05-playback/12-listen-stats-panel.js` | 「收听统计」面板 |
+| `06-lyrics/07-playback-history.js` | 最近播放 50 首与续播 |
+| `06-lyrics/08-local-library-browser.js` | 本地音乐库浏览器与 M3U / M3U8 / PLS 导入导出 |
+| `00-state/00d-user-prefs-mirror.js` | 把 `mineradio-*` 偏好同步到 `user-prefs.json`（跨端口 localStorage 持久化） |
 
 ---
 
 ## 6. 怎么验
 
-```powershell
-node scripts/run-ci-tests.js      # 全量；播放相关至少覆盖下面这些
-node scripts/check:quick.js       # 守卫（含资源预算）
+后台逻辑的权威回归是 Rust 测试与统一闸门：
+
+```bat
+1-check.bat
 ```
 
-播放相关用例：`playback-audio-graph-recovery` / `playback-single-repeat-loop` /
-`playback-source-fallback-transaction` / `preferred-source-order` / `qishui-seo-playback-fallback` /
-`cuefield-mineradio-integration` / `cuefield-transition-runtime`。
+（等价于 `node scripts\gate.js`：版本一致性 → JS 守卫 → fmt / clippy → 两段 Rust tests → 构建 exe →
+冒烟 → NOTICE 校验；细项见 `.github/workflows/tauri.yml`。）
 
-> 资源有界性（每帧开销、虚拟窗口、体积基线）不在本文范围，见
-> `scripts/check-resource-budget.js` 与 `npm run check:budget`。
+前端小守卫：`npm run js:test`；NOTICE：`npm run notice:check`。
+
+播放相关回归主要在 `crates/mineradio-core`（cuefield、无缝、音源回退、播放地址解析）与
+`crates/mineradio-server`（`/api/play/*`、`/api/lyric/*`、`/api/music/*`）的 Rust 单测里；
+`public/js` 侧只有 `scripts/test-js-guards.mjs` 的少量守卫。
+
+> 资源有界性（每帧开销、虚拟窗口、体积基线）不在本文范围；相关实现见
+> `00-state/01-perf-render-state.js`、`00-state/08-desktop-render-power.js` 与
+> `docs/ARCHITECTURE.md`。

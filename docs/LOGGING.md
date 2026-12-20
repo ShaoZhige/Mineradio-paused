@@ -1,7 +1,9 @@
 # 日志约定与事件目录
 
-> 实现：`crates/mineradio-log`（主进程/服务端）+ `public/js/modules/00-state/00c-log-client.js`（渲染进程）。
-> 格式：JSON Lines，一行一个事件，文件在 `<data>\` 下，512KB 滚动一份 `.1`。
+> 实现：`crates/mineradio-log`（本地服务）+ `src-tauri/src`（桌面壳，经 `log_app`）+
+> `public/js/modules/00-state/00c-log-client.js`（渲染进程）。
+> 格式：JSON Lines，一行一个事件，文件在 `<data>\` 下，512KB 滚动一份 `.1`：Rust 侧落 `app.log`，
+> 渲染进程落 `renderer.log`。
 
 ## 1. 命名规范
 
@@ -10,6 +12,7 @@
 ```
 
 - `scope`：子系统，固定取值 —— `playback | queue | lyric | account | source | window | apple-music | app | renderer | playlist`
+  （桌面壳 Rust 侧目前绝大多数事件归在 `app`，例如壁纸、整桌模式、桌面歌词、桌面悬浮窗、媒体键等）
 - `event`：`动作-结果`，小写连字符，如 `start-failed`、`page-failed`、`status`
 - 字段：只要**可枚举的短值**（id 前 40 字符、错误码、耗时 ms、数量）
 - 级别：`info` 正常落定；`warn` 可恢复的失败；`error` 用户可见的失败
@@ -59,6 +62,22 @@
 | `app` | `guard-rejected` | 请求被 Host / 跨站 / token 守卫拒掉 | reason(`bad-host`\|`cross-site`\|`bad-token`) / path | warn |
 | `app` | `api-not-implemented` | `/api/*` 落到占位桩（**debug 级**，默认不落盘；调低级别就是"还差哪些接口"的清单） | path / method | debug |
 
+### 3.1 桌面 / 壁纸 / 整桌（Rust 侧，`scope` 为 `app`）
+
+下表事件由 `src-tauri/src` 写入 `app.log`，用于排查窗口、整桌模式与 Wallpaper Engine 壁纸问题：
+
+| event | 触发点 | 关键字段 |
+|---|---|---|
+| `data-dir-migrated` | 首次启动把旧版数据目录迁入当前 `data\` | from / to / 迁移标记 |
+| `server-start` / `server-stop` | 本地 HTTP 服务生命周期 | port |
+| `desktop-mode` | 整桌模式开启 / 关闭 / 还原 | phase / fullscreen / bounds |
+| `desktop-mode-strip` | 整桌模式下标题栏条 / 圆角裁切更新 | corner-radius / 状态 |
+| `wpe-sweep-start` / `wpe-sweep-close` / `wpe-sweep-kill` / `wpe-sweep-done` | 启动清扫残留的 `Mineradio Wallpaper *` 窗口 | closed / remaining / 窗口标题 |
+| `wpe-last-wallpaper` | 上次壁纸缓存（`cache\wallpaper-engine\last-wallpaper.json`）命中或写入 | id / kind；写入带 `saved:1`，命中不带 |
+| `wpe-user-properties` | 把 Wallpaper Engine 项目里保存的用户属性同步给场景 | 项目 id / saved / applied |
+| `wpe-burn-prepare` / `wpe-burn-close` / `wpe-burn-skip` | 壁纸切换「燃烧殆尽」过渡覆盖层 | durationMs / captureMs / reason / phase / elapsedMs |
+| `desktop-lyrics` / `music-widget` / `local-music-library` | 桌面歌词、桌面悬浮窗、本地音乐库相关生命周期 | 简短状态字段 |
+
 ## 3.1 落盘规则
 
 | 项 | 规则 |
@@ -73,14 +92,17 @@
 
 ```bash
 # 只看失败
-grep -h '"level":"error"' "<安装目录>/data/"*.log
+grep -h '"level":"error"' "<数据目录>/"*.log
 
 # 某个子系统的最近 20 条
-grep -h '"scope":"playback"' "<安装目录>/data/renderer.log" | tail -20
+grep -h '"scope":"playback"' "<数据目录>/renderer.log" | tail -20
 
 # 统计错误类型
-grep -ho '"event":"[^"]*"' "<安装目录>/data/renderer.log" | sort | uniq -c | sort -rn
+grep -ho '"event":"[^"]*"' "<数据目录>/renderer.log" | sort | uniq -c | sort -rn
 ```
+
+数据目录默认是安装目录下的 `data\`；安装目录不可写时回退到 `%APPDATA%\Mineradio`，见
+[ARCHITECTURE.md](ARCHITECTURE.md#数据目录)。
 
 ## 5. 新增日志点的规矩
 

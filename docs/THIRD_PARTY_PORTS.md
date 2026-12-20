@@ -241,6 +241,22 @@ Electron build, observed locally:
 
 No third-party source file, shader or binary asset from those projects is embedded.
 
+## Mineradio 二改版 / community fork feature reference (Electron 2.1.3)
+
+- Upstream: `yyhnr114514/Mineradio` (community fork of Mineradio 2.1.x, Electron)
+- Reference date: 2026-12-19
+- License: GNU GPL v3 (`GPL-3.0`, same project family)
+
+Mineradio 4.2.0 ported the user-facing feature set of that community fork — listen
+statistics, playback history with resume, queue summary/sort/M3U export, 10-band EQ
+with loudness normalization, sleep timer, desktop music widget, Wallpaper Engine
+rotation with a burn-out transition, local library browser, media keys / taskbar
+thumbar controls, extended hotkeys and archive import/export. The Tauri/Rust
+implementation was written independently for this repository and does not copy the
+fork's source; only the interaction patterns and feature scope follow it. The
+fork's online-playlist management is intentionally not included. Module map:
+`docs/ARCHITECTURE.md` §「4.2.0 移植自二改版的功能」.
+
 ## Bundled lyric fonts (redistributed font binaries)
 
 Mineradio ships its own copy of the fonts used by the lyric renderers, so lyric

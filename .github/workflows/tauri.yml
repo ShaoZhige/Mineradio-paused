@@ -43,8 +43,8 @@ jobs:
         with:
           workspaces: '. -> target'
 
-      # 只要 @tauri-apps/cli 的平台二进制，不要 Electron 那 340MB；--ignore-scripts 后 CLI 仍可用
-      # （CLI 的平台二进制是 optionalDependencies，不是 install script）。
+      # 只装 @tauri-apps/cli 的平台二进制并跳过其余安装脚本；
+      # CLI 的平台二进制是 optionalDependencies，不是 install script，--ignore-scripts 后仍可用。
       - name: Install node dependencies (CLI only)
         run: npm ci --ignore-scripts
 
