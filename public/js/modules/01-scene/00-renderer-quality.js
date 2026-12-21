@@ -19,6 +19,13 @@ var RENDER_INTERACTION_HUGE_FPS = 75;
 var RENDER_INTERACTION_HOLD_MS = 900;
 var renderInteractionBoostUntil = 0;
 var renderInteractionReason = '';
+// P0-1：前台空闲降载。最近一次真实输入（键鼠/触控/滚轮/焦点）距今超过 15s 且没有播放/交互
+// 时，VSync 主循环按 30fps 产帧（省一半以上 GPU/renderer）；任何输入立刻回到 VSync 并保持
+// RENDER_INTERACTION_HOLD_MS 的交互高帧。后台深睡/遮挡深睡仍走 isDeepBackgroundMode。
+// 文案/设置：不新增 DIY 开关，沿用现有「后台保留高帧率」(liveBackgroundKeep) 作为总开关。
+var RENDER_IDLE_ECO_AFTER_MS = 15000;
+var RENDER_IDLE_ECO_FPS = 30;
+var renderLastInputAt = performance.now();
 var renderRefreshState = {
   lastRafAt: 0,
   hz: 60,
@@ -167,6 +174,27 @@ function markRenderInteraction(reason, holdMs) {
 function isRenderInteractionActive(now) {
   return (now || performance.now()) < renderInteractionBoostUntil;
 }
+function noteRenderInputActivity(reason) {
+  renderLastInputAt = performance.now();
+  if (typeof markRenderInteraction === 'function') markRenderInteraction(reason || 'input');
+}
+function resolveRenderIdleEcoFps(now) {
+  now = (typeof now === 'number') ? now : performance.now();
+  if (typeof isDeepBackgroundMode === 'function' && isDeepBackgroundMode()) return 0;
+  // 用户显式要求后台保留高帧（liveBackgroundKeep / performanceBackground=keep）时不降，
+  // 保持「我就要满帧」的语义一致；默认 release/auto 才启用空闲降载。
+  if (typeof isLiveBackgroundKeepMode === 'function' && isLiveBackgroundKeepMode()) return 0;
+  if (typeof isRenderInteractionActive === 'function' && isRenderInteractionActive(now)) return 0;
+  // 交互中（拖动/滚轮/按键…）或播放中都不降；与 adaptive 档的 context 判定同源。
+  if (typeof currentRenderAdaptiveContext === 'function') {
+    var context = currentRenderAdaptiveContext(now);
+    if (!context || context.kind !== 'idle') return 0;
+  } else if (typeof playing !== 'undefined' && playing && typeof audio !== 'undefined' && audio && !audio.paused) {
+    return 0;
+  }
+  if (now - renderLastInputAt < RENDER_IDLE_ECO_AFTER_MS) return 0;
+  return RENDER_IDLE_ECO_FPS;
+}
 function getRenderLoadTier() {
   var cssPixels = Math.max(1, innerWidth * innerHeight);
   var renderPixels = (typeof getRenderPixelLoad === 'function') ? getRenderPixelLoad() : cssPixels;
@@ -184,6 +212,25 @@ renderer.domElement.style.width = '100%';
 renderer.domElement.style.height = '100%';
 renderer.domElement.tabIndex = 0;
 document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+// P0-1：全局输入唤醒。只监听冒泡阶段拦不到的输入类型也用 capture；全部 passive，
+// 不阻止任何默认行为。pointermove 只更新时间戳 + 900ms 交互保持，成本是两次赋值 + 一次时间比较。
+(function installRenderIdleEcoInputHooks() {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  if (window.__mineradioRenderIdleEcoHooks) return;
+  window.__mineradioRenderIdleEcoHooks = true;
+  var opts = { capture: true, passive: true };
+  var types = [
+    'pointermove', 'pointerdown', 'pointerup', 'pointercancel',
+    'wheel', 'keydown', 'keyup', 'touchstart', 'touchmove', 'touchend',
+    'focus', 'input', 'click'
+  ];
+  for (var i = 0; i < types.length; i++) {
+    (function (type) {
+      window.addEventListener(type, function () { noteRenderInputActivity(type); }, opts);
+    })(types[i]);
+  }
+})();
 
 // ============================================================
 //  相机系统 v7.1 — 分离 user offset / cinema offset

@@ -85,6 +85,12 @@ function getAdaptiveRenderFps(now) {
   if (isDeepBackgroundMode()) return 1;
   var mode = (typeof normalizeForegroundFpsMode === 'function') ? normalizeForegroundFpsMode(fx && fx.foregroundFpsMode) : 'adaptive';
   var fixedFps = (typeof foregroundFixedFpsForMode === 'function') ? foregroundFixedFpsForMode(mode) : null;
+  // P0-1：无固定帧率（vsync/adaptive，foregroundFixedFpsForMode 返回 0/null）时，前台空闲
+  // 15s 降到 30fps；任何输入/播放/交互立即回到原档。固定帧率（45/60/75/90/120）不受影响。
+  if (fixedFps === null || fixedFps === 0) {
+    var idleEcoFps = (typeof resolveRenderIdleEcoFps === 'function') ? resolveRenderIdleEcoFps(now) : 0;
+    if (idleEcoFps > 0) return idleEcoFps;
+  }
   if (fixedFps !== null) return fixedFps;
   if (RENDER_VISIBLE_VSYNC) return 0;
   var cadence = resolveAdaptiveRenderCadence(now, mode);

@@ -118,6 +118,15 @@ MR Antique Display / MR Fraktur），`lyricFontStackForKey()` 按 family 名
 - 窗口创建约束：凡在 command 内用 `WebviewWindowBuilder::build()` 建窗（桌面歌词、悬浮窗、燃烧覆盖层）必须 async + `run_on_main_thread` + oneshot 派发（见 `p3/window.rs`、`p3/music_widget.rs`、`p3/wpe_burn.rs` 的 `*_on_main` / build helper）；同步命令直接建窗会卡死主线程消息泵（窗口停在 about:blank、后续命令全部超时）。
 - 清理逻辑：`crates/mineradio-core` 导出 `local_playlists` 模块；`00-state/10-frame-scheduler.js` 在 `4.0.2` 后无改动。
 
+## 性能与省电（空闲降载 / 遮挡深睡 / 状态轮询）
+
+2026-12-21 的 P0 省电改造；方案与实测数据见 `E:\Mineradio-paused-main\内存与性能优化调研.md` §7–§8。三层互相独立、可单独关闭：
+
+- **主窗状态轮询（P0-0）**：`src-tauri/src/bridge/commands.js` 在 `api.minimize()` 后补一次状态刷新并加 260ms 复读；`onStateChange` 注册时启动 1s 间隔的 `window_get_state` 轮询（`statePollTimer`，只读、无 IPC 事件），并监听 `window.blur` 与 `document.visibilitychange` 触发刷新。Tauri/WebView2 在最小化、外部遮挡、失焦等场景不保证发 `Resized`/`Focus` 事件，轮询是主窗能及时进入深睡/释放视觉资源的兜底；最小化深睡由此从「不触发」变为 ≤1.2s 生效。
+- **空闲降载（P0-1）**：`public/js/modules/01-scene/00-renderer-quality.js` 增加 `RENDER_IDLE_ECO_AFTER_MS = 15000`、`RENDER_IDLE_ECO_FPS = 30` 与 `renderLastInputAt`；`installRenderIdleEcoInputHooks()` 在 window/document 上以 capture+passive 监听 `pointermove/pointerdown/pointerup/pointercancel/wheel/keydown/keyup/touchstart/touchmove/touchend/focus/input/click`，记一次 `noteRenderInputActivity(text)`（更新 `renderLastInputAt` 并 `markRenderInteraction`）。`resolveRenderIdleEcoFps(now)`：深睡、`liveBackgroundKeep`、交互中（`isRenderInteractionActive`）、播放中（`playing && audio && !audio.paused`）、或距上次输入 `< 15s` 时返回 0（保持 60fps）；否则返回 30。`11-main-loop.js` 的 `getAdaptiveRenderFps(now)` 在 `RENDER_VISIBLE_VSYNC` 分支先问 `resolveRenderIdleEcoFps(now)`，得 30 时返回 30——`shouldSkipAdaptiveRenderFrame` 因而走固定 30fps 节拍（实测首页空闲 60fps 的 93.8% CPU → 30fps 的 54.7%；干净环境 101% → 47.2%）。用现有 `liveBackgroundKeep` 关闭（不新增 DIY 开关、不新增 fx 存档键）。
+- **遮挡深睡（P0-2）**：`src-tauri/src/p3/occlusion.rs` 后台采样线程（`spawn_occlusion_sampler`，约 1s 周期、启动宽限 ~4s、`MINERADIO_OCCLUSION_SAMPLER=0` 可关；主窗不合法/不可见/最小化时跳过）用 5×5 网格 + 四角对主窗可见区域 `WindowFromPoint` 采样：命中本进程主窗算可见，命中其他进程算遮挡，命中 `Mineradio Wallpaper*`/`Mineradio 桌面歌词`/`Mineradio 桌面悬浮窗`/`Mineradio 燃烧` 等自有顶层窗按可见处理；`GetForegroundWindow()==main` 时快路径 `visible:1 valid:1`。遮挡比例 `1 - visible/valid` 连续 2 次 ≥ `OCCLUSION_HIDE_THRESHOLD (0.20)` 才判定 `isOccluded = true`（部分遮挡保持 60fps）；状态变化时写 `app.log` 的 `occlusion` 事件（`occluded` / `visible` / `valid` / `visibleRatio` / `reason`）并缓存。`window_get_state` 返回 `isOccluded`；JS `08-desktop-render-power.js` 的 `desktopRuntimeState.occluded` 接入 `isDeepBackgroundMode()`（与最小化同一套 `render-deep-sleep`：1fps 定时器 + `applyRendererPowerMode` 4×4 画布 + 缓存裁剪）；`updateDesktopRuntimeState` 在 `wasDeep && !isDeepBackgroundMode()` 时先 `recoverVisualsAfterBackground` 再 `wakeMainLoopFromBackground()`。实测全屏/大窗全遮挡时 WebView2 仍跑 60fps（CPU 81%，85.4% 初测），故必须由 JS 主动深睡：遮挡下树 CPU 6.5%、最小化 17.9–19.4%；恢复时 `focus`/状态变化自动 wake。
+- **已知边界**：`WindowFromPoint` 受 topmost 限制——全屏独占/topmost 窗口覆盖主窗时会被命中为遮挡（正确）；普通全屏窗口盖住主窗也算遮挡（正确）；用户侧 WPE 场景源窗口（`wallpaper64.exe` 的 `Mineradio Wallpaper *`）已按自有可见处理，但 WPE 捕获模式的合成层同样属本应用；整桌模式（窗口贴在桌面层）下前台窗口覆盖桌面时同样会判遮挡进入深睡，退出覆盖自动恢复。遮挡采样只读、不改用户桌面或窗口；孤立测试请用隔离 diag 实例与 `D:\Temp\mr-p0` 脚本，避免干扰正在运行的用户实例。
+
 ## 构建与校验
 
 ```bat

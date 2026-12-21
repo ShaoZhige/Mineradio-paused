@@ -18,7 +18,8 @@ var desktopRuntimeState = {
   focused: true,
   fullscreen: false,
   embedded: false,
-  interactive: false
+  interactive: false,
+  occluded: false
 };
 var renderPowerState = { mode: '', width: 0, height: 0, pixelRatio: 0 };
 var backgroundCacheTrimTimer = 0;
@@ -171,7 +172,7 @@ function isDeepBackgroundMode() {
   // "either side says hidden" as background: otherwise the loop waits on a rAF that never
   // arrives and never even reaches the background timer cadence.
   if (desktopRuntimeState.desktop) {
-    return !!(desktopRuntimeState.minimized || desktopRuntimeState.visible === false || document.hidden);
+    return !!(desktopRuntimeState.minimized || desktopRuntimeState.visible === false || desktopRuntimeState.occluded === true || document.hidden);
   }
   return !!document.hidden;
 }
@@ -558,6 +559,9 @@ function updateDesktopRuntimeState(state) {
   desktopRuntimeState.fullscreen = !!(state.isFullScreen || state.isNativeFullScreen || state.isHtmlFullScreen || state.isWindowFullScreen);
   desktopRuntimeState.embedded = state.isDesktopEmbedded === true;
   desktopRuntimeState.interactive = state.isDesktopInteractive === true;
+  // P0-2：Rust 遮挡采样（p3::occlusion）只上报「几乎全遮挡」时才为 true；最小化/隐藏仍由
+  // minimized/visible 表达。桌面模式下同样生效（整桌模式默认也启用）。
+  desktopRuntimeState.occluded = state.isOccluded === true;
   updateRenderPowerClasses();
   applyRendererPowerMode();
   if (typeof syncGestureControlHostVisibility === 'function') syncGestureControlHostVisibility('desktop-runtime-state');
@@ -565,7 +569,11 @@ function updateDesktopRuntimeState(state) {
     flushLyricLayoutSave();
   }
   if (fx && (fx.desktopLyrics || fx.wallpaperMode)) setTimeout(syncDesktopOverlayState, 0);
-  if (wasDeep && !isDeepBackgroundMode()) recoverVisualsAfterBackground('desktop-runtime-state');
+  if (wasDeep && !isDeepBackgroundMode()) {
+    recoverVisualsAfterBackground('desktop-runtime-state');
+    // 让恢复 ≤1 帧：深睡时主循环停在 1–1.5s 的 setTimeout 上，只 recover 视觉不唤醒会慢一拍。
+    if (typeof wakeMainLoopFromBackground === 'function') wakeMainLoopFromBackground();
+  }
   if (desktopRuntimeState.fullscreen !== wasFullscreen) scheduleMainRendererViewportRefresh('desktop-runtime-state');
 }
 function installRenderPowerHooks() {

@@ -68,5 +68,11 @@ pub fn window_get_state(window: tauri::WebviewWindow) -> Value {
     out.insert("hasDisplayOnLeft".to_string(), Value::Bool(false));
     out.insert("hasDisplayOnRight".to_string(), Value::Bool(false));
     out.insert("displayBounds".to_string(), Value::Null);
+    // P0-2：Rust 后台遮挡采样（1.2s 节拍）。前端 1s 轮询/窗口事件刷新读到它后，
+    // 复用 `08-desktop-render-power.js` 的深睡链路（render-deep-sleep）。
+    out.insert(
+        "isOccluded".to_string(),
+        Value::Bool(crate::p3::occlusion::is_occluded()),
+    );
     Value::Object(out)
 }

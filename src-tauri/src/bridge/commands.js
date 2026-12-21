@@ -16,7 +16,13 @@
   }
 
   // ---- 窗口控制：decorations(false) 之后系统标题栏没了，这三颗按钮是唯一入口 ----
-  api.minimize = function () { return invoke('window_minimize'); };
+  api.minimize = function () {
+    var result = invoke('window_minimize');
+    // 最小化后 WebView2 只发 blur、不发 resize：立刻回查一次 + 等系统动画落定再补一枪。
+    scheduleWindowStateRefresh();
+    setTimeout(scheduleWindowStateRefresh, 260);
+    return result;
+  };
   api.toggleFullscreen = function () {
     return invoke('window_toggle_fullscreen').then(function (result) {
       // 全屏切换后补两次状态：一次立刻（resize 可能还没来），一次等系统动画落定。
@@ -37,6 +43,7 @@
   // 全屏 / 退出全屏 / 最大化 / 拖拽改尺寸都会触发 resize，而状态本体由 Rust 读真值。
   var stateListeners = [];
   var stateRefreshTimer = 0;
+  var statePollTimer = 0;
 
   function readWindowState() {
     return invoke('window_get_state');
@@ -64,10 +71,19 @@
     }, 120);
   }
 
+  // 1s 兜底回查：最小化（含外部 ShowWindow/任务栏）、失焦、以及 P0-2 的遮挡采样都不会
+  // 产生 DOM resize/focus 事件，只能靠轮询把 Rust 的窗口状态/`isOccluded` 带回来。
+  // 按 1.2s Rust 采样 + 1s 轮询，遮挡状态最慢约 2.5s 落定；最小化约 1.1s 内落定。
+  function ensureWindowStatePolling() {
+    if (statePollTimer) return;
+    statePollTimer = setInterval(scheduleWindowStateRefresh, 1000);
+  }
+
   api.getState = function () { return readWindowState(); };
   api.onStateChange = function (callback) {
     if (typeof callback !== 'function') return function () {};
     stateListeners.push(callback);
+    ensureWindowStatePolling();
     // 订阅之前窗口可能已经全屏（页面加载晚于 set_fullscreen），补一次当前的。
     readWindowState().then(callback).catch(function () {});
     return function () {
@@ -79,6 +95,9 @@
   window.addEventListener('resize', scheduleWindowStateRefresh, { passive: true });
   // 全屏在 Windows 上不一定伴随 resize（同尺寸屏切换），退出全屏后补一枪更稳。
   window.addEventListener('focus', scheduleWindowStateRefresh, { passive: true });
+  // 最小化/切走只发 blur；visibilitychange 同时兜住页面被隐藏的情况。
+  window.addEventListener('blur', scheduleWindowStateRefresh, { passive: true });
+  document.addEventListener('visibilitychange', scheduleWindowStateRefresh, { passive: true });
 
   // ---- 登录彩蛋门 ----
   api.getLoginEasterEggStatus = function () { return invoke('login_easter_egg_status'); };

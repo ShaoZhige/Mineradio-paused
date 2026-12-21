@@ -543,6 +543,8 @@ fn main() {
             });
             // 启动清扫：上次崩溃/被强杀时遗留的 WE 场景窗口。放后台线程，别拖慢启动。
             std::thread::spawn(p3::wpe::sweep_stale_scenes);
+            // P0-2：主窗口遮挡采样（1.2s 节拍，WindowFromPoint 网格）。同样放后台线程。
+            p3::occlusion::start();
             // 托盘/全局热键/单实例宿主线程：必须在主窗口建好之后起。
             p3::misc::init(app.handle());
             // 自定义音源：接上服务端解析器，并异步激活上次选中的音源（幂等）。

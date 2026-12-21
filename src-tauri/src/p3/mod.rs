@@ -10,6 +10,7 @@ pub mod local_playlists;
 pub mod media_keys;
 pub mod misc;
 pub mod music_widget;
+pub mod occlusion;
 pub mod system;
 pub mod window;
 pub mod wpe;
