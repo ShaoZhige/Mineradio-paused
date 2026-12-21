@@ -2796,6 +2796,8 @@
   "queue_summary_next": "下一首：{song}",
   "queue_summary_eta": "预计 {time} 播完",
   "queue_summary_eta_title": "按当前曲剩余与后续歌曲时长估算",
+  "queue_summary_playlists": "共 {count} 个歌单",
+  "queue_summary_podcasts": "共 {count} 个播客",
   "sleep_timer_title": "睡眠定时",
   "sleep_timer_title_remaining": "睡眠定时（剩余 {time}）",
   "sleep_timer_hint": "到点自动暂停播放，不退出程序",

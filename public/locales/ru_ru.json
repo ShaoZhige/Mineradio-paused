@@ -2796,6 +2796,8 @@
   "queue_summary_next": "Далее: {song}",
   "queue_summary_eta": "Окончание примерно в {time}",
   "queue_summary_eta_title": "Оценка по оставшемуся времени текущего трека и длительности последующих",
+  "queue_summary_playlists": "{count} плейлистов",
+  "queue_summary_podcasts": "{count} подкастов",
   "wallpaper_rotation_add": "Добавить в набор ротации",
   "wallpaper_rotation_remove": "Убрать из набора ротации",
   "wallpaper_rotation_toggle": "Ротация",

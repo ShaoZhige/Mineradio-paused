@@ -116,31 +116,23 @@ html:fullscreen body.desktop-shell #playlist-panel {
   }
 }
 
+/* 头部区不再单独套玻璃卡片：整个面板只有 #playlist-panel 一张毛玻璃卡，页签、小结、动作行、
+   搜索框与列表都直接排在同一张卡里。这里只保留布局与标题文字阴影，不再有背景/边框/分隔线。
+   The header block no longer carries its own glass card: #playlist-panel is the single frosted
+   card and the tabs, summary line, action row, search box and list all sit directly on it. */
 .playlist-panel-sticky {
   position: relative;
   flex: 0 0 auto;
   z-index: 9;
-  margin: 0 10px 12px 0;
-  padding: 14px;
-  border-radius: 16px;
-  background: linear-gradient(180deg, rgba(12, 14, 18, var(--playlist-sticky-a1, .94)), rgba(9, 11, 15, var(--playlist-sticky-a2, .90)) 70%, rgba(9, 11, 15, var(--playlist-sticky-a3, .78))), linear-gradient(135deg, rgba(255, 255, 255, .085), rgba(255, 255, 255, .028) 42%, rgba(var(--fc-accent-rgb), .048));
-  border: 1px solid rgba(255, 255, 255, .090);
-  border-top-color: rgba(255, 255, 255, .17);
-  backdrop-filter: blur(var(--playlist-sticky-blur, 38px)) saturate(1.34) brightness(1.06);
-  -webkit-backdrop-filter: blur(var(--playlist-sticky-blur, 38px)) saturate(1.34) brightness(1.06);
-  box-shadow: 0 18px 46px rgba(0, 0, 0, .44), inset 0 1px 0 rgba(255, 255, 255, .11), inset 0 -1px 0 rgba(255, 255, 255, .045);
+  margin: 0 10px 8px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   isolation: isolate
-}
-
-.playlist-panel-sticky::after {
-  content: '';
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  bottom: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .24), rgba(var(--fc-accent-rgb), .22), transparent);
-  pointer-events: none
 }
 
 .playlist-panel-sticky .queue-head {
@@ -172,18 +164,15 @@ html:fullscreen body.desktop-shell #playlist-panel {
 .queue-head-act {
   display: flex;
   align-items: center;
-  gap: 6px
+  gap: 8px
 }
 
-/* 面板标题行右侧四个图标按钮（图钉 / 随机 / 均衡器 / 悬浮窗）：统一用播放栏 .ctrl-btn 的
-   外观（30×30、圆角 11、无边框透明底、svg 18、同款 hover/active）。图钉与随机不再用带边框的
-   .fx-mini-btn —— 此前它俩是 30px 有框方格、均衡器/悬浮窗是 30px 无框圆角，四个摆在一起
-   大小与纹理都不统一。随机用图标是因为俄文「Перемешать」这类长词会把标题行撑爆。
-   The four header icons (pin / shuffle / EQ / widget) now share the player bar's .ctrl-btn
-   look. Pin and shuffle no longer use the bordered .fx-mini-btn, which is what made the row
-   look inconsistent in size and texture. */
-.playlist-pin-btn,
-.playlist-icon-btn {
+/* 面板标题行右侧三个图标按钮（图钉 / 均衡器 / 悬浮窗）：统一用播放栏 .ctrl-btn 的外观
+   （30×30、圆角 11、无边框透明底、同款 hover/active），图标视觉尺寸也对齐（图钉 18、均衡器 20、
+   悬浮窗 22，详见 equalizer.css / music-widget-entry.css）。随机入口已移除——随机是队列排序的
+   子功能，收进排序菜单。 / Three header icons: pin, EQ, widget. They share the player bar's
+   .ctrl-btn look and are optically sized to match; shuffle moved into the queue sort menu. */
+.playlist-pin-btn {
   width: 30px;
   min-width: 30px;
   height: 30px;
@@ -194,8 +183,7 @@ html:fullscreen body.desktop-shell #playlist-panel {
   justify-content: center
 }
 
-.playlist-pin-btn svg,
-.playlist-icon-btn svg {
+.playlist-pin-btn svg {
   width: 18px;
   height: 18px;
   display: block;
@@ -1343,21 +1331,15 @@ html.control-glass-svg-ok .mini-queue-remove {
   -webkit-backdrop-filter: none !important
 }
 
-#playlist-panel .playlist-panel-sticky {
-  background: linear-gradient(180deg, rgba(12, 14, 18, var(--playlist-sticky-a1, .94)), rgba(9, 11, 15, var(--playlist-sticky-a2, .90)) 70%, rgba(9, 11, 15, var(--playlist-sticky-a3, .78))), linear-gradient(135deg, rgba(255, 255, 255, .085), rgba(255, 255, 255, .028) 42%, rgba(var(--fc-accent-rgb), .048)) !important;
-  border: 1px solid rgba(255, 255, 255, .090) !important;
-  border-top-color: rgba(255, 255, 255, .17) !important;
-  box-shadow: 0 18px 46px rgba(0, 0, 0, .44), inset 0 1px 0 rgba(255, 255, 255, .11), inset 0 -1px 0 rgba(255, 255, 255, .045) !important;
-  backdrop-filter: blur(var(--playlist-sticky-blur, 38px)) saturate(1.34) brightness(1.06) !important;
-  -webkit-backdrop-filter: blur(var(--playlist-sticky-blur, 38px)) saturate(1.34) brightness(1.06) !important
-}
-
+/* 整张面板只有最外层这一张毛玻璃卡：头部区与工具条都直接排在卡里，不再各自带背景/边框/阴影，
+   否则页签、动作行会像嵌在卡里的小卡片（用户反馈 "按钮底下有卡、面板里套小框"）。 */
+#playlist-panel .playlist-panel-sticky,
 #playlist-panel .queue-toolbar {
-  background: linear-gradient(180deg, rgba(11, 13, 18, var(--playlist-toolbar-a1, .88)), rgba(8, 10, 14, var(--playlist-toolbar-a2, .82)) 74%, rgba(8, 10, 14, var(--playlist-toolbar-a3, .68))), linear-gradient(135deg, rgba(255, 255, 255, .058), rgba(var(--fc-accent-rgb), .042)) !important;
-  border: 1px solid rgba(255, 255, 255, .075) !important;
-  box-shadow: 0 13px 30px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .085) !important;
-  backdrop-filter: blur(var(--playlist-toolbar-blur, 28px)) saturate(1.25) brightness(1.05) !important;
-  -webkit-backdrop-filter: blur(var(--playlist-toolbar-blur, 28px)) saturate(1.25) brightness(1.05) !important
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important
 }
 
 #playlist-panel.pinned {

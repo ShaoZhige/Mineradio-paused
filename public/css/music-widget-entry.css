@@ -47,7 +47,8 @@
   margin-left: 2px;
 }
 
-/* 4.2.0 排版：入口随均衡器进入左侧面板头部图标行，缩为 30px 与图钉/随机齐平。 */
+/* 4.2.0 排版：入口随均衡器进入左侧面板头部图标行，缩为 30px 与图钉/均衡器齐平；图标取 22px，
+   让描边矩形+时钟的小字形与 18px 实心图钉、20px 均衡器图标视觉大小一致。 */
 #playlist-panel .queue-head-act > .music-widget-entry {
   margin-left: 0;
   gap: 0;
@@ -59,6 +60,6 @@
 }
 
 #playlist-panel .queue-head-act > .music-widget-entry .music-widget-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
 }

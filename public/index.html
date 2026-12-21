@@ -1277,14 +1277,13 @@
                  button on the same row would contradict an auto-hide note. -->
             <div class="fx-sub" data-i18n="queue_sub">QUEUE</div>
           </div>
-          <!-- 标题行右侧两个图标按钮：图钉用实心字形（斜 45°），随机沿用播放卡片
-               #play-mode-btn 的同款交叉箭头（描边 + 折角箭头）。两者都只用 currentColor 上色。
-               Header icons: a solid tilted pin, plus the same shuffle glyph the player card
-               uses (stroked crossing arrows with square heads). currentColor only. -->
-          <!-- 四个头部图标按钮统一用播放栏 .ctrl-btn 的外观（30×30、圆角 11、无边框透明底、
-               同款 hover/active），图钉与随机不再用带边框的 .fx-mini-btn。
-               All four header icons share the player bar's .ctrl-btn look (30×30, radius 11,
-               no border, same hover/active) instead of the bordered .fx-mini-btn. -->
+          <!-- 标题行右侧三个图标按钮：图钉（实心字形斜 45°）、均衡器、桌面悬浮窗。后两者由
+               21-eq-controls.js / 23-music-widget-sync.js 动态追加。三者统一用播放栏 .ctrl-btn
+               的外观（30×30、圆角 11、无边框透明底、同款 hover/active），且图标视觉尺寸对齐。
+               随机入口已移除：随机是队列排序的子功能，走排序菜单里的「随机」。
+               Three header icons: pin (solid tilted glyph), EQ and music widget (both injected by
+               scripts). They share the player bar's .ctrl-btn look and matching optical icon size.
+               The standalone shuffle button is gone — randomising the queue is a sort mode. -->
           <div class="queue-head-act">
             <button id="playlist-pin-btn" class="ctrl-btn playlist-pin-btn"
               onclick="togglePlaylistPanelPinned()" title="常开歌单" aria-label="常开歌单" data-i18n="btn_pin_queue" data-i18n-attr="aria-label" data-i18n-title="btn_pin_queue"><svg
@@ -1300,28 +1299,6 @@
                     d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.7v6.6l1.3 1.4 1.3-1.4V14H19v-2c-1.66 0-3-1.34-3-3z" />
                 </g>
               </svg></button>
-            <!-- 随机只放交叉箭头图标：按钮在 302px 面板的右上角，与左侧图钉同宽 30px；
-                 文案交给 title / aria-label 走 i18n，否则俄文「Перемешать」这类长词
-                 会把这一行挤爆。 / Icon-only shuffle: the label lives in title + aria-label
-                 because long translations overran this 30px-wide slot. -->
-            <button id="queue-shuffle-btn" class="ctrl-btn playlist-icon-btn"
-              onclick="shuffleQueue()" title="随机" aria-label="随机" data-i18n="btn_shuffle" data-i18n-attr="aria-label" data-i18n-title="btn_shuffle"><svg
-                viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"
-                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <!-- 与播放卡片 #play-mode-btn 的「随机」图标同一套路径（交叉箭头 + 直角折角箭头），
-                     只做缩放 —— 之前自己画的实心三角在 15px 下像剪刀，头也太尖。
-                     translate(-.5) 是把描边后的视觉包围盒（3~22 格）摆回 12 格中心。
-                     Same paths as the player card's shuffle icon (crossing arrows with square
-                     chevron heads), only scaled: my solid triangular heads read as scissors.
-                     The -0.5 shift re-centres the stroked box (spans 3..22) on 12. -->
-                <g transform="translate(-.5 0)">
-                  <path d="M16 3h5v5" />
-                  <path d="M4 20 21 3" />
-                  <path d="M21 16v5h-5" />
-                  <path d="M15 15l6 6" />
-                  <path d="M4 4l5 5" />
-                </g>
-              </svg></button>
           </div>
         </div>
         <div class="panel-tabs">
@@ -1330,32 +1307,36 @@
           <button id="tab-podcast" class="panel-tab" onclick="switchPlaylistTab('podcasts')" data-i18n="tab_podcasts" data-i18n-title="podcast_hint">我的播客</button>
         </div>
       </div>
-      <!-- 三个页签的工具条统一放在滚动区外面：列表只负责滚行，行到顶会被滚动框的直边裁断，
-           不会再从工具条的圆角或玻璃底下钻出来。显隐跟着页签走。
-           版式：页签 → 一行无框元信息（仅队列）→ 精简动作行（清空/多选/排序 或 导入/新建/刷新）
-           → 搜索框 → 列表。动作都在搜索上方，紧贴列表的只有搜索；工具条本身不再叠玻璃卡片。 -->
+      <!-- 三个页签的工具条统一放在滚动区外面：列表只负责滚行，行到顶会被滚动框的直边裁断。
+           显隐跟着页签走。版式：页签 → 一行无框小结（队列/歌单/播客各说各的）→ 精简动作行
+           （清空/多选/排序 或 导入/新建/刷新 或 刷新）→ 搜索框 → 列表。整个面板只有最外层
+           #playlist-panel 一张毛玻璃卡片，页签、小结、动作行、搜索框都直接排在卡片里，
+           不再各自套玻璃底和边框。 -->
       <div id="playlist-panel-tools">
-        <!-- 队列元信息：一行细字（共 N 首 · 总时长 · 下一首 · 预计播完），不占卡片、不换行盒子。 -->
+        <!-- 页签小结：一行细字，随当前页签变化（队列：共 N 首 · 总时长 · 下一首 · 预计播完；
+             歌单：共 N 个歌单；播客：共 N 个播客）。不占卡片、不换行盒子。 -->
         <div id="queue-summary-bar" class="queue-summary-bar">
           <span id="queue-summary-meta" class="queue-summary-meta"></span>
           <span id="queue-summary-next" class="queue-summary-next"></span>
           <span id="queue-summary-eta" class="queue-summary-eta"></span>
         </div>
-        <!-- 队列动作行：只留 清空 / 多选 / 导出 M3U（多选与导出由脚本注入）+ 排序下拉。
-             模式切换交给底栏播放模式按钮；「随机播放」重复入口与「当前置顶/置底」已移除。 -->
+        <!-- 队列动作行：只留 清空 / 多选 / 导出 M3U（多选与导出由脚本注入）+ 排序按钮。
+             排序点开是挂到 body 的毛玻璃菜单（标题/歌手/时长/随机，随机即打乱队列）。
+             模式切换交给底栏播放模式按钮；点击排序不会触发重排。 -->
         <div id="queue-toolbar" class="queue-toolbar">
           <div class="queue-actions">
             <button type="button" class="queue-action-btn" onclick="clearQueue()" data-i18n="btn_clear_queue">清空</button>
             <button type="button" id="queue-multiselect-btn" class="queue-action-btn" onclick="playlistMultiToggle('queue')" data-i18n="ms_select">多选</button>
           </div>
-          <select id="queue-sort-select" class="queue-sort-select" onchange="onQueueSortSelectChange(this)"
-            data-i18n="queue_sort_label" data-i18n-attr="aria-label,title">
-            <option value="" data-i18n="queue_sort_label">排序</option>
-            <option value="title" data-i18n="queue_sort_title" data-i18n-title="queue_sort_title_attr">标题</option>
-            <option value="artist" data-i18n="queue_sort_artist" data-i18n-title="queue_sort_artist_attr">歌手</option>
-            <option value="duration" data-i18n="queue_sort_duration" data-i18n-title="queue_sort_duration_attr">时长</option>
-            <option value="random" data-i18n="queue_sort_random" data-i18n-title="queue_sort_random_attr">随机</option>
-          </select>
+          <button type="button" id="queue-sort-btn" class="queue-sort-btn" onclick="toggleQueueSortMenu(event)"
+            aria-haspopup="listbox" aria-expanded="false" aria-controls="queue-sort-menu"
+            title="排序" data-i18n-title="queue_sort_label">
+            <span id="queue-sort-btn-label" class="queue-sort-btn-label" data-i18n="queue_sort_label">排序</span>
+            <svg class="queue-sort-chevron" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor"
+              stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </button>
         </div>
         <!-- 两个页签各一个过滤框：队列搜歌名/歌手/专辑，歌单搜歌单名。搜索放在动作行之后、紧贴列表。 -->
         <div id="queue-search" class="panel-search">

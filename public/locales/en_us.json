@@ -2796,6 +2796,8 @@
   "queue_summary_next": "Up next: {song}",
   "queue_summary_eta": "Estimated finish: {time}",
   "queue_summary_eta_title": "Estimated from the current track's remaining time and the tracks after it",
+  "queue_summary_playlists": "{count} playlists",
+  "queue_summary_podcasts": "{count} podcasts",
   "wallpaper_rotation_add": "Add to rotation collection",
   "wallpaper_rotation_remove": "Remove from rotation collection",
   "wallpaper_rotation_toggle": "Rotate",

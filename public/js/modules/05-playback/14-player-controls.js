@@ -715,10 +715,6 @@ function prevTrack(userInitiated) {
   if (playMode === 'shuffle') opts.skipShuffleOrder = true;
   Promise.resolve(playQueueAt(currentIdx, opts)).finally(forcePlaybackControlsInteractive);
 }
-function shuffleQueue() {
-  reorderQueueForShufflePlaybackOrder(currentIdx, { reason: 'shuffle-queue' });
-  showToast(playerControlsText('pc_shuffled'));
-}
 function clearQueue() {
   if (typeof cancelPlaylistQueueHydration === 'function') cancelPlaylistQueueHydration('clear-queue');
   playQueue = []; currentIdx = -1;

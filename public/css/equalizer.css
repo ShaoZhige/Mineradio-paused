@@ -337,7 +337,8 @@
   }
 }
 
-/* 头部图标行内：与图钉/随机同为 30px 方形热区（浮层仍 fixed 挂 body，按按钮实际 rect 定位）。 */
+/* 头部图标行内：与图钉/悬浮窗同为 30px 方形热区；图标 svg 取 20px，让描边字形跟 18px 的实心
+   图钉和 22px 的悬浮窗图标视觉大小一致（浮层仍 fixed 挂 body，按按钮实际 rect 定位）。 */
 #playlist-panel .queue-head-act > #eq-control {
   width: 30px;
   height: 30px;
@@ -350,6 +351,6 @@
 }
 
 #playlist-panel .queue-head-act > #eq-control .eq-btn.ctrl-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
 }

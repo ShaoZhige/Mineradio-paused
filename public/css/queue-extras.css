@@ -1,9 +1,10 @@
-/* 队列增强（P0-3）：元信息条 + 精简动作行 + 排序下拉。
+/* 队列增强（P0-3）：页签小结 + 精简动作行 + 排序按钮与毛玻璃菜单。
    静态结构在 public/index.html 的 #playlist-panel-tools：
-     页签 → #queue-summary-bar（一行无框细字）→ #queue-toolbar（清空 / 多选 / 导出 M3U + 排序下拉）
-     → #queue-search → #queue-list。
-   信息条的显隐由 06-lyrics/01-playlist-panel-shell.js 的 refreshQueueSummaryBar 按页签控制；
-   动作行与排序下拉的样式集中在这里，不写行内 style。 */
+     页签 → #queue-summary-bar（一行无框细字，随页签变：队列 / 歌单 / 播客）
+     → #queue-toolbar（清空 / 多选 / 导出 M3U + 排序按钮）→ #queue-search → #queue-list。
+   小结的内容/显隐由 06-lyrics/01-playlist-panel-shell.js 的 refreshQueueSummaryBar 按页签控制；
+   #queue-sort-menu 由脚本创建并挂到 body（面板 overflow:hidden 且子层禁用 backdrop-filter），
+   定位跟随 #queue-sort-btn。样式集中在这里，不写行内 style。 */
 
 /* ── 元信息：共 N 首 · 总时长 · 下一首 · 预计播完 —— 一条细字，不占卡片 ───────────── */
 .queue-summary-bar {
@@ -90,53 +91,147 @@
   border-color: rgba(0, 245, 212, .34)
 }
 
-/* ── 排序下拉：一个控件替掉原来的 6 个排序/置顶按钮；选中当前排序模式时高亮 ───────── */
-.queue-sort-select {
+/* ── 排序按钮 + 毛玻璃菜单：一个控件替掉原来的 6 个排序/置顶按钮；随机并入菜单 ───────── */
+.queue-sort-btn {
   flex: 0 0 auto;
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   height: 24px;
   max-width: 100%;
-  padding: 0 22px 0 10px;
+  padding: 0 9px 0 10px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, .08);
-  background-color: rgba(255, 255, 255, .035);
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-opacity='0.55' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
-  background-repeat: no-repeat;
-  background-position: right 8px center;
-  background-size: 10px 10px;
+  background: rgba(255, 255, 255, .035);
   color: rgba(255, 255, 255, .68);
   font-family: inherit;
   font-size: 10.5px;
   line-height: 1;
-  -webkit-appearance: none;
-  appearance: none;
-  color-scheme: dark;
+  white-space: nowrap;
   cursor: pointer;
-  outline: none;
-  transition: color .16s, background-color .16s, border-color .16s
+  transition: color .16s, background .16s, border-color .16s
 }
 
-.queue-sort-select:hover {
+.queue-sort-btn:hover {
   color: #fff;
   border-color: rgba(var(--fc-accent-rgb), .32);
-  background-color: rgba(var(--fc-accent-rgb), .08)
+  background: rgba(var(--fc-accent-rgb), .08)
 }
 
-.queue-sort-select:focus-visible {
+.queue-sort-btn:focus-visible {
   outline: 1px solid rgba(var(--fc-accent-rgb), .76);
   outline-offset: 1px
 }
 
-.queue-sort-select.active {
+/* 当前队列有排序模式时高亮（与多选/页签选中同套青绿）。 */
+.queue-sort-btn.active {
   color: #eafffb;
   border-color: rgba(0, 245, 212, .34);
-  background-color: rgba(0, 245, 212, .10)
+  background: rgba(0, 245, 212, .10)
 }
 
-/* 下拉选项走系统弹层：强制深底浅字，避免浅色系统主题下白底白字。 */
-.queue-sort-select option {
-  background: #101319;
-  color: #eef3fa
+.queue-sort-btn[aria-expanded="true"] {
+  color: #fff;
+  border-color: rgba(var(--fc-accent-rgb), .38);
+  background: rgba(var(--fc-accent-rgb), .10)
+}
+
+.queue-sort-chevron {
+  flex: 0 0 auto;
+  display: block;
+  opacity: .62;
+  transition: transform .16s, opacity .16s
+}
+
+.queue-sort-btn[aria-expanded="true"] .queue-sort-chevron {
+  transform: rotate(180deg);
+  opacity: .92
+}
+
+/* 排序菜单：挂在 body 下的毛玻璃浮层，样式与历史/EQ 浮层同一套（深底、细边、blur、下沉阴影）。 */
+.queue-sort-menu {
+  position: fixed;
+  z-index: 1300;
+  min-width: 132px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, .09);
+  background: rgba(12, 12, 16, .88);
+  backdrop-filter: blur(calc(24px * var(--glass-blur-scale, 1))) saturate(1.12);
+  -webkit-backdrop-filter: blur(calc(24px * var(--glass-blur-scale, 1))) saturate(1.12);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .07);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: queue-sort-menu-in .14s ease-out
+}
+
+.queue-sort-menu[hidden] {
+  display: none !important
+}
+
+@keyframes queue-sort-menu-in {
+  from { opacity: 0; transform: translateY(-4px) }
+  to { opacity: 1; transform: none }
+}
+
+.queue-sort-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, .74);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color .14s, background .14s
+}
+
+.queue-sort-item:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, .07)
+}
+
+.queue-sort-item:focus-visible {
+  outline: 1px solid rgba(var(--fc-accent-rgb), .72);
+  outline-offset: -1px
+}
+
+.queue-sort-dot {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .22);
+  transition: background .14s, box-shadow .14s
+}
+
+.queue-sort-item.active {
+  color: #eafffb;
+  background: rgba(0, 245, 212, .10)
+}
+
+.queue-sort-item.active .queue-sort-dot {
+  background: #00f5d4;
+  box-shadow: 0 0 8px rgba(0, 245, 212, .45)
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .queue-sort-menu {
+    animation: none
+  }
+  .queue-sort-chevron {
+    transition: none
+  }
 }
 
 /* ── 窄面板 ─────────────────────────────────────────────────────────────────── */

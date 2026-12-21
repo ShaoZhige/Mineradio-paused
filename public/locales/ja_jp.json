@@ -2796,6 +2796,8 @@
   "queue_summary_next": "次の曲：{song}",
   "queue_summary_eta": "再生終了予定：{time}",
   "queue_summary_eta_title": "再生中の曲の残り時間と後続曲の再生時間から算出",
+  "queue_summary_playlists": "{count} 件のプレイリスト",
+  "queue_summary_podcasts": "{count} 件のポッドキャスト",
   "wallpaper_rotation_add": "ローテーション集合に追加",
   "wallpaper_rotation_remove": "ローテーション集合から削除",
   "wallpaper_rotation_toggle": "ローテーション",

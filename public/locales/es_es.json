@@ -2796,6 +2796,8 @@
   "queue_summary_next": "A continuación: {song}",
   "queue_summary_eta": "Fin estimado: {time}",
   "queue_summary_eta_title": "Estimado según el tiempo restante de la pista actual y las siguientes",
+  "queue_summary_playlists": "{count} listas de reproducción",
+  "queue_summary_podcasts": "{count} pódcast",
   "wallpaper_rotation_add": "Añadir a la colección de rotación",
   "wallpaper_rotation_remove": "Quitar de la colección de rotación",
   "wallpaper_rotation_toggle": "Rotación",

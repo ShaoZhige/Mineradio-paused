@@ -250,6 +250,8 @@ function switchPlaylistTab(tab, opts) {
   // 换分栏时多选所依附的列表已经不在眼前，留着勾选只会让人误以为它还在生效。
   // Switching tabs hides the list the selection belonged to; keeping it would look like it still applies.
   if (typeof playlistMultiExit === 'function') playlistMultiExit();
+  // 排序菜单属于「当前队列」页签；切到歌单/播客时收起，避免浮层留在新列表上方。
+  if (typeof closeQueueSortMenu === 'function') closeQueueSortMenu(false);
   tab = normalizePlaylistPanelTab(tab);
   queueViewTab = tab;
   if (opts.save !== false) savePlaylistPanelTabPreference(tab);
@@ -607,15 +609,26 @@ function setPlaylistSearch(value, sourceEl) {
 }
 
 // ============================================================
-//  队列增强（P0-3）：元信息条 / 排序下拉 / 播放时刷新
+//  队列增强（P0-3）：页签小结 / 排序菜单 / 播放时刷新
 // ============================================================
-// 元信息条与排序下拉现在是静态 HTML（#playlist-panel-tools 内，动作行在搜索上方）：
-// 信息条按 queueViewTab 显隐（refreshQueueSummaryBar 里判断），排序下拉在 #queue-toolbar 里，
-// 选中后走 onQueueSortSelectChange -> sortQueueBy。样式在 public/css/queue-extras.css。
+// 页签小结与排序按钮是静态 HTML（#playlist-panel-tools 内，动作行在搜索上方）：
+// 小结按 queueViewTab 切内容（队列：共 N 首 · 总时长 · 下一首 · 预计播完；歌单：共 N 个歌单；
+// 播客：共 N 个播客）；排序按钮点开的是挂到 body 的毛玻璃菜单 #queue-sort-menu
+// （标题 / 歌手 / 时长 / 随机；随机即打乱当前队列），选中后走 sortQueueBy。
+// 样式在 public/css/queue-extras.css。
 var QUEUE_SUMMARY_REFRESH_MS = 10000;
 var queueSummaryTimerId = 0;
 var queueSummaryPlaybackEventsBound = false;
 var queueSummaryVisibilityObserverBound = false;
+var QUEUE_SORT_OPTIONS = [
+  { mode: 'title', key: 'queue_sort_title', fallback: '标题' },
+  { mode: 'artist', key: 'queue_sort_artist', fallback: '歌手' },
+  { mode: 'duration', key: 'queue_sort_duration', fallback: '时长' },
+  { mode: 'random', key: 'queue_sort_random', fallback: '随机' }
+];
+var queueSortMenuEl = null;
+var queueSortMenuOpen = false;
+var queueSortMenuListenersBound = false;
 
 function queueSummaryFormatDuration(ms) {
   var totalSec = Math.round(Math.max(0, Number(ms) || 0) / 1000);
@@ -692,24 +705,192 @@ function scheduleQueueSummaryRefresh() {
     if (isQueuePaneVisibleForSummary()) refreshQueueSummaryBar();
   }, QUEUE_SUMMARY_REFRESH_MS);
 }
-function updateQueueSortToolbarActive() {
-  var select = document.getElementById('queue-sort-select');
-  if (!select) return;
-  var mode = typeof queueSortMode === 'string' ? queueSortMode : '';
-  if (mode !== 'title' && mode !== 'artist' && mode !== 'duration' && mode !== 'random') mode = '';
-  select.value = mode;
-  select.classList.toggle('active', !!mode);
+function normalizeQueueSortMode(mode) {
+  var m = String(mode || '');
+  for (var i = 0; i < QUEUE_SORT_OPTIONS.length; i++) {
+    if (QUEUE_SORT_OPTIONS[i].mode === m) return m;
+  }
+  return '';
 }
-// 排序下拉：选了模式 -> sortQueueBy（它自己会刷新下拉与 toast）；队列不足两首时 sortQueueBy
-// 提前返回，这里把下拉拨回当前真实模式，不让控件显示一个没生效的选项。
-function onQueueSortSelectChange(select) {
-  var mode = select && select.value ? String(select.value) : '';
+function queueSortModeText(mode) {
+  mode = normalizeQueueSortMode(mode);
+  for (var i = 0; i < QUEUE_SORT_OPTIONS.length; i++) {
+    if (QUEUE_SORT_OPTIONS[i].mode === mode) {
+      return playlistPanelText(QUEUE_SORT_OPTIONS[i].key, QUEUE_SORT_OPTIONS[i].fallback);
+    }
+  }
+  return playlistPanelText('queue_sort_label', '排序');
+}
+function ensureQueueSortMenu() {
+  if (queueSortMenuEl && queueSortMenuEl.isConnected) return queueSortMenuEl;
+  var existing = document.getElementById('queue-sort-menu');
+  if (existing) {
+    queueSortMenuEl = existing;
+    return queueSortMenuEl;
+  }
+  if (!document.body) return null;
+  var menu = document.createElement('div');
+  menu.id = 'queue-sort-menu';
+  menu.className = 'queue-sort-menu';
+  menu.setAttribute('role', 'listbox');
+  menu.hidden = true;
+  menu.innerHTML = QUEUE_SORT_OPTIONS.map(function (opt) {
+    return '<button type="button" class="queue-sort-item" role="option" data-queue-sort-mode="' + opt.mode + '" aria-selected="false">'
+      + '<span class="queue-sort-dot" aria-hidden="true"></span>'
+      + '<span class="queue-sort-item-label"></span></button>';
+  }).join('');
+  menu.addEventListener('click', function (ev) {
+    var item = ev.target && ev.target.closest ? ev.target.closest('[data-queue-sort-mode]') : null;
+    if (!item) return;
+    if (ev.preventDefault) ev.preventDefault();
+    if (ev.stopPropagation) ev.stopPropagation();
+    chooseQueueSortMode(item.getAttribute('data-queue-sort-mode'));
+  });
+  menu.addEventListener('keydown', function (ev) {
+    if (!ev) return;
+    if (ev.key === 'Escape') {
+      if (ev.preventDefault) ev.preventDefault();
+      closeQueueSortMenu(true);
+      return;
+    }
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      if (ev.preventDefault) ev.preventDefault();
+      var items = Array.prototype.slice.call(menu.querySelectorAll('[data-queue-sort-mode]'));
+      if (!items.length) return;
+      var idx = items.indexOf(document.activeElement);
+      var nextIdx = ev.key === 'ArrowDown' ? (idx + 1) % items.length : (idx <= 0 ? items.length - 1 : idx - 1);
+      items[nextIdx].focus();
+    }
+  });
+  document.body.appendChild(menu);
+  queueSortMenuEl = menu;
+  return menu;
+}
+function refreshQueueSortMenuLabels() {
+  var menu = ensureQueueSortMenu();
+  if (!menu) return;
+  var activeMode = normalizeQueueSortMode(typeof queueSortMode === 'string' ? queueSortMode : '');
+  menu.setAttribute('aria-label', playlistPanelText('queue_sort_label', '排序'));
+  Array.prototype.forEach.call(menu.querySelectorAll('[data-queue-sort-mode]'), function (item) {
+    var mode = item.getAttribute('data-queue-sort-mode');
+    var label = item.querySelector('.queue-sort-item-label');
+    if (label) label.textContent = queueSortModeText(mode);
+    var isActive = mode === activeMode;
+    item.classList.toggle('active', isActive);
+    item.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  });
+}
+function positionQueueSortMenu() {
+  var menu = queueSortMenuEl;
+  var btn = document.getElementById('queue-sort-btn');
+  if (!menu || !btn) return;
+  var rect = btn.getBoundingClientRect();
+  var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+  var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  var mw = menu.offsetWidth || 132;
+  var mh = menu.offsetHeight || 150;
+  // 右对齐到排序按钮，菜单不超出面板右缘太多；视口边距 8px。
+  var left = Math.round(rect.right - mw);
+  if (left < 8) left = 8;
+  if (vw && left + mw > vw - 8) left = Math.max(8, vw - 8 - mw);
+  var top = Math.round(rect.bottom + 6);
+  if (top + mh > vh - 8) {
+    var above = Math.round(rect.top - 6 - mh);
+    top = above >= 8 ? above : Math.max(8, vh - 8 - mh);
+  }
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+}
+function closeQueueSortMenu(restoreFocus) {
+  if (queueSortMenuEl) queueSortMenuEl.hidden = true;
+  queueSortMenuOpen = false;
+  var btn = document.getElementById('queue-sort-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && btn && typeof btn.focus === 'function') btn.focus();
+}
+function bindQueueSortMenuGlobalListeners() {
+  if (queueSortMenuListenersBound) return;
+  queueSortMenuListenersBound = true;
+  // 点菜单外/点按钮本身（按钮自己的 click 会 switch open/close）都收起；捕获阶段先于按钮 click。
+  document.addEventListener('pointerdown', function (ev) {
+    if (!queueSortMenuOpen) return;
+    var target = ev.target;
+    if (queueSortMenuEl && target && (target === queueSortMenuEl || (queueSortMenuEl.contains && queueSortMenuEl.contains(target)))) return;
+    var btn = document.getElementById('queue-sort-btn');
+    if (btn && target && (target === btn || (btn.contains && btn.contains(target)))) return;
+    closeQueueSortMenu(false);
+  }, true);
+  document.addEventListener('keydown', function (ev) {
+    if (!queueSortMenuOpen || !ev) return;
+    if (ev.key === 'Escape') {
+      if (ev.preventDefault) ev.preventDefault();
+      closeQueueSortMenu(true);
+    }
+  });
+  window.addEventListener('resize', function () {
+    if (queueSortMenuOpen) positionQueueSortMenu();
+  });
+  // 面板列表滚动/窗口滚动时菜单会与按钮脱节：捕获阶段收到滚动直接收起（按钮在 sticky 区不动）。
+  document.addEventListener('scroll', function (ev) {
+    if (!queueSortMenuOpen) return;
+    var t = ev.target;
+    if (queueSortMenuEl && t && (t === queueSortMenuEl || (queueSortMenuEl.contains && queueSortMenuEl.contains(t)))) return;
+    closeQueueSortMenu(false);
+  }, true);
+}
+function openQueueSortMenu(focusFirst) {
+  var menu = ensureQueueSortMenu();
+  if (!menu) return;
+  refreshQueueSortMenuLabels();
+  menu.hidden = false;
+  queueSortMenuOpen = true;
+  var btn = document.getElementById('queue-sort-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'true');
+  positionQueueSortMenu();
+  bindQueueSortMenuGlobalListeners();
+  if (focusFirst) {
+    var item = menu.querySelector('.queue-sort-item.active') || menu.querySelector('.queue-sort-item');
+    if (item && typeof item.focus === 'function') item.focus();
+  }
+}
+function toggleQueueSortMenu(ev) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (queueSortMenuOpen) closeQueueSortMenu(false);
+  else openQueueSortMenu(false);
+}
+// 选排序模式 -> sortQueueBy（它自己会刷新按钮与 toast，并落盘排序模式）；队列不足两首时 sortQueueBy
+// 提前返回，这里再同步一次按钮状态，不让按钮显示一个没生效的选项。
+function chooseQueueSortMode(mode) {
+  closeQueueSortMenu(false);
+  mode = normalizeQueueSortMode(mode);
   if (!mode || typeof sortQueueBy !== 'function') {
     updateQueueSortToolbarActive();
     return;
   }
   sortQueueBy(mode);
   updateQueueSortToolbarActive();
+}
+function updateQueueSortToolbarActive() {
+  var btn = document.getElementById('queue-sort-btn');
+  var label = document.getElementById('queue-sort-btn-label');
+  var mode = normalizeQueueSortMode(typeof queueSortMode === 'string' ? queueSortMode : '');
+  if (btn) {
+    btn.classList.toggle('active', !!mode);
+    if (!queueSortMenuOpen) btn.setAttribute('aria-expanded', 'false');
+  }
+  if (label) {
+    if (mode) {
+      label.setAttribute('data-i18n', 'queue_sort_' + mode);
+      label.textContent = queueSortModeText(mode);
+    } else {
+      label.setAttribute('data-i18n', 'queue_sort_label');
+      label.textContent = playlistPanelText('queue_sort_label', '排序');
+    }
+  }
+  refreshQueueSortMenuLabels();
 }
 function refreshQueueSummaryBar() {
   var bar = document.getElementById('queue-summary-bar');
@@ -718,10 +899,20 @@ function refreshQueueSummaryBar() {
   var next = document.getElementById('queue-summary-next');
   var eta = document.getElementById('queue-summary-eta');
   if (!meta || !next || !eta) return;
-  // 信息条现在挂在 #playlist-panel-tools 里（不再随 #queue-pane 一起切显隐），
-  // 所以切到歌单/播客页签时要自己收起来；refreshQueueSummaryBar 在 switchPlaylistTab 末尾会被调用。
-  var onQueueTab = (typeof queueViewTab === 'undefined' || queueViewTab === 'queue');
-  if (!Array.isArray(playQueue) || !playQueue.length || !onQueueTab) {
+  // 小结挂在 #playlist-panel-tools 里（不随 pane 切显隐），所以按当前页签自己换内容：
+  // 队列页签显示队列统计；歌单/播客页签显示对应列表的条目数。switchPlaylistTab 末尾会调用本函数，
+  // renderUserPlaylistsList / renderMyPodcastCollections 完成时也会调用。
+  var tab = (typeof queueViewTab === 'undefined') ? 'queue' : queueViewTab;
+  var onQueueTab = tab === 'queue';
+  var onPlaylistsTab = tab === 'playlists';
+  var onPodcastsTab = tab === 'podcasts';
+  if (!onQueueTab && !onPlaylistsTab && !onPodcastsTab) {
+    bar.style.display = 'none';
+    bar.setAttribute('aria-hidden', 'true');
+    scheduleQueueSummaryRefresh();
+    return;
+  }
+  if (onQueueTab && (!Array.isArray(playQueue) || !playQueue.length)) {
     bar.style.display = 'none';
     bar.setAttribute('aria-hidden', 'true');
     scheduleQueueSummaryRefresh();
@@ -729,6 +920,38 @@ function refreshQueueSummaryBar() {
   }
   bar.style.display = '';
   bar.removeAttribute('aria-hidden');
+  if (!onQueueTab) {
+    var count = 0;
+    var summaryKey = 'queue_summary_playlists';
+    var summaryFallback = '共 {count} 个歌单';
+    if (onPlaylistsTab) {
+      if (typeof playlistPanelBuildVirtualEntries === 'function') {
+        var cache = playlistPanelBuildVirtualEntries();
+        var entries = (cache && cache.entries) || [];
+        for (var ei = 0; ei < entries.length; ei++) {
+          if (entries[ei] && entries[ei].type === 'card') count += 1;
+        }
+      } else if (typeof userPlaylists !== 'undefined' && Array.isArray(userPlaylists)) {
+        count = userPlaylists.length;
+      }
+    } else {
+      summaryKey = 'queue_summary_podcasts';
+      summaryFallback = '共 {count} 个播客';
+      if (typeof myPodcastCollections !== 'undefined' && Array.isArray(myPodcastCollections)) {
+        count = myPodcastCollections.length;
+      }
+    }
+    meta.textContent = playlistPanelText(summaryKey, summaryFallback, { count: count });
+    meta.title = '';
+    next.textContent = '';
+    next.title = '';
+    next.style.display = 'none';
+    eta.textContent = '';
+    eta.title = '';
+    eta.style.display = 'none';
+    scheduleQueueSummaryRefresh();
+    return;
+  }
   var stats = queueSummaryStats();
   meta.textContent = playlistPanelText('queue_summary_meta', '共 {count} 首 · 总时长 {duration}', {
     count: stats.count,
@@ -792,6 +1015,9 @@ function bindQueueSummaryVisibilityObserver() {
       clearTimeout(queueSummaryTimerId);
       queueSummaryTimerId = 0;
     }
+    if (!isQueuePaneVisibleForSummary() && typeof closeQueueSortMenu === 'function') {
+      closeQueueSortMenu(false);
+    }
   });
   observer.observe(panel, { attributes: true, attributeFilter: ['class', 'style'] });
   observer.observe(pane, { attributes: true, attributeFilter: ['style', 'class'] });
@@ -804,6 +1030,13 @@ function ensureQueueExtrasUi() {
 }
 if (document.getElementById('queue-list')) ensureQueueExtrasUi();
 else document.addEventListener('DOMContentLoaded', ensureQueueExtrasUi);
+// 语言切换后：排序按钮上的模式名、菜单项、页签小结都要按新语言重画（其它静态文案由 i18n scan 负责）。
+if (typeof window !== 'undefined' && window.MineradioI18n && typeof window.MineradioI18n.onLanguageChange === 'function') {
+  window.MineradioI18n.onLanguageChange(function () {
+    updateQueueSortToolbarActive();
+    refreshQueueSummaryBar();
+  });
+}
 
 function renderQueuePanel(opts) {
   opts = opts || {};

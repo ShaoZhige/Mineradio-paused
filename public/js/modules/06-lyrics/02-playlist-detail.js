@@ -970,6 +970,8 @@ function renderUserPlaylistsList(opts) {
   opts = opts || {};
   var $pl = document.getElementById('pl-list');
   var seq = ++playlistRenderSeq;
+  // 歌单页签的小结（共 N 个歌单）跟着真实列表一起刷新：空列表/搜索无结果等提前返回也覆盖。
+  if (typeof refreshQueueSummaryBar === 'function') refreshQueueSummaryBar();
   if (!userPlaylists.length) {
     renderPlaylistProviderTabs(null);
     // 一条歌单都没有时，状态行可能正是「为什么没有」的答案（全部平台失败 / 登录过期），
@@ -1061,6 +1063,7 @@ function renderUserPlaylistsList(opts) {
   // 一路拉完，只为给一个过滤结果凑数。
   if (!playlistSearchQuery && typeof requestNextPlaylistCatalogPage === 'function' && end >= cache.entries.length - 8) requestNextPlaylistCatalogPage('panel-near-end');
   if (opts.animate && seq === playlistRenderSeq) animateVisiblePanelList($pl, '.pl-card', playlistPanelScrollEl());
+  if (typeof refreshQueueSummaryBar === 'function') refreshQueueSummaryBar();
 }
 // 播客的平台切换器和歌单是同一套胶囊行：列出所有已登录的平台，一次只渲染一个。
 // 但播客接口目前只有网易云提供，其余平台登录了也没有内容可拉——那就明说「暂无可用播客接口」，
@@ -1152,6 +1155,8 @@ function renderMyPodcastCollections(opts) {
   opts = opts || {};
   var $pod = document.getElementById('podcast-list');
   if (!$pod) return;
+  // 播客页签的小结（共 N 个播客）跟着真实列表一起刷新：未登录/无接口/空列表等提前返回也覆盖。
+  if (typeof refreshQueueSummaryBar === 'function') refreshQueueSummaryBar();
   var activeProvider = renderPodcastProviderTabs();
   if (!activeProvider) {
     $pod.innerHTML = playlistDetailText('pl_login_podcast_html');
@@ -1179,6 +1184,7 @@ function renderMyPodcastCollections(opts) {
       '</div>';
   }).join('');
   if (opts.animate) animateVisiblePanelList($pod, '.pl-card', playlistPanelScrollEl());
+  if (typeof refreshQueueSummaryBar === 'function') refreshQueueSummaryBar();
 }
 document.getElementById('pl-list').addEventListener('click', function (e) {
   var catalogRetry = e.target && e.target.closest ? e.target.closest('[data-pl-catalog-retry]') : null;
