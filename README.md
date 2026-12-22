@@ -3,7 +3,7 @@
 > 本仓库是 [XxHuberrr/Mineradio](https://github.com/XxHuberrr/Mineradio) 的**维护延续版本**。
 > 上游原作者已宣布项目长期停更（最后正式版 2.2.0），本仓库在沿用其界面与交互的前提下持续修缺陷、补平台接口。
 >
-> 当前版本 **4.2.0**。4.0.0 起为 **Tauri 2 + Rust** 实现（Rust 本地服务 + 系统 WebView2，前端零构建）。Electron 时代的源码归档在 `Electron` 分支，tag `v3.3.0-electron-final`。
+> 当前版本 **4.3.0**。4.0.0 起为 **Tauri 2 + Rust** 实现（Rust 本地服务 + 系统 WebView2，前端零构建）。Electron 时代的源码归档在 `Electron` 分支，tag `v3.3.0-electron-final`。
 
 **许可证**：整体 **GPL-3.0**；其中「流光」「商籁」两个歌词样式模块源自 **AGPL-3.0** 的 [Folia](https://github.com/chthollyphile/folia-major)，按 GPL-3.0 第 13 条组合分发，详见[版权与授权](#版权与授权)。
 
@@ -19,7 +19,7 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器：搜索播放、歌�
 | 蓝奏云（备用） | 需要提取码 `9izq` | [前往下载](https://wwars.lanzouq.com/b014xlh7gb) |
 | GitHub Releases | 版本说明、源码与安装包 | [查看 Releases](https://github.com/ShaoZhige/Mineradio-paused/releases) |
 
-当前版本：**4.2.0**。Release 里的正式安装包文件名是 `Mineradio-<版本>-Setup.exe`（例如 `Mineradio-4.2.0-Setup.exe`），由 NSIS 制作，当前用户安装，安装器首屏可选 7 种语言。Release 里附带的 `Mineradio-<版本>-SHA256SUMS.txt` 是安装包校验文件，`latest.yml` 是更新检查的备用清单，都不是安装包。
+当前版本：**4.3.0**。Release 里的正式安装包文件名是 `Mineradio-<版本>-Setup.exe`（例如 `Mineradio-4.3.0-Setup.exe`），由 NSIS 制作，当前用户安装，安装器首屏可选 7 种语言。Release 里附带的 `Mineradio-<版本>-SHA256SUMS.txt` 是安装包校验文件，`latest.yml` 是更新检查的备用清单，都不是安装包。
 
 ## 安装被拦截怎么办
 
