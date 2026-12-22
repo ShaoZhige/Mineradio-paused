@@ -1,16 +1,19 @@
-/* 队列增强（P0-3）：页签小结 + 精简动作行 + 排序按钮与毛玻璃菜单。
-   静态结构在 public/index.html 的 #playlist-panel-tools：
-     页签 → #queue-summary-bar（一行无框细字，随页签变：队列 / 歌单 / 播客）
-     → #queue-toolbar（清空 / 多选 / 导出 M3U + 排序按钮）→ #queue-search → #queue-list。
-   小结的内容/显隐由 06-lyrics/01-playlist-panel-shell.js 的 refreshQueueSummaryBar 按页签控制；
+/* 面板工具区（队列 / 我的歌单 / 我的播客三个页签版式一致）：
+     页签 → 动作行（队列 #queue-toolbar / 歌单 #pl-toolbar / 播客 #podcast-toolbar）
+     → 小结 #queue-summary-bar（一行无框细字，随页签变：队列 / 歌单 / 播客）
+     → 搜索框（#queue-search / #pl-search / #podcast-search）→ 列表。
+   静态结构在 public/index.html 的 #playlist-panel-tools：#queue-summary-bar 只此一份，
+   静态位于 #queue-toolbar 与 #queue-search 之间；切页签时由
+   06-lyrics/01-playlist-panel-shell.js 的 refreshQueueSummaryBar 把它移动到当前页签的搜索框之前
+   （即对应动作行之后），所以这里不用 CSS order。
    #queue-sort-menu 由脚本创建并挂到 body（面板 overflow:hidden 且子层禁用 backdrop-filter），
-   定位跟随 #queue-sort-btn。样式集中在这里，不写行内 style。 */
+   定位跟随 #queue-sort-btn；菜单的玻璃底与 #playlist-panel 同款，必须留在 body 下才不会被
+   #playlist-panel * 的 backdrop-filter:none 规则命中。样式集中在这里。 */
 
-/* ── 元信息：共 N 首 · 总时长 · 下一首 · 预计播完 —— 一条细字，不占卡片 ───────────── */
+/* ── 元信息：共 N 首 · 总时长 X（歌单：共 N 个歌单；播客：共 N 个播客）—— 一条细字，不占卡片 ── */
 .queue-summary-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
   margin: 0 2px 8px;
   min-height: 16px;
   font-size: 10.5px;
@@ -20,29 +23,13 @@
   white-space: nowrap
 }
 
-.queue-summary-meta,
-.queue-summary-eta {
+/* 只有一项：面板放不下就省略，完整数字由 title 提供。 */
+.queue-summary-meta {
   flex: 0 0 auto;
   max-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis
-}
-
-.queue-summary-meta {
-  color: rgba(255, 255, 255, .58)
-}
-
-/* 下一首占剩余宽度，放不下就省略（title 里有全文）。 */
-.queue-summary-next {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
   text-overflow: ellipsis;
-  color: rgba(255, 255, 255, .38)
-}
-
-.queue-summary-eta {
-  color: rgba(255, 255, 255, .44)
+  color: rgba(255, 255, 255, .58)
 }
 
 /* ── 动作组：清空 / 多选 / 导出 M3U / 导入 / 新建内置 / 刷新 ────────────────────── */
@@ -149,17 +136,19 @@
   opacity: .92
 }
 
-/* 排序菜单：挂在 body 下的毛玻璃浮层，样式与历史/EQ 浮层同一套（深底、细边、blur、下沉阴影）。 */
+/* 排序菜单：挂在 body 下的透明毛玻璃浮层，与左侧面板卡片 #playlist-panel 同一套玻璃
+   （rgba(12,12,18,.42) + blur 40px saturate 1.4 + 8% 白边），能透出背后的壁纸/内容。
+   底色变浅后把菜单文字和选中态比原来略提亮/加浓，浅色壁纸上仍然读得清。 */
 .queue-sort-menu {
   position: fixed;
   z-index: 1300;
   min-width: 132px;
   padding: 6px;
   border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, .09);
-  background: rgba(12, 12, 16, .88);
-  backdrop-filter: blur(calc(24px * var(--glass-blur-scale, 1))) saturate(1.12);
-  -webkit-backdrop-filter: blur(calc(24px * var(--glass-blur-scale, 1))) saturate(1.12);
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: rgba(12, 12, 18, .42);
+  backdrop-filter: blur(calc(40px * var(--glass-blur-scale, 1))) saturate(1.4);
+  -webkit-backdrop-filter: blur(calc(40px * var(--glass-blur-scale, 1))) saturate(1.4);
   box-shadow: 0 18px 44px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .07);
   display: flex;
   flex-direction: column;
@@ -186,19 +175,20 @@
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: rgba(255, 255, 255, .74);
+  color: rgba(255, 255, 255, .92);
   font-family: inherit;
   font-size: 11px;
   line-height: 1;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .32);
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
-  transition: color .14s, background .14s
+  transition: color .14s, background .14s, box-shadow .14s
 }
 
 .queue-sort-item:hover {
   color: #fff;
-  background: rgba(255, 255, 255, .07)
+  background: rgba(255, 255, 255, .12)
 }
 
 .queue-sort-item:focus-visible {
@@ -211,13 +201,14 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, .22);
+  background: rgba(255, 255, 255, .30);
   transition: background .14s, box-shadow .14s
 }
 
 .queue-sort-item.active {
   color: #eafffb;
-  background: rgba(0, 245, 212, .10)
+  background: rgba(0, 245, 212, .16);
+  box-shadow: inset 0 0 0 1px rgba(0, 245, 212, .18)
 }
 
 .queue-sort-item.active .queue-sort-dot {
@@ -231,12 +222,5 @@
   }
   .queue-sort-chevron {
     transition: none
-  }
-}
-
-/* ── 窄面板 ─────────────────────────────────────────────────────────────────── */
-@media (max-width: 360px) {
-  .queue-summary-bar {
-    gap: 6px
   }
 }

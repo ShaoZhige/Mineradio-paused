@@ -441,8 +441,13 @@ html:fullscreen body.desktop-shell #playlist-panel {
 }
 
 .qi-act button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   width: 24px;
   height: 24px;
+  padding: 0;
   border: none;
   border-radius: 5px;
   background: rgba(255, 255, 255, .06);
@@ -450,6 +455,13 @@ html:fullscreen body.desktop-shell #playlist-panel {
   cursor: pointer;
   font-size: 13px;
   line-height: 1
+}
+
+/* 图标统一按 flex 项居中：红心 .heart-svg 与清单/加号 svg 都是 display:block，
+   居中交给按钮，不依赖基线对齐（此前没有重置 padding，红心会偏左上）。 */
+.qi-act button svg {
+  display: block;
+  flex: 0 0 auto
 }
 
 .qi-act button:hover {
@@ -505,14 +517,16 @@ html:fullscreen body.desktop-shell #playlist-panel {
 }
 
 /* 工具条（队列 / 歌单 / 播客）：一条透明动作行，不再叠一层玻璃卡片。
-   动作行紧贴页签下方、搜索框上面；大块的排序控件已收进 #queue-toolbar 的下拉里。 */
+   动作行紧贴页签下方；三个页签统一是 动作行 → 小结（#queue-summary-bar）→ 搜索框 → 列表。
+   动作行只留 6px 下边距（紧贴它下面的小结，二者外边距折叠取大值），
+   小结自己带 8px 下边距隔开搜索框。大块的排序控件已收进 #queue-toolbar 的下拉里。 */
 .queue-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px 8px;
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   padding: 0 2px
 }
 
@@ -540,7 +554,7 @@ html:fullscreen body.desktop-shell #playlist-panel {
   max-width: 100%
 }
 
-/* ── 面板内搜索（队列 / 歌单） ─────────────────────────────────────────────
+/* ── 面板内搜索（队列 / 歌单 / 播客） ───────────────────────────────────────
    视觉沿用壁纸库那个搜索框，只是压矮到 30px：面板只有 302px，34px 的输入框
    会把「当前队列」页签的工具条挤到第二行。输入框独占一行，不吃工具条的宽度。 */
 .panel-search {

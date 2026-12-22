@@ -360,7 +360,7 @@
     var active = musicWidgetPushActive === true;
     if (btn.classList) btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-    btn.title = musicWidgetText('music_widget_entry_title', '桌面悬浮窗（时钟 + 封面 + 歌词 + 进度）');
+    btn.title = musicWidgetText('music_widget_entry_title', '桌面悬浮窗');
     btn.setAttribute('aria-label', musicWidgetText('music_widget_entry_aria', '桌面悬浮窗'));
   }
 
@@ -372,7 +372,7 @@
     btn.id = ENTRY_BTN_ID;
     btn.type = 'button';
     btn.className = 'ctrl-btn music-widget-btn';
-    btn.title = musicWidgetText('music_widget_entry_title', '桌面悬浮窗（时钟 + 封面 + 歌词 + 进度）');
+    btn.title = musicWidgetText('music_widget_entry_title', '桌面悬浮窗');
     btn.setAttribute('aria-label', musicWidgetText('music_widget_entry_aria', '桌面悬浮窗'));
     btn.setAttribute('aria-pressed', 'false');
     btn.innerHTML = ENTRY_ICON_SVG;

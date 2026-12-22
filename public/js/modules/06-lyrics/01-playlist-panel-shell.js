@@ -281,6 +281,16 @@ function switchPlaylistTab(tab, opts) {
   if (queueSearchRow) queueSearchRow.style.display = tab === 'queue' ? '' : 'none';
   var plSearchRow = document.getElementById('pl-search');
   if (plSearchRow) plSearchRow.style.display = tab === 'playlists' ? '' : 'none';
+  var podcastSearchRow = document.getElementById('podcast-search');
+  if (podcastSearchRow) podcastSearchRow.style.display = tab === 'podcasts' ? '' : 'none';
+  // 三个页签各有自己的搜索框（常驻 DOM，只是切显隐），切页签时把输入值与清除按钮的
+  // has-value 状态同步一次，避免隐藏期间被程序改过值后显隐/内容对不上。
+  var queueSearchInput = document.getElementById('queue-search-input');
+  if (queueSearchInput && typeof syncQueueSearchInputs === 'function') syncQueueSearchInputs(null, queueSearchInput.value);
+  var plSearchInput = document.getElementById('pl-search-input');
+  if (plSearchInput) togglePanelSearchClearState('pl-search', plSearchInput.value.trim());
+  var podcastSearchInput = document.getElementById('podcast-search-input');
+  if (podcastSearchInput && typeof syncPodcastSearchInputs === 'function') syncPodcastSearchInputs(null, podcastSearchInput.value);
   // 平台切换器只属于「我的歌单」页签：它挂在 sticky 区里，不会被上面那几行 display 一起切掉，
   // 所以离开这个页签时要自己收起来。
   // The provider switcher belongs to the playlists tab; it sits in the sticky block, which the
@@ -543,6 +553,7 @@ else if (typeof window.__mineradioDefer === 'function') window.__mineradioDefer(
 // data-queue-index 的也是真实下标，播放 / 删除 / 拖动排序全部照旧。
 var queueSearchQuery = '';
 var playlistSearchQuery = '';
+var podcastSearchQuery = '';
 
 function normalizePanelSearch(value) {
   return String(value == null ? '' : value).trim().toLowerCase();
@@ -608,12 +619,35 @@ function setPlaylistSearch(value, sourceEl) {
   if (typeof renderUserPlaylistsList === 'function') renderUserPlaylistsList({ animate: false });
 }
 
+// 播客搜索只有一个输入框，沿用队列那套「输入框常驻 + 清除按钮 has-value」的同步方式。
+function syncPodcastSearchInputs(sourceEl, rawValue) {
+  var nodes = document.querySelectorAll('[data-podcast-search]');
+  for (var i = 0; i < nodes.length; i++) {
+    if (nodes[i] === sourceEl) continue;
+    if (nodes[i].value !== rawValue) nodes[i].value = rawValue;
+  }
+  togglePanelSearchClearState('podcast-search', rawValue.trim());
+}
+
+function setPodcastSearch(value, sourceEl) {
+  var raw = String(value == null ? '' : value);
+  var next = normalizePanelSearch(raw);
+  syncPodcastSearchInputs(sourceEl, raw);
+  if (next === podcastSearchQuery) return;
+  podcastSearchQuery = next;
+  var scroller = playlistPanelScrollEl();
+  if (scroller) scroller.scrollTop = 0;
+  // 只重画本地列表，不重新请求：过滤发生在 renderMyPodcastCollections 内。
+  if (typeof renderMyPodcastCollections === 'function') renderMyPodcastCollections({ animate: false });
+}
+
 // ============================================================
 //  队列增强（P0-3）：页签小结 / 排序菜单 / 播放时刷新
 // ============================================================
-// 页签小结与排序按钮是静态 HTML（#playlist-panel-tools 内，动作行在搜索上方）：
-// 小结按 queueViewTab 切内容（队列：共 N 首 · 总时长 · 下一首 · 预计播完；歌单：共 N 个歌单；
-// 播客：共 N 个播客）；排序按钮点开的是挂到 body 的毛玻璃菜单 #queue-sort-menu
+// 页签小结与排序按钮是静态 HTML（#playlist-panel-tools 内，顺序为 动作行 → 小结 → 搜索框 → 列表）：
+// 小结只保留一段 meta 细字，按 queueViewTab 切内容（队列：共 N 首 · 总时长；歌单：共 N 个歌单；
+// 播客：共 N 个播客），并由 refreshQueueSummaryBar() 挪到当前页签的动作行与搜索框之间；
+// 排序按钮点开的是挂到 body 的毛玻璃菜单 #queue-sort-menu
 // （标题 / 歌手 / 时长 / 随机；随机即打乱当前队列），选中后走 sortQueueBy。
 // 样式在 public/css/queue-extras.css。
 var QUEUE_SUMMARY_REFRESH_MS = 10000;
@@ -640,12 +674,6 @@ function queueSummaryFormatDuration(ms) {
   }
   return playlistPanelText('queue_summary_duration_m', '{m} 分钟', { m: m });
 }
-function queueSummaryFormatClock(ms) {
-  var d = new Date(Date.now() + Math.max(0, Number(ms) || 0));
-  var hh = String(d.getHours());
-  var mm = String(d.getMinutes());
-  return (hh.length < 2 ? '0' + hh : hh) + ':' + (mm.length < 2 ? '0' + mm : mm);
-}
 function queueSummaryStats() {
   var stats = { totalMs: 0, known: 0, count: Array.isArray(playQueue) ? playQueue.length : 0 };
   if (!Array.isArray(playQueue)) return stats;
@@ -657,33 +685,6 @@ function queueSummaryStats() {
     }
   }
   return stats;
-}
-function queueNextSongSummary() {
-  if (!Array.isArray(playQueue) || currentIdx < 0 || currentIdx + 1 >= playQueue.length) return null;
-  var song = playQueue[currentIdx + 1];
-  if (!song) return null;
-  var name = String(song.name == null ? '' : song.name).trim() || playlistPanelText('queue_summary_untitled', '未知歌曲');
-  var artist = String(song.artist == null ? '' : song.artist).trim();
-  return { name: name, artist: artist, text: name + (artist ? ' - ' + artist : '') };
-}
-// 预计播完 = 现在 + 当前曲剩余 + 后续各曲时长。当前曲时长未知时退回用 audio.duration 估。
-function queueEstimateRemainingMs() {
-  if (!Array.isArray(playQueue) || currentIdx < 0 || currentIdx >= playQueue.length) return -1;
-  if (typeof audio === 'undefined' || !audio) return -1;
-  var elapsed = Number(audio.currentTime);
-  if (!isFinite(elapsed) || elapsed < 0) return -1;
-  var curMs = typeof queueSortDurationMs === 'function' ? queueSortDurationMs(playQueue[currentIdx]) : 0;
-  var remaining = -1;
-  if (curMs > 0) {
-    remaining = curMs - elapsed * 1000;
-  } else if (isFinite(audio.duration) && audio.duration > 0) {
-    remaining = (audio.duration - elapsed) * 1000;
-  }
-  if (!(remaining >= 0)) return -1;
-  for (var i = currentIdx + 1; i < playQueue.length; i++) {
-    remaining += typeof queueSortDurationMs === 'function' ? queueSortDurationMs(playQueue[i]) : 0;
-  }
-  return Math.max(0, remaining);
 }
 function isQueuePaneVisibleForSummary() {
   var panel = document.getElementById('playlist-panel');
@@ -896,11 +897,11 @@ function refreshQueueSummaryBar() {
   var bar = document.getElementById('queue-summary-bar');
   if (!bar) return;
   var meta = document.getElementById('queue-summary-meta');
-  var next = document.getElementById('queue-summary-next');
-  var eta = document.getElementById('queue-summary-eta');
-  if (!meta || !next || !eta) return;
-  // 小结挂在 #playlist-panel-tools 里（不随 pane 切显隐），所以按当前页签自己换内容：
-  // 队列页签显示队列统计；歌单/播客页签显示对应列表的条目数。switchPlaylistTab 末尾会调用本函数，
+  if (!meta) return;
+  // 小结挂在 #playlist-panel-tools 里（不随 pane 切显隐），所以按当前页签自己换内容并换位置：
+  // 队列页签显示队列统计；歌单/播客页签显示对应列表的总数（不随搜索过滤变化）。
+  // 位置统一是「动作行 → 小结 → 搜索框 → 列表」：把共享的 #queue-summary-bar 插到当前页签
+  // 搜索框之前，也就是对应动作行之后。switchPlaylistTab 末尾会调用本函数，
   // renderUserPlaylistsList / renderMyPodcastCollections 完成时也会调用。
   var tab = (typeof queueViewTab === 'undefined') ? 'queue' : queueViewTab;
   var onQueueTab = tab === 'queue';
@@ -911,6 +912,14 @@ function refreshQueueSummaryBar() {
     bar.setAttribute('aria-hidden', 'true');
     scheduleQueueSummaryRefresh();
     return;
+  }
+  var summarySearchRow = document.getElementById(
+    onQueueTab ? 'queue-search' : (onPlaylistsTab ? 'pl-search' : 'podcast-search')
+  );
+  if (summarySearchRow && summarySearchRow.parentNode) {
+    if (bar.parentNode !== summarySearchRow.parentNode || bar.nextElementSibling !== summarySearchRow) {
+      summarySearchRow.parentNode.insertBefore(bar, summarySearchRow);
+    }
   }
   if (onQueueTab && (!Array.isArray(playQueue) || !playQueue.length)) {
     bar.style.display = 'none';
@@ -925,7 +934,13 @@ function refreshQueueSummaryBar() {
     var summaryKey = 'queue_summary_playlists';
     var summaryFallback = '共 {count} 个歌单';
     if (onPlaylistsTab) {
-      if (typeof playlistPanelBuildVirtualEntries === 'function') {
+      // 总数取当前平台桶里的全部歌单（与列表同口径，但不吃搜索过滤）。
+      if (typeof playlistPanelProviderBuckets === 'function' && typeof resolvePlaylistPanelActiveProvider === 'function') {
+        var buckets = playlistPanelProviderBuckets();
+        var available = typeof playlistPanelAvailableProviders === 'function' ? playlistPanelAvailableProviders(buckets) : [];
+        var activeProvider = resolvePlaylistPanelActiveProvider(buckets, available);
+        count = (buckets[activeProvider] || []).length;
+      } else if (typeof playlistPanelBuildVirtualEntries === 'function') {
         var cache = playlistPanelBuildVirtualEntries();
         var entries = (cache && cache.entries) || [];
         for (var ei = 0; ei < entries.length; ei++) {
@@ -943,12 +958,6 @@ function refreshQueueSummaryBar() {
     }
     meta.textContent = playlistPanelText(summaryKey, summaryFallback, { count: count });
     meta.title = '';
-    next.textContent = '';
-    next.title = '';
-    next.style.display = 'none';
-    eta.textContent = '';
-    eta.title = '';
-    eta.style.display = 'none';
     scheduleQueueSummaryRefresh();
     return;
   }
@@ -960,27 +969,6 @@ function refreshQueueSummaryBar() {
   meta.title = stats.known < stats.count
     ? playlistPanelText('queue_summary_meta_partial_title', '已计入 {known} 首的已知时长，其余按 0 计', { known: stats.known })
     : playlistPanelText('queue_summary_meta_title', '队列歌曲总时长');
-  var nextInfo = queueNextSongSummary();
-  if (nextInfo) {
-    var nextText = playlistPanelText('queue_summary_next', '下一首：{song}', { song: nextInfo.text });
-    next.textContent = nextText;
-    next.title = nextText;
-    next.style.display = '';
-  } else {
-    next.textContent = '';
-    next.title = '';
-    next.style.display = 'none';
-  }
-  var remaining = queueEstimateRemainingMs();
-  if (remaining >= 0) {
-    eta.textContent = playlistPanelText('queue_summary_eta', '预计 {time} 播完', { time: queueSummaryFormatClock(remaining) });
-    eta.title = playlistPanelText('queue_summary_eta_title', '按当前曲剩余与后续歌曲时长估算');
-    eta.style.display = '';
-  } else {
-    eta.textContent = '';
-    eta.title = '';
-    eta.style.display = 'none';
-  }
   scheduleQueueSummaryRefresh();
 }
 function queueSummaryOnPlaybackEvent() {

@@ -1175,6 +1175,21 @@ function renderMyPodcastCollections(opts) {
     $pod.innerHTML = playlistDetailText('pl_no_podcast_html');
     return;
   }
+  // 播客搜索只过滤显示，不改 myPodcastCollections：清空关键词即恢复完整列表，
+  // 小结「共 N 个播客」仍按未过滤的总数显示。
+  if (podcastSearchQuery) {
+    items = items.filter(function (pc) {
+      return panelSearchHit(pc && pc.title, podcastSearchQuery)
+        || panelSearchHit(pc && pc.sub, podcastSearchQuery);
+    });
+    if (!items.length) {
+      $pod.innerHTML = playlistDetailText(
+        'pl_search_no_podcast_html',
+        '<div style="text-align:center;padding:24px 0;color:rgba(255,255,255,.32);font-size:11.5px">没有匹配的播客</div>'
+      );
+      return;
+    }
+  }
   $pod.innerHTML = items.map(function (pc) {
     var thumb = pc.cover ? coverUrlWithSize(pc.cover, 88) : '';
     var imgTag = thumb ? '<img src="' + thumb + '" alt="" loading="lazy" decoding="async" onerror="this.style.opacity=0.2">' : '<div style="width:44px;height:44px;border-radius:8px;background:rgba(0,245,212,.07);flex-shrink:0"></div>';

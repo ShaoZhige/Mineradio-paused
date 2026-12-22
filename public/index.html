@@ -1308,18 +1308,12 @@
         </div>
       </div>
       <!-- 三个页签的工具条统一放在滚动区外面：列表只负责滚行，行到顶会被滚动框的直边裁断。
-           显隐跟着页签走。版式：页签 → 一行无框小结（队列/歌单/播客各说各的）→ 精简动作行
-           （清空/多选/排序 或 导入/新建/刷新 或 刷新）→ 搜索框 → 列表。整个面板只有最外层
+           显隐跟着页签走。三个页签版式一致：页签 → 精简动作行（队列：清空/多选/导出 M3U/排序；
+           歌单：导入/+ 新建内置/刷新/历史；播客：刷新）→ 一行无框小结（队列：共 N 首 · 总时长；
+           歌单：共 N 个歌单；播客：共 N 个播客）→ 搜索框 → 列表。整个面板只有最外层
            #playlist-panel 一张毛玻璃卡片，页签、小结、动作行、搜索框都直接排在卡片里，
            不再各自套玻璃底和边框。 -->
       <div id="playlist-panel-tools">
-        <!-- 页签小结：一行细字，随当前页签变化（队列：共 N 首 · 总时长 · 下一首 · 预计播完；
-             歌单：共 N 个歌单；播客：共 N 个播客）。不占卡片、不换行盒子。 -->
-        <div id="queue-summary-bar" class="queue-summary-bar">
-          <span id="queue-summary-meta" class="queue-summary-meta"></span>
-          <span id="queue-summary-next" class="queue-summary-next"></span>
-          <span id="queue-summary-eta" class="queue-summary-eta"></span>
-        </div>
         <!-- 队列动作行：只留 清空 / 多选 / 导出 M3U（多选与导出由脚本注入）+ 排序按钮。
              排序点开是挂到 body 的毛玻璃菜单（标题/歌手/时长/随机，随机即打乱队列）。
              模式切换交给底栏播放模式按钮；点击排序不会触发重排。 -->
@@ -1338,7 +1332,14 @@
             </svg>
           </button>
         </div>
-        <!-- 两个页签各一个过滤框：队列搜歌名/歌手/专辑，歌单搜歌单名。搜索放在动作行之后、紧贴列表。 -->
+        <!-- 页签小结：一行细字，随当前页签变化（队列：共 N 首 · 总时长；歌单：共 N 个歌单；
+             播客：共 N 个播客）。全面板只此一份，静态放在 #queue-toolbar 与 #queue-search 之间；
+             切页签时由脚本把它移动到当前页签的搜索框之前（即对应动作行之后）。不占卡片、不换行盒子。 -->
+        <div id="queue-summary-bar" class="queue-summary-bar">
+          <span id="queue-summary-meta" class="queue-summary-meta"></span>
+        </div>
+        <!-- 三个页签各一个过滤框（同款 .panel-search）：队列搜歌名/歌手/专辑，歌单搜歌单名，
+             播客搜播客名。统一排在「动作行 → 小结」之后、紧贴列表。 -->
         <div id="queue-search" class="panel-search">
           <input id="queue-search-input" type="search" autocomplete="off" spellcheck="false"
             data-queue-search="1" oninput="setQueueSearch(this.value, this)"
@@ -1363,10 +1364,19 @@
           <button class="panel-search-clear" type="button" onclick="setPlaylistSearch('')"
             title="清除" aria-label="清除" data-i18n-title="btn_clear" data-i18n="btn_clear" data-i18n-attr="aria-label">×</button>
         </div>
+        <!-- 我的播客：刷新动作行 + 搜索框，结构、显隐方式与歌单页签一致。 -->
         <div id="podcast-toolbar" class="queue-toolbar" style="display:none">
           <div class="queue-actions">
             <button type="button" class="queue-action-btn" onclick="refreshUserPlaylists(true)" data-i18n="btn_refresh">刷新</button>
           </div>
+        </div>
+        <div id="podcast-search" class="panel-search" style="display:none">
+          <input id="podcast-search-input" type="search" autocomplete="off" spellcheck="false"
+            data-podcast-search="1" oninput="setPodcastSearch(this.value, this)"
+            placeholder="搜索播客" data-i18n-placeholder="pl_search_podcasts"
+            aria-label="搜索播客" data-i18n="pl_search_podcasts" data-i18n-attr="aria-label">
+          <button class="panel-search-clear" type="button" onclick="setPodcastSearch('')"
+            title="清除" aria-label="清除" data-i18n-title="btn_clear" data-i18n="btn_clear" data-i18n-attr="aria-label">×</button>
         </div>
       </div>
       <!-- 列表区单独滚动：头部卡片固定不动，行只在下面的滚动框里走，不会钻到卡片里。 -->
