@@ -386,6 +386,119 @@ fn load_saved_bounds() -> Option<SavedBounds> {
 static SAVE_GEN: AtomicU64 = AtomicU64::new(0);
 static SAVE_SCHEDULED: AtomicBool = AtomicBool::new(false);
 
+// ===========================================================================
+// 钉住（鼠标穿透）：只在图钉/关闭按钮的物理矩形内恢复交互
+// ===========================================================================
+
+/// 悬浮窗页传来的按钮矩形（物理像素，相对窗口内容区左上角）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PinRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl PinRect {
+    fn from_json(value: &Value) -> Option<Self> {
+        let number = |key: &str| value.get(key).and_then(Value::as_f64);
+        let (x, y, width, height) = (number("x")?, number("y")?, number("w")?, number("h")?);
+        if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
+            return None;
+        }
+        // 按钮不可能有 4000px 大；明显坏数据直接丢弃，别让命中区覆盖整窗。
+        if x.abs() > 4000.0 || y.abs() > 4000.0 || width <= 0.0 || height <= 0.0 {
+            return None;
+        }
+        if width > 4000.0 || height > 4000.0 {
+            return None;
+        }
+        Some(Self {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+}
+
+fn parse_pin_rects(rects: Option<&[Value]>) -> Vec<PinRect> {
+    rects
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(PinRect::from_json)
+        .take(8)
+        .collect()
+}
+
+fn pin_hit(rects: &[PinRect], window_x: f64, window_y: f64, cursor_x: f64, cursor_y: f64) -> bool {
+    rects.iter().any(|rect| {
+        let left = window_x + rect.x;
+        let top = window_y + rect.y;
+        cursor_x >= left
+            && cursor_x <= left + rect.width
+            && cursor_y >= top
+            && cursor_y <= top + rect.height
+    })
+}
+
+static PIN_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// 取消当前轮询（任何关闭/取消钉住/重开都会调用）。旧线程看到代数变化后自行退出。
+fn cancel_pin_watch() {
+    PIN_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+fn set_payload_pinned(pinned: bool) {
+    with_store(|state| {
+        if !state.payload.is_object() {
+            state.payload = Value::Object(Map::new());
+        }
+        if let Some(map) = state.payload.as_object_mut() {
+            map.insert("pinned".to_string(), Value::Bool(pinned));
+        }
+    });
+}
+
+/// 钉住后立即把窗口设为鼠标穿透，然后每 30ms 看一次光标是否落在按钮上。
+/// 在按钮上时暂时恢复交互；离开后再次穿透。窗口销毁/取消钉住会换代退出。
+fn start_pin_watch(window: WebviewWindow, rects: Vec<PinRect>) {
+    let generation = PIN_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+    let _ = window.set_ignore_cursor_events(true);
+    std::thread::spawn(move || {
+        let mut ignoring = true;
+        loop {
+            if PIN_GEN.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            let (Ok(position), Ok(cursor)) = (window.outer_position(), window.cursor_position())
+            else {
+                break;
+            };
+            let over = pin_hit(
+                &rects,
+                f64::from(position.x),
+                f64::from(position.y),
+                cursor.x,
+                cursor.y,
+            );
+            let next_ignore = !over;
+            if next_ignore != ignoring {
+                if window.set_ignore_cursor_events(next_ignore).is_err() {
+                    break;
+                }
+                ignoring = next_ignore;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        // 因窗口失效/API 失败退出时恢复可交互；若是被 unpin/close 换代，则交给调用方
+        // （避免旧线程把新一轮钉住刚设好的穿透状态覆盖掉）。
+        if PIN_GEN.load(Ordering::SeqCst) == generation {
+            let _ = window.set_ignore_cursor_events(false);
+        }
+    });
+}
+
 /// 记下位置并安排一次防抖落盘（350ms 内的多次 Moved 合并成一次写文件）。
 fn remember_bounds(bounds: SavedBounds) {
     with_store(|state| state.bounds = Some(bounds));
@@ -668,6 +781,12 @@ fn build_widget_window(app: &AppHandle, generation: u64) -> Result<WebviewWindow
             flush_bounds();
         }
         tauri::WindowEvent::Destroyed => {
+            // 只处理当前这一轮；旧窗口迟到的 Destroyed 不能停掉新一轮的钉住轮询。
+            let current = with_store(|state| state.generation == generation);
+            if current {
+                cancel_pin_watch();
+                set_payload_pinned(false);
+            }
             announce_closed_for(generation);
         }
         _ => {}
@@ -687,6 +806,9 @@ fn close_widget(app: &AppHandle, window: Option<WebviewWindow>) {
     let Some(window) = window else {
         return;
     };
+    cancel_pin_watch();
+    set_payload_pinned(false);
+    let _ = window.set_ignore_cursor_events(false);
     if let Some(bounds) = capture_bounds(&window) {
         with_store(|state| state.bounds = Some(bounds));
     }
@@ -706,6 +828,9 @@ pub fn close_on_main_window_closed(app: &AppHandle) {
     let Some(window) = app.get_webview_window(MUSIC_WIDGET_LABEL) else {
         return;
     };
+    cancel_pin_watch();
+    set_payload_pinned(false);
+    let _ = window.set_ignore_cursor_events(false);
     if let Some(bounds) = capture_bounds(&window) {
         with_store(|state| state.bounds = Some(bounds));
     }
@@ -714,6 +839,7 @@ pub fn close_on_main_window_closed(app: &AppHandle) {
 }
 
 fn open_widget(app: &AppHandle, payload: Option<Value>) -> Result<(), String> {
+    cancel_pin_watch();
     let generation = with_store(|state| {
         if let Some(patch) = payload.as_ref().filter(|value| value.is_object()) {
             merge_payload(&mut state.payload, patch);
@@ -723,6 +849,8 @@ fn open_widget(app: &AppHandle, payload: Option<Value>) -> Result<(), String> {
         }
         if let Some(map) = state.payload.as_object_mut() {
             map.insert("enabled".to_string(), Value::Bool(true));
+            // 每次重新打开都从「未钉住」开始；上一轮的钉住状态不跨开窗保留。
+            map.insert("pinned".to_string(), Value::Bool(false));
         }
         // 新一轮开启：上一轮留下的事件（尤其是 closed）全部作废。
         state.events.clear();
@@ -893,6 +1021,33 @@ pub fn music_widget_start_dragging(window: WebviewWindow) -> Value {
             "detail": error.to_string(),
         }),
     }
+}
+
+/// 悬浮窗钉住/取消钉住。`rects` 是页面算好的物理按钮矩形（x/y/w/h，相对窗口）。
+/// 钉住后整窗鼠标穿透，Rust 侧轮询光标并只在按钮内临时恢复交互。
+#[tauri::command]
+pub fn music_widget_set_pinned(
+    window: WebviewWindow,
+    pinned: Option<bool>,
+    rects: Option<Vec<Value>>,
+) -> Value {
+    if window.label() != MUSIC_WIDGET_LABEL {
+        return forbidden();
+    }
+    let pinned = pinned.unwrap_or(false);
+    if !pinned {
+        cancel_pin_watch();
+        set_payload_pinned(false);
+        let _ = window.set_ignore_cursor_events(false);
+        return json!({ "ok": true, "pinned": false });
+    }
+    let rects = parse_pin_rects(rects.as_deref());
+    if rects.is_empty() {
+        return json!({ "ok": false, "error": "MUSIC_WIDGET_PIN_RECTS_EMPTY" });
+    }
+    set_payload_pinned(true);
+    start_pin_watch(window, rects);
+    json!({ "ok": true, "pinned": true })
 }
 
 // ===========================================================================
@@ -1137,5 +1292,20 @@ mod tests {
         let mut fresh = Value::Null;
         merge_payload(&mut fresh, &json!({ "a": 1 }));
         assert_eq!(fresh, json!({ "a": 1 }));
+    }
+
+    #[test]
+    fn pin_rects_hit_only_inside_buttons() {
+        let rects = parse_pin_rects(Some(&[
+            json!({ "x": 284, "y": 12, "w": 26, "h": 26 }),
+            json!({ "x": "bad", "y": 0, "w": 10, "h": 10 }),
+            json!({ "x": 0, "y": 0, "w": -1, "h": 10 }),
+        ]));
+        assert_eq!(rects.len(), 1);
+        // 窗口在 (900,150)：图钉中心应命中，左侧时钟区不应命中。
+        assert!(pin_hit(&rects, 900.0, 150.0, 900.0 + 297.0, 150.0 + 25.0));
+        assert!(!pin_hit(&rects, 900.0, 150.0, 900.0 + 120.0, 150.0 + 40.0));
+        // 关掉钉住时没有矩形，任何点都不命中。
+        assert!(!pin_hit(&[], 900.0, 150.0, 900.0 + 297.0, 150.0 + 25.0));
     }
 }

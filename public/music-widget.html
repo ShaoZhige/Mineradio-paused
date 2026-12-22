@@ -7,72 +7,93 @@
   <title>Mineradio 桌面小组件</title>
   <style>
     :root{
-      --mw-text:#f2f8ff;
-      --mw-sub:rgba(226,244,255,.60);
+      --mw-text:#f8fbff;
+      --mw-sub:rgba(242,248,255,.76);
       --mw-accent:#00f5d4;
       --mw-accent-soft:#9cffdf;
       --mw-accent-rgb:0,245,212;
       --mw-soft-rgb:156,255,223;
-      --mw-border:rgba(156,255,223,.22);
-      --mw-glow:rgba(0,245,212,.30);
+      --mw-border:rgba(255,255,255,.30);
+      --mw-glow:rgba(0,245,212,.24);
       --mw-font:Inter,"Noto Sans SC","PingFang SC","Microsoft YaHei",Arial,sans-serif;
     }
     html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent !important;-webkit-user-select:none;user-select:none}
     body{opacity:0;transition:opacity .22s ease}
     body.show{opacity:1}
     #widget{
-      position:absolute;inset:5px;
+      position:absolute;inset:0;
       display:flex;flex-direction:column;
-      padding:12px 14px 10px;
-      border-radius:16px;
-      background:linear-gradient(160deg,rgba(16,22,32,.93),rgba(7,10,17,.89));
+      padding:12px 16px 11px;
+      border-radius:20px;
+      background:
+        radial-gradient(120% 140% at 12% -8%,rgba(255,255,255,.20),rgba(255,255,255,0) 46%),
+        linear-gradient(145deg,rgba(88,95,104,.44) 0%,rgba(52,58,66,.44) 48%,rgba(24,28,34,.56) 100%);
       border:1px solid var(--mw-border);
-      box-shadow:0 0 0 1px rgba(0,0,0,.30),0 8px 30px rgba(0,0,0,.46),0 0 24px var(--mw-glow);
+      box-shadow:
+        inset 0 1px 0 rgba(255,255,255,.38),
+        inset 0 -18px 36px rgba(0,0,0,.14),
+        inset 0 0 0 1px rgba(255,255,255,.04);
       color:var(--mw-text);
       font-family:var(--mw-font);
+      text-shadow:0 1px 2px rgba(0,0,0,.55),0 2px 10px rgba(0,0,0,.36);
       contain:layout style;
+      overflow:hidden;
     }
-    .mw-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:9px}
+    #widget::before{
+      content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+      background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,0) 38%);
+    }
+    .mw-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:9px}
+    .mw-clock{min-width:0}
     #clock{
-      font-size:33px;font-weight:900;line-height:1;
-      letter-spacing:1px;font-variant-numeric:tabular-nums;
-      text-shadow:0 0 14px var(--mw-glow);
+      font-size:29px;font-weight:800;line-height:1;
+      letter-spacing:.8px;font-variant-numeric:tabular-nums;
+      text-shadow:0 2px 10px rgba(0,0,0,.25);
     }
-    #date{font-size:10.5px;font-weight:600;color:var(--mw-sub);margin-top:4px;letter-spacing:.4px}
-    .mw-close{
+    #date{font-size:10.5px;font-weight:600;color:var(--mw-sub);margin-top:4px;letter-spacing:.35px}
+    .mw-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto;margin-top:-1px}
+    .mw-close,.mw-pin{
       display:flex;align-items:center;justify-content:center;
-      width:24px;height:24px;flex:0 0 auto;
-      margin:-2px -2px 0 0;
-      border:1px solid rgba(255,255,255,.10);
+      width:26px;height:26px;flex:0 0 auto;
+      margin:0;padding:0;
+      border:1px solid rgba(255,255,255,.22);
       border-radius:9px;
-      background:rgba(255,255,255,.045);
-      color:rgba(255,255,255,.72);
+      background:rgba(255,255,255,.10);
+      color:rgba(255,255,255,.82);
       font:700 15px/1 var(--mw-font);
       cursor:pointer;
-      transition:background .16s ease,color .16s ease,border-color .16s ease;
+      transition:background .16s ease,color .16s ease,border-color .16s ease,box-shadow .16s ease;
     }
-    .mw-close:hover{background:rgba(255,255,255,.10);color:#fff;border-color:rgba(255,255,255,.20)}
+    .mw-close:hover,.mw-pin:hover{background:rgba(255,255,255,.20);color:#fff;border-color:rgba(255,255,255,.38)}
+    .mw-pin svg{display:block;width:13px;height:13px}
+    .mw-pin[aria-pressed="true"]{
+      background:rgba(var(--mw-accent-rgb),.22);
+      border-color:rgba(var(--mw-accent-rgb),.55);
+      color:#fff;
+      box-shadow:0 0 14px rgba(var(--mw-accent-rgb),.20),inset 0 1px 0 rgba(255,255,255,.28);
+    }
     .mw-body{display:flex;gap:12px;align-items:center;min-height:0}
     #cover{
-      width:62px;height:62px;flex:0 0 auto;
-      border-radius:12px;object-fit:cover;
-      background:rgba(255,255,255,.06);
-      box-shadow:0 0 14px rgba(0,0,0,.38);
+      width:58px;height:58px;flex:0 0 auto;
+      border-radius:14px;object-fit:cover;
+      background:rgba(255,255,255,.10);
+      border:1px solid rgba(255,255,255,.22);
+      box-shadow:0 5px 16px rgba(26,36,48,.22);
     }
     .mw-info{flex:1;min-width:0}
     #title{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     #artist{font-size:11px;font-weight:560;color:var(--mw-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
     #lyric{
-      margin-top:8px;
-      font-size:12.5px;font-weight:600;
+      margin-top:7px;
+      font-size:12px;font-weight:600;
       color:var(--mw-accent);
       white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
       text-shadow:0 0 10px rgba(var(--mw-accent-rgb),.22);
     }
-    .mw-progress{margin-top:auto;padding-top:11px}
+    .mw-progress{margin-top:auto;padding-top:7px}
     .mw-track{
-      position:relative;height:5px;border-radius:999px;
-      background:rgba(255,255,255,.12);
+      position:relative;height:4px;border-radius:999px;
+      background:rgba(255,255,255,.24);
       cursor:pointer;
       touch-action:none;
     }
@@ -82,30 +103,40 @@
       background:linear-gradient(90deg,var(--mw-accent),var(--mw-accent-soft));
       box-shadow:0 0 10px var(--mw-glow);
     }
-    .mw-times{display:flex;justify-content:space-between;margin-top:5px;font-size:9.5px;font-weight:600;color:var(--mw-sub);font-variant-numeric:tabular-nums}
-    .mw-controls{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:9px}
+    .mw-times{display:flex;justify-content:space-between;margin-top:4px;font-size:9.5px;font-weight:600;color:var(--mw-sub);font-variant-numeric:tabular-nums}
+    .mw-controls{display:flex;align-items:center;justify-content:center;gap:16px;margin-top:8px}
     .mw-ctl{
       width:30px;height:30px;border-radius:50%;
       display:flex;align-items:center;justify-content:center;
       padding:0;
-      background:rgba(255,255,255,.06);
-      border:1px solid rgba(255,255,255,.12);
-      color:rgba(255,255,255,.78);
+      background:rgba(255,255,255,.11);
+      border:1px solid rgba(255,255,255,.22);
+      color:rgba(255,255,255,.90);
       cursor:pointer;
       transition:background .16s ease,color .16s ease,border-color .16s ease;
     }
-    .mw-ctl:hover{background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.22)}
+    .mw-ctl:hover{background:rgba(255,255,255,.22);color:#fff;border-color:rgba(255,255,255,.38)}
     .mw-ctl svg{display:block}
+    body.pinned .mw-body,body.pinned .mw-progress,body.pinned .mw-controls{pointer-events:none}
+    body.pinned .mw-track,body.pinned .mw-ctl{cursor:default}
   </style>
 </head>
 <body>
   <div id="widget">
     <div class="mw-head">
-      <div>
+      <div class="mw-clock">
         <div id="clock">--:--:--</div>
         <div id="date"></div>
       </div>
-      <button id="closeBtn" class="mw-close" type="button" title="关闭桌面小组件" aria-label="关闭桌面小组件">×</button>
+      <div class="mw-actions">
+        <button id="pinBtn" class="mw-pin" type="button" title="钉住桌面小组件" aria-label="钉住桌面小组件" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 17v5"/>
+            <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>
+          </svg>
+        </button>
+        <button id="closeBtn" class="mw-close" type="button" title="关闭桌面小组件" aria-label="关闭桌面小组件">×</button>
+      </div>
     </div>
     <div class="mw-body">
       <img id="cover" alt="" draggable="false">
@@ -155,6 +186,7 @@
     var curTimeEl = document.getElementById('curTime');
     var durTimeEl = document.getElementById('durTime');
     var closeBtn = document.getElementById('closeBtn');
+    var pinBtn = document.getElementById('pinBtn');
     var prevBtn = document.getElementById('prevBtn');
     var nextBtn = document.getElementById('nextBtn');
     var toggleBtn = document.getElementById('toggleBtn');
@@ -163,6 +195,8 @@
     var DEFAULT_LABELS = {
       close: '关闭桌面小组件',
       closeAria: '关闭桌面小组件',
+      pin: '钉住桌面小组件',
+      unpin: '取消钉住',
       defaultTitle: 'Mineradio',
       defaultArtist: '未在播放',
       noLyric: '暂无歌词',
@@ -173,6 +207,8 @@
     var labels = {
       close: DEFAULT_LABELS.close,
       closeAria: DEFAULT_LABELS.closeAria,
+      pin: DEFAULT_LABELS.pin,
+      unpin: DEFAULT_LABELS.unpin,
       defaultTitle: DEFAULT_LABELS.defaultTitle,
       defaultArtist: DEFAULT_LABELS.defaultArtist,
       noLyric: DEFAULT_LABELS.noLyric,
@@ -183,6 +219,10 @@
     var DEFAULT_ACCENT = { accent: '#00f5d4', soft: '#9cffdf', rgb: '0,245,212', softRgb: '156,255,223' };
     var lang = 'zh-CN';
     var state = { title: 'Mineradio', artist: '', cover: '', lyric: '', playing: false, currentTime: 0, duration: 0 };
+    var pinned = false;
+    var pinInitialized = false;
+    var seekDragState = null;
+    var lastPointerSeekAt = 0;
 
     function pad(n) { return (n < 10 ? '0' : '') + n; }
     function fmtTime(sec) {
@@ -261,6 +301,7 @@
       }
       closeBtn.title = labels.close;
       closeBtn.setAttribute('aria-label', labels.closeAria);
+      syncPinUi();
       prevBtn.title = labels.prev;
       prevBtn.setAttribute('aria-label', labels.prev);
       nextBtn.title = labels.next;
@@ -286,6 +327,41 @@
         ? '<path d="M7 5h3v14H7zM14 5h3v14h-3z"/>'
         : '<path d="M7 5l12 7-12 7z"/>';
     }
+
+    // ---- 钉住：整窗鼠标穿透，只让图钉与关闭按钮恢复交互（轮询在 Rust 侧） ----
+    function pinInteractiveRects() {
+      var result = [];
+      var buttons = [pinBtn, closeBtn];
+      var scale = window.devicePixelRatio || 1;
+      for (var i = 0; i < buttons.length; i++) {
+        var r = buttons[i].getBoundingClientRect();
+        // Rust 的窗口/光标坐标是物理像素；CSS 矩形要按 DPI 缩放后再交过去。
+        result.push({ x: r.left * scale, y: r.top * scale, w: r.width * scale, h: r.height * scale });
+      }
+      return result;
+    }
+    function syncPinUi() {
+      pinBtn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+      pinBtn.title = pinned ? labels.unpin : labels.pin;
+      pinBtn.setAttribute('aria-label', pinBtn.title);
+      document.body.classList.toggle('pinned', pinned);
+    }
+    function sendPinToBackend() {
+      if (!api || typeof api.setMusicWidgetPinned !== 'function') return;
+      try {
+        var result = api.setMusicWidgetPinned(pinned, pinned ? pinInteractiveRects() : []);
+        if (result && typeof result.catch === 'function') result.catch(function () {});
+      } catch (_) {}
+    }
+    function setPinned(next, notify) {
+      next = next === true;
+      var changed = pinned !== next;
+      pinned = next;
+      if (pinned) seekDragState = null;
+      syncPinUi();
+      if (notify && changed) sendPinToBackend();
+    }
+
     function applyState(payload) {
       payload = payload || {};
       if (payload.labels && typeof payload.labels === 'object') applyLabels(payload.labels);
@@ -294,6 +370,11 @@
         document.documentElement.lang = lang;
       }
       if (typeof payload.accent === 'string') applyAccent(payload.accent);
+      // pinned 只认第一帧：之后主窗的进度推送不覆盖本页刚切换的钉住状态。
+      if (typeof payload.pinned === 'boolean' && !pinInitialized) {
+        pinInitialized = true;
+        setPinned(payload.pinned, true);
+      }
       state.title = payload.title || labels.defaultTitle || 'Mineradio';
       state.artist = payload.artist || '';
       state.cover = payload.cover || '';
@@ -317,8 +398,6 @@
     }
 
     // ---- 进度条：拖动即时预览，松手才 seek；单击直接 seek（照二改版） ----
-    var seekDragState = null;
-    var lastPointerSeekAt = 0;
     function ratioAt(clientX) {
       var rect = trackEl.getBoundingClientRect();
       if (!rect.width) return null;
@@ -341,6 +420,7 @@
       seekDragState = null;
     }
     trackEl.addEventListener('click', function (e) {
+      if (pinned) return;
       // 一次指针点击会先后触发 pointerup(commit) 与 click：不重复发 seek。
       if (Date.now() - lastPointerSeekAt < 400) return;
       var ratio = ratioAt(e.clientX);
@@ -348,6 +428,7 @@
       sendSeek(ratio);
     });
     trackEl.addEventListener('pointerdown', function (e) {
+      if (pinned) return;
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
@@ -377,6 +458,11 @@
     prevBtn.addEventListener('click', function (e) { e.preventDefault(); widgetControl('prev'); });
     nextBtn.addEventListener('click', function (e) { e.preventDefault(); widgetControl('next'); });
     toggleBtn.addEventListener('click', function (e) { e.preventDefault(); widgetControl('toggle'); });
+    pinBtn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      setPinned(!pinned, true);
+    });
     closeBtn.addEventListener('click', function (e) {
       e.preventDefault();
       e.stopPropagation();
@@ -393,6 +479,7 @@
 
     // ---- 窗口拖动：照 Electron 的 -webkit-app-region:drag 区域（整张卡片 minus 按钮/进度条/关闭） ----
     widgetEl.addEventListener('mousedown', function (e) {
+      if (pinned) return;
       if (e.button !== 0) return;
       var target = e.target;
       if (target && target.closest && target.closest('button, .mw-progress, .mw-track')) return;
@@ -403,10 +490,14 @@
     // 禁止图片拖拽幽灵 / 右键 WebView 菜单 / 文本选择拖动。
     widgetEl.addEventListener('dragstart', function (e) { e.preventDefault(); });
     document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    window.addEventListener('resize', function () {
+      if (pinned) sendPinToBackend();
+    });
 
     tickClock();
     setInterval(tickClock, 250);
     renderProgress();
+    syncPinUi();
     if (api && typeof api.onMusicWidgetState === 'function') {
       api.onMusicWidgetState(applyState);
     }

@@ -101,6 +101,7 @@ function fxConsoleLayout() {
       { key: 'wallpaper-engine', title: 'Wallpaper Engine', hint: consoleWorkspaceText('fx_we_compose_hint'), items: [
         fxConsoleItem('wallpaper-engine-value', 'Wallpaper Engine', '壁纸库 识别 导入 恢复原背景', false),
         fxConsoleItem('t-wallpaperEngineSilentWindows', consoleWorkspaceText('fx_we_window_silence'), '任务栏 隐藏 Alt+Tab 进程提醒 静默'),
+        fxConsoleItem('t-wallpaperEngineMuted', consoleWorkspaceText('fx_we_mute_audio'), '静音 壁纸 声音 音量 有声'),
         fxConsoleItem('t-wallpaperEngineGlassSampler', consoleWorkspaceText('fx_we_glass'), '捕获 黄框 玻璃 像素 采样 Win10'),
         // 捕获渲染：必须登记，否则面板重建时会把它当"未归组"的旧节点直接删掉（实测 DOM 里查不到）。
         fxConsoleItem('t-wallpaperEngineCaptureRender', consoleWorkspaceText('fx_we_capture_render'), '捕获 视频流 合成 延迟 跟手 拖动 渲染'),

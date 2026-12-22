@@ -47,6 +47,10 @@ pub(super) struct Session {
     /// 静音属性是否已被 WE 确认（`applyProperties` 成功返回）。
     pub(super) audio_muted: bool,
     pub(super) audio_mute_command_count: u32,
+    /// 用户对当前壁纸的期望：true=静音（默认），false=允许该壁纸出声。
+    pub(super) audio_mute_enabled: bool,
+    /// 期望每次切换自增，后台线程据此丢弃/覆盖旧命令的结果。
+    pub(super) audio_mute_revision: u64,
     /// 最近一次成功下发的静音属性 JSON（用于去重/日志）。
     pub(super) mute_payload_key: String,
     /// 从 Wallpaper Engine `config.json` 读到的用户属性（已按 manifest 描述符过滤）。
@@ -71,6 +75,9 @@ pub(super) struct WpeState {
     pub(super) wallpaper_mode_enabled: bool,
     /// 整桌模式：窗口已挂到桌面壁纸宿主（WorkerW）下。
     pub(super) desktop_mode_pinned: bool,
+    /// 完整桌面模式接管背景期间挂起应用内 WE，退出后由渲染层按新窗口尺寸重开。
+    /// 对应 Electron 的 `wallpaperEngineDesktopBackdropSuspended`。
+    pub(super) desktop_backdrop_suspended: bool,
 }
 
 pub(super) static WPE_STATE: OnceLock<Mutex<WpeState>> = OnceLock::new();
@@ -85,6 +92,7 @@ pub(super) fn lock_state() -> MutexGuard<'static, WpeState> {
                 minimized: None,
                 wallpaper_mode_enabled: false,
                 desktop_mode_pinned: false,
+                desktop_backdrop_suspended: false,
             })
         })
         .lock()

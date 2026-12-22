@@ -23,6 +23,7 @@ function wallpaperEngineLibraryText(key, fallback, params) {
 var WALLPAPER_ENGINE_SELECTION_STORE_KEY = 'mineradio-wallpaper-engine-selection-v1';
 var WALLPAPER_ENGINE_HIDDEN_STORE_KEY = 'mineradio-wallpaper-engine-hidden-v1';
 var WALLPAPER_ENGINE_FAVORITE_STORE_KEY = 'mineradio-wallpaper-engine-favorites-v1';
+var WALLPAPER_ENGINE_AUDIO_MUTED_STORE_KEY = 'mineradio-wallpaper-engine-audio-muted-v1';
 var wallpaperEngineProjects = [];
 var wallpaperEngineLibrarySnapshot = null;
 var wallpaperEngineMediaToken = '';
@@ -194,6 +195,91 @@ var favoriteWallpaperEngineIds = readWallpaperEngineIdSet(WALLPAPER_ENGINE_FAVOR
 
 function saveWallpaperEngineIdSet(key, values) {
   try { localStorage.setItem(key, JSON.stringify(Array.from(values))); } catch (e) { }
+}
+
+// 「静音壁纸」按壁纸 id 分别记住，缺省为 true（静音）。关闭（false）才允许该壁纸出声。
+// Per-wallpaper audio preference. Missing means muted (true), preserving the old default.
+var wallpaperEngineAudioMutedPreferences = readWallpaperEngineAudioMutedPreferences();
+
+function readWallpaperEngineAudioMutedPreferences() {
+  var output = {};
+  try {
+    var raw = JSON.parse(localStorage.getItem(WALLPAPER_ENGINE_AUDIO_MUTED_STORE_KEY) || '{}');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return output;
+    Object.keys(raw).forEach(function (id) {
+      if (/^[a-f0-9]{24}$/i.test(id) && typeof raw[id] === 'boolean') {
+        output[id.toLowerCase()] = raw[id];
+      }
+    });
+  } catch (e) { }
+  return output;
+}
+
+function saveWallpaperEngineAudioMutedPreferences() {
+  try {
+    localStorage.setItem(WALLPAPER_ENGINE_AUDIO_MUTED_STORE_KEY, JSON.stringify(wallpaperEngineAudioMutedPreferences));
+  } catch (e) { }
+}
+
+function wallpaperEngineAudioMutedForId(id) {
+  return wallpaperEngineAudioMutedPreferences[String(id || '').toLowerCase()] !== false;
+}
+
+function syncWallpaperEngineAudioControl() {
+  var toggle = document.getElementById('t-wallpaperEngineMuted');
+  if (!toggle) return;
+  var active = wallpaperEngineSelection.active === true && /^[a-f0-9]{24}$/i.test(wallpaperEngineSelection.id);
+  var muted = active ? wallpaperEngineAudioMutedForId(wallpaperEngineSelection.id) : true;
+  toggle.classList.toggle('on', muted);
+  toggle.classList.toggle('dev-locked', !active);
+  toggle.setAttribute('aria-checked', muted ? 'true' : 'false');
+  toggle.setAttribute('aria-disabled', active ? 'false' : 'true');
+}
+
+function syncWallpaperEngineAudioSession(sessionId, muted) {
+  if (!/^[a-f0-9]{24}$/i.test(String(sessionId || ''))) return;
+  var api = wallpaperEngineDesktopApi();
+  if (!api || typeof api.setWallpaperEngineAudioMuted !== 'function') return;
+  try {
+    var pending = api.setWallpaperEngineAudioMuted({ sessionId: sessionId, muted: muted === true });
+    if (pending && typeof pending.then === 'function') {
+      pending.then(function (result) {
+        if (!result || result.ok === false) console.warn('[Wallpaper Engine Audio]', result && result.error);
+      }).catch(function (error) {
+        console.warn('[Wallpaper Engine Audio]', error);
+      });
+    }
+  } catch (error) {
+    console.warn('[Wallpaper Engine Audio]', error);
+  }
+}
+
+function toggleWallpaperEngineAudioMuted() {
+  if (!wallpaperEngineSelection.active || !/^[a-f0-9]{24}$/i.test(wallpaperEngineSelection.id)) {
+    syncWallpaperEngineAudioControl();
+    if (typeof showToast === 'function') showToast(wallpaperEngineLibraryText('we_no_active_wallpaper'));
+    return;
+  }
+  var id = wallpaperEngineSelection.id.toLowerCase();
+  var muted = !wallpaperEngineAudioMutedForId(id);
+  wallpaperEngineAudioMutedPreferences[id] = muted;
+  saveWallpaperEngineAudioMutedPreferences();
+  syncWallpaperEngineAudioControl();
+  if (wallpaperEngineSelection.kind === 'engine' && wallpaperEngineNativeSessionId) {
+    syncWallpaperEngineAudioSession(wallpaperEngineNativeSessionId, muted);
+  } else if (wallpaperEngineSelection.kind === 'media' && wallpaperEngineSelection.mediaType === 'video') {
+    var video = document.getElementById('wallpaper-engine-video');
+    if (video) {
+      video.muted = muted;
+      if (!muted) {
+        // 在点击手势内重新 play()：部分 WebView2 策略只允许用户手势后从静音切到有声。
+        try {
+          var pending = video.play();
+          if (pending && typeof pending.catch === 'function') pending.catch(function () { });
+        } catch (e) { }
+      }
+    }
+  }
 }
 
 function normalizeWallpaperEngineSelection(value) {
@@ -455,6 +541,7 @@ function updateWallpaperEngineEntryUi(message) {
   var retryablePreview = wallpaperEngineSelection.kind === 'preview'
     || (wallpaperEngineSelection.kind === 'engine' && wallpaperEngineDesktopPreviewActive === true);
   if (retry) retry.disabled = !(active && (retryablePreview || !!wallpaperEngineRuntimeError));
+  syncWallpaperEngineAudioControl();
 }
 
 function cancelWallpaperEngineSwitchTimer() {
@@ -1519,6 +1606,8 @@ async function startWallpaperEngineNativeBackground(item, token) {
     // 不再传 0 让主进程回落到旧默认值。
     fps: wallpaperEngineRuntimeCaptureFps(),
     silentWindows: fx.wallpaperEngineSilentWindows !== false,
+    // 默认 true（静音）；这张壁纸上次被用户设为「允许出声」时从启动起就带声音。
+    muteAudio: wallpaperEngineAudioMutedForId(item.id),
     // 捕获渲染（默认关）：让主进程把壁纸窗口抓成视频流，改由本进程绘制，绕开跨窗口合成。
     // 只走原生场景这条路（MR 自己播的视频壁纸不经过这里）。
     captureRender: fx.wallpaperEngineCaptureRender === true && !wallpaperEngineCaptureRenderFallback
@@ -1555,6 +1644,7 @@ async function startWallpaperEngineNativeBackground(item, token) {
     stopWallpaperEngineCaptureStream(false);
     wallpaperEngineCaptureMode = 'dwm-thumbnail';
     wallpaperEngineNativeSessionId = sessionId;
+    syncWallpaperEngineAudioSession(sessionId, wallpaperEngineAudioMutedForId(item.id));
     applyWallpaperEngineVisualSettings(true);
     var dwmAcknowledgement = await reportWallpaperEngineCaptureResult(sessionId, true);
     if (!wallpaperEngineNativeStartIsCurrent(item, token)
@@ -1588,6 +1678,7 @@ async function startWallpaperEngineNativeBackground(item, token) {
     captureLayer.classList.add('capture-ready');
     wallpaperEngineCaptureMode = 'capture-worker';
     wallpaperEngineNativeSessionId = sessionId;
+    syncWallpaperEngineAudioSession(sessionId, wallpaperEngineAudioMutedForId(item.id));
     wallpaperEngineLayerReady('video', token);
     clearWallpaperEngineFreezeFrame(false);
     // 🔴 必须发这个 ACK：主进程只有"确认过"的会话才会跟随宿主矩形做对齐（host-bounds follow）。
@@ -1632,6 +1723,7 @@ async function startWallpaperEngineNativeBackground(item, token) {
     ? 'main-prepared-glass'
     : (result.captureMode === 'main-prepared' ? 'main-prepared' : 'renderer-prepared');
   wallpaperEngineNativeSessionId = sessionId;
+  syncWallpaperEngineAudioSession(sessionId, wallpaperEngineAudioMutedForId(item.id));
   video.muted = true;
   video.loop = false;
   video.playsInline = true;
@@ -2001,7 +2093,7 @@ function applyWallpaperEngineBackground(item, quiet) {
     if (kind === 'engine') {
       ensureNativeStarted();
     } else if (kind === 'media' && item.mediaType === 'video') {
-      video.muted = true;
+      video.muted = wallpaperEngineAudioMutedForId(item.id);
       video.loop = true;
       video.playsInline = true;
       if (item.hasPreview) video.poster = wallpaperEngineMediaUrl(item, 'preview');
@@ -2228,6 +2320,7 @@ function handleWallpaperEngineHostBoundsChange(payload) {
     // the very same native surface alive, so requiring equal session ids could never hold again.
     // Re-claim the session instead; only renderer-side visuals are restored.
     wallpaperEngineNativeSessionId = residentSessionId;
+    syncWallpaperEngineAudioSession(residentSessionId, wallpaperEngineAudioMutedForId(wallpaperEngineSelection.id));
     wallpaperEngineCaptureMode = 'dwm-thumbnail';
     wallpaperEngineHostResidentHold = false;
     wallpaperEngineHostBoundsPreparing = false;

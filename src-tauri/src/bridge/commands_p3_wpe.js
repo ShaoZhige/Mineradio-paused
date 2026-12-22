@@ -181,6 +181,12 @@
     return call('wpe_visual_settings', { payload: payloadObject(payload) });
   };
 
+  // mineradio-wallpaper-engine-set-audio-muted：按当前会话切换「静音壁纸」。
+  // 默认静音；muted=false 时 Rust worker 改发 unmute 属性，让该壁纸真正出声。
+  api.setWallpaperEngineAudioMuted = function (payload) {
+    return call('wpe_set_audio_muted', { payload: payloadObject(payload) });
+  };
+
   // mineradio-wallpaper-engine-pointer-activity：Electron send；xUnit/yUnit 必须是
   // number，round 后 0..65535 才转发。
   api.reportWallpaperEnginePointerActivity = function (payload) {

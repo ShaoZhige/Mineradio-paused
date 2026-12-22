@@ -115,7 +115,6 @@ const ENGINE_KILL_WAIT: Duration = Duration::from_millis(800);
 
 /// 启动静音的首次下发重试节奏（与 Electron `INITIAL_MUTE_RETRY_DELAYS_MS` 一致）。
 const MUTE_RETRY_DELAYS_MS: [u64; 6] = [0, 120, 320, 700, 1300, 2200];
-const MUTE_RETRY_DEADLINE: Duration = Duration::from_secs(8);
 /// 场景重建后 WE 会把属性重置回默认，必须定时重发（Electron `MUTE_REASSERT_DELAYS_MS`）。
 const MUTE_REASSERT_DELAYS_MS: [u64; 7] = [80, 220, 650, 1500, 3200, 6500, 10000];
 /// `applyProperties` 密集重申结束后的稳态补发间隔（原 2s）。稳态里属性已被压实多轮，
@@ -1491,6 +1490,96 @@ fn mute_properties_for_id(id: &str) -> Value {
     mute_properties_from_manifest(&manifest.value)
 }
 
+/// 从项目 manifest 重新分析「重新允许出声」时的属性：与静音表覆盖同一组 `autoMuted`
+/// 属性，但取静音值之外的有效值（优先 manifest 原值；原值恰好是静音值时取 max/另一个
+/// option；bool 取反）。这样应用关闭静音后，之前被 mute 的 `muteaudio`、音量、
+/// combo 都会被真正还原，而不是只把 volume 抬回来。
+fn unmuted_properties_for_id(id: &str) -> Value {
+    let Some(record) = find_record(id) else {
+        return unmuted_properties_from_manifest(&json!({}));
+    };
+    let Some(manifest) = read_project_manifest(&record.project_root) else {
+        return unmuted_properties_from_manifest(&json!({}));
+    };
+    unmuted_properties_from_manifest(&manifest.value)
+}
+
+fn unmuted_properties_from_manifest(manifest: &Value) -> Value {
+    let mut map = serde_json::Map::new();
+    let analysis = analyze_scene_properties(manifest);
+    for descriptor in &analysis.properties {
+        let auto_muted = descriptor
+            .get("autoMuted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !auto_muted {
+            continue;
+        }
+        let Some(key) = descriptor.get("key").and_then(Value::as_str) else {
+            continue;
+        };
+        let value = if key.eq_ignore_ascii_case("volume") {
+            let original = descriptor
+                .get("value")
+                .and_then(Value::as_f64)
+                .filter(|value| *value > 0.0);
+            let maximum = descriptor
+                .get("max")
+                .and_then(Value::as_f64)
+                .filter(|value| *value > 0.0);
+            json!(original.or(maximum).unwrap_or(100.0))
+        } else {
+            let Some(value) = unmuted_property_value(descriptor) else {
+                continue;
+            };
+            value
+        };
+        map.insert(key.to_string(), value);
+    }
+    map.entry("volume".to_string())
+        .or_insert_with(|| json!(100));
+    Value::Object(map)
+}
+
+fn unmuted_property_value(descriptor: &Value) -> Option<Value> {
+    let mute = descriptor.get("muteValue")?;
+    let original = descriptor.get("value").cloned().unwrap_or(Value::Null);
+    let kind = descriptor.get("type").and_then(Value::as_str).unwrap_or("");
+    if kind == "bool" || mute.is_boolean() {
+        return mute.as_bool().map(|muted| json!(!muted));
+    }
+    if kind == "combo" {
+        if original != Value::Null && &original != mute {
+            return Some(original);
+        }
+        let options = descriptor.get("options").and_then(Value::as_array)?;
+        return options
+            .iter()
+            .filter_map(|option| option.get("value"))
+            .find(|value| *value != mute && !value.is_null())
+            .cloned();
+    }
+    if kind == "slider" || kind == "number" || mute.is_number() {
+        // JSON 会把 manifest 的 -60 解析成整数、把 min 解析成 -60.0；按数值比较，
+        // 否则原值与静音值在数值上相同仍会被误判为「可用的原值」。
+        if original.is_number() && original.as_f64() != mute.as_f64() {
+            return Some(original);
+        }
+        let minimum = descriptor.get("min").and_then(Value::as_f64);
+        let maximum = descriptor.get("max").and_then(Value::as_f64);
+        for candidate in [maximum, minimum].into_iter().flatten() {
+            if mute.as_f64() != Some(candidate) {
+                return Some(json!(candidate));
+            }
+        }
+        return None;
+    }
+    if !original.is_null() && &original != mute {
+        return Some(original);
+    }
+    None
+}
+
 /// 从项目 manifest 构建静音属性表（纯函数，方便单测）。
 fn mute_properties_from_manifest(manifest: &Value) -> Value {
     let mut map = serde_json::Map::new();
@@ -1526,69 +1615,114 @@ fn session_is_current(session_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn mark_audio_muted(session_id: &str, properties: &Value) -> bool {
+fn audio_mute_target(session_id: &str) -> Option<(bool, u64)> {
+    let state = lock_state();
+    let session = state.session.as_ref()?;
+    if session.session_id != session_id {
+        return None;
+    }
+    Some((session.audio_mute_enabled, session.audio_mute_revision))
+}
+
+fn mark_audio_applied(session_id: &str, properties: &Value, muted: bool, revision: u64) -> bool {
     let mut state = lock_state();
     let Some(session) = state.session.as_mut() else {
         return false;
     };
-    if session.session_id != session_id {
+    if session.session_id != session_id || session.audio_mute_revision != revision {
         return false;
     }
-    session.audio_muted = true;
+    session.audio_muted = muted;
     session.audio_mute_command_count = session.audio_mute_command_count.saturating_add(1);
     session.mute_payload_key = properties.to_string();
     true
 }
 
-/// 起一个后台线程下发静音属性：按 Electron 的节奏重试到成功（最多 8 秒），
-/// 成功后再按 `MUTE_REASSERT_DELAYS_MS` 定时重发，**并持续到会话结束**。
+/// 起一个后台线程下发当前会话的音频属性：等待/应用期间持续读 `audio_mute_enabled` 与
+/// `audio_mute_revision`，用户切换「静音壁纸」后立即改用另一套属性下发。
 ///
-/// Electron 只在启动后 10 秒内重发 7 次；真机用户反馈「过一会儿没声又恢复」，说明 WE 在
-/// 之后的场景重建/切模式时还会把属性重置回默认，所以这里把重发做成常驻循环（每轮之间
-/// 再补一次 5s 间隔的下发），直到 `session_is_current` 变 false。
+/// 静音是默认行为：首次失败按短间隔重试到成功；成功后仍按 Electron 的
+/// `MUTE_REASSERT_DELAYS_MS` 密集重申，再以 `MUTE_REASSERT_STEADY_INTERVAL` 常驻补发，
+/// 覆盖 WE 场景重建/切模式把属性重置回默认的情况。允许出声时同样重申 unmute 属性，
+/// 否则 WE 重建场景后可能又被默认静音。
 fn start_audio_mute_worker(
     session_id: String,
     location_title: String,
     executable: String,
-    properties: Value,
+    mute_properties: Value,
+    unmute_properties: Value,
 ) {
     let _ = std::thread::Builder::new()
         .name("mineradio-wpe-mute".to_string())
         .spawn(move || {
-            let mut applied = false;
-            let deadline = Instant::now() + MUTE_RETRY_DEADLINE;
-            for delay in MUTE_RETRY_DELAYS_MS {
-                if delay > 0 {
-                    std::thread::sleep(Duration::from_millis(delay));
-                }
-                if !session_is_current(&session_id) || Instant::now() > deadline {
-                    return;
-                }
-                let args = apply_properties_args(&location_title, &properties);
-                if spawn_control_wait(&executable, &args, Duration::from_millis(2500)) {
-                    applied = true;
-                    break;
-                }
-            }
-            if !applied || !mark_audio_muted(&session_id, &properties) {
-                return;
-            }
-            // 常驻重申：先按 Electron 的密集节奏铺一遍，之后每 5s 补发一次，直到会话被替换/停止。
+            let mut active_revision: Option<u64> = None;
+            let mut retry_index = 0usize;
+            let mut reassert_index = 0usize;
+            let mut committed = false;
+            let mut next_attempt = Instant::now();
             loop {
-                for delay in MUTE_REASSERT_DELAYS_MS {
-                    std::thread::sleep(Duration::from_millis(delay));
-                    if !session_is_current(&session_id) {
-                        return;
-                    }
-                    let args = apply_properties_args(&location_title, &properties);
-                    let _ = spawn_control_wait(&executable, &args, Duration::from_millis(2500));
-                }
-                std::thread::sleep(MUTE_REASSERT_STEADY_INTERVAL);
                 if !session_is_current(&session_id) {
                     return;
                 }
-                let args = apply_properties_args(&location_title, &properties);
-                let _ = spawn_control_wait(&executable, &args, Duration::from_millis(2500));
+                let Some((desired_muted, revision)) = audio_mute_target(&session_id) else {
+                    return;
+                };
+                if active_revision != Some(revision) {
+                    active_revision = Some(revision);
+                    retry_index = 0;
+                    reassert_index = 0;
+                    committed = false;
+                    next_attempt = Instant::now();
+                }
+                let now = Instant::now();
+                if now < next_attempt {
+                    let remaining = next_attempt
+                        .duration_since(now)
+                        .min(Duration::from_millis(20));
+                    std::thread::sleep(remaining);
+                    continue;
+                }
+                let properties = if desired_muted {
+                    &mute_properties
+                } else {
+                    &unmute_properties
+                };
+                let args = apply_properties_args(&location_title, properties);
+                let applied = spawn_control_wait(&executable, &args, Duration::from_millis(2500));
+                if !session_is_current(&session_id) {
+                    return;
+                }
+                let still_same_revision =
+                    audio_mute_target(&session_id).map(|(_, value)| value) == Some(revision);
+                if applied && mark_audio_applied(&session_id, properties, desired_muted, revision) {
+                    if !still_same_revision {
+                        // 命令执行期间用户又切了开关：不要用旧结果覆盖新期望，立即重发。
+                        next_attempt = Instant::now();
+                        continue;
+                    }
+                    committed = true;
+                    retry_index = 0;
+                    let delay = if reassert_index < MUTE_REASSERT_DELAYS_MS.len() {
+                        let delay = MUTE_REASSERT_DELAYS_MS[reassert_index];
+                        reassert_index += 1;
+                        Duration::from_millis(delay)
+                    } else {
+                        MUTE_REASSERT_STEADY_INTERVAL
+                    };
+                    next_attempt = Instant::now() + delay;
+                } else {
+                    next_attempt = if committed {
+                        Instant::now() + Duration::from_millis(500)
+                    } else {
+                        let delay = MUTE_RETRY_DELAYS_MS
+                            .get(retry_index)
+                            .copied()
+                            .unwrap_or(2200)
+                            .max(80);
+                        retry_index = retry_index.saturating_add(1);
+                        Instant::now() + Duration::from_millis(delay)
+                    };
+                }
             }
         });
 }
@@ -1948,6 +2082,7 @@ fn session_json(session: &Session) -> Value {
     value["dwmGlassSurfaceGeometry"] = Value::Null;
     value["audioMuted"] = json!(session.audio_muted);
     value["audioPropertySuppressed"] = json!(session.audio_muted);
+    value["audioMuteEnabled"] = json!(session.audio_mute_enabled);
     value["audioMuteCommandCount"] = json!(session.audio_mute_command_count);
     value["userPropertyCount"] = json!(session.user_properties.len());
     value["silentStageApplied"] = json!(false);
@@ -2063,6 +2198,11 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
         .get("captureRender")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    // 默认静音；DIY 卡片里的「静音壁纸」关闭时，本次启动的壁纸从第一帧起就允许出声。
+    let mute_audio = payload
+        .get("muteAudio")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let native = match native_scene_target(&id) {
         Ok(target) => target,
         Err(error) => return json!({ "ok": false, "error": error, "sessionId": "" }),
@@ -2162,6 +2302,8 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
         glass_active: false,
         audio_muted: false,
         audio_mute_command_count: 0,
+        audio_mute_enabled: mute_audio,
+        audio_mute_revision: 0,
         mute_payload_key: String::new(),
         user_properties: user_props.properties.clone(),
         corner_radius: 0,
@@ -2290,18 +2432,27 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
                 }
             }
             // 默认静音：所有引擎壁纸启动后立刻把音频属性压成静音（Electron 的默认行为）。
-            // 用户属性先放、静音属性后放：同名键（尤其 volume）永远以静音为准。
+            // 用户属性先放、音频覆盖表后放：同名键（尤其 volume）永远以覆盖表为准。
+            // 关闭「静音壁纸」时改下发 unmute 表，它覆盖的是同一组自动静音属性。
             let mute_map = mute_properties_for_id(&id);
             let mute_map = mute_map.as_object().cloned().unwrap_or_default();
             let merged_properties = mineradio_native::wpe_user_props::build_scene_property_payload(
                 &mute_map,
                 &ready_session.user_properties,
             );
+            let unmute_map = unmuted_properties_for_id(&id);
+            let unmute_map = unmute_map.as_object().cloned().unwrap_or_default();
+            let merged_unmuted_properties =
+                mineradio_native::wpe_user_props::build_scene_property_payload(
+                    &unmute_map,
+                    &ready_session.user_properties,
+                );
             start_audio_mute_worker(
                 session_id.clone(),
                 location_title.clone(),
                 executable.clone(),
                 merged_properties,
+                merged_unmuted_properties,
             );
             // 成功拉起之后才记「上一张壁纸」：失败/被回滚的启动不会污染缓存。
             write_last_wallpaper_cache(&id, &native);
@@ -2732,7 +2883,7 @@ pub async fn wpe_warmup(window: tauri::WebviewWindow, payload: Option<Value>) ->
 #[tauri::command]
 pub async fn wpe_start_scene(window: tauri::WebviewWindow, payload: Option<Value>) -> Value {
     let payload = payload.unwrap_or_else(|| json!({}));
-    if window.is_minimized().unwrap_or(false) {
+    if window.is_minimized().unwrap_or(false) || lock_state().desktop_backdrop_suspended {
         return json!({ "ok": false, "error": "WALLPAPER_ENGINE_HOST_SUSPENDED" });
     }
     let host_hwnd = window
@@ -3017,6 +3168,53 @@ pub async fn wpe_visual_settings(payload: Option<Value>) -> Value {
     Value::Null
 }
 
+/// channel: mineradio-wallpaper-engine-set-audio-muted（preload: setWallpaperEngineAudioMuted）
+///
+/// 按当前会话切换「静音壁纸」：只改期望值与 revision，后台 worker 会立即下发对应的
+/// hide/show 音频属性；成功前 `audioMuted` 保持上一次实际确认的值。
+#[tauri::command]
+pub async fn wpe_set_audio_muted(payload: Option<Value>) -> Value {
+    let payload = payload.unwrap_or_else(|| json!({}));
+    let session_id = value_str(&payload, "sessionId");
+    if !is_opaque_id(&session_id) {
+        return json!({ "ok": false, "error": "WALLPAPER_ENGINE_SESSION_INVALID" });
+    }
+    let Some(muted) = payload.get("muted").and_then(Value::as_bool) else {
+        return json!({
+            "ok": false,
+            "error": "WALLPAPER_ENGINE_AUDIO_MUTE_INVALID",
+            "sessionId": session_id,
+        });
+    };
+    let mut state = lock_state();
+    let Some(session) = state.session.as_mut() else {
+        return json!({
+            "ok": false,
+            "error": "WALLPAPER_ENGINE_SESSION_NOT_FOUND",
+            "sessionId": session_id,
+        });
+    };
+    if session.session_id != session_id {
+        return json!({
+            "ok": false,
+            "error": "WALLPAPER_ENGINE_SESSION_NOT_FOUND",
+            "sessionId": session_id,
+        });
+    }
+    if session.audio_mute_enabled != muted {
+        session.audio_mute_enabled = muted;
+        session.audio_mute_revision = session.audio_mute_revision.saturating_add(1);
+    }
+    json!({
+        "ok": true,
+        "sessionId": session.session_id.clone(),
+        "muted": session.audio_mute_enabled,
+        "audioMuted": session.audio_muted,
+        "audioMuteRevision": session.audio_mute_revision,
+        "audioMuteCommandCount": session.audio_mute_command_count,
+    })
+}
+
 /// channel: mineradio-wallpaper-engine-pointer-activity（preload: reportWallpaperEnginePointerActivity，send）
 #[tauri::command]
 pub async fn wpe_pointer_activity(payload: Option<Value>) -> Value {
@@ -3081,6 +3279,49 @@ pub async fn wpe_stop_scene(payload: Option<Value>) -> Value {
         })
     })
     .await
+}
+
+/// 完整桌面模式接管背景前停掉应用内 WE 会话，并在整个桌面模式期间用挂起位阻止
+/// 窗口尺寸变化等路径把它重新拉起。对应 Electron 的
+/// `suspendWallpaperEngineForDesktopBackdrop`；退出时由
+/// `clear_desktop_backdrop_suspension` 解除，渲染层随后按恢复后的尺寸重开会话。
+pub(crate) async fn suspend_wallpaper_engine_for_desktop_backdrop() -> Result<bool, String> {
+    let had_session = {
+        let mut state = lock_state();
+        state.desktop_backdrop_suspended = true;
+        state.session.is_some()
+    };
+    if !had_session {
+        return Ok(false);
+    }
+    let result = wpe_stop_scene(Some(json!({ "all": true }))).await;
+    let active = lock_state().session.is_some();
+    if result.get("ok").and_then(Value::as_bool) != Some(true) || active {
+        let detail = result
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("WALLPAPER_ENGINE_SUSPEND_FAILED");
+        crate::log_app(
+            "wpe-desktop-backdrop",
+            mineradio_log::Fields::new()
+                .str("phase", "suspend-failed")
+                .str("error", detail)
+                .bool("active", active),
+        );
+        lock_state().desktop_backdrop_suspended = false;
+        return Err("FULL_DESKTOP_WALLPAPER_ENGINE_SUSPEND_FAILED".to_string());
+    }
+    crate::log_app(
+        "wpe-desktop-backdrop",
+        mineradio_log::Fields::new().str("phase", "suspended"),
+    );
+    Ok(true)
+}
+
+/// 退出完整桌面模式后解除 WE 挂起，让渲染层可以按新的窗口尺寸重新拉起应用内会话。
+pub(crate) fn clear_desktop_backdrop_suspension() {
+    let mut state = lock_state();
+    state.desktop_backdrop_suspended = false;
 }
 
 /// channel: mineradio-wallpaper-engine-host-bounds-changed（preload: onWallpaperEngineHostBoundsChanged，
@@ -3185,7 +3426,7 @@ pub async fn wallpaper_mode_set(
             "status": wallpaper_mode_status_json("in-app-backdrop-unsupported"),
         });
     }
-    crate::p3::desktop::desktop_mode_set(app, window, enabled, Some(payload))
+    crate::p3::desktop::desktop_mode_set(app, window, enabled, Some(payload)).await
 }
 
 /// channel: mineradio-wallpaper-update（preload: updateWallpaperMode）
@@ -3532,6 +3773,57 @@ mod tests {
     }
 
     #[test]
+    fn unmute_properties_restore_non_muted_audio_values() {
+        let manifest = json!({
+            "type": "scene",
+            "title": "Test",
+            "general": {
+                "properties": {
+                    "volume": { "type": "slider", "value": 50, "min": 0, "max": 100, "text": "Volume" },
+                    "muteaudio": { "type": "bool", "value": true, "text": "Mute audio" },
+                    "audioenabled": { "type": "bool", "value": false, "text": "Enable audio" },
+                    "dbvolume": { "type": "slider", "value": -10, "min": -60, "max": 0, "text": "Music volume (dB)" },
+                    "music": { "type": "combo", "value": "auto", "text": "Music",
+                        "options": [ { "label": "Off", "value": "off" }, { "label": "Auto", "value": "auto" } ] },
+                    "bars": { "type": "slider", "value": 3, "min": 1, "max": 10, "text": "Audio bars" },
+                    "schemecolor": { "type": "color", "value": "0 0 0", "text": "Color" }
+                }
+            }
+        });
+        let unmute = unmuted_properties_from_manifest(&manifest);
+        assert_eq!(unmute["volume"], json!(50.0));
+        assert_eq!(unmute["muteaudio"], json!(false));
+        // 只恢复被自动静音覆盖的那组属性；audioenabled=false 是场景自己的默认值，
+        // 不是静音表写入的，因此取消静音时不能擅自把它改成 true。
+        assert!(unmute.get("audioenabled").is_none());
+        assert_eq!(unmute["dbvolume"], json!(-10));
+        assert_eq!(unmute["music"], json!("auto"));
+        assert!(unmute.get("bars").is_none());
+        assert!(unmute.get("schemecolor").is_none());
+
+        // manifest 原值恰好就是静音值时，要挑一个非静音的有效值。
+        let muted_defaults = json!({
+            "general": { "properties": {
+                "volume": { "type": "slider", "value": 0, "min": 0, "max": 80, "text": "Volume" },
+                "muteaudio": { "type": "bool", "value": true, "text": "Mute audio" },
+                "dbvolume": { "type": "slider", "value": -60, "min": -60, "max": 0, "text": "Music volume (dB)" },
+                "music": { "type": "combo", "value": "off", "text": "Music",
+                    "options": [ { "label": "Off", "value": "off" }, { "label": "Auto", "value": "auto" } ] }
+            }}
+        });
+        let unmute = unmuted_properties_from_manifest(&muted_defaults);
+        assert_eq!(unmute["volume"], json!(80.0));
+        assert_eq!(unmute["muteaudio"], json!(false));
+        assert_eq!(unmute["dbvolume"], json!(0.0));
+        assert_eq!(unmute["music"], json!("auto"));
+
+        // 坏/空 manifest 至少恢复 volume=100，避免音量永远停在 0。
+        let empty = unmuted_properties_from_manifest(&json!({}));
+        assert_eq!(empty["volume"], json!(100));
+        assert_eq!(empty.as_object().map(|map| map.len()), Some(1));
+    }
+
+    #[test]
     fn apply_properties_command_line_matches_electron_shape() {
         let args = apply_properties_args(
             "Mineradio Wallpaper abc",
@@ -3592,6 +3884,8 @@ mod tests {
             glass_active: false,
             audio_muted: false,
             audio_mute_command_count: 0,
+            audio_mute_enabled: true,
+            audio_mute_revision: 0,
             mute_payload_key: String::new(),
             user_properties: Map::new(),
             corner_radius: 0,

@@ -935,6 +935,11 @@
             <div class="fx-toggle" id="t-wallpaperEngineSilentWindows" onclick="toggleFx('wallpaperEngineSilentWindows')"
               title="把 Wallpaper Engine 的运行窗口从任务栏和 Alt+Tab 里隐藏，播放壁纸时不再弹任务栏提醒；只影响本程序拉起的窗口" data-i18n-title="fx_we_silent_title">
               <span data-i18n="fx_we_silent">WE 窗口静默</span><span class="dot"></span></div>
+            <div class="fx-toggle" id="t-wallpaperEngineMuted" role="switch" aria-checked="true"
+              onclick="toggleWallpaperEngineAudioMuted()"
+              title="默认静音 Wallpaper Engine 壁纸的声音；关闭后只让当前壁纸出声，并记住这张壁纸的选择"
+              data-i18n-title="fx_we_mute_audio_title">
+              <span data-i18n="fx_we_mute_audio">静音壁纸</span><span class="dot"></span></div>
             <div class="fx-toggle" id="t-wallpaperEngineGlassSampler" onclick="toggleFx('wallpaperEngineGlassSampler')"
               title="抓壁纸真实像素给控制栏玻璃做底。Windows 10 无法关闭系统捕获黄框，因此默认关闭；手动打开后功能可用，但黄框会保留" data-i18n-title="fx_we_glass_title">
               <span data-i18n="fx_we_glass">WE 玻璃采样</span><span class="dot"></span></div>

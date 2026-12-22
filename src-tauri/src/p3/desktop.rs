@@ -525,7 +525,34 @@ pub(crate) fn strip_now(tag: &str) {
     );
 }
 
-fn enable_mode(app: &AppHandle, window: &WebviewWindow, payload: Option<Value>) -> Value {
+async fn enable_mode(app: &AppHandle, window: &WebviewWindow, payload: Option<Value>) -> Value {
+    // 完整桌面模式使用真实桌面壁纸作背景：进入前必须停掉应用内 WE 会话，
+    // 否则它会继续盖在桌面覆盖层上（表现成整屏只有 WE 壁纸）。只对会真正进入
+    // 桌面模式的调用挂起；已经启用时只是 setInteractive，不再动 WE。
+    let can_suspend = if with_runtime(|rt| rt.enabled) {
+        false
+    } else {
+        let backdrop = payload
+            .as_ref()
+            .and_then(|value| value.get("backdrop"))
+            .and_then(Value::as_str)
+            .unwrap_or("desktop");
+        backdrop != "mineradio"
+            && !display_state(window).physical_bounds.is_empty()
+            && crate::p3::window::main_hwnd().unwrap_or(0) != 0
+    };
+    if can_suspend {
+        if let Err(error) = crate::p3::wpe::suspend_wallpaper_engine_for_desktop_backdrop().await {
+            let status = status_with_bridge(app, "renderer-enable-failed");
+            return json!({
+                "ok": false,
+                "enabled": false,
+                "interactive": false,
+                "error": error,
+                "status": status,
+            });
+        }
+    }
     match enable_mode_inner(window, payload) {
         Ok(()) => {
             let status = status_with_bridge(app, "renderer-enabled");
@@ -533,6 +560,11 @@ fn enable_mode(app: &AppHandle, window: &WebviewWindow, payload: Option<Value>) 
             json!({ "ok": true, "enabled": enabled, "interactive": interactive, "status": status })
         }
         Err(error) => {
+            if can_suspend {
+                // 进入失败时不能把应用内 WE 永远留在暂停态；解除挂起后渲染层会按
+                // 当前窗口尺寸重新拉起会话。
+                crate::p3::wpe::clear_desktop_backdrop_suspension();
+            }
             let status = status_with_bridge(app, "renderer-enable-failed");
             json!({
                 "ok": false,
@@ -915,15 +947,16 @@ fn start_guard_poll(app: AppHandle) {
 ///
 /// 返回与 Electron `setWallpaperMode` 同形：`{ok, enabled, interactive, error?, restored?, status}`。
 #[tauri::command]
-pub fn desktop_mode_set(
+pub async fn desktop_mode_set(
     app: AppHandle,
     window: WebviewWindow,
     enabled: bool,
     payload: Option<Value>,
 ) -> Value {
     if enabled {
-        enable_mode(&app, &window, payload)
+        enable_mode(&app, &window, payload).await
     } else {
+        crate::p3::wpe::clear_desktop_backdrop_suspension();
         repair_leaked_icon_layer_if_disabled();
         disable_mode(&app, &window, "renderer-disabled")
     }

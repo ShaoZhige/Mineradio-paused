@@ -155,6 +155,7 @@
   setDesktopLyricsEnabled: function () { return promiseOnce("setDesktopLyricsEnabled"); },
   setDesktopSoftwareLocked: function () { return promiseOnce("setDesktopSoftwareLocked"); },
   setLocale: function () { return promiseOnce("setLocale"); },
+  setWallpaperEngineAudioMuted: function () { return promiseOnce("setWallpaperEngineAudioMuted"); },
   setWallpaperMode: function () { return promiseOnce("setWallpaperMode"); },
   setWindowCornerRadius: function () { return sendOnce("setWindowCornerRadius", arguments); },
   startWallpaperEngineScene: function () { return promiseOnce("startWallpaperEngineScene"); },

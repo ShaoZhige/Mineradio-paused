@@ -115,6 +115,8 @@
     return {
       close: musicWidgetText('music_widget_close', '关闭桌面小组件'),
       closeAria: musicWidgetText('music_widget_close_aria', '关闭桌面小组件'),
+      pin: musicWidgetText('music_widget_pin', '钉住桌面小组件'),
+      unpin: musicWidgetText('music_widget_unpin', '取消钉住'),
       defaultTitle: musicWidgetText('music_widget_default_title', 'Mineradio'),
       defaultArtist: musicWidgetText('music_widget_default_artist', '未在播放'),
       noLyric: musicWidgetText('music_widget_no_lyric', '暂无歌词'),

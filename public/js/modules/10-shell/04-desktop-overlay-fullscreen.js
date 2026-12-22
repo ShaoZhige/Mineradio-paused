@@ -1855,6 +1855,9 @@ function applyWallpaperModeState(force) {
     if (payload.enabled) {
       if (result.ok === true && fx.desktopWallpaperBackdrop !== false) suspendWallpaperEngineLayerForDesktopBackdrop();
       maybeShowDesktopBackdropHint(result);
+      // 进入失败时主进程已经解除挂起；不在桌面模式了，按当前窗口尺寸把应用内 WE 拉回来。
+      // On a failed entry the main process has cleared its suspend latch; resume the in-app WE.
+      if (result.ok !== true && fx.wallpaperMode !== true) setTimeout(resumeWallpaperEngineAfterDesktopMode, 420);
     } else if (result.ok === true) {
       // 退出桌面模式后把应用内 WE 会话按当前窗口尺寸重新拉起来。
       // After leaving desktop mode, restart the in-app WE scene at the current window size.

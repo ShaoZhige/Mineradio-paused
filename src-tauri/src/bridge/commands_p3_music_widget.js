@@ -117,6 +117,14 @@
     api.startMusicWidgetDrag = function () {
       return call('music_widget_start_dragging');
     };
+    // 钉住：页面把图钉/关闭按钮的物理矩形一并交给 Rust；Rust 轮询光标，
+    // 只在这两块热区内临时关闭整窗鼠标穿透（见 music_widget_set_pinned）。
+    api.setMusicWidgetPinned = function (pinned, rects) {
+      return call('music_widget_set_pinned', {
+        pinned: pinned === true,
+        rects: Array.isArray(rects) ? rects : [],
+      });
+    };
 
     // Rust `push_state_to_widget()` 通过 eval 调这个函数推完整状态（形状与二改版
     // buildMusicWidgetStatePayload 相同，另加 lang/labels/accent 三个可选字段）。

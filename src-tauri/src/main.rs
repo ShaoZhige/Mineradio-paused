@@ -682,6 +682,7 @@ fn main() {
             p3::wpe::wpe_hide_dwm_surface,
             p3::wpe::wpe_glass_surface,
             p3::wpe::wpe_visual_settings,
+            p3::wpe::wpe_set_audio_muted,
             p3::wpe::wpe_pointer_activity,
             p3::wpe::wpe_stop_scene,
             p3::wpe::wpe_host_bounds,
@@ -700,6 +701,7 @@ fn main() {
             p3::music_widget::music_widget_control,
             p3::music_widget::music_widget_seek,
             p3::music_widget::music_widget_start_dragging,
+            p3::music_widget::music_widget_set_pinned,
             // P3-2 WPE「燃烧殆尽」过渡（独立覆盖层窗口 wpe-burn）。
             p3::wpe_burn::wpe_burn_prepare,
             p3::wpe_burn::wpe_burn_reveal,

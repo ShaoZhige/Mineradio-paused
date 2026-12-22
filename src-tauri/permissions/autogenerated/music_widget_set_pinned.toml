@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-music-widget-set-pinned"
+description = "Enables the music_widget_set_pinned command without any pre-configured scope."
+commands.allow = ["music_widget_set_pinned"]
+
+[[permission]]
+identifier = "deny-music-widget-set-pinned"
+description = "Denies the music_widget_set_pinned command without any pre-configured scope."
+commands.deny = ["music_widget_set_pinned"]
