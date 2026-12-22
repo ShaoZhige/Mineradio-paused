@@ -648,13 +648,14 @@ function setPodcastSearch(value, sourceEl) {
 // 小结只保留一段 meta 细字，按 queueViewTab 切内容（队列：共 N 首 · 总时长；歌单：共 N 个歌单；
 // 播客：共 N 个播客），并由 refreshQueueSummaryBar() 挪到当前页签的动作行与搜索框之间；
 // 排序按钮点开的是挂到 body 的毛玻璃菜单 #queue-sort-menu
-// （标题 / 歌手 / 时长 / 随机；随机即打乱当前队列），选中后走 sortQueueBy。
+// （默认 / 标题 / 歌手 / 时长 / 随机；默认即恢复歌单原始顺序，随机即打乱当前队列），选中后走 sortQueueBy。
 // 样式在 public/css/queue-extras.css。
 var QUEUE_SUMMARY_REFRESH_MS = 10000;
 var queueSummaryTimerId = 0;
 var queueSummaryPlaybackEventsBound = false;
 var queueSummaryVisibilityObserverBound = false;
 var QUEUE_SORT_OPTIONS = [
+  { mode: 'default', key: 'queue_sort_default', fallback: '默认' },
   { mode: 'title', key: 'queue_sort_title', fallback: '标题' },
   { mode: 'artist', key: 'queue_sort_artist', fallback: '歌手' },
   { mode: 'duration', key: 'queue_sort_duration', fallback: '时长' },
@@ -708,10 +709,12 @@ function scheduleQueueSummaryRefresh() {
 }
 function normalizeQueueSortMode(mode) {
   var m = String(mode || '');
+  if (m === 'default') return 'default';
   for (var i = 0; i < QUEUE_SORT_OPTIONS.length; i++) {
     if (QUEUE_SORT_OPTIONS[i].mode === m) return m;
   }
-  return '';
+  // 空/未知（含队列从未排过序时 queueSortMode 的 ''）一律视为「默认」状态。
+  return 'default';
 }
 function queueSortModeText(mode) {
   mode = normalizeQueueSortMode(mode);
@@ -720,7 +723,7 @@ function queueSortModeText(mode) {
       return playlistPanelText(QUEUE_SORT_OPTIONS[i].key, QUEUE_SORT_OPTIONS[i].fallback);
     }
   }
-  return playlistPanelText('queue_sort_label', '排序');
+  return playlistPanelText('queue_sort_default', '默认');
 }
 function ensureQueueSortMenu() {
   if (queueSortMenuEl && queueSortMenuEl.isConnected) return queueSortMenuEl;
@@ -867,7 +870,7 @@ function toggleQueueSortMenu(ev) {
 function chooseQueueSortMode(mode) {
   closeQueueSortMenu(false);
   mode = normalizeQueueSortMode(mode);
-  if (!mode || typeof sortQueueBy !== 'function') {
+  if (typeof sortQueueBy !== 'function') {
     updateQueueSortToolbarActive();
     return;
   }
@@ -879,17 +882,13 @@ function updateQueueSortToolbarActive() {
   var label = document.getElementById('queue-sort-btn-label');
   var mode = normalizeQueueSortMode(typeof queueSortMode === 'string' ? queueSortMode : '');
   if (btn) {
-    btn.classList.toggle('active', !!mode);
+    // 只有真的按标题/歌手/时长/随机排过序才高亮；默认状态不高亮。
+    btn.classList.toggle('active', mode !== 'default');
     if (!queueSortMenuOpen) btn.setAttribute('aria-expanded', 'false');
   }
   if (label) {
-    if (mode) {
-      label.setAttribute('data-i18n', 'queue_sort_' + mode);
-      label.textContent = queueSortModeText(mode);
-    } else {
-      label.setAttribute('data-i18n', 'queue_sort_label');
-      label.textContent = playlistPanelText('queue_sort_label', '排序');
-    }
+    label.setAttribute('data-i18n', 'queue_sort_' + mode);
+    label.textContent = queueSortModeText(mode);
   }
   refreshQueueSortMenuLabels();
 }

@@ -232,6 +232,61 @@ function applyQueueOrderKeysToCurrentQueue(keys) {
   if (newCurrent >= 0) currentIdx = newCurrent;
   return true;
 }
+// 「默认」排序基线：记录队列最初的顺序（歌单载入时为歌单原始顺序；其它来源在首次排序前懒捕获）。
+// 只存 key 序列并按队列引用判归属；恢复默认复用 applyQueueOrderKeysToCurrentQueue 的重复键配对
+// 与「未匹配曲目后置」逻辑，所以续页/新加入的曲目会按出现顺序留在末尾，已删除的曲目自然忽略。
+var queueDefaultOrderState = { queueRef: null, keys: [] };
+function queueOrderKeysCoverCurrentQueue(keys) {
+  if (!Array.isArray(keys) || keys.length < 2) return false;
+  if (!Array.isArray(playQueue) || playQueue.length < 2) return false;
+  var seen = Object.create(null);
+  for (var k = 0; k < keys.length; k++) {
+    var key = keys[k];
+    if (!key) continue;
+    if (!seen[key]) seen[key] = 0;
+    seen[key] += 1;
+  }
+  var matched = 0;
+  for (var i = 0; i < playQueue.length; i++) {
+    var songKey = queueItemKey(playQueue[i]);
+    if (songKey && seen[songKey] > 0) {
+      seen[songKey] -= 1;
+      matched += 1;
+    }
+  }
+  // 与 applyQueueOrderKeysToCurrentQueue 同一门槛：至少对上一半，避免把旧队列的顺序套到新队列上。
+  return matched >= 2 && matched * 2 >= Math.min(playQueue.length, keys.length);
+}
+function captureQueueDefaultOrder(reason) {
+  if (!Array.isArray(playQueue)) return false;
+  var keys = [];
+  for (var i = 0; i < playQueue.length && i < QUEUE_ORDER_MAX_KEYS; i++) keys.push(queueItemKey(playQueue[i]));
+  queueDefaultOrderState.queueRef = playQueue;
+  queueDefaultOrderState.keys = keys;
+  // 新队列（如载入歌单）从「默认」状态开始：清掉上一条队列留下的排序模式与按钮显示。
+  queueSortMode = '';
+  if (typeof updateQueueSortToolbarActive === 'function') updateQueueSortToolbarActive();
+  return true;
+}
+// 歌单续页：按接口返回的歌单原始顺序（未打乱前）把新页 key 追加进基线。
+function appendQueueDefaultOrderSongs(songs) {
+  if (!Array.isArray(songs) || !songs.length) return;
+  var state = queueDefaultOrderState;
+  if (!state || state.queueRef !== playQueue || !Array.isArray(state.keys)) return;
+  for (var i = 0; i < songs.length && state.keys.length < QUEUE_ORDER_MAX_KEYS; i++) {
+    state.keys.push(queueItemKey(songs[i]));
+  }
+}
+function ensureQueueDefaultOrderForCurrentQueue() {
+  var state = queueDefaultOrderState;
+  if (state && state.queueRef === playQueue && queueOrderKeysCoverCurrentQueue(state.keys)) return true;
+  return captureQueueDefaultOrder('ensure');
+}
+function restoreQueueDefaultOrder() {
+  if (!Array.isArray(playQueue) || playQueue.length < 2) return false;
+  if (!ensureQueueDefaultOrderForCurrentQueue()) return false;
+  return applyQueueOrderKeysToCurrentQueue(queueDefaultOrderState.keys);
+}
 function queueSortStrCompare(a, b) {
   a = a == null ? '' : String(a);
   b = b == null ? '' : String(b);
@@ -262,6 +317,7 @@ function makeQueueSortCompare(mode) {
   return function (a, b) { return queueSortStrCompare(a.name, b.name); };
 }
 function queueSortModeLabel(mode) {
+  if (mode === 'default') return queueActionsText('queue_sort_done_default', '已恢复默认顺序');
   if (mode === 'artist') return queueActionsText('queue_sort_done_artist', '已按歌手排序队列');
   if (mode === 'duration') return queueActionsText('queue_sort_done_duration', '已按时长排序队列');
   if (mode === 'random') return queueActionsText('queue_sort_done_random', '已随机打乱队列');
@@ -269,12 +325,30 @@ function queueSortModeLabel(mode) {
 }
 function sortQueueBy(mode) {
   mode = String(mode || '');
+  if (mode === 'default') {
+    if (!Array.isArray(playQueue) || !playQueue.length) return false;
+    if (playQueue.length < 2) {
+      showToast(queueActionsText('queue_sort_too_short', '队列不足两首，无需排序'));
+      return false;
+    }
+    restoreQueueDefaultOrder();
+    queueSortMode = '';
+    safeRenderQueuePanel('queue-sort-default', { animate: true, scrollCurrent: true, deferWhenHidden: false });
+    safeShelfRebuild('queue-sort-default', true);
+    if (typeof saveLastPlaybackSnapshot === 'function') saveLastPlaybackSnapshot(true, 'queue-sort-default');
+    saveQueueOrderForCurrentQueue('queue-sort-default');
+    if (typeof updateQueueSortToolbarActive === 'function') updateQueueSortToolbarActive();
+    showToast(queueSortModeLabel('default'));
+    return true;
+  }
   if (mode !== 'title' && mode !== 'artist' && mode !== 'duration' && mode !== 'random') mode = 'title';
   if (!Array.isArray(playQueue) || !playQueue.length) return false;
   if (playQueue.length < 2) {
     showToast(queueActionsText('queue_sort_too_short', '队列不足两首，无需排序'));
     return false;
   }
+  // 第一次排序前先把当前队列顺序记成「默认」基线（从歌单载入时基线已是歌单原始顺序，不会被覆盖）。
+  ensureQueueDefaultOrderForCurrentQueue();
   // 用「原下标」标记当前曲：重排后按标记找回 currentIdx，即使队列里有重复引用也不丢。
   var entries = [];
   for (var i = 0; i < playQueue.length; i++) entries.push({ song: playQueue[i], order: i });

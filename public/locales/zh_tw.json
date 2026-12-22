@@ -2766,6 +2766,8 @@
   "playback_history_restored": "已開始播放：{name}",
   "playback_history_cleared": "播放記錄已清空",
   "queue_sort_label": "排序",
+  "queue_sort_default": "預設",
+  "queue_sort_done_default": "已恢復預設順序",
   "queue_sort_label_title": "排序僅作用於本機佇列，不寫回平台歌單",
   "queue_sort_title": "標題",
   "queue_sort_title_attr": "依標題排序佇列",

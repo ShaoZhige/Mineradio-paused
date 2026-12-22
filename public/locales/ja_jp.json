@@ -2766,6 +2766,8 @@
   "playback_history_restored": "再生を開始しました：{name}",
   "playback_history_cleared": "再生履歴を消去しました",
   "queue_sort_label": "並び替え",
+  "queue_sort_default": "デフォルト",
+  "queue_sort_done_default": "デフォルト順に戻しました",
   "queue_sort_label_title": "並び替えはローカルキューにのみ適用され、プラットフォームのプレイリストには保存されません",
   "queue_sort_title": "曲名",
   "queue_sort_title_attr": "曲名でキューを並び替え",

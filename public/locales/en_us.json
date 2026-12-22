@@ -2766,6 +2766,8 @@
   "playback_history_restored": "Started playing: {name}",
   "playback_history_cleared": "Playback history cleared",
   "queue_sort_label": "Sort",
+  "queue_sort_default": "Default",
+  "queue_sort_done_default": "Restored the default queue order",
   "queue_sort_label_title": "Sorting only affects the local queue and does not change the platform playlist",
   "queue_sort_title": "Title",
   "queue_sort_title_attr": "Sort queue by title",

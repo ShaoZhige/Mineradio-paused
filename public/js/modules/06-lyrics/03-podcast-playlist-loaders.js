@@ -174,6 +174,8 @@ async function hydratePlaylistQueueNextPage(reason) {
     if (r && r.error && !rawTracks.length) throw new Error(r.message || r.error);
     var pageTracks = rawTracks.map(cloneSong);
     if (state.liked) markSongsLiked(pageTracks, true);
+    // 排序「默认」基线：按歌单原始顺序（打乱前）把续页曲目追加进基线，供恢复默认顺序使用。
+    if (typeof appendQueueDefaultOrderSongs === 'function') appendQueueDefaultOrderSongs(pageTracks);
     if (playMode === 'shuffle' && pageTracks.length > 1) shuffleArrayInPlace(pageTracks);
     if (pageTracks.length) Array.prototype.push.apply(playQueue, pageTracks);
     state.loaded = playQueue.length;
@@ -282,6 +284,8 @@ async function loadPlaylistIntoQueueById(id, autoplay, title, opts) {
     var desiredSong = null;
     if (Number(opts.startIndex) >= 0 && seedTracks[Number(opts.startIndex)]) desiredSong = seedTracks[Number(opts.startIndex)];
     playQueue = seedTracks;
+    // 排序「默认」＝歌单原始顺序：载入歌单队列时记录基线（之后排序可随时恢复）。
+    if (typeof captureQueueDefaultOrder === 'function') captureQueueDefaultOrder('playlist-load');
     var catalogPlaylist = userPlaylists.find(function (pl) {
       return normalizePlaylistProvider(pl && pl.provider) === source.provider && String(pl && pl.id || '') === String(source.id || '');
     });

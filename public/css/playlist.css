@@ -18,7 +18,8 @@
   top: 78px;
   left: 32px;
   width: 340px;
-  max-height: calc(100vh - 120px);
+  /* 默认窗口下卡片底边不压底栏：底栏顶边约 100vh-124px，这里留 12px 间距（78 + (100vh-214) = 100vh-136） */
+  max-height: calc(100vh - 214px);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -96,7 +97,8 @@ html:fullscreen body.desktop-shell #playlist-panel {
   top: clamp(64px, 6vh, 92px);
   left: clamp(24px, 2.2vw, 54px);
   width: clamp(340px, 21vw, 430px);
-  max-height: calc(100vh - clamp(96px, 12vh, 142px))
+  /* 全屏同样让底边停在底栏上方 12px：top + max-height = 100vh - 136px */
+  max-height: calc(100vh - 136px - clamp(64px, 6vh, 92px))
 }
 
 @media (max-height:760px) {
@@ -104,7 +106,7 @@ html:fullscreen body.desktop-shell #playlist-panel {
   body.desktop-shell.desktop-fullscreen #playlist-panel,
   html:fullscreen body.desktop-shell #playlist-panel {
     top: 56px;
-    max-height: calc(100vh - 78px)
+    max-height: calc(100vh - 192px)
   }
 }
 
@@ -1506,6 +1508,12 @@ html.control-glass-svg-ok .mini-queue-remove {
 #playlist-panel .qi-act button.queue-next:hover {
   background: rgba(var(--fc-accent-rgb), .14) !important;
   color: #fff !important
+}
+
+/* 已红心的歌在面板里也要保持红心色：上面的面板内 !important 统一色不能把 .liked 盖成灰白 */
+#playlist-panel .qi-act button.liked {
+  background: rgba(255, 122, 144, .10) !important;
+  color: #ff7a90 !important
 }
 
 .home-card[data-home-tone],

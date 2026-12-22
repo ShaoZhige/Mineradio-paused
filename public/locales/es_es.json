@@ -2766,6 +2766,8 @@
   "playback_history_restored": "Empezando a reproducir: {name}",
   "playback_history_cleared": "Historial de reproducción borrado",
   "queue_sort_label": "Ordenar",
+  "queue_sort_default": "Predeterminado",
+  "queue_sort_done_default": "Orden predeterminado restaurado",
   "queue_sort_label_title": "El orden solo afecta a la cola local; no modifica la lista de reproducción de la plataforma",
   "queue_sort_title": "Título",
   "queue_sort_title_attr": "Ordenar la cola por título",

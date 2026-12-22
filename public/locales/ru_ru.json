@@ -2766,6 +2766,8 @@
   "playback_history_restored": "Началось воспроизведение: {name}",
   "playback_history_cleared": "История воспроизведения очищена",
   "queue_sort_label": "Сортировка",
+  "queue_sort_default": "По умолчанию",
+  "queue_sort_done_default": "Восстановлен порядок по умолчанию",
   "queue_sort_label_title": "Сортировка влияет только на локальную очередь и не изменяет плейлист платформы",
   "queue_sort_title": "Название",
   "queue_sort_title_attr": "Сортировать очередь по названию",
