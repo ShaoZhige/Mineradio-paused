@@ -30,7 +30,9 @@
 //!   * 静音走 `-control applyProperties -properties RAW~(...)~END -location <窗口标题>`，
 //!     启动后并发重试（0/120/320/700/1300/2200ms，截止 8s），成功后按
 //!     80/220/650/1500/3200/6500/10000ms 重发覆盖场景重建；`audioMuted` 只在控制进程
-//!     真退出后才置 true。
+//!     真退出后才置 true。与 Electron v3.3.0（`ENGINE_MUTE_VIA_INTERFACE = true`）一致，
+//!     只压当前场景的属性，**不修改 Windows 音频会话**；否则会连桌面 Wallpaper Engine
+//!     壁纸一起静音，导致其音频响应失效（见 GitHub issue #10）。
 //!   * 切场景/停止/退出都走 `close_scene_session_and_wait`：销毁合成层 → closeWallpaper →
 //!     轮询窗口消失（≤6s）→ 对 wallpaper64/32 强杀兜底；不再 fire-and-forget。
 //!   * 圆角裁切在合成层窗口上做 WindowRgn（`CreateRoundRectRgn` + `SetWindowRgn`），
@@ -39,8 +41,8 @@
 //! 其它与 JS 的偏差都标了「偏差」：
 //!   * Authenticode 签名校验（JS 用 PowerShell 的 `Get-AuthenticodeSignature`）未做；
 //!     找到的 `wallpaper64.exe`/`wallpaper32.exe` 直接视为可用。
-//!   * 静音属性改写（`_prepareSilentLaunchFile` 复制工程并改 project.json）未做：
-//!     启动时直接用原 project.json。
+//!   * `_prepareSilentLaunchFile` 在 Electron v3.3.0 因 `ENGINE_MUTE_VIA_INTERFACE = true`
+//!     直接返回原 projectFile；这里同样不复制工程、不改 project.json / scene.pkg。
 //!   * 场景标题排序用大小写不敏感字符串比较代替 `localeCompare('zh-CN')`。
 //!   * 文件选择框无法设置扩展名过滤（`Win32_UI_Shell_Common` feature 未开，
 //!     `IFileDialog::SetFileTypes` 被 cfg 掉），与 `p3/files.rs` 相同的降级：
@@ -119,15 +121,6 @@ const MUTE_REASSERT_DELAYS_MS: [u64; 7] = [80, 220, 650, 1500, 3200, 6500, 10000
 /// `applyProperties` 密集重申结束后的稳态补发间隔（原 2s）。稳态里属性已被压实多轮，
 /// 5s 一次足够覆盖 WE 偶发的场景重建；每次补发仍是一个 `wallpaper64 -control` 子进程。
 const MUTE_REASSERT_STEADY_INTERVAL: Duration = Duration::from_millis(5000);
-/// 原生（WASAPI）静音巡逻的分级节奏：
-/// - 启动后 3s 保持 20ms 高频，覆盖进程派生/首帧音频会话创建，保证「开窗即静音」；
-/// - 3–12s 过渡为 100ms（新会话多半已出现，进程树缓存 200ms 起效）；
-/// - 12s 之后 200ms 稳态重申（新音频会话不继承旧 mute；200ms 内漏音不可感知）。
-const MUTE_WATCH_FAST_WINDOW: Duration = Duration::from_secs(3);
-const MUTE_WATCH_FAST_INTERVAL: Duration = Duration::from_millis(20);
-const MUTE_WATCH_WARM_WINDOW: Duration = Duration::from_secs(12);
-const MUTE_WATCH_WARM_INTERVAL: Duration = Duration::from_millis(100);
-const MUTE_WATCH_IDLE_INTERVAL: Duration = Duration::from_millis(200);
 /// 引擎窗口的初始创建位置：虚拟桌面外（与 Electron `MIN_POSITION` 一致）。
 const OFFSCREEN_LAUNCH_POSITION: i64 = -32_000;
 
@@ -1394,7 +1387,8 @@ fn close_control_args(location_title: &str) -> Vec<String> {
 // ---------------------------------------------------------------------------
 // 静音：Electron 用 WE 的 `applyProperties` 接口（`ENGINE_MUTE_VIA_INTERFACE = true`），
 // 把场景属性分析里标成 `autoMuted` 的音频属性（volume → 0）一次性写回去，并在场景重建后
-// 定时重发。这里逐字复刻这条链路；不再走「复制 project.json / 改 scene.pkg」的旧路径。
+// 定时重发。这里逐字复刻这条链路；不再走「复制 project.json / 改 scene.pkg」的旧路径，
+// 也不碰 Windows 音频会话（WASAPI 进程族静音会误伤同进程的桌面 WPE 壁纸）。
 // ---------------------------------------------------------------------------
 
 /// 一条静音属性下发命令：`wallpaper64.exe -control applyProperties -properties "RAW~({...})~END" -location <title>`。
@@ -1546,16 +1540,6 @@ fn mark_audio_muted(session_id: &str, properties: &Value) -> bool {
     true
 }
 
-/// 原生（WASAPI 进程级）静音成功后只更新状态位，不计入 WE 属性命令次数。
-fn mark_audio_muted_native(session_id: &str) {
-    let mut state = lock_state();
-    if let Some(session) = state.session.as_mut() {
-        if session.session_id == session_id {
-            session.audio_muted = true;
-        }
-    }
-}
-
 /// 起一个后台线程下发静音属性：按 Electron 的节奏重试到成功（最多 8 秒），
 /// 成功后再按 `MUTE_REASSERT_DELAYS_MS` 定时重发，**并持续到会话结束**。
 ///
@@ -1605,43 +1589,6 @@ fn start_audio_mute_worker(
                 }
                 let args = apply_properties_args(&location_title, &properties);
                 let _ = spawn_control_wait(&executable, &args, Duration::from_millis(2500));
-            }
-        });
-}
-
-/// 原生（WASAPI）静音巡逻的分级间隔：前 3s 20ms（开窗即静音，覆盖进程派生风暴），
-/// 3–12s 100ms，之后 200ms。native 侧的进程树缓存 TTL 为 200ms，稳态下每次刷新只建一次快照。
-fn mute_watch_interval(elapsed: Duration) -> Duration {
-    if elapsed < MUTE_WATCH_FAST_WINDOW {
-        MUTE_WATCH_FAST_INTERVAL
-    } else if elapsed < MUTE_WATCH_WARM_WINDOW {
-        MUTE_WATCH_WARM_INTERVAL
-    } else {
-        MUTE_WATCH_IDLE_INTERVAL
-    }
-}
-
-/// 原生（WASAPI）静音巡逻：**从 `spawn_control` 之后立刻开始**，不等待场景窗口/合成层就绪。
-///
-/// 覆盖整个 Wallpaper Engine 进程族（scene/web/video 与 32/64 位进程及后代），按
-/// [`mute_watch_interval`] 分级重压（新音频会话不继承旧 mute）。会话被替换/停止后线程退出；
-/// 解除静音由停止路径统一做。
-fn start_native_mute_watcher(session_id: String) {
-    let _ = std::thread::Builder::new()
-        .name("mineradio-wpe-mute-wasapi".to_string())
-        .spawn(move || {
-            let started = Instant::now();
-            loop {
-                if !session_is_current(&session_id) {
-                    return;
-                }
-                if mineradio_native::audio_mute::mute_wallpaper_audio()
-                    .map(|muted| muted > 0)
-                    .unwrap_or(false)
-                {
-                    mark_audio_muted_native(&session_id);
-                }
-                std::thread::sleep(mute_watch_interval(started.elapsed()));
             }
         });
 }
@@ -1748,7 +1695,6 @@ fn close_scene_session_and_wait(session: &Session) {
     if let Some(mut capture) = capture {
         capture.stop();
     }
-    // 本会话壁纸进程族的 WASAPI mute 在停完后统一还回去（只解除被 mute 的会话；见函数末尾）。
     if let Some(surface) = session.surface.as_ref() {
         surface.destroy();
     }
@@ -1764,9 +1710,6 @@ fn close_scene_session_and_wait(session: &Session) {
         kill_engine_window_process(session.child_hwnd);
         let _ = wait_for_scene_window_gone(&session.location_title, ENGINE_KILL_WAIT);
     }
-    // 静音巡逻线程会在 `session_is_current` 变 false 后自行退出；这里把仍处于 mute 的
-    // WE 音频会话恢复（只碰被 mute 的，不动用户自己静音的）。
-    let _ = mineradio_native::audio_mute::unmute_wallpaper_audio();
 }
 
 /// 开新壁纸前先把当前会话清干净（含旧进程/旧窗口/旧合成层）。
@@ -2232,15 +2175,10 @@ fn start_native_scene(payload: &Value, host_hwnd: isize) -> Value {
         state.session = Some(session.clone());
     }
     let args = open_control_args(&location_title, &launch_file, width, height, x, y);
-    // 先压住现存的 WE 进程族音频（引擎核心进程常驻；上一张壁纸的残留音频会话/新会话都不
-    // 继承 mute），再发开窗命令——用户要求「从刚召唤出来的那一刻就没有声音」。
-    let _ = mineradio_native::audio_mute::mute_wallpaper_audio();
     if let Err(error) = spawn_control(&executable, &args) {
         clear_session(&session_id);
         return json!({ "ok": false, "error": error, "sessionId": session_id });
     }
-    // 开窗命令发出后立刻起 WASAPI 巡逻（不等窗口/合成层）：新引擎进程一出现就压住。
-    start_native_mute_watcher(session_id.clone());
     // 引擎首次开窗会忽略 -x/-y/尺寸（实测落在 0,0 且比请求大一圈），在合成层接管之前
     // 会先出现在宿主窗口上方——用户看到的就是「切换壁纸瞬间闪出一个窗口界面」。
     // 开窗命令发出后立刻用 5ms 轮询把新窗口停泊到虚拟桌面外，抢在它第一次可见前挪走。
@@ -4173,31 +4111,7 @@ mod tests {
     }
 
     #[test]
-    fn mute_watch_schedule_keeps_fast_start_then_cools_down() {
-        assert_eq!(
-            mute_watch_interval(Duration::ZERO),
-            Duration::from_millis(20)
-        );
-        assert_eq!(
-            mute_watch_interval(Duration::from_millis(2999)),
-            Duration::from_millis(20)
-        );
-        assert_eq!(
-            mute_watch_interval(Duration::from_millis(3000)),
-            Duration::from_millis(100)
-        );
-        assert_eq!(
-            mute_watch_interval(Duration::from_millis(11999)),
-            Duration::from_millis(100)
-        );
-        assert_eq!(
-            mute_watch_interval(Duration::from_millis(12000)),
-            Duration::from_millis(200)
-        );
-        assert_eq!(
-            mute_watch_interval(Duration::from_secs(3600)),
-            Duration::from_millis(200)
-        );
+    fn mute_reassert_steady_interval_stays_five_seconds() {
         // 密集重申结束后的稳态补发：5s（原 2s）。
         assert_eq!(MUTE_REASSERT_STEADY_INTERVAL, Duration::from_millis(5000));
     }

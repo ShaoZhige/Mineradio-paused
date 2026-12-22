@@ -141,7 +141,7 @@ Mineradio 请求 GitHub Releases 的 latest 检测版本；GitHub API 不可用�
 安装目录下的 `data\`：登录 Cookie、`user-prefs.json`、`current-fx-autosave.json`、日志、歌词缓存与 `webview\` 配置都在这里；安装目录不可写时回退到 `%APPDATA%\Mineradio`。覆盖安装升级不会删除 `data\`；卸载时默认保留，只有勾选「删除应用程序数据」才会删除（不可恢复）。从旧版（Electron 或更早的 Tauri 版）升级，首次启动会自动把旧数据迁入 `data\`，旧目录保留不删。详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#数据目录)。
 
 **壁纸引擎的壁纸会出声吗？**
-不会。启动壁纸场景时会对 Wallpaper Engine 进程族静音，停止 / 切换 / 退出时恢复，不影响其它应用的声音。
+不会。启动壁纸场景时通过 Wallpaper Engine 的 `applyProperties` 接口把当前场景的音量/静音属性压到 0，并在场景重建后重申；不修改 Windows 音频会话，因此不影响其它应用的声音，也不会连带静音桌面 Wallpaper Engine 壁纸（包括启用音频响应的壁纸）。没有音频属性的壁纸不会被强制静音。
 
 ## 自定义音源（洛雪）
 

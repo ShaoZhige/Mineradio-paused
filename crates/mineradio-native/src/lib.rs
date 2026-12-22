@@ -9,7 +9,6 @@
 //! 失败一律返回 `Result` / `bool` 而不是 panic —— 这些调用都发生在窗口线程或后台线程，
 //! 失败只应降级（例如拿不到 DWM 就回到 CSS 圆角），绝不能把应用带崩。
 
-pub mod audio_mute;
 pub mod desktop;
 pub mod desktop_mode;
 pub mod dwm;

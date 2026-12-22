@@ -31,15 +31,7 @@ windows = { version = "0.62", features = [
   "Win32_System_Diagnostics_Debug",
   "Win32_System_Memory",
   "Win32_System_Threading",
-  # audio_mute：Toolhelp 进程快照（枚举壁纸引擎进程树及其子进程）。
-  "Win32_System_Diagnostics_ToolHelp",
   "Win32_UI_WindowsAndMessaging",
   # dwm::strip_caption：收回 DwmExtendFrameIntoClientArea 需要 MARGINS（Win32_UI_Controls）。
   "Win32_UI_Controls",
-  # audio_mute：壁纸进程树按 WASAPI 会话静音（IMMDeviceEnumerator /
-  # IAudioSessionManager2 / ISimpleAudioVolume），COM 初始化与激活参数需要下面两个。
-  "Win32_Media_Audio",
-  "Win32_System_Com",
-  "Win32_System_Com_StructuredStorage",
-  "Win32_System_Variant",
 ] }
