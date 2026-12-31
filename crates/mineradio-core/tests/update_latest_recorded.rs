@@ -350,7 +350,7 @@ fn run_blocking<F: std::future::Future>(future: F) -> F::Output {
 
     let waker = unsafe { Waker::from_raw(noop_raw_waker()) };
     let mut context = Context::from_waker(&waker);
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     // 一次 poll 就该 Ready：假 IO 从不返回 Pending，所以不写 loop。
     match future.as_mut().poll(&mut context) {
         Poll::Ready(value) => value,
