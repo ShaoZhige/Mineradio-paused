@@ -2814,7 +2814,10 @@ mod tests {
                 assert(aesOut.length === 32, 'aes-128-ecb length: ' + aesOut.length);
                 assert(aesOut.toString('hex').indexOf('69c4e0d86a7b0430d8cdb78070b4c55a') === 0,
                     'aes-128-ecb: ' + aesOut.toString('hex'));
-                return 'https://example.com/' + request.data.name + '?md5=' + lx.utils.crypto.md5('abc') + '&aes=' + aesOut.toString('hex');
+                assert(request.source === 'wy', 'request.source');
+                assert(request.action === 'musicUrl', 'request.action');
+                assert(request.info && request.info.type === 'flac' && request.info.musicInfo, 'request.info');
+                return 'https://example.com/' + request.info.musicInfo.name + '?md5=' + lx.utils.crypto.md5('abc') + '&aes=' + aesOut.toString('hex');
             }});
             lx.send('inited', {sources});
             "#,
@@ -2827,7 +2830,12 @@ mod tests {
         assert_eq!(info["openDevTools"], json!(false));
 
         let started = Instant::now();
-        let url = request_action(json!({ "name": "song" }), "musicUrl".to_string())
+        let payload = json!({
+            "source": "wy",
+            "action": "musicUrl",
+            "info": { "type": "flac", "musicInfo": { "name": "song" } }
+        });
+        let url = request_action(payload, "musicUrl".to_string())
             .await
             .expect("async request should resolve");
         assert_eq!(
@@ -2847,7 +2855,7 @@ mod tests {
             r#"
             lx.on('request', function () {{ return 'https://example.com/first'; }});
             lx.on('request', function (request) {{
-                if (request.data.fail) throw new Error('handler failed');
+                if (request.fail) throw new Error('handler failed');
                 return 'https://example.com/second';
             }});
             lx.send('inited', {sources});
@@ -2997,7 +3005,7 @@ mod tests {
         let script = format!(
             r#"
             lx.on('request', function (request) {{
-                if (request.data.spin) {{ while (true) {{}} }}
+                if (request.spin) {{ while (true) {{}} }}
                 return 'https://example.com/after-interrupt';
             }});
             lx.send('inited', {sources});

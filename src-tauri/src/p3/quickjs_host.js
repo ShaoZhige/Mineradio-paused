@@ -392,6 +392,11 @@
   // ---- Rust -> JS 的入口 ----
   function dispatchRequest(requestKey, data) {
     if (typeof data === 'string') { data = JSON.parse(data); }
+    // Rust 侧把请求包成 { request_key, data } 交给桥；按洛雪协议，request 回调收到的应当是
+    // 事件本身 { source, action, info }（旧 WebView 宿主在 poll 里先取 payload.data 再 dispatch）。
+    if (data && typeof data === 'object' && data.request_key && data.data && typeof data.data === 'object') {
+      data = data.data;
+    }
     function reply(payload) {
       try {
         HOST.action(JSON.stringify({
