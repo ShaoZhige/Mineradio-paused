@@ -4,7 +4,7 @@
 // 1. 下面每一条路径都是一个**独立的 classic <script src>**，由本文件按顺序注入
 //    （不是 ES module，没有 import/export）。因此：
 //    - 所有顶层 `function` / `var` 仍然落在**同一个全局作用域**里，模块之间靠名字互相看见；
-//      两个模块用了同名顶层名字会**互相覆盖且不报错**（`startup-bundle-execution` 守卫拦这个）。
+//      两个模块用了同名顶层名字会**互相覆盖且不报错**（`scripts/frontend-guard.mjs` 的 globals 规则拦这个）。
 //    - 但**没有跨文件的函数提升**：A 执行时，B 里声明的函数还不存在。所以「A 在顶层调用 B 的
 //      函数」这种写法是硬错误，必须把被调用的东西挪到 A 之前，或者用 `__mineradioDefer` 推迟。
 //      这是与旧「拼成一个 script」模型唯一的语义差别 —— 那边靠提升侥幸能跑，这里会直接抛错。
@@ -15,7 +15,8 @@
 //    - 同一目录内按文件名序号排列，新文件请顺着序号往后加。
 // 3. **新增模块必须登记到 `modulePaths`**（位置按上面的顺序规则挑）。
 //    没登记不会报错、不会红测试、控制台也不会提醒 —— 那个文件就是不会被加载。
-//    `scripts/quick-check.js` 的 "Index module registration guard" 会拦住这种漏登记。
+//    自动守卫在 `scripts/frontend-guard.mjs`（CI 跑）：漏登记、重复登记、登记了不存在的文件都会红，
+//    `scripts/frontend-metrics.mjs` 另输出清单条数等指标；不再需要人工逐条核对两个清单与磁盘目录。
 // 4. 模块文件名带 `a`/`b` 后缀（如 `17a-`、`17b-`）表示"插在同序号模块之间的补充模块"，
 //    它们是靠顺序插进去的，不要重命名成整数序号。
 //
@@ -28,15 +29,15 @@
 // A, or wrap the call in `__mineradioDefer`. That hoisting is the only semantic difference from the
 // old single-script bundle, where such a call happened to work. Register every new module below:
 // an unregistered file does not error, does not fail a test, and does not warn — it simply never
-// loads, and quick-check's registration guard is what catches the omission.
+// loads. `scripts/frontend-guard.mjs` (run in CI) fails on missing, duplicate or dangling entries.
 
 (function loadMineradioIndexModules() {
-  // 缓存参数。原来是 `String(Date.now())`：每次启动 142 个模块的 URL 全都不一样，等于宣告它们
+  // 缓存参数。原来是 `String(Date.now())`：每次启动 134 条模块路径的 URL 全都不一样，等于宣告它们
   // 都是全新资源 —— 浏览器副本用不上、V8 的编译缓存也用不上，于是每次开机都要把 3.8 MB 的
   // 前端代码重新读盘、传输、解析编译。正确性其实不需要时间戳：服务端给静态文件发了 ETag，
   // 文件一动 ETag 就变，开发时按 F5 照样拿到新内容。
   // 需要强制绕过缓存时，在地址栏加 `?cacheBust=1`，这里会退回时间戳。
-  // Cache token. It used to be `String(Date.now())`, which gave all 142 modules a fresh URL on
+  // Cache token. It used to be `String(Date.now())`, which gave all 134 module paths a fresh URL on
   // every launch — so neither the browser copy nor V8's compile cache could ever be reused, and the
   // whole 3.8 MB front end was re-read, re-sent and re-compiled on each start. Correctness does not
   // need a timestamp: the server sends an ETag for static files, so an edited file always changes
@@ -219,16 +220,16 @@
   ];
 
   // ── 惰性模块清单 ────────────────────────────────────────────────────────────
-  // 壁纸引擎是单块最重的功能（2705 行，109 个顶层函数），而且一加载就注册 capture 阶段的
+  // 壁纸引擎是单块最重的功能（3489 行），而且一加载就注册 capture 阶段的
   // pointermove / mousemove 监听，并在上次启用过壁纸时立刻发起一次跨进程扫盘。没在用壁纸的
   // 用户不该为它付启动成本，所以改成首次真正需要时注入 <script src>。
-  // 它仍然**必须登记**，只是登记在这份清单里：quick-check 的登记守卫会把两个清单合并，
-  // 再与磁盘上的模块树做集合比对，所以「忘了登记」和「登记了却永不加载」都会被拦住。
-  // The wallpaper engine is the heaviest single feature (2705 lines, 109 top-level functions) and
-  // loading it registers capture-phase pointermove/mousemove listeners and may immediately start a
-  // cross-process disk scan. Users who never touch wallpapers should not pay that on startup, so it
-  // is injected on first use. It still has to be registered — in this list — and quick-check merges
-  // both lists before comparing against the module tree, so a missing entry is still caught.
+  // 它仍然**必须登记**，只是登记在这份清单里；漏登记/重复登记/登记了不存在的文件由
+  // `scripts/frontend-guard.mjs` 在 CI 里拦截。
+  // The wallpaper engine is the heaviest single feature (3489 lines) and loading it registers
+  // capture-phase pointermove/mousemove listeners and may immediately start a cross-process
+  // disk scan. Users who never touch wallpapers should not pay that on startup, so it is injected
+  // on first use. It still has to be registered — in this list — and `scripts/frontend-guard.mjs`
+  // fails the build if either list and the module tree on disk disagree.
   const lazyModulePaths = [
     'js/modules/07-fx/03-wallpaper-engine-library.js',
   ];

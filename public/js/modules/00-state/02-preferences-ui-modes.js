@@ -361,7 +361,8 @@ var FULLSCREEN_TOOL_SELECTORS = ['#visual-guide-btn', '#update-entry', '#hotkey-
 // the nodes themselves, so clones would each need their own syncing. The language switcher has
 // moved out of the title bar into the DIY visual console, so it is not part of this list.
 // 为什么拦在入口而不是给每个按钮各配一个全屏镜像：标题栏以后再加工具按钮时，镜像写法会静默漏掉
-// 新按钮（全屏下直接消失），而这里漏掉的是同一份名单 —— quick-check 有一条守卫专门盯这份名单。
+// 新按钮（全屏下直接消失），而这里漏掉的是同一份名单 —— 目前没有自动守卫盯这份名单，加标题栏按钮时
+// 记得同步这里（`scripts/frontend-guard.mjs` 只校验模块清单/全局重名/内联事件/语言包）。
 // 还原点取「控件簇里的第一个窗口按钮」（最小化）：按数组顺序逐个 insertBefore 到它前面，顺序自然
 // 与 HTML 里一致，不需要记住谁原来在谁后面，重复调用也是幂等的。
 // Moving (not cloning) is deliberate: the language menu state, the hotkey label and the update entry's
