@@ -2194,6 +2194,10 @@ Section Uninstall
     SetShellVarContext current
     RmDir /r "$APPDATA\${BUNDLEID}"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    ; 安装目录不可写时 data 根会回退到 %APPDATA%\Mineradio（旧 Electron 版 userData 也在这里），
+    ; 里面同样有登录 cookie、配置与日志，只清 BUNDLEID 目录会留下它们。
+    ; Fallback data root and legacy Electron userData also live under %APPDATA%\Mineradio.
+    RmDir /r "$APPDATA\Mineradio"
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL

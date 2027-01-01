@@ -42,7 +42,11 @@
       "../public": "public",
       "../package.json": "package.json",
       "../server/qishui-auth-v6": "server/qishui-auth-v6",
-      "../build/apple-music-native/windows": "apple-music/windows",
+      "../build/apple-music-native/stage/MineradioAppleMusicCompanion.exe": "apple-music/windows/MineradioAppleMusicCompanion.exe",
+      "../build/apple-music-native/stage/MineradioAppleMusicCompanion.exe.config": "apple-music/windows/MineradioAppleMusicCompanion.exe.config",
+      "../build/apple-music-native/stage/Microsoft.Web.WebView2.Core.dll": "apple-music/windows/Microsoft.Web.WebView2.Core.dll",
+      "../build/apple-music-native/stage/Microsoft.Web.WebView2.WinForms.dll": "apple-music/windows/Microsoft.Web.WebView2.WinForms.dll",
+      "../build/apple-music-native/stage/WebView2Loader.dll": "apple-music/windows/WebView2Loader.dll",
       "icons": "icons"
     }
   }

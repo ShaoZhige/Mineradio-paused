@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -21,22 +21,31 @@ env:
 
 jobs:
   build:
-    runs-on: windows-latest
+    # 固定镜像而不是 windows-latest：MSBuild / .NET Framework 4.8 targeting pack 的行为
+    # 随镜像变化，companion 构建依赖它们。镜像退役时再迁移并记录在 docs/RELEASE.md。
+    runs-on: windows-2022
     timeout-minutes: 60
+    # 仅构建 job 需要 attestation 权限，工作流顶层仍是 contents: read。
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22.x'
+          node-version-file: '.nvmrc'
           cache: 'npm'
 
       # dtolnay/rust-toolchain 用分支名做工具链选择，这里钉到 stable 分支当前提交；
       # 与 Swatinem/rust-cache 一样必须是仓库里真实存在的提交，否则 job 在 setup 阶段就失败。
+      # toolchain 精确固定到 1.100.0（Cargo.toml rust-version=1.90 的下限之上），
+      # 避免 stable 漂移；不引入 rust-toolchain.toml，以免本地 rustup 自动 sync/下载组件。
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: '1.100.0'
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
@@ -55,14 +64,28 @@ jobs:
       - name: JS guards
         run: node scripts/test-js-guards.mjs
 
+      # 前端静态守卫：模块清单漏登记/重复、顶层全局重名、index.html 内联事件可达性、7 语言包一致性。
+      - name: Frontend guard
+        run: node scripts/frontend-guard.mjs
+
+      - name: Frontend guard fixtures
+        run: node scripts/test-frontend-guard.mjs
+
+      # 只输出指标（非断言），作为后续模块化各阶段的下降曲线基线。
+      - name: Frontend metrics
+        run: node scripts/frontend-metrics.mjs
+
+      # release 工具夹具回归：verify-release 的正反例（缺件、夹带、体积、x64 PE、SHA256）。
+      - name: Release tool fixtures
+        run: node scripts/test-release-tools.mjs
+
       - name: Rust formatting
         run: cargo fmt --all -- --check
 
       - name: Clippy (workspace, deny warnings)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # 测试失败时日志只在 Actions 页面里，公网 API 取不到；拆成两步并在失败后把日志回贴到
-      # 提交评论，任何人（含无 token 的本地排查）都能从 API 读到失败用例。
+      # 测试失败时日志只在 Actions 页面里；拆成两步并把日志上传为 artifact，供后续排查。
       - name: Rust tests (core/http/log/server)
         shell: bash
         run: |
@@ -75,14 +98,19 @@ jobs:
           set -o pipefail
           cargo test -p mineradio-desktop --locked 2>&1 | tee -a test-log.txt
 
-      - name: Publish failing test log
-        if: failure()
+      - name: Rust tests (native)
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          body="$(tail -c 60000 test-log.txt)"
-          gh api -X POST "repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -f body="$body" || true
+          set -o pipefail
+          cargo test -p mineradio-native --locked 2>&1 | tee -a test-log.txt
+
+      - name: Upload failing test log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-log
+          path: test-log.txt
+          if-no-files-found: ignore
 
       - name: Build desktop shell
         run: cargo build --release -p mineradio-desktop --locked
@@ -96,14 +124,89 @@ jobs:
       - name: Rust dependency notice is up to date
         run: node scripts/gen-notice-rust.mjs --check
 
+      # Companion 的 .csproj 只编成 5 个运行文件；禁止把 bin/、源码和调试文件印进安装包。
+      - name: Build Apple Music companion
+        shell: pwsh
+        run: |
+          ./build/apple-music-native/windows/buildCompanion.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage and verify Apple Music companion
+        shell: pwsh
+        run: |
+          node scripts/stage-companion.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-release.mjs --stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       # 本地安装包用同一入口（package.json 的 build 脚本）；直接调 CLI 的入口文件，
       # 不走 npx 的 PowerShell shim（Windows runner 上 .ps1 shim 可能被执行策略拦）。
       - name: Build NSIS installer
         run: node node_modules/@tauri-apps/cli/tauri.js build --bundles nsis
 
+      # 安装包安装后也必须能启动、带上 companion 五件套；卸载要真正清掉目录。
+      - name: Installed package smoke and verification
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target/release/bundle/nsis/*.exe | Select-Object -First 1
+          if (-not $setup) { throw 'NSIS installer not found' }
+          $parent = Join-Path $env:RUNNER_TEMP 'mr-install'
+          if (Test-Path $parent) { Remove-Item $parent -Recurse -Force }
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$parent" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
+          $appDir = Join-Path $parent 'Mineradio'
+          if (-not (Test-Path (Join-Path $appDir 'mineradio-desktop.exe'))) {
+            $appDir = $parent
+          }
+          node scripts/ci/tauri-smoke.mjs (Join-Path $appDir 'mineradio-desktop.exe') --timeout=180
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-release.mjs --installer $setup.FullName --install-dir $appDir `
+            --companion-exe build/apple-music-native/stage/MineradioAppleMusicCompanion.exe `
+            --emit-sha256 "$env:RUNNER_TEMP/Mineradio-SHA256SUMS.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uninstaller = Join-Path $appDir 'uninstall.exe'
+          if (Test-Path $uninstaller) {
+            Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
+            $deadline = (Get-Date).AddSeconds(60)
+            while ((Test-Path $appDir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+            if (Test-Path $appDir) { throw 'silent uninstall left install directory behind' }
+          }
+
+      - name: Generate SBOM (CycloneDX)
+        run: node scripts/gen-sbom.mjs
+
+      # provenance 只对非 PR 事件签发：fork 来的 PR 没有 id-token/attestations 写权限。
+      - name: Attest installer provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: target/release/bundle/nsis/*.exe
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: sbom/*.json
+          if-no-files-found: error
+
       - name: Upload installer
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mineradio-setup
-          path: target/release/bundle/nsis/*.exe
+          path: |
+            target/release/bundle/nsis/*.exe
+            ${{ runner.temp }}/Mineradio-SHA256SUMS.txt
           if-no-files-found: error
+
+  # 依赖许可 / 安全公告 / 禁用 crate / 来源检查。deny.toml 已在仓库里却从未进 CI，
+  # 放在本工作流内，让「Tauri Windows 全绿」自动覆盖它。
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check

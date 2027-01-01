@@ -9,7 +9,12 @@
     "build": "tauri build --bundles nsis",
     "notice": "node scripts/gen-notice-rust.mjs",
     "notice:check": "node scripts/gen-notice-rust.mjs --check",
-    "js:test": "node scripts/test-js-guards.mjs"
+    "js:test": "node scripts/test-js-guards.mjs",
+    "frontend:guard": "node scripts/frontend-guard.mjs",
+    "frontend:test": "node scripts/test-frontend-guard.mjs",
+    "frontend:metrics": "node scripts/frontend-metrics.mjs",
+    "release:test": "node scripts/test-release-tools.mjs",
+    "sbom": "node scripts/gen-sbom.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0"

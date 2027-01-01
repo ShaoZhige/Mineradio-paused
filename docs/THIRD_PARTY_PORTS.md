@@ -111,14 +111,15 @@ Adaptations to this project:
 - The custom-source result is excluded from the platform runtime quality cap and from the
   platform downgrade notice, and the QQ compatibility-quality retry no longer runs while a
   script owns the track.
-- UI copy goes through this project's i18n dictionaries (zh_cn / en_us / ja_jp / ru_ru) instead of
-  hardcoded strings, and failure codes stay machine-readable on the backend.
+- UI copy goes through this project's seven i18n dictionaries (all locales under
+  `public/locales/`) instead of hardcoded strings, and failure codes stay machine-readable on the backend.
 - The upstream change that quit the application on main-window close was not taken: this
   project already implements tray-resident close behavior through its own `closeBehavior`
   and `window-all-closed` paths.
 
 No third-party source script ships with this project. Imported scripts live under the
-user's Electron `userData` directory and are excluded from Git and the installer.
+user's `<data>\custom-sources\` directory (安装目录 `data\`，不可写时回退 `%APPDATA%\Mineradio`),
+and are excluded from Git and the installer.
 
 ## Highway Drive and Niu Lai Dream visual presets
 

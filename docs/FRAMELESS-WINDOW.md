@@ -72,19 +72,19 @@
 
 ## 5. 验证
 
-环境：Windows 10.0.19045；debug 构建 `D:\mr-target\debug\mineradio-desktop.exe`，测试数据目录 `D:\Temp\wpe-qa`，WebView2 调试端口 9333；真机用 Miku / P3R 场景做壁纸（DWM 合成模式）。
+环境：Windows 10.0.19045；debug 构建 `mineradio-desktop.exe` + 隔离测试数据目录，WebView2 调试端口 9333；真机用 Miku / P3R 场景做壁纸（DWM 合成模式）。调试脚本与截图只保留在本机，不随仓库分发。
 
 1. **确定性复现（合成失焦）**：对运行中的真实 app 发 `SendMessageW(hwnd, WM_NCACTIVATE, 0, 0)`。
-   - 修复前：`D:\Temp\dwmt\g2-blur.png` 顶部出现浅灰蓝原生标题栏（「Mineradio」+ 原生按钮）和 1px 边框；
-   - 修复后：同样操作截屏无标题栏/边框（`D:\Temp\dwmt\g2-blur.png` 覆盖后的结果）。
-2. **真实失焦**：`AppActivate` 切到另一个窗口再切回（`D:\Temp\dwmt\realfocus.mjs`）：
+   - 修复前：本机截屏顶部出现浅灰蓝原生标题栏（「Mineradio」+ 原生按钮）和 1px 边框；
+   - 修复后：同样操作截屏无标题栏/边框。
+2. **真实失焦**：`AppActivate` 切到另一个窗口再切回：
    - 截屏 `rf1-blur.png` 无标题栏/边框；`rf2-focus.png` 正常；页面 `focus`/`blur` 事件仍触发（计数 0→1）；会话 `active:true, sid 不变, mode:"dwm-thumbnail", muted:true, corner:20`，未重载。
 3. **全屏 / 最大化回归**：
    - `toggleMaximize` → 1920×1080、`corner:0`、WPE 源窗随宿主、无幽灵条（`rf3-full.png`）；
    - `exitFullscreenWindowed` → 1280×800、`corner:20`、无幽灵条（`rf4-back.png`）；
    - `Resized` 路径的 `strip_caption` 与圆角刷新仍生效。
 4. **单元测试**：`cargo test -p mineradio-native dwm` → 5 passed；其中 `frameless_frame_messages_are_swallowed` 断言四种消息返回值，`install_frameless_proc_rejects_invalid_handles` 验证无效句柄不崩溃。
-5. **与壁纸其它回归的联动**：DWM 模式下捕获/静音/切换/停止状态均保持正常（见 `D:\Temp\wpe-qa\` 会话脚本与 `docs/ARCHITECTURE.md` 壁纸引擎一节）。
+5. **与壁纸其它回归的联动**：DWM 模式下捕获/静音/切换/停止状态均保持正常（会话脚本只保留在本机，不随仓库分发；行为约定见 `docs/ARCHITECTURE.md` 壁纸引擎一节）。
 
 ## 6. 已知边界
 

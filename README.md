@@ -9,7 +9,7 @@
 
 ![Mineradio 首页](docs/assets/readme/home.png)
 
-Mineradio 是一款 Windows 桌面沉浸式音乐播放器：搜索播放、歌词舞台、粒子视觉、3D 歌单架与整桌模式组合成一个私人音乐空间。Rust 本地服务与 WebView2 界面运行在同一个应用进程树里；登录态、配置与日志都保存在本机 `data\` 目录，不上传服务器。
+Mineradio 是一款面向 Windows 10/11（x64）的桌面沉浸式音乐播放器：搜索播放、歌词舞台、粒子视觉、3D 歌单架与整桌模式组合成一个私人音乐空间。Rust 本地服务与 WebView2 界面运行在同一个应用进程树里；登录态、配置与日志都保存在本机 `data\` 目录，不上传服务器。
 
 ## 下载
 
@@ -59,17 +59,23 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器：搜索播放、歌�
 
 - 粒子、星河、音域地形、故障字效等多套舞台视觉，以及跟随节奏的电影镜头
 - 3D 歌单架（侧栏 / 舞台 / 关闭三种形态）
-- Wallpaper Engine 壁纸原生运行：识别本机已有项目，支持读取你在 Wallpaper Engine 里保存的壁纸属性（文字、雨、音量等），壁纸默认静音；窗口圆角会同步裁切壁纸，全屏 / 小窗 / 移动时壁纸跟随窗口；重新打开应用会自动恢复上次使用的壁纸
+- Wallpaper Engine 壁纸原生运行：识别本机已有项目，支持读取你在 Wallpaper Engine 里保存的壁纸属性（文字、雨、音量等）；窗口圆角会同步裁切壁纸，全屏 / 小窗 / 移动时壁纸跟随窗口；重新打开应用会自动恢复上次使用的壁纸
+- 「静音壁纸」：DIY 控制台的 Wallpaper Engine 区域提供开关，默认开启（静音），并按壁纸分别保存偏好；关闭后该壁纸可发出声音，见[常见问题](#常见问题)
 - 本地 MP4 背景
 - 壁纸轮换（按设定间隔切换收藏的壁纸，切歌不会自动换壁纸）与切换时的「燃烧殆尽」过渡效果
 - 用户存档（视觉预设）会一并保存均衡器、壁纸轮换与睡眠定时设置
 
 ### 桌面与壁纸
 
-- 完整桌面模式：把整个播放器放到 Windows 桌面，右上角控制器可显示 / 隐藏桌面图标，并可一键「退出桌面」；整桌模式下不显示全屏和沉浸按钮
+- 完整桌面模式：把整个播放器放到 Windows 桌面，右上角控制器可显示 / 隐藏桌面图标，并可一键「退出桌面」；整桌模式下不显示全屏和沉浸按钮。进入时若正在使用 Wallpaper Engine 壁纸，会先暂停该壁纸，退出后恢复，避免 WE 画面铺满整屏
 - 桌面歌词置顶显示
-- 桌面悬浮窗：在桌面显示时钟、日期、当前歌曲、封面、歌词与播放控制
+- 桌面悬浮窗：无边框毛玻璃卡片，显示时钟、日期、当前歌曲、封面、歌词与播放控制；右侧图钉可开启鼠标穿透（只保留图钉和关闭按钮可点），再点图钉即可取消
 - 壁纸作为背景时，控制栏玻璃可采样壁纸像素
+
+### DIY 控制台
+
+- 标题栏「DIY」进入玩家模式后，可打开视觉控制台，按「常用 / 界面 / 歌词 / 动效 / 歌单架 / 系统」分组调整主题、玻璃、背景和 Wallpaper Engine、歌词样式与字体、舞台视觉、歌单架及窗口设置
+- 可把当前视觉设置保存为用户存档，在控制台内切换；均衡器、壁纸轮换和睡眠定时也会随存档保存
 
 ### 账号与同步
 
@@ -86,7 +92,7 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器：搜索播放、歌�
 - 7 种界面语言，安装器首屏即可选择
 - 应用内更新提示：展示版本说明与下载线路，不静默下载或安装补丁
 
-## 支持的平台
+### 音乐平台支持
 
 | 平台 | 登录 | 搜索 | 播放 |
 | --- | --- | --- | --- |
@@ -99,6 +105,11 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器：搜索播放、歌�
 
 某个平台不可播时会自动换到其它已登录平台；都不可播则跳过并提示。
 
+### 运行平台
+
+- 当前只发布 **Windows 10/11（x64）** 版本，需要 WebView2 Runtime（Windows 11 通常已自带）；没有 macOS / Linux 官方构建
+- 安装包未做代码签名；界面提供 7 种语言，安装器首屏即可选择
+
 ## 界面语言
 
 简体中文、繁體中文（台灣）、繁體中文（香港）、English、Español、日本語、Русский。
@@ -107,9 +118,9 @@ Mineradio 是一款 Windows 桌面沉浸式音乐播放器：搜索播放、歌�
 
 ## 更新机制
 
-Mineradio 请求 GitHub Releases 的 latest 检测版本；GitHub API 不可用时回退读取 Release 附带的 `latest.yml` 清单。远端版本更高时，应用内更新弹窗展示版本说明与下载线路（阿里云盘 / 蓝奏云），点「前往」用系统浏览器打开下载页。客户端不会在本地下载或应用补丁。
+默认安装不配置在线更新源，应用不会主动联网检查新版本；仅在配置了更新源后，才请求 GitHub Releases 的 latest，GitHub API 不可用时回退读取 Release 附带的 `latest.yml` 清单。有可用更新信息时，应用内弹窗展示版本说明与下载线路（阿里云盘 / 蓝奏云），点「前往」用系统浏览器打开下载页。客户端不会在本地下载或应用补丁，升级需手动下载新版安装包。
 
-本地验证更新链路时，可用 `MINERADIO_UPDATE_MANIFEST` 指向一个本地 manifest JSON 或 HTTP 地址来模拟线上 Release。
+可通过 `MINERADIO_UPDATE_OWNER` / `MINERADIO_UPDATE_REPO` 指定 GitHub 仓库启用在线检查；本地验证更新链路时，可用 `MINERADIO_UPDATE_MANIFEST` 指向一个本地 manifest JSON 或 HTTP 地址来模拟线上 Release。
 
 ## 快捷键
 
@@ -141,7 +152,7 @@ Mineradio 请求 GitHub Releases 的 latest 检测版本；GitHub API 不可用�
 安装目录下的 `data\`：登录 Cookie、`user-prefs.json`、`current-fx-autosave.json`、日志、歌词缓存与 `webview\` 配置都在这里；安装目录不可写时回退到 `%APPDATA%\Mineradio`。覆盖安装升级不会删除 `data\`；卸载时默认保留，只有勾选「删除应用程序数据」才会删除（不可恢复）。从旧版（Electron 或更早的 Tauri 版）升级，首次启动会自动把旧数据迁入 `data\`，旧目录保留不删。详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#数据目录)。
 
 **壁纸引擎的壁纸会出声吗？**
-不会。启动壁纸场景时通过 Wallpaper Engine 的 `applyProperties` 接口把当前场景的音量/静音属性压到 0，并在场景重建后重申；不修改 Windows 音频会话，因此不影响其它应用的声音，也不会连带静音桌面 Wallpaper Engine 壁纸（包括启用音频响应的壁纸）。没有音频属性的壁纸不会被强制静音。
+默认不会。DIY 控制台的「静音壁纸」默认开启，并按壁纸分别保存偏好：启动壁纸场景时通过 Wallpaper Engine 的 `applyProperties` 接口把当前场景的音量/静音属性压到 0，并在场景重建后重申；只作用于当前场景，因此不影响其它应用的声音，也不会静音桌面 Wallpaper Engine 自己的壁纸。确实想听某张壁纸的声音时，可打开该壁纸后在控制台关闭「静音壁纸」；没有音频属性的壁纸不会因此被强制静音。
 
 ## 自定义音源（洛雪）
 
@@ -166,13 +177,14 @@ npm run dev            :: 调试壳
 npm run build          :: 产出 target\release\bundle\nsis\Mineradio_<版本>_x64-setup.exe
 ```
 
-CI 见 `.github/workflows/tauri.yml`：版本一致性 → JS 守卫 → fmt / clippy / 测试 → 编译 exe → 冒烟 → NOTICE 校验 → 打 NSIS 包 → 上传安装包产物。
+CI 见 `.github/workflows/tauri.yml`：版本一致性 → JS 守卫 → 前端静态守卫（清单/全局重名/内联事件/语言包）+ 夹具 → fmt / clippy / 测试 → 编译 exe → 冒烟 → NOTICE 校验 → 打 NSIS 包 → 上传安装包产物。
 
 常用校验命令：
 
 ```bat
-npm run notice:check   :: NOTICE-RUST.txt 与 Cargo 依赖一致
-npm run js:test        :: 前端小守卫用例
+npm run notice:check    :: NOTICE-RUST.txt 与 Cargo 依赖一致
+npm run js:test         :: 前端小守卫用例
+npm run frontend:guard  :: 前端静态守卫（模块清单/顶层全局重名/内联事件/7 语言包）
 ```
 
 ## 目录
@@ -181,7 +193,7 @@ npm run js:test        :: 前端小守卫用例
 - `src-tauri/`：桌面壳与 `window.desktopWindow` 桥、capability、NSIS 模板
 - `public/`：前端静态资源（零构建）；`public/fonts/` 为内置歌词字体与授权文本
 - `server/qishui-auth-v6`、`build/apple-music-native/windows`：随安装包分发的运行时资源
-- `docs/`：[架构](docs/ARCHITECTURE.md)、[播放链路术语](docs/PLAYBACK_RUNTIME_TERMS.md)、[日志约定](docs/LOGGING.md)、[自定义音源](docs/LX_CUSTOM_SOURCE.md)、[无边框窗口](docs/FRAMELESS-WINDOW.md)、[第三方移植与授权](docs/THIRD_PARTY_PORTS.md)
+- `docs/`：[架构](docs/ARCHITECTURE.md)、[发布与验证](docs/RELEASE.md)、[播放链路术语](docs/PLAYBACK_RUNTIME_TERMS.md)、[日志约定](docs/LOGGING.md)、[自定义音源](docs/LX_CUSTOM_SOURCE.md)、[无边框窗口](docs/FRAMELESS-WINDOW.md)、[第三方移植与授权](docs/THIRD_PARTY_PORTS.md)
 
 详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 

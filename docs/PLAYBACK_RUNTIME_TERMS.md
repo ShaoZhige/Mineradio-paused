@@ -115,11 +115,12 @@ committed owner 分离、prepared handoff 一次性转移所有权。那套模�
 （等价于 `node scripts\gate.js`：版本一致性 → JS 守卫 → fmt / clippy → 两段 Rust tests → 构建 exe →
 冒烟 → NOTICE 校验；细项见 `.github/workflows/tauri.yml`。）
 
-前端小守卫：`npm run js:test`；NOTICE：`npm run notice:check`。
+前端小守卫：`npm run js:test`；前端静态守卫：`npm run frontend:guard`（夹具 `npm run frontend:test`）；NOTICE：`npm run notice:check`。
 
 播放相关回归主要在 `crates/mineradio-core`（cuefield、无缝、音源回退、播放地址解析）与
 `crates/mineradio-server`（`/api/play/*`、`/api/lyric/*`、`/api/music/*`）的 Rust 单测里；
-`public/js` 侧只有 `scripts/test-js-guards.mjs` 的少量守卫。
+`public/js` 侧只有 `scripts/test-js-guards.mjs` 的少量行为守卫，以及 `scripts/frontend-guard.mjs`
+的静态结构守卫（清单/全局重名/内联事件/语言包）；播放链路本身仍靠上面两段 Rust 单测。
 
 > 资源有界性（每帧开销、虚拟窗口、体积基线）不在本文范围；相关实现见
 > `00-state/01-perf-render-state.js`、`00-state/08-desktop-render-power.js` 与

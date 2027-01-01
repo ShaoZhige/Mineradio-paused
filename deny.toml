@@ -32,6 +32,9 @@ allow = [
   "OFL-1.1",
   "CC-BY-4.0",
   "GPL-3.0-only",
+  # IJG（Independent JPEG Group）是宽松的 BSD 类许可，jpeg-encoder 的表达式为
+  # `(MIT OR Apache-2.0) AND IJG`，AND 要求每一项白名单都放行。
+  "IJG",
 ]
 
 [bans]
