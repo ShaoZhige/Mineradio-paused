@@ -741,6 +741,11 @@ fn create_lyrics_window(app: &AppHandle) -> Result<bool, String> {
             .skip_taskbar(true)
             .focused(false)
             .visible(false)
+            // 导航白名单：桌面歌词窗只能停在本地服务的 desktop-lyrics.html。
+            .on_navigation(crate::nav_guard::allow_local_page(
+                main_url.port().unwrap_or(80),
+                "/desktop-lyrics.html",
+            ))
             .initialization_script(&shim);
     // 必须复用主窗的 WebView2 环境：同一 user data folder 不能配两套 browser args。
     if let Some(environment) = app.try_state::<crate::WebviewEnv>() {

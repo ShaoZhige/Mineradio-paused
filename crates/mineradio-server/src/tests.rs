@@ -422,6 +422,75 @@ async fn rejects_bad_host_and_guards_internal_token() {
 }
 
 #[tokio::test]
+async fn sets_security_headers_and_blocks_foreign_origin() {
+    let dir = fixture_dir();
+    let handle = start_with_port(0, dir.clone()).await.unwrap();
+    let port = handle.addr.port();
+    let host = format!("127.0.0.1:{port}");
+
+    // HTML（含 `/` → index.html）：带 CSP 与基础安全头。
+    let (status, headers, _) = request(port, &host, "/", &[]).await;
+    assert_eq!(status, 200);
+    let csp = header_of(&headers, "content-security-policy").unwrap_or_default();
+    assert!(
+        csp.contains("default-src 'self'"),
+        "CSP 缺失或缺 default-src：{csp}"
+    );
+    assert!(
+        csp.contains("object-src 'none'"),
+        "CSP 缺 object-src：{csp}"
+    );
+    assert!(
+        csp.contains("frame-ancestors 'none'"),
+        "CSP 缺 frame-ancestors：{csp}"
+    );
+    // 本地曲库回环媒体服务的端口必须在 img/media/connect 里逐个列出（见 http.rs 说明）。
+    assert!(
+        csp.contains("http://127.0.0.1:47840"),
+        "CSP 缺回环媒体端口：{csp}"
+    );
+    assert_eq!(
+        header_of(&headers, "x-content-type-options").as_deref(),
+        Some("nosniff")
+    );
+    assert_eq!(
+        header_of(&headers, "referrer-policy").as_deref(),
+        Some("no-referrer")
+    );
+    assert_eq!(
+        header_of(&headers, "cross-origin-resource-policy").as_deref(),
+        Some("same-origin")
+    );
+
+    // 非 HTML：不塞 CSP（无意义），但 nosniff 照旧。
+    let (status, headers, _) = request(port, &host, "/js/main.js", &[]).await;
+    assert_eq!(status, 200);
+    assert!(header_of(&headers, "content-security-policy").is_none());
+    assert_eq!(
+        header_of(&headers, "x-content-type-options").as_deref(),
+        Some("nosniff")
+    );
+
+    // Origin：别的源 / `null` 一律拒；自己的源放行。
+    let (status, _, _) = request(
+        port,
+        &host,
+        "/api/app/version",
+        &[("origin", "http://evil.example")],
+    )
+    .await;
+    assert_eq!(status, 403, "跨源 Origin 应 403");
+    let (status, _, _) = request(port, &host, "/api/app/version", &[("origin", "null")]).await;
+    assert_eq!(status, 403, "Origin: null 应 403");
+    let own_origin = format!("http://127.0.0.1:{port}");
+    let (status, _, _) = request(port, &host, "/api/app/version", &[("origin", &own_origin)]).await;
+    assert_eq!(status, 200, "同源 Origin 应放行");
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn api_method_guard_returns_the_route_specific_405() {
     let dir = fixture_dir();
     let handle = start_with_port(0, dir.clone()).await.unwrap();

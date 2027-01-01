@@ -691,6 +691,7 @@ fn build_overlay_window_on_main(
     logical_width: f64,
     logical_height: f64,
 ) -> Result<WebviewWindow, String> {
+    let overlay_port = overlay_url.port().unwrap_or(80);
     let mut builder =
         WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::External(overlay_url))
             .title("Mineradio Burn Transition")
@@ -704,7 +705,12 @@ fn build_overlay_window_on_main(
             .visible_on_all_workspaces(true)
             .skip_taskbar(true)
             .focused(false)
-            .visible(false);
+            .visible(false)
+            // 导航白名单：覆盖层只能停在本地服务的 wpe-burn.html。
+            .on_navigation(crate::nav_guard::allow_local_page(
+                overlay_port,
+                "/wpe-burn.html",
+            ));
     // 复用主窗的 WebView2 环境：同一 user data folder 不能配两套 browser args。
     if let Some(environment) = app.try_state::<crate::WebviewEnv>() {
         if let Some(args) = environment.args.as_deref() {

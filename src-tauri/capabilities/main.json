@@ -1,17 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default",
-  "description": "Mineradio 开发壳的默认能力：自绘标题栏的三颗按钮 + 窗口状态上报 + 登录彩蛋门的三条命令。Tauri 2 的 ACL 对**应用自己的命令**同样生效，没有这份文件时 invoke 一律回 'not allowed. Plugin not found'。",
+  "identifier": "main",
+  "description": "主窗口能力：歌单、播放、登录、自定义源、壁纸、桌面模式等全部用户功能；不含仅覆盖层窗口使用的歌词/悬浮窗/燃烧过渡命令（那三条各由自己的 capability 授权）。remote 只匹配本地服务自己的 index.html。",
   "windows": [
-    "main",
-    "desktop-lyrics",
-    "music-widget",
-    "wpe-burn"
+    "main"
   ],
   "remote": {
     "urls": [
-      "http://127.0.0.1:*/",
-      "http://127.0.0.1:*/**"
+      "http://127.0.0.1:*/index.html"
     ]
   },
   "permissions": [
@@ -45,10 +41,6 @@
     "allow-spotify-verify-setup",
     "allow-spotify-clear-login",
     "allow-open-external-url",
-    "allow-desktop-lyrics-move-by",
-    "allow-desktop-lyrics-set-lock-state",
-    "allow-desktop-lyrics-set-hot-bounds",
-    "allow-desktop-lyrics-set-pointer-capture",
     "allow-update-desktop-lyrics",
     "allow-set-desktop-lyrics-enabled",
     "allow-desktop-bridge-state",
@@ -160,19 +152,11 @@
     "allow-desktop-mode-update-icon-shields",
     "allow-toggle-music-widget",
     "allow-update-music-widget",
-    "allow-close-music-widget",
     "allow-music-widget-poll-events",
-    "allow-music-widget-control",
-    "allow-music-widget-seek",
-    "allow-music-widget-start-dragging",
-    "allow-music-widget-set-pinned",
     "allow-wpe-burn-prepare",
     "allow-wpe-burn-reveal",
     "allow-wpe-burn-cancel",
     "allow-wpe-burn-status",
-    "allow-wpe-burn-snapshot",
-    "allow-wpe-burn-overlay-ready",
-    "allow-wpe-burn-overlay-finished",
     "allow-p3-media-keys-configure",
     "allow-p3-media-keys-set-thumbar-playing",
     "allow-p3-media-keys-status"

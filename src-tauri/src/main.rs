@@ -5,7 +5,7 @@
 //!
 //! 四件事，做完就交给前端：
 //! 1. 起本地服务（`mineradio-server`，绑 127.0.0.1 随机端口）
-//! 2. 开一个**无边框 + 透明**的窗口指向 `http://127.0.0.1:<port>/?startupAttempt=1`
+//! 2. 开一个**无边框 + 透明**的窗口指向 `http://127.0.0.1:<port>/index.html?startupAttempt=1`
 //! 3. 在页面脚本跑起来之前注入 `window.desktopWindow`：生成脚本全是占位，
 //!    手写补丁（`bridge/commands.js`）把已搬进 Rust 的少数方法接上
 //! 4. 把彩蛋门文件路径塞进环境变量，服务端才会拦登录路由
@@ -18,6 +18,7 @@ mod commands;
 mod data_dir;
 mod login_window;
 mod lyric_cache;
+mod nav_guard;
 mod p3;
 mod playlists;
 mod qishui_assets;
@@ -312,7 +313,9 @@ fn main() {
         }
     };
 
-    let url = format!("{}/?startupAttempt=1", server.url());
+    // 路径带 `index.html` 而不只是 `/`：capabilities/main.json 的 remote.urls 用 URLPattern
+    // 精确匹配这一页，而 Tauri 解析 remote urls 时把 pathname 为 `/` 的模式当成"任意路径"。
+    let url = format!("{}/index.html?startupAttempt=1", server.url());
     let shim = bridge::shim_for(server.addr.port(), &sysinfo::system_release());
     println!(
         "[mineradio] 本地服务 {url}（systemRelease={}）",
@@ -379,6 +382,11 @@ fn main() {
                 // 1px 白边（见 WindowBuilder::shadow 的平台说明），叠加透明窗口就是
                 // 用户截图里那圈白框。阴影本来也和前端自己画的内描边重复。
                 .shadow(false)
+                // 导航白名单：主窗只能停在本地服务的 index.html，外链走 open_external_url。
+                .on_navigation(nav_guard::allow_local_page(
+                    main_port.unwrap_or(80),
+                    "/index.html",
+                ))
                 .initialization_script(&shim)
                 .on_permission_request(move |webview, kind| {
                     if kind != tauri::webview::PermissionKind::Camera {

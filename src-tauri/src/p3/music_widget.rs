@@ -43,8 +43,8 @@ use tauri::{
 
 use crate::bridge;
 
-/// 悬浮窗的窗口 label。`capabilities/default.json` 的 `windows` 里必须有同名条目，
-/// 否则那个窗口的 `invoke` 会被 ACL 挡掉。
+/// 悬浮窗的窗口 label。`capabilities/music-widget.json` 的 `windows` 与 `remote.urls`
+/// 都按这个值匹配，否则那个窗口的 `invoke` 会被 ACL 挡掉。
 pub const MUSIC_WIDGET_LABEL: &str = "music-widget";
 /// 悬浮窗页面（与主窗同源静态页面，public/music-widget.html）。
 pub const MUSIC_WIDGET_PAGE: &str = "music-widget.html";
@@ -736,6 +736,11 @@ fn build_widget_window(app: &AppHandle, generation: u64) -> Result<WebviewWindow
         // 时钟/进度每 250ms 在本地刷新；页面即使被遮挡也保持满速（对齐
         // Electron 的 backgroundThrottling:false）。
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
+        // 导航白名单：悬浮窗只能停在本地服务的 music-widget.html。
+        .on_navigation(crate::nav_guard::allow_local_page(
+            main_url.port().unwrap_or(80),
+            "/music-widget.html",
+        ))
         .initialization_script(&shim);
 
     // 必须复用主窗的 WebView2 环境：同一 user data folder 不能配两套 browser args。

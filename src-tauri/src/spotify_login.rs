@@ -438,8 +438,36 @@ async fn exchange_code(
     Ok(json_body)
 }
 
+/// 外链白名单：只允许 http/https；拒绝凭据、控制字符、空白和过长地址。
+///
+/// 返回值是去掉首尾空白后的原地址。这里不重写 URL，避免改变 OAuth/更新页的实际链接。
+fn validate_external_url(url: &str) -> Result<&str, &'static str> {
+    let target = url.trim();
+    if target.is_empty() {
+        return Err("URL_REQUIRED");
+    }
+    if target.len() > 2048 {
+        return Err("URL_TOO_LONG");
+    }
+    if target.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("URL_INVALID");
+    }
+    let parsed = url::Url::parse(target).map_err(|_| "URL_INVALID")?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("URL_SCHEME_NOT_ALLOWED");
+    }
+    if parsed.host_str().is_none_or(str::is_empty)
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err("URL_INVALID");
+    }
+    Ok(target)
+}
+
 /// 打开系统浏览器。不经过 shell —— URL 里的 `&` 不能被解释成命令分隔符。
 fn open_external(url: &str) -> Result<(), String> {
+    let url = validate_external_url(url).map_err(str::to_string)?;
     #[cfg(target_os = "windows")]
     {
         // `url.dll,FileProtocolHandler` 是 Windows 上最稳的一条：不弹控制台、不依赖
@@ -796,13 +824,13 @@ pub async fn spotify_clear_login(state: tauri::State<'_, SpotifyLogin>) -> Resul
 
 /// `spotify-music-open-auth-url`：用户在界面上点那条备用链接时走到这里。
 ///
-/// 不校验域名 —— 地址是宿主自己生成的，界面只是把它原样送回来。
+/// 只接受 http/https；不校验具体域名。
 #[tauri::command]
 pub fn open_external_url(url: String) -> Value {
-    let target = url.trim();
-    if target.is_empty() {
-        return json!({ "ok": false, "error": "URL_REQUIRED" });
-    }
+    let target = match validate_external_url(&url) {
+        Ok(target) => target,
+        Err(code) => return json!({ "ok": false, "error": code }),
+    };
     match open_external(target) {
         Ok(()) => json!({ "ok": true }),
         Err(error) => json!({ "ok": false, "error": error }),
@@ -1097,5 +1125,43 @@ mod tests {
 
     fn norm_empty_config() -> Value {
         mineradio_core::spotify_mapping::normalize_file_config(&Value::Null, "")
+    }
+
+    #[test]
+    fn external_url_allows_only_http_and_https() {
+        for allowed in [
+            "https://example.com/",
+            "http://127.0.0.1:8080/path?q=1",
+            "HTTPS://EXAMPLE.COM/Path",
+            "  https://example.com/no-space  ",
+        ] {
+            assert!(validate_external_url(allowed).is_ok(), "应允许 {allowed:?}");
+        }
+        for rejected in [
+            "",
+            "   ",
+            "file:///C:/Windows/win.ini",
+            "javascript:alert(1)",
+            "data:text/html,<b>x</b>",
+            "ms-settings:privacy",
+            "ftp://example.com/file",
+            "mailto:a@example.com",
+            "https://",
+            "https:////",
+            "https://user:pass@example.com/",
+            "https://example.com/a b",
+            "https://example.com/\nfile:///C:/x",
+        ] {
+            assert!(
+                validate_external_url(rejected).is_err(),
+                "应拒绝 {rejected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn external_url_rejects_overlong_addresses() {
+        let long = format!("https://example.com/{}", "a".repeat(2048));
+        assert_eq!(validate_external_url(&long), Err("URL_TOO_LONG"));
     }
 }
