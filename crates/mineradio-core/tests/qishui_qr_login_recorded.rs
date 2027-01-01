@@ -106,7 +106,7 @@ fn fire_once(inner: &AuthInner, slot: &Mutex<Option<Hook>>) {
 /// 桩里的钩子要"在 await 期间把另一个 async 调用跑完"。桩的每个应答都是就绪的，
 /// 所以直接用空 waker 把 future 轮询到 Ready 即可，不需要真正的执行器。
 fn drive_to_ready<F: Future<Output = ()>>(future: F) {
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     let waker = std::task::Waker::noop();
     let mut context = std::task::Context::from_waker(waker);
     for _ in 0..10_000 {

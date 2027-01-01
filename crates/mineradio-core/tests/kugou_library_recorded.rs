@@ -112,7 +112,7 @@ fn run_blocking<F: std::future::Future>(future: F) -> F::Output {
 
     let waker = unsafe { Waker::from_raw(noop_raw_waker()) };
     let mut context = Context::from_waker(&waker);
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     match future.as_mut().poll(&mut context) {
         Poll::Ready(value) => value,
         Poll::Pending => panic!("假 IO 不该真的挂起"),

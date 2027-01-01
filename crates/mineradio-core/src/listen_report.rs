@@ -233,77 +233,6 @@ pub fn build_listen_sync_entry(result: &Value, now_ms: f64) -> Value {
     Value::Object(out)
 }
 
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn provider_normalization_folds_aliases() {
-        assert_eq!(
-            normalize_listen_report_provider(&json!(" Cloud ")),
-            "netease"
-        );
-        assert_eq!(normalize_listen_report_provider(&json!("SONG")), "netease");
-        assert_eq!(normalize_listen_report_provider(&json!("QQ")), "qq");
-        assert_eq!(normalize_listen_report_provider(&json!("lastfm")), "");
-    }
-
-    #[test]
-    fn spotify_id_strips_track_prefix() {
-        assert_eq!(
-            listen_report_song_id(&json!("spotify"), &json!({ "id": "spotify:track:abc" })),
-            "abc"
-        );
-    }
-
-    #[test]
-    fn short_session_is_not_eligible() {
-        let report = validate_listen_report(&json!({
-            "provider": "netease",
-            "song": { "id": 1 },
-            "sessionId": "short",
-            "listenMs": 40000,
-        }));
-        assert_eq!(report["eligible"], json!(false));
-        assert_eq!(report["requiredMs"], json!(30000));
-    }
-
-    #[test]
-    fn duration_caps_listen_ms() {
-        let report = validate_listen_report(&json!({
-            "provider": "netease",
-            "song": { "id": 1 },
-            "sessionId": "session-1234567",
-            "listenMs": 500000,
-            "durationMs": 200000,
-        }));
-        assert_eq!(report["listenMs"], json!(202500));
-    }
-
-    #[test]
-    fn journal_key_uses_first_16_hex() {
-        let key = listen_sync_account_key(&json!("netease"), &json!("cookie"));
-        let hash = sha256_hex("cookie");
-        assert_eq!(key, format!("netease:{}", &hash[..16]));
-        assert_eq!(key.len(), "netease:".len() + 16);
-    }
-
-    #[test]
-    fn journal_prune_keeps_newest_and_is_stable() {
-        let entries = json!({
-            "a": { "submittedAt": 1 },
-            "b": { "submittedAt": 3 },
-            "c": { "submittedAt": 2 },
-            "d": { "submittedAt": 3 },
-        });
-        let pruned = prune_listen_sync_journal(&entries, 3);
-        let keys: Vec<&String> = pruned.as_object().unwrap().keys().collect();
-        assert_eq!(keys, vec!["b", "d", "c"]);
-    }
-}
-
 // ======================================================================
 // 提交层：本地 journal、两条上游的请求构造、`handlePlatformListenReport`
 // ======================================================================
@@ -1173,4 +1102,75 @@ async fn commit_submission(journal: &Mutex<ListenJournal>, key: &str, result: &V
         (guard.file.clone(), guard.value.clone())
     };
     let _ = persist_value(&file, &value);
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn provider_normalization_folds_aliases() {
+        assert_eq!(
+            normalize_listen_report_provider(&json!(" Cloud ")),
+            "netease"
+        );
+        assert_eq!(normalize_listen_report_provider(&json!("SONG")), "netease");
+        assert_eq!(normalize_listen_report_provider(&json!("QQ")), "qq");
+        assert_eq!(normalize_listen_report_provider(&json!("lastfm")), "");
+    }
+
+    #[test]
+    fn spotify_id_strips_track_prefix() {
+        assert_eq!(
+            listen_report_song_id(&json!("spotify"), &json!({ "id": "spotify:track:abc" })),
+            "abc"
+        );
+    }
+
+    #[test]
+    fn short_session_is_not_eligible() {
+        let report = validate_listen_report(&json!({
+            "provider": "netease",
+            "song": { "id": 1 },
+            "sessionId": "short",
+            "listenMs": 40000,
+        }));
+        assert_eq!(report["eligible"], json!(false));
+        assert_eq!(report["requiredMs"], json!(30000));
+    }
+
+    #[test]
+    fn duration_caps_listen_ms() {
+        let report = validate_listen_report(&json!({
+            "provider": "netease",
+            "song": { "id": 1 },
+            "sessionId": "session-1234567",
+            "listenMs": 500000,
+            "durationMs": 200000,
+        }));
+        assert_eq!(report["listenMs"], json!(202500));
+    }
+
+    #[test]
+    fn journal_key_uses_first_16_hex() {
+        let key = listen_sync_account_key(&json!("netease"), &json!("cookie"));
+        let hash = sha256_hex("cookie");
+        assert_eq!(key, format!("netease:{}", &hash[..16]));
+        assert_eq!(key.len(), "netease:".len() + 16);
+    }
+
+    #[test]
+    fn journal_prune_keeps_newest_and_is_stable() {
+        let entries = json!({
+            "a": { "submittedAt": 1 },
+            "b": { "submittedAt": 3 },
+            "c": { "submittedAt": 2 },
+            "d": { "submittedAt": 3 },
+        });
+        let pruned = prune_listen_sync_journal(&entries, 3);
+        let keys: Vec<&String> = pruned.as_object().unwrap().keys().collect();
+        assert_eq!(keys, vec!["b", "d", "c"]);
+    }
 }
