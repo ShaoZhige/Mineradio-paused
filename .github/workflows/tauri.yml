@@ -75,6 +75,14 @@ jobs:
       - name: Frontend metrics
         run: node scripts/frontend-metrics.mjs
 
+      # Tauri 命令清单三方一致（generate_handler / build.rs / capabilities）+ WPE 22 命令齐全。
+      - name: Command manifest
+        run: node scripts/check-command-manifest.mjs
+
+      # panic 预算：生产代码 unwrap/expect/unsafe 只许降不许升（方案 04 §3.7）。
+      - name: Panic budget
+        run: node scripts/lint-panic-budget.mjs
+
       # release 工具夹具回归：verify-release 的正反例（缺件、夹带、体积、x64 PE、SHA256）。
       - name: Release tool fixtures
         run: node scripts/test-release-tools.mjs

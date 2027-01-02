@@ -1,0 +1,311 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2027-01-01",
+  "files": {
+    "crates/mineradio-core/src/apple_music_lyrics.rs": {
+      "unwrap": 0,
+      "expect": 15,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/beatmap_cache.rs": {
+      "unwrap": 0,
+      "expect": 2,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/cuefield/lrc_anchors.rs": {
+      "unwrap": 0,
+      "expect": 3,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/cuefield/recipe_planner/eligibility.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 9
+    },
+    "crates/mineradio-core/src/cuefield/section_candidates.rs": {
+      "unwrap": 0,
+      "expect": 2,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/cuefield/transition_evaluator.rs": {
+      "unwrap": 0,
+      "expect": 2,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/cuefield/transition_router.rs": {
+      "unwrap": 4,
+      "expect": 0,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/dj_analyzer.rs": {
+      "unwrap": 0,
+      "expect": 5,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/dj_decoder.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/js.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 1
+    },
+    "crates/mineradio-core/src/kugou_lyric.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/kugou_mapping.rs": {
+      "unwrap": 2,
+      "expect": 0,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/kugou_playback.rs": {
+      "unwrap": 6,
+      "expect": 0,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/listen_report.rs": {
+      "unwrap": 0,
+      "expect": 2,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/netease_crypto.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/netease_mapping.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/netease_song_url.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/platform_capabilities.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/qishui_auth.rs": {
+      "unwrap": 0,
+      "expect": 7,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/qishui_client_bridge.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/qishui_decrypt.rs": {
+      "unwrap": 0,
+      "expect": 4,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/qishui_media.rs": {
+      "unwrap": 9,
+      "expect": 0,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/qishui_profile.rs": {
+      "unwrap": 0,
+      "expect": 11,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/qishui_qr_login.rs": {
+      "unwrap": 0,
+      "expect": 3,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/qishui_status.rs": {
+      "unwrap": 0,
+      "expect": 3,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/qishui_stream.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/qq_common.rs": {
+      "unwrap": 0,
+      "expect": 2,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/server_common.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/spotify_cdp_session.rs": {
+      "unwrap": 1,
+      "expect": 0,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/spotify_cdp.rs": {
+      "unwrap": 0,
+      "expect": 5,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/spotify_partner.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/update_check.rs": {
+      "unwrap": 5,
+      "expect": 16,
+      "unsafe": 0
+    },
+    "crates/mineradio-core/src/weather_open_meteo.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 1
+    },
+    "crates/mineradio-core/src/weather_radio.rs": {
+      "unwrap": 0,
+      "expect": 5,
+      "unsafe": 0
+    },
+    "crates/mineradio-http/src/client.rs": {
+      "unwrap": 0,
+      "expect": 2,
+      "unsafe": 0
+    },
+    "crates/mineradio-http/src/cookies.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "crates/mineradio-native/src/desktop_mode/host.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 24
+    },
+    "crates/mineradio-native/src/desktop.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 15
+    },
+    "crates/mineradio-native/src/dwm.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 12
+    },
+    "crates/mineradio-native/src/hid.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 8
+    },
+    "crates/mineradio-native/src/wpe_capture/grabber.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 6
+    },
+    "crates/mineradio-native/src/wpe_capture/mod.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 1
+    },
+    "crates/mineradio-native/src/wpe_surface.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 36
+    },
+    "crates/mineradio-server/src/assets.rs": {
+      "unwrap": 3,
+      "expect": 0,
+      "unsafe": 0
+    },
+    "crates/mineradio-server/src/http.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 3
+    },
+    "crates/mineradio-server/src/spotify_partner_mod.rs": {
+      "unwrap": 0,
+      "expect": 3,
+      "unsafe": 0
+    },
+    "crates/mineradio-server/src/spotify_web.rs": {
+      "unwrap": 0,
+      "expect": 5,
+      "unsafe": 0
+    },
+    "src-tauri/src/main.rs": {
+      "unwrap": 0,
+      "expect": 2,
+      "unsafe": 0
+    },
+    "src-tauri/src/p3/custom_source.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 1
+    },
+    "src-tauri/src/p3/files.rs": {
+      "unwrap": 0,
+      "expect": 1,
+      "unsafe": 7
+    },
+    "src-tauri/src/p3/media_keys.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 14
+    },
+    "src-tauri/src/p3/misc.rs": {
+      "unwrap": 25,
+      "expect": 0,
+      "unsafe": 54
+    },
+    "src-tauri/src/p3/occlusion.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 5
+    },
+    "src-tauri/src/p3/quickjs_host.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 1
+    },
+    "src-tauri/src/p3/system.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 63
+    },
+    "src-tauri/src/p3/wpe_burn.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 9
+    },
+    "src-tauri/src/p3/wpe.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 8
+    },
+    "src-tauri/src/p3/wpe/embed.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 9
+    },
+    "src-tauri/src/qishui_assets.rs": {
+      "unwrap": 3,
+      "expect": 0,
+      "unsafe": 0
+    },
+    "src-tauri/src/qishui_auth_host.rs": {
+      "unwrap": 2,
+      "expect": 1,
+      "unsafe": 0
+    },
+    "src-tauri/src/sysinfo.rs": {
+      "unwrap": 0,
+      "expect": 0,
+      "unsafe": 1
+    }
+  }
+}

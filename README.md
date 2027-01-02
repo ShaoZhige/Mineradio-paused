@@ -185,7 +185,11 @@ CI 见 `.github/workflows/tauri.yml`：版本一致性 → JS 守卫 → 前端�
 npm run notice:check    :: NOTICE-RUST.txt 与 Cargo 依赖一致
 npm run js:test         :: 前端小守卫用例
 npm run frontend:guard  :: 前端静态守卫（模块清单/顶层全局重名/内联事件/7 语言包）
+npm run contract:manifest :: Tauri 命令三方清单一致（generate_handler/build.rs/capabilities）
+npm run panic:budget    :: 生产代码 unwrap/expect/unsafe 基线只降不升
 ```
+
+参与开发前先读 [CONTRIBUTING.md](CONTRIBUTING.md)；漏洞报告流程见 [SECURITY.md](SECURITY.md)。
 
 ## 目录
 

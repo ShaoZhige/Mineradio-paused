@@ -31,6 +31,8 @@ node scripts\check-versions.mjs
 node scripts\test-js-guards.mjs
 node scripts\frontend-guard.mjs             # 模块清单/顶层全局重名/内联事件/7 语言包
 node scripts\test-frontend-guard.mjs        # 上面的夹具正反例
+node scripts\check-command-manifest.mjs     # Tauri 命令三方清单一致 + WPE 22 命令
+node scripts\lint-panic-budget.mjs          # unwrap/expect/unsafe 基线只降不升
 node scripts\test-release-tools.mjs        # verify-release 夹具：stage/安装目录/安装包 正反例
 node scripts\gen-notice-rust.mjs --check
 node scripts\stage-companion.mjs           # 需先构建 companion（见 §3）

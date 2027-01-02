@@ -13,6 +13,8 @@
     "frontend:guard": "node scripts/frontend-guard.mjs",
     "frontend:test": "node scripts/test-frontend-guard.mjs",
     "frontend:metrics": "node scripts/frontend-metrics.mjs",
+    "contract:manifest": "node scripts/check-command-manifest.mjs",
+    "panic:budget": "node scripts/lint-panic-budget.mjs",
     "release:test": "node scripts/test-release-tools.mjs",
     "sbom": "node scripts/gen-sbom.mjs"
   },

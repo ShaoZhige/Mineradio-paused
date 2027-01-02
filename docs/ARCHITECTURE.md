@@ -139,6 +139,8 @@ npm run js:test                  :: 前端小守卫用例
 npm run frontend:guard           :: 前端静态守卫（模块清单/顶层全局重名/内联事件/7 语言包）
 npm run frontend:test            :: 上面的夹具回归
 npm run frontend:metrics         :: 前端规模与耦合指标（只输出，不阻断）
+npm run contract:manifest        :: Tauri 命令三方清单一致（generate_handler/build.rs/capabilities）
+npm run panic:budget             :: 生产代码 unwrap/expect/unsafe 基线只降不升
 ```
 
 前端守卫（`scripts/frontend-guard.mjs`，扫描器在 `scripts/lib/frontend-spec.mjs`）拦四类静默失效：
@@ -150,7 +152,22 @@ npm run frontend:metrics         :: 前端规模与耦合指标（只输出，�
 不提供模块化；ESM 迁移尚未开始，`frontend-metrics` 的
 `classic.esm_files = 0` 就是当前状态。
 
-CI 见 `.github/workflows/tauri.yml`（`Tauri Windows`）：版本一致性 → JS 守卫 → 前端守卫 + 夹具 + 指标 → `cargo fmt --check` →
+命令清单契约（`scripts/check-command-manifest.mjs`）锁 `main.rs` 的 `generate_handler!`、
+`build.rs` 的 `AppManifest::commands` 与四份 capability 的 `allow-*` 并集三方一致（kebab/snake
+归一化后 160 个命令），并断言 WPE 22 个高风险命令齐全；任何一处漏登记都会在 CI 红，
+而不是运行期 `not allowed`。
+
+panic 预算（`scripts/lint-panic-budget.mjs` + `scripts/ci/panic-baseline.json`）按文件统计
+生产代码（测试区豁免）的 `.unwrap(`/`.expect(`/`unsafe`，基线只许降不许升；基线由
+`node scripts/lint-panic-budget.mjs --update` 重新生成，只应在**下降**后使用。
+
+前端启动：`index.html` 末尾只有 `<script type="module" src="js/main.js">`（ESM 双轨，
+方案 02 §3.2）——`main.js` 先执行（defer），再由 `js/legacy/legacy-loader.js` 动态注入
+`index-loader.js` 按原顺序装载全部 classic 模块；注入行为与旧 `<script src>` 等价。
+已迁移的 ESM 模块在 `main.js` 静态 import，顶层禁止读 DOM / legacy 全局（R-ORDER），
+`esm.entry_files` / `esm.entry_lines` 指标跟踪双轨进度。
+
+CI 见 `.github/workflows/tauri.yml`（`Tauri Windows`）：版本一致性 → JS 守卫 → 前端守卫 + 夹具 + 指标 → 命令清单契约 → panic 预算 → `cargo fmt --check` →
 `clippy --workspace --all-targets -D warnings` → 测试（core/http/log/server，再跑 desktop 的同一份
 `cargo test`）→ 编译 exe → 冒烟（起 exe、经 WebView2 调试端口反查服务端口、GET `/api/app/version`）
 → NOTICE 校验 → 打 NSIS 包 → 上传构建产物 `mineradio-setup`（`actions/upload-artifact`，

@@ -34,10 +34,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # actionlint 查 YAML 结构与 `run:` 里的 shell 问题。这里用官方 Docker 镜像跑，
-      # 不用第三方 action；advisory 是有意为之：它在本机无法复现运行，证明不了能红就不当门禁。
-      # 镜像按 tag+digest 固定（1.7.12 的 OCI index digest），避免 tag 被重新指向。
-      - name: Run actionlint (advisory)
-        continue-on-error: true
+      # 不用第三方 action；镜像按 tag+digest 固定（1.7.12 的 OCI index digest），避免 tag 被重新指向。
+      # 2027-01-02 起转为阻断：此前 advisory 是因为无法本地复现运行；镜像固定 digest 后
+      # 连续多次 CI 均通过，证明工具本身稳定，不再放行失败。
+      - name: Run actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
 
       # 真正提供安全信号的是 zizmor：结果以 SARIF 进 Security 标签页。
