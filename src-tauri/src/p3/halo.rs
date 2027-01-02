@@ -33,11 +33,11 @@
 //! 另外两点与 Electron 的差异都写进响应 JSON，前端可忽略：
 //!
 //! - **发送类通道有返回值了**：Electron 的 `ipcRenderer.send` 返回 `undefined`，这里返回
-//!   `{ok, delivered, reason}` 供调试；前端 `halo-sync-bridge.js` 忽略返回值，行为不变。
+//!   `{ok, delivered, reason}` 供调试；前端 `features/shell/halo-sync.js` 忽略返回值，行为不变。
 //! - **没有启动自动重连**：`restoreHaloSyncOnStartup()` 依赖真实设备；`lastDeviceSeen`
 //!   仍按 JS 语义在 `connect()` 成功后写盘。
 //!
-//! 前端调用方：`public/js/modules/06-lyrics/halo-sync-bridge.js`（由
+//! 前端调用方：`public/js/features/shell/halo-sync.js`（由
 //! `public/js/index-loader.js:155` 加载）调用除 `setEnabled` 外的 14 条；`setEnabled` 在
 //! 前端没有任何调用方（开关走 `setConfig({enabled})`），但仍按 JS 契约实现。
 

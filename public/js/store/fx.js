@@ -1,32 +1,21 @@
-function normalizeWallpaperFps(value) {
-  var n = Number(value);
-  if (!isFinite(n) || n <= 0) return 30;
-  if (n <= 26) return 24;
-  if (n <= 45) return 30;
-  return 60;
-}
+// Fx 运行时真值域 store（期 3c：方案 02 Phase 2b）。
+//
+// fx 是视觉配置的唯一运行时真值（全仓约 1,440 处属性访问）。约定与 playback/audio/account 一致：
+//   - 本模块只放纯数据与订阅，不碰 DOM / window / localStorage；
+//   - 默认值 FX_DEFAULTS 冻结，是读取层（features/fx/save-read.js）归一化的基线；classic 侧
+//     按裸名 `fxDefaults` 读取（由 js/legacy/bridge.js 挂成 window.fxDefaults，只读）；
+//   - 运行期对象存于 state.fx；classic 代码与 toggleFx 直接改它的属性（保持普通对象，不做逐属性
+//     访问器，见方案 02 §6.1 性能注）；整体替换（resetFx / 读取层初始化）走 setFx() → patchFx；
+//   - 视觉开关的写入口（toggleFx 等）调 emitFxChanged(key)，订阅方 subscribeFxChanged(fn, signal)。
+//
+// 初始 state.fx 为 null：真值要等 classic 06-fx-runtime-layout.js 求值到原 `var fx = ...` 那一行时，
+// 由 initStoreFx()（features/fx/save-read.js）按「FX_DEFAULTS + 读取层归一化结果」装配后写入。
+// 与迁移前完全同序：06 之前没有任何模块能读到 fx（那时它尚未声明），06 之后所有模块读同一对象。
+//
+// FX_DEFAULTS 的键名/值受 scripts/fixtures/fx-defaults.snapshot.json 锁定（test-esm-modules.mjs
+// 逐字段比对）。增删字段时先改本文件，再更新快照（JSON.stringify 排序后的键值表）。
 
-// Scene 玻璃采样要把壁纸像素抓进 Chromium，走的是 Windows Graphics Capture。
-// 该系统能力只在 Win11（build 22000+）允许关闭捕获边框，Win10 会留下一圈常驻黄框，
-// 所以在 Win10 上默认关掉采样；用户仍可在设置里手动打开（会收到一次黄框提示）。
-// Borderless capture requires Win11 (build >= 22000); Win10 always paints the
-// capture border, so the sampler defaults to off there and stays user-overridable.
-function wallpaperEngineBorderlessCaptureSupported() {
-  try {
-    var release = window.desktopWindow && window.desktopWindow.systemRelease;
-    // 拿不到系统版本时不猜：宁可少一个玻璃增强，也不让用户无故看到捕获黄框。
-    if (typeof release !== 'string' || !release) return false;
-    var parts = release.split('.');
-    var major = Number(parts[0]) || 0;
-    var build = Number(parts[2]) || 0;
-    if (major > 10) return true;
-    return major === 10 && build >= 22000;
-  } catch (e) {
-    return false;
-  }
-}
-
-var fxDefaults = {
+export const FX_DEFAULTS = Object.freeze({
   preset: 0,            // 0..8 legacy series; 9=halo, 10=neon rain, 11=prism flock, 12=abyssal bloom, 13=highway drive, 14=niu lai dream
   intensity: 0.85,
   cinemaShake: 0.5,
@@ -274,16 +263,89 @@ var fxDefaults = {
   gesturePlayerActions: true,
   gestureHandOverlay: true,
   gestureSensitivity: 'balanced',
-};
-function normalizeForegroundFpsMode(value) {
-  var mode = String(value || '').trim().toLowerCase();
-  if (mode === 'vsync' || mode === 'adaptive') return mode;
-  if (/^(45|60|75|90|120)$/.test(mode)) return mode;
-  return fxDefaults.foregroundFpsMode || 'vsync';
+});
+
+/** 状态键名（bridge-state 按它生成 window 访问器；当前只有整对象 fx 一个键）。 */
+export const FX_STATE_KEYS = Object.freeze(['fx']);
+
+// 视觉预设存档的 schema 版本与编号上限（原 00-core-stores.js 的顶层常量，随 fx 域收口）。
+// 预设编号：0~8 为内置画面，9~12 为 premium 视觉，13=无尽公路。
+// 改 MAX_VISUAL_PRESET_INDEX 前先确认 presetMeta 与 presetIcons 同步，否则存档里的 preset 会被夹到错的档位。
+export const VISUAL_PRESET_SCHEMA = 'skull-preset-v2';
+export const MAX_VISUAL_PRESET_INDEX = 13;
+
+const state = { fx: null };
+const stateListeners = new Set();
+const changeListeners = new Set();
+
+/** 一份全新的默认 fx（测试 / 重置用，不与模块单例共享引用）。 */
+export function createFxState() {
+  return { fx: Object.assign({}, FX_DEFAULTS) };
 }
-function foregroundFixedFpsForMode(mode) {
-  mode = normalizeForegroundFpsMode(mode);
-  if (mode === 'vsync') return 0;
-  if (mode === 'adaptive') return null;
-  return Math.max(1, Number(mode) || 60);
+
+/** 运行时单例：{ fx }（fx 在 classic 06 求值时由 initStoreFx() 写入）。 */
+export function getFxState() {
+  return state;
+}
+
+/** 当前 fx 对象（未初始化时为 null）。 */
+export function getFx() {
+  return state.fx;
+}
+
+/**
+ * 整体替换 fx（对应 classic 的 `fx = Object.assign(...)`）。
+ * @param {Record<string, unknown>} next
+ */
+export function setFx(next) {
+  patchFx({ fx: next });
+}
+
+/**
+ * 唯一写入口：与直接赋值语义一致（同步生效），并通知状态订阅者。
+ * @param {Record<string, unknown>} patch
+ */
+export function patchFx(patch) {
+  const changed = Object.keys(patch);
+  Object.assign(state, patch);
+  for (const fn of stateListeners) fn(state, changed);
+}
+
+/**
+ * 订阅状态整体替换（不是属性级修改）。
+ * @param {(state: Record<string, unknown>, changed: string[]) => void} fn
+ * @param {{ addEventListener?: Function }} [signal]
+ * @returns {() => void}
+ */
+export function subscribeFx(fn, signal) {
+  stateListeners.add(fn);
+  const off = () => { stateListeners.delete(fn); };
+  if (signal && typeof signal.addEventListener === 'function') {
+    signal.addEventListener('abort', off, { once: true });
+  }
+  return off;
+}
+
+/**
+ * 通知某个 fx 键值已变（属性级修改不做拦截，由写入口显式调用）。
+ * @param {string} key 变更的字段名；整对象重置用 '*'。
+ * @param {unknown} [detail] 可选的附加信息（如来源 reason）。
+ */
+export function emitFxChanged(key, detail) {
+  for (const fn of changeListeners) fn(state.fx, String(key), detail);
+}
+
+/**
+ * 订阅 fx 键值变化（由 emitFxChanged 触发）。
+ * @param {(fx: Record<string, unknown> | null, key: string, detail?: unknown) => void} fn
+ * @param {{ addEventListener?: Function }} [signal]
+ * @returns {() => void}
+ */
+export function subscribeFxChanged(fn, signal) {
+  changeListeners.add(fn);
+  const off = () => { changeListeners.delete(fn); };
+  if (signal && typeof signal.addEventListener === 'function') {
+    signal.addEventListener('abort', off, { once: true });
+  }
+  return off;
 }

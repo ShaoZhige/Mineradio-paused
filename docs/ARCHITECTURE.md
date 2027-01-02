@@ -33,7 +33,7 @@ MR Antique Display / MR Fraktur），`lyricFontStackForKey()` 按 family 名
 
 - 启动时 `src-tauri/src/main.rs` 先在 `127.0.0.1` 起 axum 服务，再把服务地址注入 `window.desktopWindow` 的 shim，主窗加载 `public/index.html`。
 - `window.desktopWindow` 由 `src-tauri/src/bridge/shim.js`（基础实现）与 `bridge/commands*.js`（各模块覆写）拼接而成；每个命令都要在 `main.rs` 的 `generate_handler!`、`src/build.rs` 的命令清单、以及对应窗口的 capability（`src-tauri/capabilities/<window>.json`）的 `allow-<kebab>` 里登记。
-- 安全边界（P2-1）：四个页面窗口各有一份 capability（`main.json` / `desktop-lyrics.json` / `music-widget.json` / `wpe-burn.json`），`windows` 只列自己、`remote.urls` 只匹配本地服务自己那一页（`/index.html`、`/desktop-lyrics.html`、`/music-widget.html`、`/wpe-burn.html`）；三个覆盖层只拿到各自必需的少数 `allow-*`（桌面歌词 5 条、悬浮窗 5 条、燃烧覆盖层 3 条）加 `core:default`，歌单/登录/外链/文件 IO 只属主窗。登录窗（`login-window-*`、`qishui-auth`）加载第三方页面，不授予任何 capability。各窗口的 `WebviewWindowBuilder` 还挂了 `nav_guard::allow_local_page`（只放行同端口本页与 `about:blank`，外链必须走 `open_external_url`）。本地服务的 `guard` 校验 Host / Origin / 跨站 / `/internal` token，所有响应补 `X-Content-Type-Options`、`Referrer-Policy`、`Cross-Origin-Resource-Policy`、`Permissions-Policy`，HTML 响应另带 `Content-Security-Policy`；CSP 由本地服务发响应头而不是写 `tauri.conf.json` 的 `app.security.csp`——Tauri 只对自己的协议响应注入 `csp`，对 `WebviewUrl::External(http://127.0.0.1:*)` 页面不生效（`crates/mineradio-server/src/http.rs` 的 `CONTENT_SECURITY_POLICY`）。已知口子：`script-src` / `style-src` 仍留 `'unsafe-inline'`（`index.html` 约 290 处内联 `onclick` 尚未迁移）；`img-src` / `media-src` / `connect-src` 显式列出本地曲库回环媒体服务的 8 个端口（47840–47847）和 WPE 的 `http://mineradio-wallpaper.preview|media`；`15-ripples-cover-depth.js` 从 `cdn.jsdelivr.net` 动态 `import` 的 AI 深度估计会被 CSP 拦下并自动回退。
+- 安全边界（P2-1）：四个页面窗口各有一份 capability（`main.json` / `desktop-lyrics.json` / `music-widget.json` / `wpe-burn.json`），`windows` 只列自己、`remote.urls` 按 IPC `Origin` 头（仅 `http://127.0.0.1:<port>`，不含路径——Tauri 的 URLPattern 只在 `pathname` 为 `/` 时当作任意路径，写成 `/index.html` 这类精确路径会匹配不到 Origin，导致该窗口全部 invoke 被 ACL 拒）放行本地服务；页面隔离靠 `windows` + 权限最小化 + `nav_guard` 导航白名单（`nav_guard.rs` 的 `capabilities_match_ipc_origin` 测试锁住这一点）；三个覆盖层只拿到各自必需的少数 `allow-*`（桌面歌词 5 条、悬浮窗 5 条、燃烧覆盖层 3 条）加 `core:default`，歌单/登录/外链/文件 IO 只属主窗。登录窗（`login-window-*`、`qishui-auth`）加载第三方页面，不授予任何 capability。各窗口的 `WebviewWindowBuilder` 还挂了 `nav_guard::allow_local_page`（只放行同端口本页与 `about:blank`，外链必须走 `open_external_url`）。本地服务的 `guard` 校验 Host / Origin / 跨站 / `/internal` token，以及 `/api` 非 GET 请求的 `x-mineradio-session` 头（token 由 shim 注入 `window.__MINERADIO_SESSION__`；前端走 `apiJson`，`src-tauri/src/bridge/*.js` 里若直接 `fetch('/api/...')` 也必须手动带上，否则 403 `bad-session`），所有响应补 `X-Content-Type-Options`、`Referrer-Policy`、`Cross-Origin-Resource-Policy`、`Permissions-Policy`，HTML 响应另带 `Content-Security-Policy`；CSP 由本地服务发响应头而不是写 `tauri.conf.json` 的 `app.security.csp`——Tauri 只对自己的协议响应注入 `csp`，对 `WebviewUrl::External(http://127.0.0.1:*)` 页面不生效（`crates/mineradio-server/src/http.rs` 的 `content_security_policy(port)`）。已知口子：`style-src` 仍留 `'unsafe-inline'`（`index.html` 的 `style=` 属性与 `<style>` 块尚未迁移）；`script-src` 已于 2027-01-02 收紧为 `'self'`——`index.html` 与模块模板的 300+ 内联 `on*` 属性全部改为 `data-on-*` 属性，由 `public/js/legacy/inline-actions.js` 的 document 级委托分发器接管（表达式子集与语义对齐说明见该文件头注释），三个覆盖层页面的内联 `<script>` 外置为 `js/overlays/*.js`，回流守卫在 `scripts/check-inline-actions.mjs`；`index-loader.js` 原先用 `el.text` 动态注入的 boot 钩子地基与惰性加载运行时同样是内联脚本、同样会被 CSP 拦（会令 boot hooks 全部静默失效、面板滚动懒渲染不退，虚拟列表底部出现永久空白），已外置为 `js/legacy/boot-hooks.js` 与 `js/legacy/runtime-lazy.js`（与模块同队列 async=false 注入，排在全部模块之后自行 flush）；`img-src` / `media-src` / `connect-src` 显式列出本地曲库回环媒体服务的 8 个端口（47840–47847）和 WPE 的 `mineradio-wallpaper:` / `http://mineradio-wallpaper.*`；其中 `img-src` 另放行 `http://127.0.0.1:*` —— WPE「捕获渲染」（`wallpaperEngineCaptureRender`）的捕获流 worker 每次 `TcpListener::bind("127.0.0.1:0")` 取随机端口，壁纸 `<img id="wallpaper-engine-capture-image">` 加载 `captureStreamUrl` 时端口不可预知（2027-01-02 修复：此前只列 47840–47847，命中时被 CSP 拦成空白壁纸，`app.log` 记 `csp-violation directive:img-src`；`tests.rs` 的 `csp_source_matches` 相应支持端口通配 `*`）；`img-src`（封面/头像）与 `media-src`（音频/MV）对 `https:` 放行，对 `http:` 只按平台 CDN 白名单放行（网易云 `*.music.126.net`、QQ `*.gtimg.cn`/`*.qlogo.cn`/`*.qqmusic.qq.com`、酷狗 `*.kugou.com`、汽水 `*.douyinpic.com`/`*.byteimg.com`/`*.douyinvod.com` 等，裸域与通配成对写），不开全量 `http:`；`script-src` 额外放行 `https://cdn.jsdelivr.net`（AI 深度 `15-ripples-cover-depth.js` 动态 import transformers.js、手势识别 `00-gesture-control.js` 加载 mediapipe）与 `'wasm-unsafe-eval'`（onnxruntime/mediapipe 编译 wasm），`connect-src` 另放行 Tauri IPC（`http://ipc.localhost`）、jsdelivr 与 HuggingFace（`huggingface.co` / `*.hf.co` 模型权重下载），`worker-src` 放行 `blob:` 与 jsdelivr；平台资源放行矩阵与拒绝非白名单断言由 `crates/mineradio-server/src/tests.rs` 的 `csp_platform_resource_matrix` 测试保证。
 - 用户数据：**全部在安装目录下的 `data\`**（`<data>`，见下节「数据目录」）；不再写 `%APPDATA%` / `%LOCALAPPDATA%`，只有安装目录不可写时才回退 `%APPDATA%\Mineradio` 并在 `app.log` 记 warning。
 - 用户配置落盘（统一入口，均在 `<data>`）：
   - `current-fx-autosave.json`：视觉存档（背景、歌词样式、桌面歌词、整桌模式开关等），渲染进程经回环 `/p3/fx-autosave/*` 同步读写。
@@ -107,14 +107,14 @@ MR Antique Display / MR Fraktur），`lyricFontStackForKey()` 按 family 名
 - 播放历史：`06-lyrics/07-playback-history.js` + `playback-history.css`（`mineradio-playback-history-v1`，上限 50 首、60s 去重、10s 进度落盘、`restorePlaybackHistoryEntry()` 续播+本地文件重导入提示）；入口在「我的歌单」工具条 `#pl-toolbar`（弹层 portal 挂 `body`；若歌单面板不可见会自动收起）。
 - 队列扩展：`05-playback/10-queue-actions.js` 的 `sortQueueBy`（默认/标题/歌手/时长/随机；默认恢复歌单原始顺序——载入歌单时由 `captureQueueDefaultOrder()` 记基线、续页按 `appendQueueDefaultOrderSongs()` 追加，其它来源在首次排序前懒捕获基线；随机即打乱当前队列）与 `PLAYLIST_ORDER_STORE_KEY` 持久化；`06-lyrics/01-playlist-panel-shell.js` 的 `refreshQueueSummaryBar()` 驱动 `#queue-summary-bar`（`#playlist-panel-tools` 内只含 `#queue-summary-meta` 一段细字，不再有下一首/预计播完；随页签切换内容并挪到当前页签的动作行与搜索框之间：队列=共 N 首 · 总时长；歌单=共 N 个歌单；播客=共 N 个播客；歌单/播客的总数不随搜索过滤变化）与排序菜单 `toggleQueueSortMenu()` / `chooseQueueSortMode()` / `updateQueueSortToolbarActive()` 驱动 `#queue-sort-btn` + 挂 `body` 的毛玻璃浮层 `#queue-sort-menu`（默认/标题/歌手/时长/随机；`queueSortMode` 为空时归一为默认态：默认项高亮、按钮不高亮；按钮文字显示当前模式名：默认/标题/歌手/时长/随机）；队列/歌单/播客三个页签各有自己的搜索框（`#queue-search` / `#pl-search` / `#podcast-search`），播客搜索由 `podcastSearchQuery` / `setPodcastSearch()` / `syncPodcastSearchInputs()` 驱动、`06-lyrics/02-playlist-detail.js` 的 `renderMyPodcastCollections()` 按标题/副标题过滤并在无匹配时显示 `pl_search_no_podcast_html`；`08-local-library-browser.js` 把「导出 M3U」注入 `#queue-toolbar .queue-actions`；`queue-extras.css` 提供动作按钮 `.queue-action-btn`、排序按钮/菜单与信息条样式。顶部三个图标按钮（`#playlist-pin-btn`、`#eq-control`、`#music-widget-entry`）统一用播放栏 `.ctrl-btn` 外观并做视觉大小对齐（18/20/22）；EQ/历史浮层在按钮位于面板内时贴着面板右侧打开。面板头部与各工具条不再各套玻璃卡片，只有 `#playlist-panel` 一层毛玻璃。
 - 均衡器：`00-state/00-core-stores.js` 的 EQ 常量/读写（`mineradio-eq-settings-v1`、`EQ_FREQUENCIES`、`EQ_GAIN_RANGE_DB`）+ `08-audio-graph-controls.js` 的 10 段 Biquad 链与响度归一化 AGC + `05-playback/21-eq-controls.js` UI + `equalizer.css`；主循环 `11-main-loop.js` 驱动 AGC tick。
-- 睡眠定时：`05-playback/22-sleep-timer.js` + `sleep-timer.css`（`mineradio-sleep-timer-v1`，到点暂停播放、不退出程序；状态可被用户存档保存/恢复）。
-- 桌面悬浮窗：`src-tauri/src/p3/music_widget.rs`（`Mineradio 桌面悬浮窗` 窗口，`public/music-widget.html`；命令 `toggle_music_widget` / `update_music_widget` / `music_widget_*`；主窗经 `23-music-widget-sync.js` 以 300ms 签名推送状态；入口按钮 `#music-widget-entry` 的 title / 翻译 `music_widget_entry_title` 只写「桌面悬浮窗」，不再附带时钟/封面/歌词/进度说明）+ `music-widget-entry.css`。
-- 壁纸轮换/燃烧过渡：`07-fx/03-wallpaper-engine-library.js` 的 `wallpaperEngineRotation*`（集合 `mineradio-we-rotation-set-v1`、配置 `-config-v1`，仅定时轮换，切歌不再触发）；`07-fx/04b-wpe-burn.js` + `public/wpe-burn.html` + `src-tauri/src/p3/wpe_burn.rs`（独立覆盖层窗口，`wpe-burn-prepare/reveal/close` 写 `app.log`；主窗不在前台时 `wpe-burn-skip` 退回普通切换）。
+- 睡眠定时：`features/playback/sleep-timer.js` + `sleep-timer.css`（`mineradio-sleep-timer-v1`，到点暂停播放、不退出程序；状态可被用户存档保存/恢复）。
+- 桌面悬浮窗：`src-tauri/src/p3/music_widget.rs`（`Mineradio 桌面悬浮窗` 窗口，`public/music-widget.html`；命令 `toggle_music_widget` / `update_music_widget` / `music_widget_*`；主窗经 `features/playback/music-widget-sync.js` 以 300ms 签名推送状态；入口按钮 `#music-widget-entry` 的 title / 翻译 `music_widget_entry_title` 只写「桌面悬浮窗」，不再附带时钟/封面/歌词/进度说明）+ `music-widget-entry.css`。
+- 壁纸轮换/燃烧过渡：`js/features/wallpaper/rotation.js` 的 `wallpaperEngineRotation*`（集合 `mineradio-we-rotation-set-v1`、配置 `-config-v1`，仅定时轮换，切歌不再触发；原 `07-fx/03-wallpaper-engine-library.js` 已拆为 `js/features/wallpaper/*.js`，见下文）；`07-fx/04b-wpe-burn.js` + `public/wpe-burn.html` + `src-tauri/src/p3/wpe_burn.rs`（独立覆盖层窗口，`wpe-burn-prepare/reveal/close` 写 `app.log`；主窗不在前台时 `wpe-burn-skip` 退回普通切换）。
 - 媒体键/任务栏缩略图按钮：`src-tauri/src/p3/media_keys.rs`（ITaskbarList3 `ThumbBarAdd/UpdateButtons` + `WM_COMMAND` 子类化，点击发既有 `mineradio-global-hotkey` 事件；系统媒体键默认走 SMTC 不抢占 `RegisterHotKey`）；`06-hotkeys.js` 的「系统媒体键」开关（`mineradio-media-keys-enabled-v1`，默认开）与 `19-media-session.js` 的 `setMediaSessionEnabled`。
 - 本地歌单/本地库/M3U：`06-lyrics/08-local-library-browser.js` + `local-playlists.css`（`local-library-browser` 覆盖层：全部/专辑/艺人/文件夹/本地歌单、搜索、导入歌曲/文件夹、导入 M3U/M3U8/PLS、新建歌单）；Rust `crates/mineradio-core/src/local_playlists.rs`、`src-tauri/src/p3/local_playlists.rs`、`src-tauri/src/p3/files.rs`（本地曲库索引/监听）；桥 `src-tauri/src/bridge/commands_p3_playlists.js`（`import_local_playlist_files`、`export_local_queue_as_m3u`）；入口在 `#upload-panel`（`#import-local-playlist-btn`、`#open-local-library-browser-btn`）与队列工具条「导出 M3U」。
 - 用户存档扩展：`07-fx/00-preset-archive-data.js` 的 `captureMineradioExtraSettings` / `applyMineradioExtraSettings`（eq / 壁纸轮换 / 睡眠定时）。
 - 全局热键动作：`07-fx/06-hotkeys.js` 新增 `toggleLike`（Ctrl+Alt+H）、`toggleQueue`（Ctrl+Alt+Q）、`volumeUp/Down`（±5%）。
-- 命令与权限：新增命令均已登记 `main.rs`（`generate_handler`）、`build.rs`、窗口对应的 `capabilities/*.json`（覆盖层命令只进覆盖层那份，主窗命令进 `main.json`）；生成的 `src-tauri/permissions/autogenerated/*.toml` 随仓库提交（music_widget_* / wpe_burn_* / p3_media_keys_* / import_local_playlist_files / export_local_queue_as_m3u）。`src-tauri/src/nav_guard.rs` 的测试会核对 capability 的 `remote.urls` 只匹配自己那一页、覆盖层权限不许多给。
+- 命令与权限：新增命令均已登记 `main.rs`（`generate_handler`）、`build.rs`、窗口对应的 `capabilities/*.json`（覆盖层命令只进覆盖层那份，主窗命令进 `main.json`）；生成的 `src-tauri/permissions/autogenerated/*.toml` 随仓库提交（music_widget_* / wpe_burn_* / p3_media_keys_* / import_local_playlist_files / export_local_queue_as_m3u）。`src-tauri/src/nav_guard.rs` 的测试会核对 capability 的 `remote.urls` 能匹配真实 IPC `Origin`（`http://127.0.0.1:<port>/`，不能带路径）、覆盖层权限不许多给。
 - i18n：新模块统一 `xxxText(key, fallback)`，`public/locales/*.json` 7 语言已补齐（当前各 3014 键）；新增模块的测试用兜底 key 可用本地临时 i18n 审计脚本检查（脚本不随仓库分发）。
 - 窗口创建约束：凡在 command 内用 `WebviewWindowBuilder::build()` 建窗（桌面歌词、悬浮窗、燃烧覆盖层）必须 async + `run_on_main_thread` + oneshot 派发（见 `p3/window.rs`、`p3/music_widget.rs`、`p3/wpe_burn.rs` 的 `*_on_main` / build helper）；同步命令直接建窗会卡死主线程消息泵（窗口停在 about:blank、后续命令全部超时）。
 - 清理逻辑：`crates/mineradio-core` 导出 `local_playlists` 模块；`00-state/10-frame-scheduler.js` 在 `4.0.2` 后无改动。
@@ -143,14 +143,19 @@ npm run contract:manifest        :: Tauri 命令三方清单一致（generate_ha
 npm run panic:budget             :: 生产代码 unwrap/expect/unsafe 基线只降不升
 ```
 
-前端守卫（`scripts/frontend-guard.mjs`，扫描器在 `scripts/lib/frontend-spec.mjs`）拦四类静默失效：
+前端守卫（`scripts/frontend-guard.mjs`，扫描器在 `scripts/lib/frontend-spec.mjs`）拦七类静默失效：
 `public/js/modules/**` 与 `public/*.js` 预设是否与 `index-loader.js` 的 `modulePaths`/`lazyModulePaths`
 一一对应（漏登记/重复/不存在）；跨文件的顶层 `function`/`class`/`var`/`let`/`const` 重名；
 `public/index.html` 的 `on*` 内联处理器调用的函数是否有任何模块声明或挂到全局；
-7 份 `public/locales/*.json` 的 key 集合、空值、占位符是否一致且新增 key 为 snake_case。
-注意 `modulePaths` 仍是纯 classic script 清单，守卫只保证「登记与磁盘一致、全局名不撞」，
-不提供模块化；ESM 迁移尚未开始，`frontend-metrics` 的
-`classic.esm_files = 0` 就是当前状态。
+7 份 `public/locales/*.json` 的 key 集合、空值、占位符是否一致且新增 key 为 snake_case；
+ESM 叶子模块（`public/js/{core,store,ui,features}/**`）必须合规——至少有 `export`、不得往
+`window` 发布新全局（写 classic 已声明的共享状态除外；状态收口后的共享状态应改走 store）、顶层不用
+`var`、`import` 必须是带 `.js` 且真实存在的相对路径、`core` 不得依赖 `features`/`store`/`ui`、
+`features` 之间不得互相 `import`；`public/js/store/**` 不得直接使用 `document` / `window` /
+`localStorage`（store 只放纯数据 + 订阅）；`public/js/core/**` 除 `core/storage.js` 外不得直接使用
+`localStorage` / `sessionStorage`（存储读写只此一处，隐私模式/配额满的兜底由它统一处理）。
+`modulePaths` 仍是纯 classic script 清单（ESM 模块不在清单里，它们由 `main.js` 静态 import）；
+`classic.esm_files = 0` 表示 classic 侧没有混入 ESM，`esm.leaf_files` / `esm.leaf_lines` 跟踪迁移进度。
 
 命令清单契约（`scripts/check-command-manifest.mjs`）锁 `main.rs` 的 `generate_handler!`、
 `build.rs` 的 `AppManifest::commands` 与四份 capability 的 `allow-*` 并集三方一致（kebab/snake
@@ -162,10 +167,181 @@ panic 预算（`scripts/lint-panic-budget.mjs` + `scripts/ci/panic-baseline.json
 `node scripts/lint-panic-budget.mjs --update` 重新生成，只应在**下降**后使用。
 
 前端启动：`index.html` 末尾只有 `<script type="module" src="js/main.js">`（ESM 双轨，
-方案 02 §3.2）——`main.js` 先执行（defer），再由 `js/legacy/legacy-loader.js` 动态注入
-`index-loader.js` 按原顺序装载全部 classic 模块；注入行为与旧 `<script src>` 等价。
-已迁移的 ESM 模块在 `main.js` 静态 import，顶层禁止读 DOM / legacy 全局（R-ORDER），
-`esm.entry_files` / `esm.entry_lines` 指标跟踪双轨进度。
+方案 02 §3.2）——`main.js` 先装 `js/legacy/bridge.js`（把已迁移的 ESM 叶子模块挂回 classic
+侧按全局名访问的 `window.*`，并把它们的延迟初始化排进 `__mineradioBootHooks`），再由
+`js/legacy/legacy-loader.js` 动态注入 `index-loader.js` 按原顺序装载剩余 classic 模块；
+注入行为与旧 `<script src>` 等价。已迁移的 ESM 叶子模块（`js/core/i18n.js`、`js/core/util.js`、
+`js/core/storage.js`、`js/features/playback/sleep-timer.js`、`js/features/playback/music-widget-sync.js`、
+`js/features/shell/halo-sync.js`、`js/features/account/easter-egg.js`、`js/features/fx/save-read.js`、
+`js/features/fx/actions.js`、`js/features/fx/bindings.js`、
+`js/features/shell/preferences-persistence.js`、`js/features/shell/preferences-panel.js`、
+`js/features/desktop-overlay/{state,icon-shield,dock,pointer-idle,mode-controls,lyrics-sync,wallpaper-sync,fullscreen}.js`
+（入口 `index.js`）、`js/ui/focus-trap.js`、
+`js/features/account/login-modal/{state,workflow-graph,node-graph,modal,apple-music,spotify,qr,providers,provider-ui,index}.js`
+在 `bridge.js` 静态 import，模块顶层只做定义、**不写 window、不碰 DOM**，对 classic 全局的调用一律在调用时经
+`window.*` 取；桥接名与原顶层声明逐一对应（`MineradioI18n`、`MineradioSleepTimer` 及
+`sleepTimer*` 裸名、`MineradioMusicWidget`、`haloSync`、`handleLoginEasterEggTap` /
+`submitLoginEasterEggWish` / `prepareLoginEasterEggGate` / `requestLoginEasterEggReplayReset`、
+`readBooleanPreference` / `toggleDiyMode`、`bindFxPanel` / `toggleFx` / `resetFx`、
+`getDesktopWindowApi` / `toggleFullscreen` / `initDesktopOverlay`、
+`showLoginModal` / `closeLoginModal` / `updateLoginProviderUi` / `selectLoginProviderNode` 等 25 个登录弹窗入口）。
+`js/features/wallpaper/*.js`（9 个模块）是**懒加载特性**，不经 `bridge.js` 静态 import，由自己的入口
+在首次加载时挂回 window（见下文「壁纸引擎特性拆分」）。偏好域例外：原 `00-state/02-preferences-ui-modes.js`
+是 classic 模块，其读偏好代码依赖 00d 的磁盘镜像回填与 00-core 的 `*_STORE_KEY` 常量，因此保留
+一个只调 `hydratePreferencesFromStorage()` 的 classic 泵文件 `00-state/02-preferences-hydrate.js`
+（位置在 `00-core-stores.js` 之后、`00b-local-readers.js` 之前），把 localStorage 真值灌进
+`store/preferences.js`。
+`esm.entry_files` / `esm.entry_lines` / `esm.leaf_files` / `esm.leaf_lines` 指标跟踪双轨进度；
+`scripts/test-esm-modules.mjs` 直接 import 这些真实模块断言 i18n 行为与桥接契约。
+
+store 收口（方案 02 Phase 2a/2b/2c，期 3a/3b/3c）：`js/store/` 现持有五个域的状态——
+`playback.js`（播放/队列/收藏/本地分析，34 键）、`audio.js`（音频图/分析标量/设备，41 键）、
+`account.js`（各平台登录态快照/自动刷新定时器/忙碌标志/扫码轮询，36 键）、`fx.js`（视觉配置整对象
+`fx` 1 键，内部 210 个字段的默认表 `FX_DEFAULTS` 冻结，另导出 `VISUAL_PRESET_SCHEMA` /
+`MAX_VISUAL_PRESET_INDEX`）、`preferences.js`（偏好 9 键：`diyPlayerMode`、`closeBehaviorPreference`、
+`startupResumeModePreference`、`startupAutoplayPreference`、`startupFastSkipPreference`、
+`userCapsuleAutoHide`、`fxFabAutoHide`、`playlistPanelPinned`、`controlsAutoHide`，另导出
+`normalizeCloseBehavior` / `normalizeStartupResumeMode` / `normalizePlaylistPanelTab`），
+共暴露 121 个状态键；前三个域初始值与原 `00-core-stores.js` 顶层 `var` 逐项一致（`account` 的
+`vipLabel`/`nickname` 兜底文案与 `zh_cn.json` 同键逐字一致），偏好域初始值为未水合的中性默认。
+每个 store 提供 `getXxxState()` / `patchXxx(patch)` / `subscribeXxx(fn, signal)`；`fx` 不做逐属性
+访问器（方案 02 §6.1 性能注），`bridge-state.js` 只挂整对象 `window.fx` 代理，属性级变更由写入口
+调 `emitFxChanged(key)`（`toggleFx` / `toggleWallpaperModeFromUi` / `resetFx`），订阅方用
+`subscribeFxChanged(fn, signal)`。classic 模块仍按裸全局名读写这些名字，由 `js/legacy/bridge-state.js`
+在 classic 注入前挂成 `window` 访问器（getter 返回 store 内同一引用，setter 走 `patchXxx`），语义与
+顶层 `var` 一致。视觉配置的读层（原 `05a-fx-save-read.js` + `04-fx-defaults.js` 的纯函数）在
+`js/features/fx/save-read.js`，由 `js/core/util.js`（原 `00a` 的前 10 个纯工具，按名回挂给 classic）
+与 `store/fx.js` 提供依赖；`fx` 的装配仍发生在 classic `06-fx-runtime-layout.js` 原 `var fx = ...`
+的位置——它调用 `initStoreFx()`，保证 00d 用户配置回填、00b `customLyricFonts` 都已跑过（时机与迁移
+前同序）。默认值由 `scripts/fixtures/fx-defaults.snapshot.json` 逐字段锁定。偏好域（原
+`00-state/02-preferences-ui-modes.js`）拆为 `features/shell/preferences-persistence.js`（读写
+localStorage、`hydratePreferencesFromStorage()`）与 `features/shell/preferences-panel.js`（按钮点亮、
+分段控件、全屏工具行、DIY 模式等界面行为）；读写的存储键仍是 classic 侧 00a/00-core 的同名常量。
+`js/core/storage.js` 是唯一的 localStorage 读写层（`readRaw/writeRaw/removeRaw/readJson/writeJson/
+readBoolean/writeBoolean/readNumber`，隐私模式/配额满一律降级为 fallback），`core/i18n.js` 与
+sleep-timer / easter-egg / save-read 均已改走它。常量（`FFT_SIZE`、各类 `*_STORE_KEY`）、由 classic
+读取器在加载期算初值的变量（`audioFadePreference`）、热路径上的 TypedArray 缓冲，以及歌词/布局等
+尚未收口的域仍在各自 classic 模块（`00-core-stores.js` 等），后续批次再迁。
+
+Fx 绑定层（方案 02 Phase 3 第 1 项，期 4）：原 classic `07-fx/07-bindings-shelf-immersive.js`
+拆成 `features/fx/actions.js`（`bindingsShelfImmersiveText`、`toggleFx` / `toggleFxPanel` /
+`handleFxFabClick` / `resetFx` / 歌单架三态与配色 / 沉浸式模式 / `setCamMode` 等动作）与
+`features/fx/bindings.js`（`bindFxPanel` 的 44 个 DOM 监听 + 圆钮 `bindFxFabClickToggle`）。
+`bindFxPanel` 的全部监听统一走一个 `AbortController` 的 `signal`（capture 级为
+`{ capture: true, signal }`），重复调用先 abort 上一轮再重挂，并返回 `{ dispose() }`；圆钮绑定
+走独立控制器、由 `bindFxPanel` 调用，原先散落的 `_bound` / `document._colorLabOutsideBound`
+一次性标记已删除。`fx` 整对象替换（`resetFx`）改走 `store/fx.js` 的 `setFx()`，
+`controlsAutoHide` 写走 `patchPreferences()`，其余 classic 全局经 `root.*` 取；
+`fxPanelClickClosed` / `fxPanelPeekOpenedAt` 仍是 classic `10-shell/02-peek-panels-upload.js`
+按裸名读写的共享簿记，由 `bridge.js` 挂成访问器转发到 `actions.js` 的状态。原文件的 22 个全局
+函数名按原名挂回 `window`（含 `index.html` 的 `data-on-*` 与 classic 调用点）；`bindFxPanel` 的
+调用时机未变（仍由 `10-shell/05-startup-bindings.js` 顶层调用）。
+
+壁纸引擎特性拆分（方案 02 Phase 3 第 2 项，期 5）：原 classic `07-fx/03-wallpaper-engine-library.js`
+（3488 行，144 个顶层函数 + 82 个顶层变量）拆成 `js/features/wallpaper/` 下 9 个 ESM 模块：
+`state.js`（58 个可变状态收进导出对象 `W`，24 个 `WALLPAPER_ENGINE_*` 常量原样导出）、
+`persist.js`（localStorage 读写与归一化 + `initWallpaperState()` 按拆分前顶层顺序装配 W）、
+`pointer-session.js`（指针活动节流上报）、`host-session.js`（desktopWindow 桥、会话启停、宿主 bounds
+变化与静音）、`capture.js`（捕获流/帧率约束/玻璃采样/冻结帧）、`visuals.js`（入口 UI、视觉参数、图层
+生命周期与回退）、`library.js`（库扫描/渲染/详情/事件/启动恢复）、`rotation.js`（集合轮换与 burn 过渡）、
+`index.js`（懒加载入口）。函数名与签名逐字保留；跨模块调用走 ESM import（模块间存在函数级循环依赖，
+依赖函数声明提升，顶层只做定义）。`index-loader.js` 的 `lazyModulePaths` 现登记
+`js/features/wallpaper/index.js`，`js/legacy/runtime-lazy.js` 改为 `<script type="module">` 注入
+（模块脚本的 `load` 在整张依赖图求值完才触发，12 个转发桩与自动恢复探测逻辑不变；首屏仍不请求该
+特性任何文件）。入口在加载时把 12 个桩名 + `index.html` `data-on-*` 与其它模块用到的入口（含
+`resetWallpaperEngineCaptureRenderFallback`）挂回 `window`，并把 `wallpaperEngineSelection` /
+`wallpaperEngineRotationSet` / `wallpaperEngineRotationConfig` / `wallpaperEngineNativeSessionId` /
+`wallpaperEngineCaptureMode` / `wallpaperEngineLayerToken`（后两个 2027-01-02 补齐）挂成 6 个访问器转发到 `W`
+（加载前这些名字不存在 → classic 的 `typeof x !== 'undefined'` 判据语义不变）；同时挂回
+`applyWallpaperEngineBackground` / `stopWallpaperEngineGlassCaptureStream` /
+`scheduleWallpaperEngineGlassSamplerCapture`（`features/fx/actions.js` 在 `typeof` 守卫下按裸名调用，
+2027-01-02 补，见下文「漏挂全局名一次性补修」）；
+5 个宿主协议 `window.__mineradio*` 仍在入口挂出。`features/fx/actions.js` 以前直接写 classic 全局
+`wallpaperEngineCaptureRenderFallback` 清回退标记，现改调 `root.resetWallpaperEngineCaptureRenderFallback()`
+（`visuals.js` 导出、入口挂回 window）。`frontend-guard` 相应放宽两条：惰性清单允许登记
+`js/features/<特性>/index.js`；ESM「不发布全局」规则对已登记懒加载入口及其同目录模块开唯一白名单
+（`ESM_LAZY_ENTRY_MOUNTERS`，覆盖 capture 的 `window.__mineradio*` 调试钩子），并校验白名单入口
+确实登记在 `lazyModulePaths`。`test-esm-modules.mjs` 增第 7 节断言 `W` 形状、归一化、旧缩放迁移、
+`initWallpaperState()` 装配与各模块导出面（2027-01-02 补挂载断言后共 710 断言）。
+
+桌面 / 悬浮窗控制特性拆分（方案 02 Phase 3 第 3 项，期 6）：原 classic `10-shell/04-desktop-overlay-fullscreen.js`
+（87 个顶层函数 + 21 个可变顶层 `var`，末尾自带 320ms 心跳与 `initDesktopWindowShell` 自动执行函数）
+拆成 `js/features/desktop-overlay/` 下 9 个 ESM 模块：`state.js`（共享状态 `S` 21 键 +
+`DESKTOP_ICON_SHIELD_TARGETS` / `DESKTOP_ICON_SHIELD_SELECTOR` 常量、`desktopOverlayFullscreenText`、
+`getDesktopWindowApi`）、`icon-shield.js`（桌面图标排除区几何、盾形上报、`MutationObserver` / `ResizeObserver`
+与 250ms 心跳）、`dock.js`（控制器把手展开 / 悬停状态机与按钮可用性同步）、`pointer-idle.js`（指针路由与
+控制器区域上报）、`mode-controls.js`（控制器面板事件绑定与图标 / 锁定按钮动作）、`lyrics-sync.js`（桌面歌词
+payload 组装与推送）、`wallpaper-sync.js`（整桌壁纸运行时桥与 body class / 安全区变量）、`fullscreen.js`
+（窗口外壳、圆角裁剪重算、最小化 / 恢复动画、`toggleFullscreen`）、`index.js`（`initDesktopOverlay` 起 320ms
+心跳并初始化窗口外壳）。函数名与签名逐字保留，跨模块调用走 ESM import（同文件内引用变成同模块、跨模块走
+import，函数声明提升覆盖 dock ↔ pointer-idle 等循环）。生命周期统一改造：`initDesktopWindowShell` /
+`initDesktopModeControls` / `initDesktopIconShieldReporter` 各持一个 `AbortController`，全部
+`addEventListener` 带 `{ signal }`（capture 级 `{ capture: true, signal }`、`{ passive: true, signal }`、
+`{ once: true, signal }`），重复调用先 abort 上一轮再重挂；`api.onStateChange` /
+`onDesktopControllerHover` / `onDesktopLyricsLockState` / `onDesktopLyricsEnabledState` 注册返回值若为函数
+收进 disposers 在 dispose 时退订；dispose 同时清计时器（`shelfTimer`、`desktopModeControlDockState.*`、
+`MinimizeTimer` / `RestoreTimer` / `CornerClipTimer`、挂起的 `desktopPointerRouteReporter.timer`）、
+`disconnect()` 两个观察器、复位 `desktopWallpaperStatusUnsubscribe`。`index-loader.js` 删除该 classic 条目
+（清单 126→125），`10-shell/05-startup-bindings.js` 顶层调 `initDesktopOverlay()` 保持原位置与时机；
+非桌面模式（无 `window.desktopWindow`）时 `initDesktopWindowShell()` 返回 `null`，只留心跳。`bridge.js`
+按原名挂回 15 个函数（含 `getDesktopWindowApi` / `currentDesktopSongMeta` / `currentDesktopLyricSnapshot` /
+`notifyDesktopLyricsBeatMapReady` / `pushDesktopLyricsState` / `applyDesktopLyricsState` / `pushWallpaperState` /
+`applyWallpaperModeState` / `desktopBackdropUsesDesktopWallpaper` / `syncDesktopWallpaperBodyClasses` /
+`desktopWallpaperErrorLabel` / `toggleFullscreen` / `scheduleDesktopWindowCornerClipRefresh` /
+`syncDesktopOverlayState` / `initDesktopOverlay`），并把 `desktopWallpaperRuntimeState` /
+`desktopFullscreenActive` / `desktopWindowState` 挂成访问器转发到 `S`。`test-esm-modules.mjs` 增第 8 节
+断言 `S` 形状、文案兜底、监听清单与 signal / dispose 行为、上报器与入口重导出（共 699 断言）；
+`frontend-guard` 通过（清单 126 条 / 顶层声明 3913 个 / 内联处理器 0 / 语言包 28445 项）。
+
+登录弹窗特性拆分（方案 02 Phase 3 第 4 项，期 7）：原 classic `08-account/03-login-modal-flows.js`
+（2320 行，107 个顶层函数 + 25 个可变顶层 `var` + 2 个加载期 IIFE）拆成 `js/features/account/login-modal/`
+下 9 个 ESM 模块 + 新增共享工具 `js/ui/focus-trap.js`：`state.js`（共享状态 `S` 21 键、4 个常量、
+`loginText` 文案、`normalizeLoginProviderKey` / `loginProviderSupportsCookieMode` /
+`loginProviderOfficialModeText`、手工 Cookie 面板开关、`loginWorkflowProviders()` 懒取平台清单）、
+`workflow-graph.js`（本地已连平台表、连线几何与 SVG 渲染调度）、`node-graph.js`（左侧平台节点图：
+拖拽排序、外显开关、退出、选择平台 / 登录模式）、`modal.js`（弹窗开合、Cookie 导出提示、焦点陷阱接入）、
+`apple-music.js`（Apple Music 接入向导与状态刷新）、`spotify.js`（Spotify 接入向导、回调检测、自检与
+限流退避、授权窗口）、`qr.js`（扫码轮询：网易云 / 汽水音乐世代计数 / QQ / 酷狗）、`providers.js`
+（各平台网页登录入口与 Cookie 提交）、`provider-ui.js`（右侧抽屉整块渲染）、`index.js`（装配、重导出与
+`initLoginModal()`）。函数名与签名逐字保留；跨模块调用走 ESM import（模块间存在函数级循环依赖，依赖
+函数声明提升，顶层只做定义）；原 2 个加载期 IIFE（`onSpotifyOAuthUrl` 授权地址桥接、语言切换重绘弹窗）
+收进 `initLoginModal()`，由 `bridge.js` 排进 `__mineradioBootHooks`（classic 模块求值完后执行，与迁移前同序）。
+写入 store 状态（account 域的 `loginProvider` / `loginStatus` / `qrKey` / `spotifyLoginStatus` /
+`activeAccountProvider` / 各忙碌标志与 Cookie 面板开关等 23 键）改走 `store/account.js` 的
+`patchAccount()`（ESM 规则不允许往 window 发布新全局，而读仍经 `bridge-state.js` 访问器）；弹窗可访问性
+按方案 02 §8.4 补齐：`#login-modal` 加 `role="dialog" aria-modal="true" aria-labelledby="login-modal-title"`、
+面板 `tabindex="-1"`；`ui/focus-trap.js` 提供 `trapFocus(container, { onEscape, initialFocus })` —— Tab /
+Shift+Tab 在可见可聚焦元素间循环、`focusin` 越界拉回、Esc 交 `onEscape`（不拦输入框内 Esc、输入法组合中
+Esc 与带修饰键组合）、`release()` 解绑并归还触发元素；`modal.js` 在 `showLoginModal` 打开时激活、
+`resumeLoginModalAfterGate` 复查、`closeLoginModal` 释放（入场动画期间焦点失败时隔两帧重试）。
+`index-loader.js` 删除该 classic 条目并留注释；`bridge.js` 挂回被 `index.html` 的 `data-on-*`、classic
+模块（05-playback / 06-lyrics / 08-account / 10-shell）、`features/fx/actions.js` 与
+`features/account/easter-egg.js` 引用的 25 个入口（`showLoginModal`、`closeLoginModal`、
+`resumeLoginModalAfterGate`、`confirmCookieExportPrompt`、`dismissCookieExportPrompt`、
+`selectLoginProviderNode`、`selectLoginMode`、`startSelectedLoginConnection`、`updateLoginNodeGraphUi`、
+`updateLoginProviderUi`、`scheduleLoginWorkflowEdges`、`refreshAppleMusicLoginStatus`、
+`recheckAppleMusicSetup`、`openAppleMusicLogin`、`openProviderWebLogin`、`submitQQCookieLogin`、
+`toggleQQCookiePanel`、`openSpotifyWebLogin`、`openSpotifyDeveloperDashboard`、`copySpotifyRedirectUri`、
+`copySpotifySetupAuthUrl`、`saveSpotifySetupClientId`、`verifySpotifySetupCallback`、
+`runSpotifySetupDiagnostics`、`reopenSpotifySetupAuth`）。`test-esm-modules.mjs` 增第 9 节断言（focus-trap
+过滤 / Tab 循环 / Esc 与输入框豁免 / release 归还、state 常量与纯函数、patchAccount 写 store、入口重导出、
+`initLoginModal` 幂等、bridge 25 名与 `index.html` aria 文本断言），断言数 710 → 863；`frontend-guard` 通过
+（清单 125 条 / 顶层声明 3781 个 / 内联处理器 0 / 语言包 28389 项）。
+
+漏挂全局名一次性补修（2027-01-02）：用户反馈「壁纸加载不出来」，排查出直接根因是 CSP `img-src`
+未放行 WPE 捕获渲染 worker 的随机回环端口（见「运行时形态」）；同时以「git HEAD 顶层全局名基线
+vs 现在 `typeof window[name]`」+ 静态自由标识符扫描交叉审计了全部模块，又补回 8 个迁移 ESM 后漏挂
+`window` 的名字（它们都在 `typeof` 守卫下静默失效）：`features/account/easter-egg.js` 新增导出并在
+`bridge.js` 挂 `submitLoginEasterEggWish`（`index.html` 许愿按钮 `data-on-click`）、
+`prepareLoginEasterEggGate`（登录弹窗 gate 准备）、`requestLoginEasterEggReplayReset`（退出登录重玩复位）；
+`features/wallpaper/index.js` 挂 `applyWallpaperEngineBackground` / `stopWallpaperEngineGlassCaptureStream` /
+`scheduleWallpaperEngineGlassSamplerCapture` 及 `wallpaperEngineCaptureMode` / `wallpaperEngineLayerToken`
+访问器（`features/fx/actions.js` 的捕获渲染开关重施壁纸与玻璃采样开合逻辑）。真机验证（诊断实例 + CDP）：
+打开壁纸库后 `wallpaperEngineCaptureMode` 可读、点击 enginePlayable 卡片进 `capture-worker` 模式，
+`captureStreamUrl` 为随机端口 `http://127.0.0.1:<port>/stream/<token>`，`<img>` 正常解码（1280×800）、
+控制台 0 异常、`app.log` 0 条 `csp-violation`。审计确认非缺陷项：`LYRIC_MASK_LINE_HEIGHT_BASE` 是 classic 顶层
+`const`（本就不挂 `window`）、`packagedDefaultLyricLayoutRaw` 只在 ESM `features/fx/save-read.js` 内部调用、
+`window.desktopOverlay` 只在桌面歌词窗口由 `commands_p3_window.js` 注入且调用处都有守卫。
 
 CI 见 `.github/workflows/tauri.yml`（`Tauri Windows`）：版本一致性 → JS 守卫 → 前端守卫 + 夹具 + 指标 → 命令清单契约 → panic 预算 → `cargo fmt --check` →
 `clippy --workspace --all-targets -D warnings` → 测试（core/http/log/server，再跑 desktop 的同一份

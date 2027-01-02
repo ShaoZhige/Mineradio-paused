@@ -21,7 +21,13 @@ function readSavedPlaybackVisualPreset() {
 }
 var playbackVisualPreset = readSavedPlaybackVisualPreset();
 var startupVisualPreviewActive = false;
-var fx = Object.assign({}, fxDefaults, readSavedLyricLayout());
+// fx 真值由 store/fx.js 持有（classic 侧经 js/legacy/bridge.js 的 window.fx 访问器读写）。
+// 在原来的 `var fx = Object.assign({}, fxDefaults, readSavedLyricLayout())` 位置原样初始化：
+// initStoreFx() 在 features/fx/save-read.js 里按「默认值 + 存档归一化结果」装配并 setFx()。
+// 放在这里而不是 bridge 安装时，是为了保证 00d 的用户配置回填、00b 的 customLyricFonts 已经跑过。
+// The fx truth lives in store/fx.js; initStoreFx() assembles it at the exact point where the old
+// `var fx = ...` used to run, so every earlier classic module has already initialised its stores.
+initStoreFx();
 normalizeDevelopmentLockedFxState();
 // 自动节奏分析的总开关（设置项见 fxDefaults.beatAnalysis）。判据只认显式 true：读旧存档或别人
 // 的分享码时这个键可能不存在，缺键必须落回「关闭」——写成 `!== false` 会让缺键变成开启，

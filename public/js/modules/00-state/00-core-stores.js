@@ -25,72 +25,25 @@ function coreStoresText(key, fallback, params) {
 // ============================================================
 //  Global State
 // ============================================================
-var audio = null, audioCtx = null, source = null, audioSourceMedia = null, analyser = null, beatAnalyser = null, gainNode = null, analysisSinkNode = null, audioReady = false;
-var uiSfxCtx = null, lastShelfSelectSfxAt = 0;
+// 音频图 / 分析标量已收口到 ESM store（public/js/store/audio.js），播放/队列状态收口到
+// public/js/store/playback.js；classic 侧仍按裸名读写这些名字，由 js/legacy/bridge-state.js
+// 在 classic 注入前挂成 window 访问器。迁移前它们就是这里的顶层 var。
+// Audio graph / analysis scalars now live in store/audio.js and playback/queue state in
+// store/playback.js; classic modules still read/write the bare globals through bridge-state.js.
 var FFT_SIZE = 2048;
 var frequencyData = new Uint8Array(FFT_SIZE / 2);
 var timeDomainData = new Uint8Array(FFT_SIZE);
 var BEAT_FFT_SIZE = 2048;
 var beatFrequencyData = new Uint8Array(BEAT_FFT_SIZE / 2);
 var beatTimeDomainData = new Uint8Array(BEAT_FFT_SIZE);
-var bass = 0, mid = 0, treble = 0, audioEnergy = 0, beatPulse = 0, prevEnergy = 0;
-var lyricSunEnergy = 0, lyricSunTarget = 0, lyricSunHold = 0, lyricSunAvg = 0, lyricSunPeak = 0.55;
-var smoothBass = 0, smoothMid = 0, smoothTreb = 0, smoothEnergy = 0;
-var bassPeak = 0.12, midPeak = 0.10, treblePeak = 0.08, energyPeak = 0.10;
-var beatOnsetFlag = false;        // beat 上升沿瞬时标志,每帧消费一次
-var lastStrongDrop = 0;           // 用于 burst 预设的强 drop 时刻
 
 var lyricsLines = [], lyricsTranslationLines = [], lyricsVisible = false, lyricsHasNativeKaraoke = false, lyricsTimingSource = 'none', lyricsTranslationSource = 'none';
-var playlist = [], playQueue = [], currentIdx = -1, playing = false, playToggleBusy = false;
-// Apple Music 由 WebView2 companion 播放，音频不在本页；这里保存一份可读的镜像状态，
-// 让进度条、播放键、MediaSession 和歌词都能像本地 audio 一样读时间和播放状态。
-// Apple Music plays in the WebView2 companion, outside this page; this mirror lets the progress
-// bar, play button, MediaSession and lyrics read time/state like a local audio element.
-var externalPlaybackState = null;
 var searchMode = 'song', podcastResults = [], podcastPrograms = [], podcastCurrentRadio = null;
-// 这三处的兜底是**刻意写的**：本模块在解析期求值，而词典是异步 fetch 的，那时缺键会返回键名本身。
-// 没有兜底的话，初值会被固化成 vip_none / provider_kugou / provider_qishui 这种裸键名。
-// 兜底必须与词典同键的值逐字一致（tests/i18n-accessor-contract.test.js 会校验）。
-// The explicit fallbacks below are deliberate: this module is evaluated during parse while the
-// dictionary is still being fetched, and a missing key returns the key itself. The fallback must
-// match the dictionary verbatim for the same key — i18n-accessor-contract.test.js enforces that.
-var loginStatus = { loggedIn: false, vipType: 0, vipLevel: 'none', isVip: false, isSvip: false, vipLabel: coreStoresText('vip_none', '无VIP') };
-var qqLoginStatus = { provider: 'qq', loggedIn: false, preview: false, nickname: coreStoresText('login_qq', 'QQ 音乐'), userId: '', avatar: '', vipType: 0, vipLevel: 'none', isVip: false, isSvip: false };
-var kugouLoginStatus = { provider: 'kugou', loggedIn: false, preview: false, nickname: coreStoresText('provider_kugou', '酷狗音乐'), userId: '', avatar: '', vipType: 0, vipLevel: 'none', isVip: false, isSvip: false, playbackKeyReady: false };
-var qishuiLoginStatus = { provider: 'qishui', loggedIn: false, configured: false, preview: false, nickname: coreStoresText('provider_qishui', '汽水音乐'), userId: '', avatar: '', vipType: 0, vipLevel: 'none', isVip: false, isSvip: false, playbackKeyReady: false, playbackMode: 'recommend-match' };
-var qqLoginAutoRefreshTimer = null;
-var qqLoginStatusLastForcedAt = 0;
-var kugouLoginAutoRefreshTimer = null;
-var qishuiLoginAutoRefreshTimer = null;
-var spotifyLoginStatus = { provider: 'spotify', loggedIn: false, configured: false, oauthConfigured: false, oauthMissing: [], preview: false, nickname: 'Spotify', userId: '', avatar: '', product: '', vipType: 0, vipLevel: 'none', isVip: false, isSvip: false, playbackKeyReady: false, playbackMode: 'recommend-match' };
-var spotifyLoginAutoRefreshTimer = null;
-var qqLoginWasLoggedIn = false;
-var kugouLoginWasLoggedIn = false;
-var qishuiLoginWasLoggedIn = false;
-var spotifyLoginWasLoggedIn = false;
-var loginProvider = 'netease';
-var activeAccountProvider = 'netease';
-var dualAccountMode = false;
-var qqCookieBusy = false;
-var kugouCookieBusy = false;
-var qishuiTokenBusy = false;
-var qishuiOAuthBusy = false;
-var spotifyConfigBusy = false;
-var spotifyOAuthBusy = false;
-var neteaseWebLoginBusy = false;
-var qqWebLoginBusy = false;
-var kugouWebLoginBusy = false;
-var neteaseManualCookieOpen = false;
-var qqManualCookieOpen = false;
-var kugouManualCookieOpen = false;
-var qishuiManualCookieOpen = false;
-var loginStatusChecked = false, loginStatusCheckFailed = false;
-var qrPollTimer = null, qrKey = null;
-var qishuiQrPollBusy = false, qishuiQrPollGeneration = 0;
-var volumeTween = null, trackSwitchToken = 0;
-var audioFadeTimer = null, audioElementFadeFrame = 0, audioFadeSerial = 0;
-var playbackResumeRecovery = { serial: 0, pending: false, lastAttemptAt: 0, lastReason: '', pausedAt: 0, pausedSongKey: '', pausedSrc: '', pausedPosition: 0, timerIds: [] };
-var albumGaplessState = { enabled: false, defaultEnabled: true, albumKey: '', disabledAlbumKey: '', context: null, preload: null, serial: 0, monitorTimer: 0, handoff: false };
+// 各平台登录态（loginStatus / qqLoginStatus / kugouLoginStatus / qishuiLoginStatus /
+// spotifyLoginStatus 及其自动刷新定时器、登录态变化标记、当前账号来源、忙碌标志、扫码轮询）
+// 已收口到 public/js/store/account.js；classic 侧仍按裸名读写，由 js/legacy/bridge-state.js
+// 挂成 window 访问器。迁移前它们就是这里的顶层 var，初始值与兜底文案逐项保持一致。
+// Per-provider login state now lives in store/account.js and is exposed through bridge-state.js.
 var PLAYBACK_RESUME_STALL_DELAYS = [1600, 3600];
 var PLAYBACK_RESUME_LONG_PAUSE_MS = 8 * 60 * 1000;
 var PLAYBACK_RESUME_LONG_PAUSE_PROVIDER_MS = { qishui: 3 * 60 * 1000, qq: 8 * 60 * 1000, kugou: 8 * 60 * 1000, netease: 12 * 60 * 1000 };
@@ -100,28 +53,6 @@ var audioFadePreference = readAudioFadePreference();
 var AUDIO_FADE_IN_MS = audioFadePreference.fadeInMs;
 var AUDIO_FADE_OUT_MS = audioFadePreference.fadeOutMs;
 var AUDIO_SILENCE_GAIN = 0.0001;
-var audioFadeEnvelope = 1;
-var userPlaylists = [], builtInPlaylists = [], neteasePlaylists = [], qqPlaylists = [], kugouPlaylists = [], qishuiPlaylists = [], spotifyPlaylists = [], appleMusicPlaylists = [], myPodcastCollections = [], myPodcastItems = {}, playlistCoverCache = {};
-var builtInPlaylistLoadPromise = null;
-var queueHydrationState = {
-  token: 0,
-  active: false,
-  loading: false,
-  provider: '',
-  playlistId: '',
-  sourceId: '',
-  title: '',
-  total: 0,
-  nextOffset: 0,
-  hasMore: false,
-  loaded: 0,
-  error: '',
-  promise: null,
-  timer: 0,
-  queueRef: null,
-  warmPagesRemaining: 0,
-  pausedForBuffer: false
-};
 var CUSTOM_COVER_STORE_KEY = 'mineradio-custom-covers';
 var CUSTOM_LYRIC_STORE_KEY = 'mineradio-custom-lyrics-v1';
 var CUSTOM_LYRIC_PREF_STORE_KEY = 'mineradio-custom-lyric-prefs-v1';
@@ -131,10 +62,8 @@ var CUSTOM_LYRIC_FONT_MAX_BYTES = 3.6 * 1024 * 1024;
 var LYRIC_LAYOUT_STORE_KEY = 'mineradio-lyric-layout-v1';
 var CURRENT_FX_AUTOSAVE_STORE_KEY = 'mineradio-current-fx-autosave-v1';
 var CURRENT_FX_AUTOSAVE_SCHEMA = 'current-fx-autosave-v2';
-var VISUAL_PRESET_SCHEMA = 'skull-preset-v2';
-// 预设编号上限：0~8 为内置画面，9~12 为 premium 视觉，13=无尽公路。
-// 改这个值前先确认 presetMeta 与 presetIcons 同步，否则存档里的 preset 会被夹到错的档位。
-var MAX_VISUAL_PRESET_INDEX = 13;
+// VISUAL_PRESET_SCHEMA / MAX_VISUAL_PRESET_INDEX 已收口到 public/js/store/fx.js（由
+// js/legacy/bridge.js 挂回同名全局）；预设编号上限注释见那里：0~8 内置、9~12 premium、13 无尽公路。
 var SONIC_PRESET_INDEX = 7;
 var SONIC_WORKSHOP_PRESET_INDEX = 8;
 // 自绘场景预设的编号必须与各自模块里的 INDEX 一致，故意在这里留第二份：
@@ -225,7 +154,10 @@ function hotkeyActionsList() {
 }
 var hotkeyCaptureState = null;
 var hotkeyGlobalStatus = {};
-var diyPlayerMode = readDiyModePreference();
+// diyPlayerMode 已收口到 store/preferences.js（期 3c）：真值由 js/modules/00-state/02-preferences-hydrate.js
+// 在 00d-user-prefs-mirror.js 回填镜像之后水合，classic 侧经 bridge-state.js 的 window 访问器按裸名读写。
+// diyPlayerMode moved into store/preferences.js and is hydrated right after this file by
+// 02-preferences-hydrate.js (after the disk-mirror backfill in 00d-user-prefs-mirror.js).
 // 从本地存档读出的用户状态（customCoverMap / customLyricMap / customLyricPrefs /
 // customLyricFonts / localBeatMapCache / localBeatMapPrefs / listenStatsState / hotkeySettings）
 // 在 00b-local-readers.js 里初始化：那些 reader 曾经散在 05-playback / 02-visual / 03-beat /
@@ -234,30 +166,16 @@ var diyPlayerMode = readDiyModePreference();
 // live in later folders and only worked through cross-file hoisting inside the concatenated bundle.
 // playbackQualityPrefs / playbackQuality / audioOutputDeviceId 在 00b-local-readers.js 初始化
 // （它们的读取器原本在 05-playback/00，靠跨文件提升才能在这里调用）。
-var audioOutputDevices = [];
-var audioInputDevices = [];
-// 设备枚举与热插拔监听都推迟到输出设备界面首次可见（启动时枚举会拉起 Video Capture Service）。
-// Device enumeration and the hot-plug listener both wait for the output-device UI's first
-// reveal; enumerating at boot spawns the Video Capture Service.
-var audioOutputDevicesLoaded = false;
-var audioOutputDeviceChangeBound = false;
+// audioOutputDevices / audioInputDevices / audioOutputDevicesLoaded / audioOutputDeviceChangeBound /
+// audioOutputMirrorElements / audioOutputMirrorRuntime / audioOutputMirrorSyncTimer /
+// playbackQualityRuntimeCaps 已收口到 store/audio.js（bridge-state.js 暴露访问器）；
+// 设备枚举与热插拔监听仍推迟到输出设备界面首次可见（启动时枚举会拉起 Video Capture Service）。
 // audioOutputMirrorDeviceIds / audioInputBridgeState 同样在 00b-local-readers.js 初始化。
-var audioOutputMirrorElements = {};
-var audioOutputMirrorRuntime = {};
-var audioOutputMirrorSyncTimer = 0;
-var playbackQualityRuntimeCaps = {};
 var coverCropState = null, coverCropBound = false;
-var currentLocalSong = null;
-var persistentLocalLibraryTracks = [];
 var lyricSourceMode = 'original';
 var originalLyricsState = { lines: [], hasNativeKaraoke: false, timingSource: 'none', translationLines: [], translationSource: 'none' };
-// batch 非空表示「队列内批量分析」正在跑；它和单曲分析共用 active/token 两个通道，
-// 所以取消、切歌、Esc 这些现成守卫对整批同样有效。
-// A non-null batch means the queue-wide run is in flight. It shares `active`/`token` with the
-// single-track flow, so cancel, track switch and Esc already apply to the whole batch.
-var localBeatAnalysis = { song: null, audioUrl: '', mode: 'mr', active: false, token: 0, batch: null };
-var likedSongMap = {}, likeBusyMap = {}, likeStatusToken = 0;
-var collectTargetSong = null, collectBusy = false;
+// currentLocalSong / persistentLocalLibraryTracks / localBeatAnalysis / likedSongMap /
+// likeBusyMap / likeStatusToken / collectTargetSong / collectBusy 已收口到 store/playback.js。
 var uploadTipTimer = null, uploadTipAttempts = 0;
 var visualGuideActive = false, visualGuideStep = 0, visualGuideResizeBound = false;
 var visualGuideState = { bottomWasVisible: false, searchWasPeek: false, manual: false };

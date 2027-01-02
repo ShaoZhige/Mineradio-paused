@@ -26,7 +26,7 @@
 //!    在 Windows 上等价于 `visible_on_all_workspaces(true)`。
 //!
 //! 没有实现媒体键 / thumbar（不属于本任务）；悬浮窗的控制按钮只走本文件的事件队列，
-//! 由主窗的 `public/js/modules/05-playback/23-music-widget-sync.js` 执行现有的
+//! 由主窗的 `public/js/features/playback/music-widget-sync.js` 执行现有的
 //! `prevTrack` / `nextTrack` / `togglePlay` / `commitProgressSeek`。
 
 use std::collections::VecDeque;
@@ -43,8 +43,8 @@ use tauri::{
 
 use crate::bridge;
 
-/// 悬浮窗的窗口 label。`capabilities/music-widget.json` 的 `windows` 与 `remote.urls`
-/// 都按这个值匹配，否则那个窗口的 `invoke` 会被 ACL 挡掉。
+/// 悬浮窗的窗口 label。`capabilities/music-widget.json` 的 `windows` 按这个值匹配
+/// （`remote.urls` 按 origin 放行），否则那个窗口的 `invoke` 会被 ACL 挡掉。
 pub const MUSIC_WIDGET_LABEL: &str = "music-widget";
 /// 悬浮窗页面（与主窗同源静态页面，public/music-widget.html）。
 pub const MUSIC_WIDGET_PAGE: &str = "music-widget.html";

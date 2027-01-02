@@ -94,8 +94,8 @@ committed owner 分离、prepared handoff 一次性转移所有权。那套模�
 | `cuefield/` | 规划器与过渡证据（recipe / window / bridge / transition） |
 | `05-playback/19-media-session.js` | 系统媒体键与任务栏缩略图播放控制（Media Session / SMTC） |
 | `05-playback/21-eq-controls.js` | 10 段均衡器与响度归一化（UI 与参数下发） |
-| `05-playback/22-sleep-timer.js` | 睡眠定时（到点暂停播放，程序保持打开） |
-| `05-playback/23-music-widget-sync.js` | 桌面音乐悬浮窗状态同步 |
+| `features/playback/sleep-timer.js` | 睡眠定时（到点暂停播放，程序保持打开） |
+| `features/playback/music-widget-sync.js` | 桌面音乐悬浮窗状态同步 |
 | `05-playback/02-listen-stats.js` | 本地收听记录（时长 / 次数 / 时段分布 / 排行） |
 | `05-playback/12-listen-stats-panel.js` | 「收听统计」面板 |
 | `06-lyrics/07-playback-history.js` | 最近播放 50 首与续播 |

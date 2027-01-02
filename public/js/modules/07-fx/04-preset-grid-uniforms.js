@@ -45,7 +45,7 @@ function buildPresetGrid() {
     var cardStyle = p.premiumVisual
       ? ' style="--preset-accent:' + p.accent + ';--preset-accent-2:' + p.accent2 + '"'
       : '';
-    return '<div class="preset-card' + cardClass + '" data-preset="' + i + '"' + cardStyle + ' onclick="setPreset(' + i + ')">' +
+    return '<div class="preset-card' + cardClass + '" data-preset="' + i + '"' + cardStyle + ' data-on-click="setPreset(' + i + ')">' +
       '<div class="pc-icon">' + presetIcons[i] + '</div>' +
       '<div class="pc-name">' + name + '</div>' +
       '<div class="pc-desc">' + desc + '</div>' +

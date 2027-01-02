@@ -23,35 +23,87 @@ use super::AppState;
 /// 只注入它自己协议的响应（tauri-2.12.7 `manager/webview.rs` 只在 data URL 与资产协议里
 /// 注入）。本地服务的 HTML 响应带上的这一份才是真正生效的。
 ///
-/// 两条不能省的口子：
-/// - `script-src` / `style-src` 仍要 `'unsafe-inline'`：`index.html` 有近 300 个内联
-///   `onclick` 属性，三个覆盖层页面的脚本也都是内联 `<script>`；迁完之前收紧会直接让
-///   界面点不动。它挡不住内联注入，但仍挡住外部脚本源、任意 `connect-src`、`object-src`、
+/// 口子与历史：
+/// - `script-src` 已经**不含** `'unsafe-inline'`（2027-01-02）：`index.html` 的 300+
+///   内联 `on*` 属性全部改写成 `data-on-*` 属性，由 `js/legacy/inline-actions.js`
+///   的 document 级委托分发器接管（解析器支持的表达式子集见该文件头注释）；
+///   三个覆盖层页面（desktop-lyrics / music-widget / wpe-burn）的内联 `<script>`
+///   同步外置到 `js/overlays/*.js`。守卫在 `scripts/check-inline-actions.mjs`：
+///   任何内联事件属性回流、或 `data-on-*` 值解析器不支持，CI 直接红。
+///   它挡不住内联注入，但仍挡住外部脚本源、任意 `connect-src`、`object-src`、
 ///   被内嵌与表单外发。
+/// - `style-src` 仍要 `'unsafe-inline'`：`index.html` 还有 `style=` 属性与
+///   `<style>` 块，迁移是独立的一批工作，此处未收紧。
 /// - 本地曲库的封面 / 音频 / 节拍分析走独立的回环媒体服务（`127.0.0.1:47840..47847`，
 ///   见 `src-tauri/src/p3/files.rs` 的 `LOOPBACK_PORT_START` / `LOOPBACK_PORT_COUNT`），
 ///   与页面不是同源（端口不同），所以 `img-src` / `media-src` / `connect-src` 里必须逐个
 ///   列出；两张 `mineradio-wallpaper.*` 是 WPE 预览与媒体（Tauri 自定义协议在 WebView2
 ///   下映射成 `http://mineradio-wallpaper.<kind>/`）。
-const CONTENT_SECURITY_POLICY: &str = concat!(
-    "default-src 'self'; ",
-    "script-src 'self' 'unsafe-inline'; ",
-    "style-src 'self' 'unsafe-inline'; ",
-    "img-src 'self' data: blob: https: ",
-    "http://127.0.0.1:47840 http://127.0.0.1:47841 http://127.0.0.1:47842 http://127.0.0.1:47843 ",
-    "http://127.0.0.1:47844 http://127.0.0.1:47845 http://127.0.0.1:47846 http://127.0.0.1:47847 ",
-    "http://mineradio-wallpaper.preview http://mineradio-wallpaper.media; ",
-    "media-src 'self' blob: https: ",
-    "http://127.0.0.1:47840 http://127.0.0.1:47841 http://127.0.0.1:47842 http://127.0.0.1:47843 ",
-    "http://127.0.0.1:47844 http://127.0.0.1:47845 http://127.0.0.1:47846 http://127.0.0.1:47847 ",
-    "http://mineradio-wallpaper.media; ",
-    "connect-src 'self' blob: ",
-    "http://127.0.0.1:47840 http://127.0.0.1:47841 http://127.0.0.1:47842 http://127.0.0.1:47843 ",
-    "http://127.0.0.1:47844 http://127.0.0.1:47845 http://127.0.0.1:47846 http://127.0.0.1:47847; ",
-    "font-src 'self' data:; ",
-    "worker-src 'self' blob:; ",
-    "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+/// - `img-src` 额外按端口通配放行 `http://127.0.0.1:*`：WPE「捕获渲染」的抓帧进程
+///   （`crates/mineradio-native/src/wpe_capture/mod.rs`）每次绑定 `127.0.0.1:0` 拿一个
+///   随机端口，往 `<img id="wallpaper-engine-capture-image">` 提供 MJPEG 流
+///   （`features/wallpaper/visuals.js` 写 `captureImage.src = result.captureStreamUrl`）。
+///   端口每次会话都不同，无法逐个枚举；只放回环地址且只在 `img-src` 开这个口子，
+///   外网 / 内网 http 图片仍受平台白名单约束。
+// 各平台 http 封面 / 头像 CDN。https 已由 `https:` 整段放行，这里只补 http 形态；
+// 不做裸 `http:` 全放行（否则任意第三方追踪像素/内网探测图片都能发请求）。
+// CSP 的 `*.example.com` 不匹配裸域 `example.com`，所以裸域与通配成对列出。
+const PLATFORM_HTTP_IMG_ORIGINS: &str = concat!(
+    "http://music.126.net http://*.music.126.net ",
+    "http://qlogo.cn http://*.qlogo.cn http://gtimg.cn http://*.gtimg.cn ",
+    "http://kugou.com http://*.kugou.com http://kugou.net http://*.kugou.net ",
+    "http://douyinpic.com http://*.douyinpic.com http://byteimg.com http://*.byteimg.com ",
+    "http://qishui.com http://*.qishui.com ",
+    "http://mzstatic.com http://*.mzstatic.com ",
+    "http://scdn.co http://*.scdn.co http://spotifycdn.com http://*.spotifycdn.com ",
 );
+
+/// 各平台 http 音频流 / MV CDN（音乐流 CDN 大量用 http 防盗链，如酷狗 webfs.*、网易 m*.music.126.net、
+/// QQ *.stream.qqmusic.qq.com）。同理按平台给域名白名单，不开全量 `http:`。
+const PLATFORM_HTTP_MEDIA_ORIGINS: &str = concat!(
+    "http://music.126.net http://*.music.126.net http://126.net http://*.126.net ",
+    "http://qqmusic.qq.com http://*.qqmusic.qq.com ",
+    "http://kugou.com http://*.kugou.com http://kugou.net http://*.kugou.net ",
+    "http://douyinvod.com http://*.douyinvod.com http://douyin.com http://*.douyin.com ",
+    "http://qishui.com http://*.qishui.com ",
+    "http://mzstatic.com http://*.mzstatic.com http://itunes.apple.com http://*.itunes.apple.com ",
+    "http://scdn.co http://*.scdn.co http://spotifycdn.com http://*.spotifycdn.com ",
+);
+
+// CSP 外部资源口径（按「指令 × 平台 × 资源类型」矩阵维护，勿开粗放全量口子）：
+// - 图片 https 全放行（图片不执行脚本），http 只放上面 5 大平台 + Apple/Spotify 的已知 CDN 域；
+//   音频同理。CSP 的 `*.example.com` 不匹配裸域，所以成对写。
+// - script-src 放行 `https://cdn.jsdelivr.net`：AI 深度波纹动态 import transformers.js、
+//   手势识别 loadScriptOnce mediapipe 都从 jsdelivr 拉；`'wasm-unsafe-eval'` 只放行
+//   WebAssembly 编译（onnxruntime / mediapipe 必需），不等于放行 JS eval。内联脚本仍全禁。
+// - connect-src 除同源 /api、本地回环端口与 Tauri IPC（`http://ipc.localhost`）外，只额外放行
+//   AI 模型下载链路：jsdelivr（wasm/data 文件）与 HuggingFace（模型权重，302 跳 *.hf.co CDN）。
+// - img-src 的 `http://127.0.0.1:*` 端口通配是给 WPE 捕获渲染 worker 的随机回环端口（见上），
+//   只放 img，不放 media / connect / 其它主机。
+pub(crate) fn content_security_policy(port: u16) -> String {
+    format!(
+        "default-src 'self'; \
+         script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; \
+         style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data: blob: https: {PLATFORM_HTTP_IMG_ORIGINS}\
+         http://127.0.0.1:47840 http://127.0.0.1:47841 http://127.0.0.1:47842 http://127.0.0.1:47843 \
+         http://127.0.0.1:47844 http://127.0.0.1:47845 http://127.0.0.1:47846 http://127.0.0.1:47847 \
+         http://127.0.0.1:* \
+         http://mineradio-wallpaper.preview http://mineradio-wallpaper.media mineradio-wallpaper:; \
+         media-src 'self' blob: https: {PLATFORM_HTTP_MEDIA_ORIGINS}\
+         http://127.0.0.1:47840 http://127.0.0.1:47841 http://127.0.0.1:47842 http://127.0.0.1:47843 \
+         http://127.0.0.1:47844 http://127.0.0.1:47845 http://127.0.0.1:47846 http://127.0.0.1:47847 \
+         http://mineradio-wallpaper.media mineradio-wallpaper:; \
+         connect-src 'self' blob: http://ipc.localhost \
+         https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://hf.co https://*.hf.co \
+         http://127.0.0.1:47840 http://127.0.0.1:47841 http://127.0.0.1:47842 http://127.0.0.1:47843 \
+         http://127.0.0.1:47844 http://127.0.0.1:47845 http://127.0.0.1:47846 http://127.0.0.1:47847; \
+         font-src 'self' data:; \
+         worker-src 'self' blob: https://cdn.jsdelivr.net; \
+         frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; \
+         report-uri http://127.0.0.1:{port}/internal/csp-report"
+    )
+}
 
 /// `/api/*` 的分发。
 ///
@@ -276,9 +328,7 @@ pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Nex
     if is_html {
         // CSP 里的 report-uri 必须是绝对 URL，端口运行时才知道，所以不能放进静态常量，
         // 在这里按实例端口拼上（guard 前面已判过 is_html）。
-        let csp = format!(
-            "{CONTENT_SECURITY_POLICY}; report-uri http://127.0.0.1:{port}/internal/csp-report"
-        );
+        let csp = content_security_policy(port);
         headers
             .entry(header::CONTENT_SECURITY_POLICY)
             .or_insert_with(|| HeaderValue::from_str(&csp).expect("CSP 常量应为合法 ASCII 头值"));

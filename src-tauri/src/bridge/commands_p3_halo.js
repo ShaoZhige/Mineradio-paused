@@ -6,7 +6,7 @@
 //   - `desktop/main.js:4889-5014`   —— 5 条 `ipcMain.handle`（配置 / 设备）+ 10 条
 //                                       `ipcMain.on`（歌词 / 音量 / 播放态等单向事件）
 //   - `desktop/halo-lyric-sync.js`  —— HaloSync 类：协议组包 + 状态机（Rust 侧已移植）
-//   - `public/js/modules/06-lyrics/halo-sync-bridge.js` —— 渲染层前端，经上面这些方法驱动
+//   - `public/js/features/shell/halo-sync.js` —— 渲染层前端，经上面这些方法驱动
 //
 // Tauri 侧对应命令都在 `src-tauri/src/p3/halo.rs`，共 15 条。这里覆写的是 shim 里
 // 占位的 `desktopWindow.halo` 嵌套对象（不是顶层 `halo*` 方法）；返回形状按 preload +
@@ -19,7 +19,7 @@
 //
 // ## 调用方检索结论（2026-12，前端真源）
 //
-// 唯一消费者是 `public/js/modules/06-lyrics/halo-sync-bridge.js`（由
+// 唯一消费者是 `public/js/features/shell/halo-sync.js`（由
 // `public/js/index-loader.js:155` 懒加载，设置容器是 `public/index.html:437` 的
 // `#halo-sync-section`）。它通过 `getHalo()`（该文件 :60）取 `window.desktopWindow.halo`，
 // 用到了 15 条里的 14 条（getConfig / setConfig / connect / listDevices 及 10 条 send），

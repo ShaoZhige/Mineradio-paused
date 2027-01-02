@@ -2,8 +2,8 @@
 // 复用 02-listen-stats.js 已记录的本地收听数据（只读，不写入）：
 //   - localStorage "mineradio-listen-stats-v1"：history / songs / artists
 //   - localStorage "mineradio-listen-rollup-v2"：totalListenMs / sessions / daily（按天聚合，用于周期对比）
-// 入口：index.html 静态入口按钮 onclick="openListenStatsPanel()"；模块加载时只绑定事件，不自动弹窗。
-// 依赖（加载顺序）：00-state/00b-local-readers.js、00-state/13-i18n.js、05-playback/02-listen-stats.js 之后。
+// 入口：index.html 静态入口按钮 data-on-click="openListenStatsPanel()"；模块加载时只绑定事件，不自动弹窗。
+// 依赖（加载顺序）：00-state/00b-local-readers.js、core/i18n.js（bridge）、05-playback/02-listen-stats.js 之后。
 // 所有初始化/事件异常都在本模块内吞掉，避免中断 index-loader 的模块链。
 (function (root) {
   'use strict';
@@ -257,7 +257,7 @@
       var sub = kind === 'song' ? (item.artist || T('listen_stats_unknown_artist', '未知艺人')) : '';
       var cover = '';
       if (kind === 'song' && item.cover) {
-        cover = '<img class="listen-stats-rank-cover" src="' + esc(item.cover) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">';
+        cover = '<img class="listen-stats-rank-cover" src="' + esc(item.cover) + '" alt="" loading="lazy" data-on-error="this.style.visibility=\'hidden\'">';
       } else {
         cover = '<div class="listen-stats-rank-cover" aria-hidden="true"></div>';
       }

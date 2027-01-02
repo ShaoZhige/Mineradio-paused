@@ -24,15 +24,25 @@
 //   sleepTimerGetSnapshot()              { enabled, deadline, totalMs, startedAt, remainingMs }
 //   sleepTimerGetRemainingMs()
 //   initSleepTimerUi() / ensureSleepTimerUi()
+//
+// 本文件是 ESM 叶子模块（原 js/modules/05-playback/22-sleep-timer.js）：
+//   - 顶层不再制造全局量：对外名字用 export，挂回 window（MineradioSleepTimer 与下面
+//     这些顶层函数名，存档扩展 00-preset-archive-data.js 仍按裸全局名读它们）由
+//     js/legacy/bridge.js 负责；语言切换重贴、boot 后初始化也由 bridge 调。
+//   - 对其他 classic 模块提供的全局函数/状态一律在**调用时**经 window 取（ESM 早于
+//     classic 模块求值，顶层解构会拿到 undefined）。
+//   - `playing` 已收口到 store/playback.js（期 3a），暂停时直接 patchPlayback，不再写 window。
 // ============================================================================
+import { patchPlayback } from '../../store/playback.js';
+import { readJson, writeJson, removeRaw } from '../../core/storage.js';
 
-var SLEEP_TIMER_STORE_KEY = 'mineradio-sleep-timer-v1';
-var SLEEP_TIMER_PRESETS = [15, 30, 45, 60, 90];
-var SLEEP_TIMER_MIN_MINUTES = 1;
-var SLEEP_TIMER_MAX_MINUTES = 999;
-var SLEEP_TIMER_DEFAULT_TOTAL_MS = 60000;
+const SLEEP_TIMER_STORE_KEY = 'mineradio-sleep-timer-v1';
+const SLEEP_TIMER_PRESETS = [15, 30, 45, 60, 90];
+const SLEEP_TIMER_MIN_MINUTES = 1;
+const SLEEP_TIMER_MAX_MINUTES = 999;
+const SLEEP_TIMER_DEFAULT_TOTAL_MS = 60000;
 
-var sleepTimerState = {
+const sleepTimerState = {
   enabled: false,
   deadline: 0,
   totalMs: 0,
@@ -41,11 +51,11 @@ var sleepTimerState = {
   intervalId: null
 };
 
-var sleepTimerUi = null;
-var sleepTimerGlobalsBound = false;
-var sleepTimerObserver = null;
-var sleepTimerObserverRoot = null;
-var sleepTimerEnsureQueued = false;
+let sleepTimerUi = null;
+let sleepTimerGlobalsBound = false;
+let sleepTimerObserver = null;
+let sleepTimerObserverRoot = null;
+let sleepTimerEnsureQueued = false;
 
 function sleepTimerText(key, fallback, params) {
   var text = '';
@@ -96,33 +106,25 @@ function sleepTimerPersistedStartedAt() {
 // ---- 持久化 ----------------------------------------------------------------
 // 存档扩展会读同一个 key，格式固定 { version:1, deadline, totalMs, startedAt }。
 function sleepTimerSavePersisted() {
-  try {
-    localStorage.setItem(SLEEP_TIMER_STORE_KEY, JSON.stringify({
-      version: 1,
-      deadline: sleepTimerState.deadline,
-      totalMs: sleepTimerState.totalMs,
-      startedAt: sleepTimerPersistedStartedAt()
-    }));
-  } catch (e) { }
+  writeJson(SLEEP_TIMER_STORE_KEY, {
+    version: 1,
+    deadline: sleepTimerState.deadline,
+    totalMs: sleepTimerState.totalMs,
+    startedAt: sleepTimerPersistedStartedAt()
+  });
 }
 
 function sleepTimerLoadPersisted() {
-  try {
-    var raw = localStorage.getItem(SLEEP_TIMER_STORE_KEY);
-    if (!raw) return null;
-    var data = JSON.parse(raw);
-    if (!data || !data.deadline || !isFinite(Number(data.deadline))) return null;
-    data.deadline = Number(data.deadline);
-    data.totalMs = Math.max(0, Number(data.totalMs) || SLEEP_TIMER_DEFAULT_TOTAL_MS);
-    data.startedAt = Number(data.startedAt) || (data.deadline - data.totalMs);
-    return data;
-  } catch (e) {
-    return null;
-  }
+  var data = readJson(SLEEP_TIMER_STORE_KEY, null);
+  if (!data || !data.deadline || !isFinite(Number(data.deadline))) return null;
+  data.deadline = Number(data.deadline);
+  data.totalMs = Math.max(0, Number(data.totalMs) || SLEEP_TIMER_DEFAULT_TOTAL_MS);
+  data.startedAt = Number(data.startedAt) || (data.deadline - data.totalMs);
+  return data;
 }
 
 function sleepTimerClearPersisted() {
-  try { localStorage.removeItem(SLEEP_TIMER_STORE_KEY); } catch (e) { }
+  removeRaw(SLEEP_TIMER_STORE_KEY);
 }
 
 // ---- 计时器 ----------------------------------------------------------------
@@ -144,8 +146,8 @@ function sleepTimerStartTimers() {
 function sleepTimerStart(minutes) {
   var totalMinutes = sleepTimerNormalizeMinutes(minutes);
   if (!totalMinutes) {
-    if (typeof showToast === 'function') {
-      showToast(sleepTimerText('sleep_timer_toast_invalid', '请输入 1-999 之间的分钟数'));
+    if (typeof window.showToast === 'function') {
+      window.showToast(sleepTimerText('sleep_timer_toast_invalid', '请输入 1-999 之间的分钟数'));
     }
     return;
   }
@@ -157,8 +159,8 @@ function sleepTimerStart(minutes) {
   sleepTimerSavePersisted();
   sleepTimerStartTimers();
   sleepTimerUpdateUi();
-  if (typeof showToast === 'function') {
-    showToast(sleepTimerText('sleep_timer_toast_set', '睡眠定时已设定：{m} 分钟后暂停播放', { m: totalMinutes }));
+  if (typeof window.showToast === 'function') {
+    window.showToast(sleepTimerText('sleep_timer_toast_set', '睡眠定时已设定：{m} 分钟后暂停播放', { m: totalMinutes }));
   }
 }
 
@@ -171,37 +173,40 @@ function sleepTimerCancel() {
   sleepTimerState.startedAt = 0;
   sleepTimerClearPersisted();
   sleepTimerUpdateUi();
-  if (wasEnabled && typeof showToast === 'function') {
-    showToast(sleepTimerText('sleep_timer_toast_cancelled', '睡眠定时已取消'));
+  if (wasEnabled && typeof window.showToast === 'function') {
+    window.showToast(sleepTimerText('sleep_timer_toast_cancelled', '睡眠定时已取消'));
   }
 }
 
 // 到点暂停：尽量走与「暂停按钮」相同的收尾（淡出、停自动混音/无缝预加载、同步 playing 与 UI），
 // 但只暂停、不切歌、不退出。任何一步缺失都不影响其余步骤。
 function sleepTimerPausePlayback() {
-  if (!(typeof audio !== 'undefined' && audio && !audio.paused)) return;
+  // 下面这些状态/函数都由 classic 模块在全局提供（ESM 先于它们求值，只能在调用时经 window 取）。
+  var hostAudio = typeof window.audio !== 'undefined' ? window.audio : null;
+  if (!(hostAudio && !hostAudio.paused)) return;
   try {
-    if (typeof cuefieldAutoMixExecuting !== 'undefined' && cuefieldAutoMixExecuting && typeof resetCuefieldAutoMix === 'function') {
-      resetCuefieldAutoMix('sleep-timer-pause');
+    if (typeof window.cuefieldAutoMixExecuting !== 'undefined' && window.cuefieldAutoMixExecuting && typeof window.resetCuefieldAutoMix === 'function') {
+      window.resetCuefieldAutoMix('sleep-timer-pause');
     }
   } catch (e) { console.warn('[SleepTimer] reset auto mix failed:', e && (e.message || e)); }
   try {
-    if (typeof albumGaplessState !== 'undefined' && albumGaplessState && albumGaplessState.preload
-      && (albumGaplessState.preload.mixPending || albumGaplessState.preload.mixStarted)
-      && typeof clearAlbumGaplessPreload === 'function') {
-      clearAlbumGaplessPreload('sleep-timer-pause');
+    var gapless = typeof window.albumGaplessState !== 'undefined' ? window.albumGaplessState : null;
+    if (gapless && gapless.preload
+      && (gapless.preload.mixPending || gapless.preload.mixStarted)
+      && typeof window.clearAlbumGaplessPreload === 'function') {
+      window.clearAlbumGaplessPreload('sleep-timer-pause');
     }
   } catch (e) { console.warn('[SleepTimer] clear gapless preload failed:', e && (e.message || e)); }
-  if (typeof fadeOutAndPauseAudio === 'function') {
-    Promise.resolve(fadeOutAndPauseAudio()).then(function () {
-      if (typeof audio !== 'undefined' && audio && !audio.paused) return;
-      playing = false;
-      if (typeof setPlayIcon === 'function') setPlayIcon(false);
-      if (typeof hideLoading === 'function') hideLoading();
-      if (typeof forcePlaybackControlsInteractive === 'function') forcePlaybackControlsInteractive();
-      if (typeof safePlaybackStep === 'function') {
-        safePlaybackStep('sleep-timer-pause', function () {
-          if (typeof syncPlaybackStateFromAudioEvent === 'function') syncPlaybackStateFromAudioEvent('sleep-timer-pause');
+  if (typeof window.fadeOutAndPauseAudio === 'function') {
+    Promise.resolve(window.fadeOutAndPauseAudio()).then(function () {
+      if (typeof window.audio !== 'undefined' && window.audio && !window.audio.paused) return;
+      patchPlayback({ playing: false });
+      if (typeof window.setPlayIcon === 'function') window.setPlayIcon(false);
+      if (typeof window.hideLoading === 'function') window.hideLoading();
+      if (typeof window.forcePlaybackControlsInteractive === 'function') window.forcePlaybackControlsInteractive();
+      if (typeof window.safePlaybackStep === 'function') {
+        window.safePlaybackStep('sleep-timer-pause', function () {
+          if (typeof window.syncPlaybackStateFromAudioEvent === 'function') window.syncPlaybackStateFromAudioEvent('sleep-timer-pause');
         });
       }
     }).catch(function (err) {
@@ -209,11 +214,11 @@ function sleepTimerPausePlayback() {
     });
     return;
   }
-  try { audio.pause(); } catch (err) { console.warn('[SleepTimer] pause failed:', err && (err.message || err)); }
-  playing = false;
-  if (typeof setPlayIcon === 'function') setPlayIcon(false);
-  if (typeof syncPlaybackStateFromAudioEvent === 'function') {
-    try { syncPlaybackStateFromAudioEvent('sleep-timer-pause'); } catch (e) { console.warn('[SleepTimer] sync state failed:', e && (e.message || e)); }
+  try { hostAudio.pause(); } catch (err) { console.warn('[SleepTimer] pause failed:', err && (err.message || err)); }
+  patchPlayback({ playing: false });
+  if (typeof window.setPlayIcon === 'function') window.setPlayIcon(false);
+  if (typeof window.syncPlaybackStateFromAudioEvent === 'function') {
+    try { window.syncPlaybackStateFromAudioEvent('sleep-timer-pause'); } catch (e) { console.warn('[SleepTimer] sync state failed:', e && (e.message || e)); }
   }
 }
 
@@ -225,11 +230,11 @@ function sleepTimerFire() {
   sleepTimerState.totalMs = 0;
   sleepTimerState.startedAt = 0;
   sleepTimerClearPersisted();
-  var wasPlaying = !!(typeof audio !== 'undefined' && audio && !audio.paused);
+  var wasPlaying = !!(typeof window.audio !== 'undefined' && window.audio && !window.audio.paused);
   if (wasPlaying) sleepTimerPausePlayback();
   sleepTimerUpdateUi();
-  if (typeof showToast === 'function') {
-    showToast(wasPlaying
+  if (typeof window.showToast === 'function') {
+    window.showToast(wasPlaying
       ? sleepTimerText('sleep_timer_toast_fired_paused', '睡眠定时到点，播放已暂停')
       : sleepTimerText('sleep_timer_toast_fired', '睡眠定时到点'));
   }
@@ -507,8 +512,8 @@ function sleepTimerApplyCustomInput() {
   var raw = input ? input.value : '';
   var minutes = sleepTimerNormalizeMinutes(raw);
   if (!minutes) {
-    if (typeof showToast === 'function') {
-      showToast(sleepTimerText('sleep_timer_toast_invalid', '请输入 1-999 之间的分钟数'));
+    if (typeof window.showToast === 'function') {
+      window.showToast(sleepTimerText('sleep_timer_toast_invalid', '请输入 1-999 之间的分钟数'));
     }
     if (input && typeof input.focus === 'function') input.focus();
     return;
@@ -677,40 +682,52 @@ function initSleepTimerUi() {
   }
 }
 
-// ---- 全局导出（存档扩展 / 播放历史 / 控制台调试） --------------------------
-if (typeof window !== 'undefined') {
-  window.MineradioSleepTimer = {
-    STORAGE_KEY: SLEEP_TIMER_STORE_KEY,
-    PRESETS: SLEEP_TIMER_PRESETS,
-    state: sleepTimerState,
-    text: sleepTimerText,
-    start: sleepTimerStart,
-    cancel: sleepTimerCancel,
-    restoreState: sleepTimerRestoreState,
-    restoreFromStore: sleepTimerRestoreFromStore,
-    startTimers: sleepTimerStartTimers,
-    stopTimers: sleepTimerStopTimers,
-    savePersisted: sleepTimerSavePersisted,
-    loadPersisted: sleepTimerLoadPersisted,
-    clearPersisted: sleepTimerClearPersisted,
-    updateUi: sleepTimerUpdateUi,
-    updateCountdown: sleepTimerUpdateCountdown,
-    getSnapshot: sleepTimerGetSnapshot,
-    getRemainingMs: sleepTimerGetRemainingMs,
-    formatRemaining: sleepTimerFormatRemaining,
-    ensureUi: ensureSleepTimerUi,
-    init: initSleepTimerUi
-  };
-}
+// ---- 导出（window 桥 / 语言切换重贴 / boot 延迟初始化都在 js/legacy/bridge.js） ----
+// MineradioSleepTimer 对应迁移前的 window.MineradioSleepTimer（存档扩展 / 播放历史 /
+// 控制台调试读它）；下面这批同名导出对应迁移前的顶层全局（00-preset-archive-data.js
+// 按裸名读它们），bridge 会逐个挂回 window。
+export const MineradioSleepTimer = {
+  STORAGE_KEY: SLEEP_TIMER_STORE_KEY,
+  PRESETS: SLEEP_TIMER_PRESETS,
+  state: sleepTimerState,
+  text: sleepTimerText,
+  start: sleepTimerStart,
+  cancel: sleepTimerCancel,
+  restoreState: sleepTimerRestoreState,
+  restoreFromStore: sleepTimerRestoreFromStore,
+  startTimers: sleepTimerStartTimers,
+  stopTimers: sleepTimerStopTimers,
+  savePersisted: sleepTimerSavePersisted,
+  loadPersisted: sleepTimerLoadPersisted,
+  clearPersisted: sleepTimerClearPersisted,
+  updateUi: sleepTimerUpdateUi,
+  updateCountdown: sleepTimerUpdateCountdown,
+  getSnapshot: sleepTimerGetSnapshot,
+  getRemainingMs: sleepTimerGetRemainingMs,
+  formatRemaining: sleepTimerFormatRemaining,
+  ensureUi: ensureSleepTimerUi,
+  init: initSleepTimerUi
+};
 
-// 语言切换 → 重贴本模块的静态文案。
-if (typeof window !== 'undefined' && window.MineradioI18n && typeof window.MineradioI18n.onLanguageChange === 'function') {
-  window.MineradioI18n.onLanguageChange(function () { relabelSleepTimerUi(); });
-}
-
-// 顶层自登记 boot 钩子：所有模块执行完后注入入口按钮并恢复计时（失败只记录，不影响其它模块）。
-if (typeof window !== 'undefined' && typeof window.__mineradioDefer === 'function') {
-  window.__mineradioDefer(function () {
-    try { initSleepTimerUi(); } catch (error) { console.error('[SleepTimer] init failed:', error && (error.message || error)); }
-  });
-}
+export {
+  SLEEP_TIMER_STORE_KEY,
+  SLEEP_TIMER_PRESETS,
+  sleepTimerState,
+  sleepTimerStart,
+  sleepTimerCancel,
+  sleepTimerRestoreState,
+  sleepTimerRestoreFromStore,
+  sleepTimerStartTimers,
+  sleepTimerStopTimers,
+  sleepTimerSavePersisted,
+  sleepTimerLoadPersisted,
+  sleepTimerClearPersisted,
+  sleepTimerUpdateUi,
+  sleepTimerUpdateCountdown,
+  sleepTimerGetSnapshot,
+  sleepTimerGetRemainingMs,
+  sleepTimerFormatRemaining,
+  ensureSleepTimerUi,
+  initSleepTimerUi,
+  relabelSleepTimerUi,
+};

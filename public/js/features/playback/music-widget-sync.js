@@ -15,17 +15,23 @@
 //     commitProgressSeek / togglePlay / nextTrack / prevTrack。
 //   - 跨重启：二改版只记内存位置、不持久化开关（启动不自动开窗）。位置记忆由
 //     Rust 侧落盘 data 目录（见 p3/music_widget.rs），这里只负责「启动默认隐藏」。
-// 依赖的全局（script 经典注入，全部来自现有模块，勿在本文件重复定义）：
+//
+// 本文件是 ESM 叶子模块（原 js/modules/05-playback/23-music-widget-sync.js）：
+//   - 保持原有 IIFE 结构，只把「挂 window.MineradioMusicWidget / 注册 boot 钩子」改成导出，
+//     由 js/legacy/bridge.js 挂回 window 并在 boot 后调用 initMusicWidgetSync()。
+//   - 依赖的 classic 全局（见下）一律在调用时经 window 取（ESM 早于 classic 模块求值）。
+//
+// 依赖的全局（classic 模块提供，调用时从 window 取）：
 //   getDesktopWindowApi()        10-shell/04-desktop-overlay-fullscreen.js
 //   currentDesktopSongMeta()     10-shell/04-desktop-overlay-fullscreen.js
 //   currentDesktopLyricSnapshot()10-shell/04-desktop-overlay-fullscreen.js
 //   commitProgressSeek()         06-lyrics/04-progress-seek.js
 //   togglePlay() / nextTrack() / prevTrack()   05-playback/14-player-controls.js
 //   showToast()                  09-idle-toast-libraries.js
-//   window.MineradioI18n         00-state/13-i18n.js
-//   window.__mineradioDefer()    index-loader.js（全部模块加载完后执行回调）
+//   window.MineradioI18n         core/i18n.js（由 bridge 挂到 window）
+//   audio / playing              00-state/00-core-stores.js 等
 // ============================================================================
-(function () {
+const musicWidgetModule = (function () {
   'use strict';
 
   var PUSH_INTERVAL_MS = 800;
@@ -75,8 +81,8 @@
   // 避免脚本执行顺序变化时直接抛 ReferenceError。
   function musicWidgetDesktopApi() {
     try {
-      if (typeof getDesktopWindowApi === 'function') {
-        var api = getDesktopWindowApi();
+      if (typeof window.getDesktopWindowApi === 'function') {
+        var api = window.getDesktopWindowApi();
         if (api) return api;
       }
     } catch (_) {}
@@ -133,8 +139,8 @@
   function buildMusicWidgetStatePayload() {
     var meta = { title: 'Mineradio', artist: '', cover: '' };
     try {
-      if (typeof currentDesktopSongMeta === 'function') {
-        var info = currentDesktopSongMeta();
+      if (typeof window.currentDesktopSongMeta === 'function') {
+        var info = window.currentDesktopSongMeta();
         if (info && typeof info === 'object') {
           meta = {
             title: info.title || meta.title,
@@ -147,8 +153,8 @@
 
     var lyricInfo = { text: '', progress: 0 };
     try {
-      if (typeof currentDesktopLyricSnapshot === 'function') {
-        var lyric = currentDesktopLyricSnapshot();
+      if (typeof window.currentDesktopLyricSnapshot === 'function') {
+        var lyric = window.currentDesktopLyricSnapshot();
         if (lyric && typeof lyric === 'object') {
           lyricInfo = { text: lyric.text || '', progress: Number(lyric.progress) || 0 };
         }
@@ -159,7 +165,7 @@
     var duration = 0;
     var media = null;
     try {
-      if (typeof audio !== 'undefined' && audio) media = audio;
+      if (typeof window.audio !== 'undefined' && window.audio) media = window.audio;
       if (media) {
         current = Number(media.currentTime);
         duration = Number(media.duration);
@@ -171,7 +177,7 @@
     // 播放态优先用全局 playing（外部音源 / 交叉淡化时 audio.paused 未必同步），
     // 没有全局变量时退回 audio.paused。
     var isPlaying = false;
-    if (typeof playing === 'boolean') isPlaying = playing;
+    if (typeof window.playing === 'boolean') isPlaying = window.playing;
     else if (media) isPlaying = !media.paused && !media.ended;
 
     return {
@@ -307,15 +313,15 @@
     if (!isFinite(ratio)) return;
     var media = null;
     try {
-      if (typeof audio !== 'undefined' && audio) media = audio;
+      if (typeof window.audio !== 'undefined' && window.audio) media = window.audio;
     } catch (_) {}
     var total = media ? Number(media.duration) : 0;
     if (!isFinite(total) || total <= 0) return;
     var target = Math.max(0, Math.min(total, ratio * total));
     try {
-      if (typeof commitProgressSeek === 'function') {
+      if (typeof window.commitProgressSeek === 'function') {
         // 二改版：commitProgressSeek(target, !!(audio && !audio.paused))
-        commitProgressSeek(target, !!(media && !media.paused));
+        window.commitProgressSeek(target, !!(media && !media.paused));
       } else if (media) {
         media.currentTime = target;
       } else {
@@ -334,12 +340,12 @@
     var action = payload && payload.action;
     try {
       if (action === 'prev') {
-        if (typeof prevTrack === 'function') prevTrack();
+        if (typeof window.prevTrack === 'function') window.prevTrack();
       } else if (action === 'next') {
-        if (typeof nextTrack === 'function') nextTrack();
+        if (typeof window.nextTrack === 'function') window.nextTrack();
       } else if (action === 'toggle') {
-        if (typeof togglePlay === 'function') {
-          var pending = togglePlay();
+        if (typeof window.togglePlay === 'function') {
+          var pending = window.togglePlay();
           if (pending && typeof pending.catch === 'function') {
             pending.catch(function (error) { console.warn('music widget toggle failed:', error); });
           }
@@ -434,8 +440,8 @@
     var api = musicWidgetDesktopApi();
     if (!api || typeof api.toggleMusicWidget !== 'function') {
       try {
-        if (typeof showToast === 'function') {
-          showToast(musicWidgetText('music_widget_toast_unavailable', '桌面小组件仅桌面版可用'));
+        if (typeof window.showToast === 'function') {
+          window.showToast(musicWidgetText('music_widget_toast_unavailable', '桌面小组件仅桌面版可用'));
         }
       } catch (_) {}
       return Promise.resolve({ ok: false, enabled: false, error: 'MUSIC_WIDGET_DESKTOP_API_UNAVAILABLE' });
@@ -446,8 +452,8 @@
         if (res && res.ok === true) {
           var enabled = res.enabled === true;
           try {
-            if (typeof showToast === 'function') {
-              showToast(enabled
+            if (typeof window.showToast === 'function') {
+              window.showToast(enabled
                 ? musicWidgetText('music_widget_toast_on', '桌面小组件已开启')
                 : musicWidgetText('music_widget_toast_off', '桌面小组件已关闭'));
             }
@@ -521,21 +527,20 @@
     setTimeout(runMountPass, 1200);
   }
 
-  window.MineradioMusicWidget = {
-    isActive: function () { return musicWidgetPushActive === true; },
-    toggle: toggleMusicWidgetDesktop,
-    start: startMusicWidgetPush,
-    stop: stopMusicWidgetPush,
-    push: pushMusicWidgetState,
-    buildPayload: buildMusicWidgetStatePayload,
-    mount: mountMusicWidgetEntryButton
+  // 导出给 bridge：API 对象与初始化入口（挂 window / 延迟初始化由 bridge 负责）。
+  return {
+    api: {
+      isActive: function () { return musicWidgetPushActive === true; },
+      toggle: toggleMusicWidgetDesktop,
+      start: startMusicWidgetPush,
+      stop: stopMusicWidgetPush,
+      push: pushMusicWidgetState,
+      buildPayload: buildMusicWidgetStatePayload,
+      mount: mountMusicWidgetEntryButton
+    },
+    init: initMusicWidgetSync
   };
-
-  if (typeof window.__mineradioDefer === 'function') {
-    window.__mineradioDefer(initMusicWidgetSync);
-  } else if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', initMusicWidgetSync);
-  } else {
-    initMusicWidgetSync();
-  }
 })();
+
+export const MineradioMusicWidget = musicWidgetModule.api;
+export const initMusicWidgetSync = musicWidgetModule.init;

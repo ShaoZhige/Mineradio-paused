@@ -1,5 +1,9 @@
 var presetTransition = { active: false, start: -10, duration: 0.92, from: 0, to: 0 };
-var controlsAutoHide = readBooleanPreference(CONTROLS_AUTO_HIDE_STORE_KEY, false);
+// controlsAutoHide / playlistPanelPinned / userCapsuleAutoHide / fxFabAutoHide /
+// closeBehaviorPreference / startupAutoplayPreference / startupFastSkipPreference /
+// startupResumeModePreference 已收口到 store/preferences.js（期 3c）：真值由
+// 02-preferences-hydrate.js 在 00d 回填镜像之后水合（先于本文件求值），
+// classic 侧经 bridge-state.js 的 window 访问器按裸名读写。
 var controlsHovering = false;
 var controlsHideTimer = null;
 var controlsRevealHoldUntil = 0;
@@ -9,14 +13,7 @@ var controlsShelfSuppressUntil = 0;
 var cursorHideTimer = null;
 var CURSOR_HIDE_DELAY = 2500;
 var fxPanelPinned = false;
-var playlistPanelPinned = readBooleanPreference(PLAYLIST_PANEL_PIN_STORE_KEY, false);
-var userCapsuleAutoHide = readBooleanPreference(USER_CAPSULE_AUTO_HIDE_STORE_KEY, false);
-var fxFabAutoHide = readBooleanPreference(FX_FAB_AUTO_HIDE_STORE_KEY, false);
 var fxFabAutoHideRevealArmed = true;
-var closeBehaviorPreference = readCloseBehaviorPreference();
-var startupAutoplayPreference = readBooleanPreference(STARTUP_AUTOPLAY_STORE_KEY, false);
-var startupFastSkipPreference = readBooleanPreference(STARTUP_FAST_SKIP_STORE_KEY, false);
-var startupResumeModePreference = readStartupResumeModePreference();
 var startupAutoplayAttempted = false;
 var startupAutoplayJobId = 0;
 var startupAutoplayRetryTimer = null;

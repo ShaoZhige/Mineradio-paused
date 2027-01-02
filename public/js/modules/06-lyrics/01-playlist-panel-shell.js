@@ -372,12 +372,12 @@ function renderMiniQueuePanel(opts) {
   $list.innerHTML = queueVirtualSpacerHtml(windowInfo.top) + visibleSongs.map(function (song, localIndex) {
     var i = indexMap ? indexMap[windowInfo.start + localIndex] : windowInfo.start + localIndex;
     var thumb = songCoverSrc(song, 60);
-    var imgTag = thumb ? '<img src="' + thumb + '" alt="" loading="lazy" decoding="async" onerror="this.style.opacity=0.2">' : '<div class="mini-queue-cover"></div>';
-    return '<div class="mini-queue-item' + (i === currentIdx ? ' now' : '') + '" data-queue-index="' + i + '" onclick="if(window.__mineradioSuppressReorderClick)return;playQueueAt(' + i + ')">' +
+    var imgTag = thumb ? '<img src="' + thumb + '" alt="" loading="lazy" decoding="async" data-on-error="this.style.opacity=0.2">' : '<div class="mini-queue-cover"></div>';
+    return '<div class="mini-queue-item' + (i === currentIdx ? ' now' : '') + '" data-queue-index="' + i + '" data-on-click="if(window.__mineradioSuppressReorderClick)return;playQueueAt(' + i + ')">' +
       imgTag +
       '<div class="mini-queue-info"><div class="mini-queue-name">' + escHtml(song.name) + '</div><div class="mini-queue-sub">' + escHtml(song.artist || '') + '</div></div>' +
-      '<button class="mini-queue-remove mini-queue-next" onclick="event.stopPropagation();queueIndexNext(' + i + ')" title="' + escHtml(playlistPanelText('next_play', '下一首播放')) + playlistPanelText('pshell_down_button') +
-      '<button class="mini-queue-remove" onclick="event.stopPropagation();removeFromQueue(' + i + ')" title="' + escHtml(playlistPanelText('remove', '移除')) + '">×</button>' +
+      '<button class="mini-queue-remove mini-queue-next" data-on-click="event.stopPropagation();queueIndexNext(' + i + ')" title="' + escHtml(playlistPanelText('next_play', '下一首播放')) + playlistPanelText('pshell_down_button') +
+      '<button class="mini-queue-remove" data-on-click="event.stopPropagation();removeFromQueue(' + i + ')" title="' + escHtml(playlistPanelText('remove', '移除')) + '">×</button>' +
       '</div>';
   }).join('') + queueVirtualSpacerHtml(windowInfo.bottom) + (indexMap ? '' : queueHydrationFooterHtml(true));
   if (opts.animate || opts.scrollCurrent) {
@@ -1062,17 +1062,17 @@ function renderQueuePanel(opts) {
   $ql.innerHTML = queueVirtualSpacerHtml(windowInfo.top) + visibleSongs.map(function (song, localIndex) {
     var i = indexMap ? indexMap[windowInfo.start + localIndex] : windowInfo.start + localIndex;
     var thumb = songCoverSrc(song, 60);
-    var imgTag = thumb ? '<img src="' + thumb + '" alt="" loading="lazy" decoding="async" onerror="this.style.opacity=0.2">' : '<div style="width:38px;height:38px;border-radius:6px;background:rgba(255,255,255,.06);flex-shrink:0"></div>';
+    var imgTag = thumb ? '<img src="' + thumb + '" alt="" loading="lazy" decoding="async" data-on-error="this.style.opacity=0.2">' : '<div style="width:38px;height:38px;border-radius:6px;background:rgba(255,255,255,.06);flex-shrink:0"></div>';
     var msCheck = msQueueActive && typeof playlistMultiCheckboxHtml === 'function' ? playlistMultiCheckboxHtml(i) : '';
     var msClass = msQueueActive && typeof playlistMultiRowClass === 'function' ? playlistMultiRowClass(i) : '';
-    return '<div class="queue-item' + (i === currentIdx ? ' now' : '') + msClass + '" data-queue-index="' + i + '" onclick="if(window.__mineradioSuppressReorderClick)return;playQueueAt(' + i + ')">' +
+    return '<div class="queue-item' + (i === currentIdx ? ' now' : '') + msClass + '" data-queue-index="' + i + '" data-on-click="if(window.__mineradioSuppressReorderClick)return;playQueueAt(' + i + ')">' +
       msCheck + imgTag +
-      '<div class="qi-info"><div class="qi-name">' + escHtml(song.name) + '</div><div class="qi-sub"><button class="queue-artist-link" type="button" onclick="event.stopPropagation();openQueueArtist(' + i + ')">' + escHtml(song.artist || playlistPanelText('track_unknown_artist')) + '</button></div></div>' +
+      '<div class="qi-info"><div class="qi-name">' + escHtml(song.name) + '</div><div class="qi-sub"><button class="queue-artist-link" type="button" data-on-click="event.stopPropagation();openQueueArtist(' + i + ')">' + escHtml(song.artist || playlistPanelText('track_unknown_artist')) + '</button></div></div>' +
       '<div class="qi-act">' +
-      '<button class="' + (isSongLiked(song) ? 'liked' : '') + '" onclick="event.stopPropagation();toggleLikeQueueIndex(' + i + ')" title="' + (isSongLiked(song) ? playlistPanelText('track_unheart') : playlistPanelText('track_heart_like')) + '">' + heartIconSvg() + '</button>' +
-      '<button class="queue-next" onclick="event.stopPropagation();queueIndexNext(' + i + ')" title="' + escHtml(playlistPanelText('next_play', '下一首播放')) + playlistPanelText('pshell_down_button') +
-      '<button onclick="event.stopPropagation();collectQueueIndex(' + i + playlistPanelText('pshell_collect_title_suffix') + playlistPlusIconSvg() + '</button>' +
-      '<button onclick="event.stopPropagation();removeFromQueue(' + i + ')" title="' + escHtml(playlistPanelText('remove', '移除')) + '">×</button>' +
+      '<button class="' + (isSongLiked(song) ? 'liked' : '') + '" data-on-click="event.stopPropagation();toggleLikeQueueIndex(' + i + ')" title="' + (isSongLiked(song) ? playlistPanelText('track_unheart') : playlistPanelText('track_heart_like')) + '">' + heartIconSvg() + '</button>' +
+      '<button class="queue-next" data-on-click="event.stopPropagation();queueIndexNext(' + i + ')" title="' + escHtml(playlistPanelText('next_play', '下一首播放')) + playlistPanelText('pshell_down_button') +
+      '<button data-on-click="event.stopPropagation();collectQueueIndex(' + i + playlistPanelText('pshell_collect_title_suffix') + playlistPlusIconSvg() + '</button>' +
+      '<button data-on-click="event.stopPropagation();removeFromQueue(' + i + ')" title="' + escHtml(playlistPanelText('remove', '移除')) + '">×</button>' +
       '</div>' +
       '</div>';
   }).join('') + queueVirtualSpacerHtml(windowInfo.bottom) + (indexMap ? '' : queueHydrationFooterHtml(false));

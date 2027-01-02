@@ -16,10 +16,14 @@
 //    declares one empty container and registers it in 09-console-workspace.js's layout table;
 //    the controls are built here. The console moves registered nodes as a whole and deletes
 //    unregistered ones, so the container must be static — its contents can be filled any time.
+//
+// 本文件是 ESM 叶子模块（原 js/modules/06-lyrics/halo-sync-bridge.js）：
+//   - 保留 IIFE 结构，改为导出 { api, start, relabel }；挂 window.haloSync（现有模块经
+//     window.haloSync 调用）、语言切换重贴、boot 后启动均由 js/legacy/bridge.js 负责。
+//   - 依赖的 classic 全局（getPlaybackCurrentSeconds / isExternalPlaybackActive /
+//     externalPlaybackState）在调用时经 window 取（ESM 早于 classic 模块求值）。
 // ============================================================
-(function () {
-  if (window.haloSync) return;
-
+const haloModule = (function () {
   var state = {
     enabled: false,
     config: null,
@@ -128,8 +132,8 @@
   // the WebView2 companion, so this page's audio element has no src, stays at 0 s and stays paused,
   // which froze the lyric bar on line 0.
   function playbackSeconds() {
-    if (typeof getPlaybackCurrentSeconds === 'function') {
-      var seconds = Number(getPlaybackCurrentSeconds());
+    if (typeof window.getPlaybackCurrentSeconds === 'function') {
+      var seconds = Number(window.getPlaybackCurrentSeconds());
       if (isFinite(seconds) && seconds >= 0) return seconds;
     }
     var el = ensureAudio();
@@ -137,8 +141,8 @@
   }
 
   function playbackIsPlaying() {
-    if (typeof isExternalPlaybackActive === 'function' && isExternalPlaybackActive()) {
-      return !!(typeof externalPlaybackState !== 'undefined' && externalPlaybackState && externalPlaybackState.isPlaying);
+    if (typeof window.isExternalPlaybackActive === 'function' && window.isExternalPlaybackActive()) {
+      return !!(typeof window.externalPlaybackState !== 'undefined' && window.externalPlaybackState && window.externalPlaybackState.isPlaying);
     }
     var el = ensureAudio();
     return !!(el && !el.paused && !el.ended);
@@ -174,7 +178,7 @@
     return null;
   }
 
-  window.haloSync = {
+  const haloApi = {
     // 歌词成为当前歌词的那一刻调用，传入歌曲元信息与解析后的行
     setLyricContext: function (song, lines) {
       state.song = song || null;
@@ -522,14 +526,11 @@
     configTimer = window.setInterval(refreshConfig, 5000);
   }
 
-  if (typeof window !== 'undefined' && window.MineradioI18n
-    && typeof window.MineradioI18n.onLanguageChange === 'function') {
-    window.MineradioI18n.onLanguageChange(function () { relabelHaloSection(); });
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start);
-  } else {
-    start();
-  }
+  // 导出给 bridge：window.haloSync 的 API、启动入口、语言切换重贴。
+  // （挂 window / 注册语言监听 / boot 后启动都在 js/legacy/bridge.js，由它决定时序。）
+  return { api: haloApi, start: start, relabel: relabelHaloSection };
 })();
+
+export const haloApi = haloModule.api;
+export const startHaloSync = haloModule.start;
+export const relabelHaloSection = haloModule.relabel;

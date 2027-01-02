@@ -115,6 +115,8 @@ function main() {
     'classic.esm_files': esmModules,
     'esm.entry_files': esmEntryCount,
     'esm.entry_lines': esmEntryFiles.reduce((acc, f) => acc + f.source.split('\n').length, 0),
+    'esm.leaf_files': tree.esmFiles.size,
+    'esm.leaf_lines': [...tree.esmFiles.values()].reduce((acc, f) => acc + f.lines, 0),
     'js.module_lines': sumLines(modules),
     'js.preset_lines': sumLines(presets),
     'js.top_functions': topFunctions,

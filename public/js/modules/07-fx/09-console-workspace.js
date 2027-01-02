@@ -194,13 +194,13 @@ function fxConsoleLayout() {
       ] },
       // 花再 Halo PixelBar 的同步设置。它原来挂在标题栏的一颗按钮 + 浮层里，和主界面那一排
       // 控件挤在一起，而它本质是「外接的歌词屏」—— 跟桌面歌词同性质，所以搬到同一页签。
-      // index.html 只提供 #halo-sync-section 这个空容器，控件由 06-lyrics/halo-sync-bridge.js
+      // index.html 只提供 #halo-sync-section 这个空容器，控件由 ESM 的 features/shell/halo-sync.js
       // 填进去；这里登记的是容器本身（整块搬运），因此 history 关掉 —— 它改的是音响配置，
       // 不在 fx 存档里，撤销历史抓不到任何变化，留一条空记录只会误导。
       // The Halo PixelBar sync settings used to be a titlebar button plus a popover, crowded in
       // with the main control row. It is really an external lyric screen, i.e. the same kind of
       // thing as desktop lyrics, so it moves to the same tab. index.html ships only the empty
-      // container and halo-sync-bridge.js fills it; the container is what gets registered and
+      // container and features/shell/halo-sync.js fills it; the container is what gets registered and
       // moved as a whole. History is off: it edits the speaker config, which is not in the fx
       // archive, so an undo snapshot would capture nothing.
       { key: 'halo', title: consoleWorkspaceText('halo_panel_title'), hint: consoleWorkspaceText('halo_group_hint'), items: [

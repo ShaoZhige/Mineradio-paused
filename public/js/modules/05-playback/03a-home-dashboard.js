@@ -541,7 +541,7 @@ function homeDashboardCardHtml(card) {
   var cover = card.cover || homeDashboardGeneratedCover(card.title, card.label, card.tone);
   var artStyle = cover ? ' style="background-image:url(&quot;' + escHtml(cssImageUrl(cover)) + '&quot;)"' : '';
   return '<button class="home-card ' + escHtml(card.className || '') + '" data-home-tone="' + escHtml(card.tone || 'playlist') + '"' +
-    ' type="button" onclick="' + card.action + '">' +
+    ' type="button" data-on-click="' + card.action + '">' +
     '<div class="home-card-label">' + escHtml(card.label || '') + '</div>' +
     '<div class="home-card-title">' + escHtml(card.title || '') + '</div>' +
     '<div class="home-card-sub">' + escHtml(card.sub || '') + '</div>' +
@@ -555,7 +555,7 @@ function homeDashboardPatchCard(button, card) {
   var displayCover = card.cover || homeDashboardGeneratedCover(card.title, card.label, card.tone);
   if (button.className !== className) button.className = className;
   if (button.getAttribute('data-home-tone') !== card.tone) button.setAttribute('data-home-tone', card.tone);
-  if (button.getAttribute('onclick') !== card.action) button.setAttribute('onclick', card.action);
+  if (button.getAttribute('data-on-click') !== card.action) button.setAttribute('data-on-click', card.action);
   var label = button.querySelector('.home-card-label');
   var title = button.querySelector('.home-card-title');
   var sub = button.querySelector('.home-card-sub');
@@ -797,14 +797,14 @@ function renderHomeDashboardDiscovery() {
   homeDashboardDiscoveryFingerprint = fingerprint;
   root.classList.toggle('is-empty', !homeDashboardDiscoveryCache.length);
   if (!homeDashboardDiscoveryCache.length) {
-    root.innerHTML = '<button class="home-discovery-empty" type="button" onclick="openHomeDashboardLibrary()">' +
+    root.innerHTML = '<button class="home-discovery-empty" type="button" data-on-click="openHomeDashboardLibrary()">' +
       homeDashboardText('dash_waiting_music_html');
     return;
   }
   root.innerHTML = homeDashboardDiscoveryCache.map(function (song, index) {
     var cover = homeDashboardSongCover(song, 180);
     var coverStyle = cover ? ' style="background-image:url(&quot;' + escHtml(cssImageUrl(cover)) + '&quot;)"' : '';
-    return '<button class="home-discovery-song" type="button" onclick="playHomeDashboardDiscoverySong(' + index + ')">' +
+    return '<button class="home-discovery-song" type="button" data-on-click="playHomeDashboardDiscoverySong(' + index + ')">' +
       '<span class="home-discovery-cover"' + coverStyle + '></span>' +
       '<span class="home-discovery-song-copy"><span class="home-discovery-song-name">' + escHtml(song.name || song.title || homeDashboardText('dash_unknown_song')) + '</span>' +
       '<span class="home-discovery-song-artist">' + escHtml(homeDashboardSubtitle(song) || homeDashboardText('dash_mineradio_recommend')) + '</span></span></button>';

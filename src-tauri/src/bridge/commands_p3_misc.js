@@ -6,7 +6,7 @@
 // `p3::misc::init(app.handle())` 后才会生效（单实例锁与关闭拦截在 init 里挂）。
 //
 // 与 Electron 原实现的对照（`desktop/preload.js`）：
-//   apple-music-request                       → p3_misc_apple_music_request（降级 runtime-unavailable）
+//   apple-music-request                       → POST /api/apple-music/request（本地服务的 companion 驱动；不是 Tauri 命令）
 //   mineradio-hotkeys-configure-global        → p3_misc_configure_global_hotkeys（Win32 RegisterHotKey）
 //   mineradio-global-hotkey（事件）           → Rust 宿主窗口 WM_HOTKEY emit 的同名事件
 //   mineradio-full-desktop-set-icons-visible  → p3_misc_set_desktop_icons_visible（桌面模式归 P3-7，降级形状）
@@ -78,9 +78,13 @@
     if (typeof fetch !== 'function') {
       return Promise.resolve({ ok: false, error: 'runtime-unavailable' });
     }
+    // 写路径守卫（http.rs `guard`）：`/api` 的非 GET 请求必须带会话头，否则 403 bad-session。
+    // 这里直接从 shim 注入的 `window.__MINERADIO_SESSION__` 取，与前端 `apiJson` 同一来源。
+    var headers = { 'content-type': 'application/json' };
+    if (window.__MINERADIO_SESSION__) headers['x-mineradio-session'] = window.__MINERADIO_SESSION__;
     return fetch('/api/apple-music/request', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: headers,
       body: payload,
     })
       .then(function (response) {

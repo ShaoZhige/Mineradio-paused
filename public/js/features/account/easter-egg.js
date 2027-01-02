@@ -1,5 +1,13 @@
+// 登录彩蛋（原 js/modules/08-account/00-login-easter-egg.js，ESM 叶子模块）。
+// 迁移只改「全局量的来源」：顶层 var 改 const/let，对外函数改 export，window 挂载与
+// 启动/语言监听由 js/legacy/bridge.js 负责；DOM 行为、文案、时序未改。
+// 依赖的 classic 全局（resumeLoginModalAfterGate / ensureUiSfxContext / targetVolume）
+// 在调用时经 window 取（ESM 早于 classic 模块求值）。
+//
 // 文案统一走 i18n：缺键返回键名（不返回空串），params 同时喂给词典与兜底模板。
 // Copy goes through i18n; a missing key returns the key itself rather than an empty string.
+import { readRaw, writeRaw, removeRaw } from '../../core/storage.js';
+
 function loginEasterEggText(key, fallback, params) {
   var i18n = (typeof window !== 'undefined' && window.MineradioI18n) || null;
   var text = i18n && typeof i18n.t === 'function' ? i18n.t(key, params) : '';
@@ -26,7 +34,7 @@ function loginEasterEggText(key, fallback, params) {
 // The answer is the localized wish. The select box shows that one entry, and the label on
 // screen has to be the exact string that gets submitted, or a language switch would display
 // one sentence while the gate validates another.
-var LOGIN_EASTER_EGG_WISH_KEY = 'egg_wish_world_peace';
+const LOGIN_EASTER_EGG_WISH_KEY = 'egg_wish_world_peace';
 // 点眼睛要给的提示，索引即点击数。**索引 0 必须有文案**：一次都没点时屏幕上只有一个圆眼睛
 // 和一个空 div，用户会把它当成加载失败/卡死（issue #332 就是这么报的）。索引 5 之后为空，
 // 因为那时已经进入许愿面板，提示行会被 CSS 淡出。
@@ -34,12 +42,12 @@ var LOGIN_EASTER_EGG_WISH_KEY = 'egg_wish_world_peace';
 // tap yet the screen is one round eye plus an empty div, which reads as a frozen gate (that is
 // exactly how issue #332 was reported). Index 5 and up stay empty because the wish panel takes
 // over and CSS fades the hint row out.
-var LOGIN_EASTER_EGG_HINT_KEYS = ['egg_hint_idle', 'egg_hint_glance', 'egg_hint_tap_more', 'egg_hint_nervous', 'egg_hint_one_more', ''];
+const LOGIN_EASTER_EGG_HINT_KEYS = ['egg_hint_idle', 'egg_hint_glance', 'egg_hint_tap_more', 'egg_hint_nervous', 'egg_hint_one_more', ''];
 // 选择框字号的自适应区间：宽度固定，长词（俄语 16 字符）必须收字号。
 // Fitted font-size range for the select box: the width is fixed, so long labels (16 Cyrillic
 // characters) have to shrink.
-var LOGIN_EASTER_EGG_SELECT_MAX_FONT = 26;
-var LOGIN_EASTER_EGG_SELECT_MIN_FONT = 13;
+const LOGIN_EASTER_EGG_SELECT_MAX_FONT = 26;
+const LOGIN_EASTER_EGG_SELECT_MIN_FONT = 13;
 // 从可用宽度里减掉的横向预留：左右各 26px 内边距 + 2px 边框 + 2px 余量。**必须跟着
 // .login-easter-select 的 padding 走** —— 留多了字会白小一圈（词都很短时看不出来），
 // 留少了长词会被省略号截掉。
@@ -47,7 +55,7 @@ var LOGIN_EASTER_EGG_SELECT_MIN_FONT = 13;
 // and 2px of slack. **It has to track the padding of .login-easter-select**: too much and the label
 // is drawn needlessly small (invisible while the labels are short), too little and long labels get
 // cut off with an ellipsis.
-var LOGIN_EASTER_EGG_SELECT_PADDING = 54;
+const LOGIN_EASTER_EGG_SELECT_PADDING = 54;
 // 全屏短语的排版模型：字格高度统一、宽度按字形本身的比例给。
 // 高度统一 = 所有字共享同一条基线（画布等高 + 同一个 middle 基线 y）；宽度按比例 = 拉丁与西里尔
 // 不再每个字母白占一个全角格，于是同一屏宽里字号能放大近一倍。汉字本来就是全角，比例仍是 1。
@@ -56,16 +64,16 @@ var LOGIN_EASTER_EGG_SELECT_PADDING = 54;
 // y); the proportional width is what stops Latin and Cyrillic from paying a full em per letter, which
 // is what used to cap English at about half the size of Chinese on the same screen. Han glyphs are
 // full-width anyway, so their ratio stays 1.
-var LOGIN_EASTER_EGG_PHRASE_CELL_EM = 0.92;   // 字格高度占字号的比例（与 CSS 的 .92em 对齐）
-var LOGIN_EASTER_EGG_PHRASE_GAP_EM = 0.06;    // 字格间距（与 CSS 的 gap 对齐）
-var LOGIN_EASTER_EGG_PHRASE_SPACE_EM = 0.34;  // 空格字格宽度（与 CSS 的 .is-space 对齐）
+const LOGIN_EASTER_EGG_PHRASE_CELL_EM = 0.92;   // 字格高度占字号的比例（与 CSS 的 .92em 对齐）
+const LOGIN_EASTER_EGG_PHRASE_GAP_EM = 0.06;    // 字格间距（与 CSS 的 gap 对齐）
+const LOGIN_EASTER_EGG_PHRASE_SPACE_EM = 0.34;  // 空格字格宽度（与 CSS 的 .is-space 对齐）
 // 像素烘焙：画布统一 40 高、字号 34。20 高的旧尺寸放不下 W 这种四条斜线的字 —— 笔画在那一格里
 // 会连成一片，再被放大到屏幕上就是一团白。
 // Pixel bake: every canvas is 40 tall with a 34px font. The old 20px grid could not hold a glyph made
 // of four diagonals — the strokes merged inside the cell, and upscaling to the screen turned that into
 // a white blob.
-var LOGIN_EASTER_EGG_PIXEL_BAKE_HEIGHT = 40;
-var LOGIN_EASTER_EGG_PIXEL_BAKE_FONT = 34;
+const LOGIN_EASTER_EGG_PIXEL_BAKE_HEIGHT = 40;
+const LOGIN_EASTER_EGG_PIXEL_BAKE_FONT = 34;
 // 字体栈必须给出**真实的粗体字面**：旧栈以 SimSun 打头，宋体只有一个 400 字面，900 那一档整个
 // 是合成的（在 Electron 里实测：400→900 字重，W 的墨迹从 194 像素涨到 249 像素而字宽几乎不动），
 // 合成出来的 W 在 20 像素高的烘焙格里**一个内部空隙都不剩**，整块实心 —— 那就是"糊成一团"。
@@ -86,21 +94,21 @@ var LOGIN_EASTER_EGG_PIXEL_BAKE_FONT = 34;
 // Ultra-black faces are deliberately avoided: their stems are thicker, which leaves a W's three
 // triangular counters one or two pixels wide in a 40px bake, and thresholding merges them back into a
 // blob — exactly the defect being fixed.
-var LOGIN_EASTER_EGG_PIXEL_FONT_STACK = "'Arial', 'Segoe UI', 'Microsoft YaHei', SimHei, sans-serif";
+const LOGIN_EASTER_EGG_PIXEL_FONT_STACK = "'Arial', 'Segoe UI', 'Microsoft YaHei', SimHei, sans-serif";
 // 透明度阈值：把抗锯齿的灰边二值化成实心像素，像素画只有开/关两态。
 // Alpha cutoff: quantises the antialiased grey edge into solid pixels; pixel art has only two states.
-var LOGIN_EASTER_EGG_PIXEL_ALPHA_CUTOFF = 92;
+const LOGIN_EASTER_EGG_PIXEL_ALPHA_CUTOFF = 92;
 // 解锁电影的时间线。这几个数字必须与 CSS 里的 --cine-* 对齐：脚本用它们算「什么时候进入
 // 稳定态」，算早了最后一个字还没落位就浮起来，算晚了又是一段干等着没人动。
 // The unlock timeline. These have to track the --cine-* variables in CSS: they decide when the row
 // counts as settled — too early and it floats before the last glyph has landed, too late and there
 // is a stretch with nothing moving at all.
-var LOGIN_EASTER_EGG_GLYPH_STAGGER_MS = 70;
-var LOGIN_EASTER_EGG_GLYPH_IN_MS = 900;
+const LOGIN_EASTER_EGG_GLYPH_STAGGER_MS = 70;
+const LOGIN_EASTER_EGG_GLYPH_IN_MS = 900;
 // reduce 下没有位移，只剩一段 .34s 的淡入（与 CSS 的 --cine-glyph-in 对齐）。
 // Under reduce there is no movement, only a .34s fade (tracks --cine-glyph-in in CSS).
-var LOGIN_EASTER_EGG_GLYPH_IN_MS_REDUCED = 340;
-var LOGIN_EASTER_EGG_STAGGER_SPREAD_MS = 620;
+const LOGIN_EASTER_EGG_GLYPH_IN_MS_REDUCED = 340;
+const LOGIN_EASTER_EGG_STAGGER_SPREAD_MS = 620;
 // 字要等黑幕铺过大半才入场，否则它亮起来时门面板和播放器界面都还在，看着就是"字和卡片重叠"。
 // 这个值必须等于 CSS 的 --cine-glyph-lead（= --cine-veil-in × .55）：normal 1.05s × .55 ≈ 580ms，
 // reduce 的 .5s × .55 ≈ 275ms。改 CSS 的 --cine-veil-in 就得同步改这里，否则 settle 会算错。
@@ -108,13 +116,13 @@ var LOGIN_EASTER_EGG_STAGGER_SPREAD_MS = 620;
 // the player are both still visible — read as the phrase overlapping the card. This has to equal
 // CSS --cine-glyph-lead (--cine-veil-in x .55): 1.05s x .55 ~= 580ms normal, .5s x .55 ~= 275ms
 // under reduce. Changing --cine-veil-in means changing these two with it or settle drifts.
-var LOGIN_EASTER_EGG_GLYPH_LEAD_MS = 580;
-var LOGIN_EASTER_EGG_GLYPH_LEAD_MS_REDUCED = 275;
+const LOGIN_EASTER_EGG_GLYPH_LEAD_MS = 580;
+const LOGIN_EASTER_EGG_GLYPH_LEAD_MS_REDUCED = 275;
 // 点下去之后这段时间里忽略点击：双击许愿按钮的第二下会落在刚铺满的这一层上，没有死区就会
 // 一刀切掉还没开始的画面。
 // Clicks are ignored for this long after the press: the second half of a double-click on the wish
 // button lands on this freshly mounted layer, and without the guard it cuts the intro off at once.
-var LOGIN_EASTER_EGG_CINEMATIC_GUARD_MS = 420;
+const LOGIN_EASTER_EGG_CINEMATIC_GUARD_MS = 420;
 // 退场定时器要比 CSS 的 --cine-veil-out 晚一点收尾，早了会把还没淡完的黑幕硬切掉；晚了则黑幕
 // 已经散尽、登录面板却还没回来，屏幕上是一段空窗（实测 360ms 那一帧什么都没有）。
 // reduce 的 --cine-veil-out 是 .42s，所以这一档要跟着缩短。
@@ -122,11 +130,11 @@ var LOGIN_EASTER_EGG_CINEMATIC_GUARD_MS = 420;
 // run long, or the veil is already gone while the panel has not returned and the screen sits empty
 // (measured: the 360ms frame shows nothing at all). --cine-veil-out is .42s under reduce, so this
 // step shrinks with it.
-var LOGIN_EASTER_EGG_CINEMATIC_EXIT_MS = 720;
-var LOGIN_EASTER_EGG_CINEMATIC_EXIT_MS_REDUCED = 520;
-var LOGIN_EASTER_EGG_BROWSER_PREVIEW_KEY = 'mineradio-login-easter-egg-browser-preview-v1';
-var loginEasterEggStatusPromise = null;
-var loginEasterEggState = {
+const LOGIN_EASTER_EGG_CINEMATIC_EXIT_MS = 720;
+const LOGIN_EASTER_EGG_CINEMATIC_EXIT_MS_REDUCED = 520;
+const LOGIN_EASTER_EGG_BROWSER_PREVIEW_KEY = 'mineradio-login-easter-egg-browser-preview-v1';
+let loginEasterEggStatusPromise = null;
+const loginEasterEggState = {
   ready: false,
   unlocked: false,
   clickCount: 0,
@@ -151,7 +159,7 @@ function loginEasterEggEyeMarkup(compact) {
 }
 
 function loginEasterEggBrowserPreviewUnlocked() {
-  try { return localStorage.getItem(LOGIN_EASTER_EGG_BROWSER_PREVIEW_KEY) === '1'; } catch (_) { return false; }
+  return readRaw(LOGIN_EASTER_EGG_BROWSER_PREVIEW_KEY) === '1';
 }
 
 async function ensureLoginEasterEggStatus(force) {
@@ -401,7 +409,7 @@ async function requestLoginEasterEggUnlock(value) {
   // 浏览器预览态没有主进程可问，只认当前语言显示的那一个词。
   // With no main process to ask, accept exactly the label the UI is showing.
   if (value !== loginEasterEggWishLabel()) return { ok: false, unlocked: false, error: 'LOGIN_EASTER_EGG_INVALID' };
-  try { localStorage.setItem(LOGIN_EASTER_EGG_BROWSER_PREVIEW_KEY, '1'); } catch (_) { }
+  writeRaw(LOGIN_EASTER_EGG_BROWSER_PREVIEW_KEY, '1');
   return { ok: true, unlocked: true, browserPreview: true };
 }
 
@@ -410,7 +418,7 @@ async function requestLoginEasterEggReplayReset() {
   if (api && typeof api.resetLoginEasterEgg === 'function') {
     return api.resetLoginEasterEgg();
   }
-  try { localStorage.removeItem(LOGIN_EASTER_EGG_BROWSER_PREVIEW_KEY); } catch (_) { }
+  removeRaw(LOGIN_EASTER_EGG_BROWSER_PREVIEW_KEY);
   return { ok: true, unlocked: false, resetComplete: true, replayReset: true, browserPreview: true };
 }
 
@@ -429,7 +437,7 @@ function resetLoginEasterEggUiForReplay() {
   loginEasterEggState.cinematicDismissing = false;
   loginEasterEggState.cinematicStartedAt = 0;
   loginEasterEggState.achievementTimer = null;
-  try { localStorage.removeItem(LOGIN_EASTER_EGG_BROWSER_PREVIEW_KEY); } catch (_) { }
+  removeRaw(LOGIN_EASTER_EGG_BROWSER_PREVIEW_KEY);
   var active = document.activeElement;
   if (active && typeof active.blur === 'function') {
     try { active.blur(); } catch (_) { }
@@ -758,17 +766,17 @@ function completeLoginEasterEggUnlock() {
   }
   setLoginEasterEggMode(false);
   restoreLoginEasterEggPanel(true);
-  if (typeof resumeLoginModalAfterGate === 'function') resumeLoginModalAfterGate();
+  if (typeof window.resumeLoginModalAfterGate === 'function') window.resumeLoginModalAfterGate();
   showLoginEasterEggAchievement();
 }
 
 function playLoginEasterEggAchievementChime() {
-  var ctx = typeof ensureUiSfxContext === 'function' ? ensureUiSfxContext() : null;
+  var ctx = typeof window.ensureUiSfxContext === 'function' ? window.ensureUiSfxContext() : null;
   if (!ctx) return;
   try {
     var t = ctx.currentTime + 0.015;
     var master = ctx.createGain();
-    var volume = Math.max(0, Math.min(1, typeof targetVolume === 'number' ? targetVolume : 0.72));
+    var volume = Math.max(0, Math.min(1, typeof window.targetVolume === 'number' ? window.targetVolume : 0.72));
     master.gain.setValueAtTime(0.0001, t);
     master.gain.linearRampToValueAtTime(0.12 * (0.32 + volume * 0.68), t + 0.018);
     master.gain.exponentialRampToValueAtTime(0.0001, t + 1.22);
@@ -827,26 +835,27 @@ function showLoginEasterEggAchievement() {
   }, 5200);
 }
 
-if (typeof window !== 'undefined' && window.MineradioI18n
-  && typeof window.MineradioI18n.onLanguageChange === 'function') {
-  // 按钮文字由 i18n 的 DOM 扫描刷新，但字号、提示与状态文案要自己重算：
-  // 它们不是 DOM 上的 data-i18n 节点，扫描够不到。
-  // The i18n DOM scan refreshes the button label, but the fitted font size plus the hint and
-  // status copy are ours to recompute — they are not data-i18n nodes.
-  window.MineradioI18n.onLanguageChange(function () {
-    syncLoginEasterEggChoiceFace();
-    renderLoginEasterEggHint();
-    if (loginEasterEggState.statusKey) {
-      setLoginEasterEggStatus(loginEasterEggState.statusKey, loginEasterEggState.statusMode);
-    }
-  });
+// ---- 挂载与导出（window 桥 / 启动 / 语言切换 / resize 由 js/legacy/bridge.js 调） ----
+// 语言切换：按钮文字由 i18n 的 DOM 扫描刷新，但字号、提示与状态文案要自己重算：
+// 它们不是 DOM 上的 data-i18n 节点，扫描够不到。
+export function mountLoginEasterEgg(i18n) {
+  if (i18n && typeof i18n.onLanguageChange === 'function') {
+    i18n.onLanguageChange(function () {
+      syncLoginEasterEggChoiceFace();
+      renderLoginEasterEggHint();
+      if (loginEasterEggState.statusKey) {
+        setLoginEasterEggStatus(loginEasterEggState.statusKey, loginEasterEggState.statusMode);
+      }
+    });
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', function () { syncLoginEasterEggChoiceFace(); });
+  }
 }
 
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('resize', function () { syncLoginEasterEggChoiceFace(); });
-}
-
-if (typeof document !== 'undefined') {
+// 启动时先问一次主进程解锁状态（迁移前在 classic 脚本装载时即调用；现在由 bridge 排队到 boot 后）。
+export function initLoginEasterEggGate() {
+  if (typeof document === 'undefined') return;
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () { ensureLoginEasterEggStatus(false); }, { once: true });
   } else {
@@ -854,10 +863,22 @@ if (typeof document !== 'undefined') {
   }
 }
 
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = {
-    LOGIN_EASTER_EGG_WISH_KEY: LOGIN_EASTER_EGG_WISH_KEY,
-    loginEasterEggLabelEmWidth: loginEasterEggLabelEmWidth,
-    loginEasterEggPhraseEstimateEm: loginEasterEggPhraseEstimateEm,
-  };
-}
+// index.html 的 data-on-click 处理器、登录流程与启动引导按全局名调用下面这些函数，
+// bridge 会把它们逐个挂回 window（名单与迁移前的外部引用一一对应）。
+export {
+  LOGIN_EASTER_EGG_WISH_KEY,
+  handleLoginEasterEggTap,
+  dismissLoginEasterEggCinematic,
+  loginEasterEggAllowsStartupGuide,
+  loginEasterEggEyeMarkup,
+  loginEasterEggState,
+  resetLoginEasterEggUiForReplay,
+  setLoginEasterEggMode,
+  loginEasterEggLabelEmWidth,
+  loginEasterEggPhraseEstimateEm,
+  // 以下三个迁移后漏挂过 window：index.html 的许愿提交按钮、登录弹窗打开前的 gate 准备、
+  // 退出登录时的重玩复位都按全局原名调用。
+  submitLoginEasterEggWish,
+  prepareLoginEasterEggGate,
+  requestLoginEasterEggReplayReset,
+};

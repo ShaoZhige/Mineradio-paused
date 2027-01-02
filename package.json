@@ -15,6 +15,10 @@
     "frontend:metrics": "node scripts/frontend-metrics.mjs",
     "contract:manifest": "node scripts/check-command-manifest.mjs",
     "panic:budget": "node scripts/lint-panic-budget.mjs",
+    "inline:actions": "node scripts/check-inline-actions.mjs",
+    "no-inline:script": "node scripts/check-no-inline-script.mjs",
+    "boot:hooks:test": "node scripts/test-boot-hooks.mjs",
+    "esm:test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-esm-modules.mjs",
     "release:test": "node scripts/test-release-tools.mjs",
     "sbom": "node scripts/gen-sbom.mjs"
   },

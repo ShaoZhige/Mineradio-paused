@@ -262,7 +262,7 @@ function updatePlaybackQualityUi() {
     list.innerHTML = playbackQualityOptions(provider).map(function (item) {
       var capLocked = playbackQualityAboveCap(item.key, provider, runtimeCapQuality);
       var locked = !!(item.svip && !canUseSvip) || capLocked;
-      return '<button class="quality-option' + (item.svip ? ' svip-only' : '') + (capLocked ? ' cap-locked' : '') + (locked ? ' locked' : '') + '" data-quality="' + item.key + '" data-svip="' + (item.svip ? '1' : '0') + '" ' + (locked ? 'disabled ' : '') + 'onclick="setPlaybackQuality(\'' + item.key + '\')"><span>' + escHtml(item.title) + '</span><small>' + escHtml(capLocked ? (playbackOutputText('out_current_max_prefix') + playbackQualityLabel(runtimeCapQuality, provider)) : item.sub) + '</small></button>';
+      return '<button class="quality-option' + (item.svip ? ' svip-only' : '') + (capLocked ? ' cap-locked' : '') + (locked ? ' locked' : '') + '" data-quality="' + item.key + '" data-svip="' + (item.svip ? '1' : '0') + '" ' + (locked ? 'disabled ' : '') + 'data-on-click="setPlaybackQuality(\'' + item.key + '\')"><span>' + escHtml(item.title) + '</span><small>' + escHtml(capLocked ? (playbackOutputText('out_current_max_prefix') + playbackQualityLabel(runtimeCapQuality, provider)) : item.sub) + '</small></button>';
     }).join('');
   }
   document.querySelectorAll('.quality-option').forEach(function (option) {
@@ -716,7 +716,7 @@ function renderAudioOutputDeviceUi() {
   var workflowSubtitle = document.getElementById('audio-output-workflow-subtitle');
   if (workflowSubtitle) workflowSubtitle.textContent = summaryText;
   list.innerHTML =
-    '<button class="audio-output-summary-card" type="button" onclick="openAudioOutputWorkflowPanel()">' +
+    '<button class="audio-output-summary-card" type="button" data-on-click="openAudioOutputWorkflowPanel()">' +
       '<span class="route-node-icon">MR</span>' +
       '<span class="audio-output-summary-copy"><b>' + escHtml(summaryText) + '</b><small>' +
         escHtml((activePrimary ? playbackOutputText('output_primary_assigned', '主输出已指定') : playbackOutputText('output_primary_system_default', '主输出使用系统默认')) + ' / ' + playbackOutputText('output_mirror_label', '镜像监听') + ' ' + mirrorStateLabel + ' / ' + playbackOutputText('output_bridge_label', '桥接') + ' ' + (bridgeEnabled ? playbackOutputText('feature_state_on', '开启') : playbackOutputText('feature_state_off', '关闭'))) +

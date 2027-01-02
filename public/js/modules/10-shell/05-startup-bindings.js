@@ -1,3 +1,7 @@
+// 悬浮窗外壳 / 桌面模式控制器（原 10-shell/04-desktop-overlay-fullscreen.js，现已拆成
+// features/desktop-overlay/*；原来那个模块的顶层自动执行函数 + 320ms 心跳移到了这个入口，
+// 调用位置不变 —— 仍在 05 顶层、其余启动绑定之前）。
+initDesktopOverlay();
 applyDiyMode(diyPlayerMode, { save: false });
 bindCustomSourceManager();
 bindFxPanel();

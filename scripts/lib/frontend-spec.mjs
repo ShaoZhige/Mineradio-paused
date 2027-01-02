@@ -6,8 +6,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-/** 7 个语言包，顺序与 00-state/13-i18n.js 的 SUPPORTED_LANGS 一致。 */
+/** 7 个语言包，顺序与 public/js/core/i18n.js 的 SUPPORTED_LANGS 一致。 */
 export const LOCALE_LANGS = ['zh_cn', 'zh_tw', 'zh_hk', 'en_us', 'es_es', 'ja_jp', 'ru_ru'];
+
+/**
+ * ESM 叶子模块目录（相对仓库根）。这些目录下的 .js 必须是 ES module：
+ * 有 export、不直接写 window、 import 带 .js 且目标存在（规则在 frontend-guard.mjs）。
+ */
+export const ESM_DIR_ROOTS = ['public/js/core', 'public/js/store', 'public/js/ui', 'public/js/features'];
 
 // 行内 on* 处理器里出现但不是「项目全局函数」的标识符：JS 关键字 + 浏览器内置全局。
 export const HANDLER_KEYWORDS = new Set([
@@ -350,6 +356,61 @@ export function scanGlobalExports(source) {
   return out;
 }
 
+/**
+ * 去掉 `//` 与 `/* *\/` 注释，保留字符串内容（用于读 ESM 的 import 说明符）。
+ * 单/双引号与模板串内不当作注释；不解析正则字面量（ESM 模块里极少，误判只会体现在
+ * 守卫报出的 import 路径错误上，不会静默放过）。
+ */
+export function stripComments(source) {
+  let out = '';
+  let i = 0;
+  const n = source.length;
+  let quote = '';
+  while (i < n) {
+    const ch = source[i];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < n) {
+        out += source[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = '';
+      i += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '/') {
+      const end = skipLineComment(source, i);
+      i = end;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      i = skipBlockComment(source, i);
+      out += ' ';
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+/** 收集 ES module 的静态 import / `export ... from` 说明符（`import('./x.js')` 也算）。 */
+export function scanEsmImports(source) {
+  const stripped = stripComments(source);
+  const out = [];
+  const re = /\b(?:import|export)\s+(?:[^;'"]*?\bfrom\s+)?['"]([^'"]+)['"]/g;
+  let match;
+  while ((match = re.exec(stripped))) out.push({ specifier: match[1], line: source.slice(0, match.index).split('\n').length });
+  return out;
+}
+
 /** 读取 `public/index.html` 里所有 `on*=` 内联属性。返回 [{ attr, code, line }]。 */
 export function scanInlineHandlers(html) {
   const lineOf = makeLineLocator(html);
@@ -455,6 +516,37 @@ export function scanPublicTree(root) {
   };
   for (const rel of diskModules) scanOne(rel, 'module');
   for (const rel of diskRootScripts) scanOne(rel, 'root-preset');
+  // ESM 叶子模块（js/core、js/features/**…）：单独一张表。它们的顶层声明是模块作用域的，
+  // 不参与上面的 classic 全局重名判断，也不进 index-loader 清单；规则见 frontend-guard.mjs。
+  const esmFiles = new Map();
+  for (const dir of ESM_DIR_ROOTS) {
+    for (const rel of listJsFiles(root, dir)) {
+      const source = fs.readFileSync(path.join(root, rel), 'utf8');
+      esmFiles.set(rel, {
+        relPath: rel,
+        kind: 'esm',
+        source,
+        lines: source.split(/\r?\n/).length,
+        imports: scanEsmImports(source),
+        hasExport: /(^|\n)\s*export\s/.test(stripComments(source)),
+        declarations: scanTopLevelDeclarations(source),
+        globalExports: scanGlobalExports(source),
+      });
+    }
+  }
+  // js/legacy/*.js：classic 与 ESM 混放（bridge.js / legacy-loader.js 是 ESM，boot-hooks.js
+  // 等仍是 classic），所以不对它们套 ESM 规则，只收集 `window.X =` 供内联处理器可达性判断。
+  const legacyFiles = new Map();
+  for (const rel of listJsFiles(root, 'public/js/legacy')) {
+    const source = fs.readFileSync(path.join(root, rel), 'utf8');
+    legacyFiles.set(rel, {
+      relPath: rel,
+      kind: 'legacy',
+      source,
+      lines: source.split(/\r?\n/).length,
+      globalExports: scanGlobalExports(source),
+    });
+  }
   // loader 本身不是模块，但它里面的懒加载桩会往 window 上挂入口，内联事件解析时也算数。
   const loaderSource = manifest.source;
 
@@ -464,6 +556,8 @@ export function scanPublicTree(root) {
     diskModules,
     diskRootScripts,
     files,
+    esmFiles,
+    legacyFiles,
     loaderSource,
   };
 }

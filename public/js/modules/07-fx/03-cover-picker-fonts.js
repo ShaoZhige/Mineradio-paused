@@ -47,7 +47,7 @@ function renderCoverPickerSwatches() {
   if (!wrap) return;
   var colors = coverPickerSwatchColors();
   wrap.innerHTML = colors.map(function (c) {
-    return '<button type="button" style="--c:' + c + '" title="' + c.toUpperCase() + '" onclick="applyCoverPickerColor(\'' + c + '\')"></button>';
+    return '<button type="button" style="--c:' + c + '" title="' + c.toUpperCase() + '" data-on-click="applyCoverPickerColor(\'' + c + '\')"></button>';
   }).join('');
 }
 function openCoverColorPicker(target) {

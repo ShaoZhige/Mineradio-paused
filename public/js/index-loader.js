@@ -9,8 +9,9 @@
 //      函数」这种写法是硬错误，必须把被调用的东西挪到 A 之前，或者用 `__mineradioDefer` 推迟。
 //      这是与旧「拼成一个 script」模型唯一的语义差别 —— 那边靠提升侥幸能跑，这里会直接抛错。
 // 2. 顺序敏感，以下是**既有约定**，改顺序前先确认：
-//    - i18n 三个模块（13/14/15）排在最前。它们提供 `window.MineradioI18n`，而其它模块的
-//      文案访问器在加载期与运行期都会读它，所以不要往后挪；
+//    - i18n：核心（原 13 号）已迁为 ESM `js/core/i18n.js`，由 `main.js` → `legacy/bridge.js`
+//      在本清单注入**之前**挂出 `window.MineradioI18n`；清单里只剩 14（切换器）/15（后端文案）
+//      仍须排在最前——其它模块的文案访问器在加载期与运行期都会读 `window.MineradioI18n`；
 //    - `00-core-stores.js` 要在所有读它那份状态的模块之前；
 //    - 同一目录内按文件名序号排列，新文件请顺着序号往后加。
 // 3. **新增模块必须登记到 `modulePaths`**（位置按上面的顺序规则挑）。
@@ -52,18 +53,20 @@
     }
   })();
   const modulePaths = [
-    'js/modules/00-state/13-i18n.js',
     'js/modules/00-state/14-i18n-switcher.js',
     'js/modules/00-state/15-backend-text.js',
     'js/modules/00-state/00a-shared-utils.js',
     // 用户配置镜像必须比所有读 localStorage 的模块更早：它先用磁盘备份回填缺失键，
     // 再挂 setItem 钩子做持续备份。
     'js/modules/00-state/00d-user-prefs-mirror.js',
-    // 偏好读取要在 00-core-stores 之前：00-core 在顶层就调用 readAudioFadePreference() 等，
-    // 靠拼接期的函数提升本来能跑，拆成分文件后会变成 ReferenceError。
-    // Preference readers come before the core stores: the stores call them during evaluation.
-    'js/modules/00-state/02-preferences-ui-modes.js',
     'js/modules/00-state/00-core-stores.js',
+    // 偏好水合泵（原 02-preferences-ui-modes.js 已拆到 ESM：偏好值在 store/preferences.js，
+    // 读写与界面同步在 features/shell/preferences-{persistence,panel}.js）。这里只留一行调用，
+    // 把 localStorage 里的偏好写进 store —— 时机与原 02 读偏好一致：00d 的磁盘镜像回填已跑完，
+    // 且 00-core 的 *_STORE_KEY 常量已声明（hydratePreferencesFromStorage 调用时经 window 读）。
+    // Pump: hydrates the preferences store from localStorage right after the disk-mirror backfill
+    // (00d) and the store-key constants (00-core); consumers (00b / 07 / …) read it via accessors.
+    'js/modules/00-state/02-preferences-hydrate.js',
     // 本地存档读取器必须紧跟 00-core-stores：它引用的 STORE_KEY 常量都在那里定义，而 00-core
     // 顶层又要用这些 reader 的返回值初始化 customCoverMap / customLyricFonts / listenStatsState…
     // The local-storage readers have to follow 00-core-stores: they use its STORE_KEY constants and
@@ -73,16 +76,13 @@
     'js/modules/00-state/00c-log-client.js',
     'js/modules/00-state/01-perf-render-state.js',
     'js/modules/00-state/03-beat-dj-state.js',
-    'js/modules/00-state/04-fx-defaults.js',
+    // 04-fx-defaults.js 与 05a-fx-save-read.js 已迁到 ESM：默认值/预设常量在 store/fx.js，
+    // 存档读取与归一化在 features/fx/save-read.js，由 js/legacy/bridge.js 挂回同名全局。
     'js/modules/00-state/05-packaged-fx-archive.js',
-    // 存档**读取**层要在 06 之前：06 在顶层就 Object.assign({}, fxDefaults, readSavedLyricLayout())
-    // 求 fx，而 01-scene/01、02-visual/00、10-shell/05 在顶层就要读它的 preset / coverResolution /
-    // shelf / floatLayer 等真值。读取层的写入对半留在 02-visual/04（位置更晚也没人需要它提前）。
-    // The read side of the visual archive has to land before 06: 06 builds `fx` at top level from
-    // readSavedLyricLayout(), and 01-scene/01, 02-visual/00 and 10-shell/05 read preset /
-    // coverResolution / shelf / floatLayer from it at top level too. The write half stays in
-    // 02-visual/04, which loads later — nothing needs it early.
-    'js/modules/00-state/05a-fx-save-read.js',
+    // 06 在顶层的原 `var fx = Object.assign({}, fxDefaults, readSavedLyricLayout())` 位置调用
+    // initStoreFx()（features/fx/save-read.js）装配 store/fx.js 的 fx 对象，之后所有模块经
+    // window.fx 访问器读同一对象；写入对半仍在 02-visual/04。
+    // 06 now assembles store/fx.js through initStoreFx() at the exact spot the old `var fx` ran.
     'js/modules/00-state/06-fx-runtime-layout.js',
     'js/modules/00-state/07-ui-playback-runtime.js',
     'js/modules/00-state/08-desktop-render-power.js',
@@ -157,11 +157,11 @@
     'js/modules/05-playback/18-cuefield-automix-integration.js',
     'js/modules/05-playback/19-media-session.js',
     'js/modules/05-playback/20-custom-source.js',
-    // 4.2.0 二改版移植：EQ/AGC、睡眠定时、桌面悬浮窗同步（21 必须在 08/18 之后加载；22 自登记 defer；23 自注入入口）。
+    // 4.2.0 二改版移植：EQ/AGC、睡眠定时、桌面悬浮窗同步。
+    // 睡眠定时、桌面悬浮窗同步、Halo 桥与登录彩蛋已迁为 ESM 叶子模块（js/features/**），
+    // 由 js/legacy/bridge.js 在注入本清单前挂好 window 名并排队 boot 后初始化；
+    // 这里只剩 EQ/AGC 仍是 classic。21 依赖 08/18，必须排在其后。
     'js/modules/05-playback/21-eq-controls.js',
-    'js/modules/05-playback/22-sleep-timer.js',
-    'js/modules/05-playback/23-music-widget-sync.js',
-    'js/modules/06-lyrics/halo-sync-bridge.js',
     'js/modules/06-lyrics/00-lyrics-fetch-parse.js',
     'js/modules/06-lyrics/00-built-in-playlists.js',
     'js/modules/06-lyrics/01-playlist-panel-shell.js',
@@ -182,20 +182,25 @@
     'js/modules/07-fx/01-lyric-color-controls.js',
     'js/modules/07-fx/02-accent-background-controls.js',
     'js/modules/07-fx/03-cover-picker-fonts.js',
-    // 4.2.0 二改版移植：壁纸「燃烧殆尽」过渡覆盖层 helper（window.MineradioWpeBurn；须在 03-wallpaper-engine-library.js 首次使用时已加载）。
+    // 4.2.0 二改版移植：壁纸「燃烧殆尽」过渡覆盖层 helper（window.MineradioWpeBurn；须在壁纸引擎特性首次使用时已加载，特性入口见 lazyModulePaths）。
     'js/modules/07-fx/04b-wpe-burn.js',
     'js/modules/07-fx/04-preset-grid-uniforms.js',
     'js/modules/07-fx/05-fx-panel-performance.js',
     'js/modules/07-fx/06-hotkeys.js',
-    'js/modules/07-fx/07-bindings-shelf-immersive.js',
+    // 视觉面板绑定/动作层（07-bindings-shelf-immersive.js）已迁为 ESM：
+    // public/js/features/fx/{bindings,actions}.js，window 桥（bindFxPanel / toggleFx / resetFx 等）
+    // 由 js/legacy/bridge.js 在注入前挂好；fxPanelClickClosed / fxPanelPeekOpenedAt 挂成访问器。
     'js/modules/07-fx/08-cache-storage-settings.js',
     'js/modules/07-fx/09-console-workspace.js',
     'js/modules/07-fx/10-windows-game-mode-ui.js',
     'js/modules/08-account/00-update-preview.js',
-    'js/modules/08-account/00-login-easter-egg.js',
+    // 登录彩蛋（00-login-easter-egg.js）已迁为 ESM：public/js/features/account/easter-egg.js，
+    // 其 window 桥（handleLoginEasterEggTap 等）由 js/legacy/bridge.js 在注入前挂好。
     'js/modules/08-account/01-login-modal-utils.js',
     'js/modules/08-account/02-login-status.js',
-    'js/modules/08-account/03-login-modal-flows.js',
+    // 登录弹窗（03-login-modal-flows.js）已迁为 ESM：public/js/features/account/login-modal/*，
+    // 其 window 桥（showLoginModal / closeLoginModal / updateLoginProviderUi 等 25 个入口）由
+    // js/legacy/bridge.js 在注入前挂好；弹窗开合与 aria-modal / focus-trap 在 login-modal/modal.js。
     // Spotify 客户端控制部件（PillagerSpotify）要排在播放引擎（05-playback）之前：
     // 它构造后把唯一的出口挂到 window.SpotifyRemote 上，而 13-playback-start-audio
     // 运行时会直接读它。整个部件只有一个顶层声明，其余全部封在闭包里。
@@ -214,27 +219,31 @@
     'js/modules/10-shell/01-viewport-resize-shortcuts.js',
     'js/modules/10-shell/02-peek-panels-upload.js',
     'js/modules/10-shell/03-splash.js',
-    'js/modules/10-shell/04-desktop-overlay-fullscreen.js',
+    // 10-shell/04-desktop-overlay-fullscreen.js 已按 Phase 3 第 3 项拆成
+    // js/features/desktop-overlay/{index,state,icon-shield,dock,pointer-idle,mode-controls,lyrics-sync,wallpaper-sync,fullscreen}.js，
+    // 由 legacy/bridge.js 挂回原名；启动入口是 05-startup-bindings.js 顶层的 initDesktopOverlay()。
     'js/modules/10-shell/05-startup-bindings.js',
     'js/modules/11-main-loop.js',
   ];
 
   // ── 惰性模块清单 ────────────────────────────────────────────────────────────
-  // 壁纸引擎是单块最重的功能（3489 行），而且一加载就注册 capture 阶段的
-  // pointermove / mousemove 监听，并在上次启用过壁纸时立刻发起一次跨进程扫盘。没在用壁纸的
-  // 用户不该为它付启动成本，所以改成首次真正需要时注入 <script src>。
+  // 壁纸引擎是单块最重的功能（原 3488 行，期 5 拆成 js/features/wallpaper/*.js 共 9 个 ESM 模块），
+  // 而且一加载就注册 capture 阶段的 pointermove / mousemove 监听，并在上次启用过壁纸时立刻发起一次
+  // 跨进程扫盘。没在用壁纸的用户不该为它付启动成本，所以改成首次真正需要时注入 <script type="module">。
+  // 它是清单里唯一允许的 ESM 入口（js/features/<特性>/index.js）：入口在首次加载时自己把对外函数
+  // 挂回 window（见 features/wallpaper/index.js 与 frontend-guard.mjs 的懒加载入口白名单）。
   // 它仍然**必须登记**，只是登记在这份清单里；漏登记/重复登记/登记了不存在的文件由
   // `scripts/frontend-guard.mjs` 在 CI 里拦截。
-  // The wallpaper engine is the heaviest single feature (3489 lines) and loading it registers
-  // capture-phase pointermove/mousemove listeners and may immediately start a cross-process
-  // disk scan. Users who never touch wallpapers should not pay that on startup, so it is injected
-  // on first use. It still has to be registered — in this list — and `scripts/frontend-guard.mjs`
-  // fails the build if either list and the module tree on disk disagree.
+  // The wallpaper engine is the heaviest single feature and loading it registers capture-phase
+  // pointermove/mousemove listeners and may immediately start a cross-process disk scan. Users who
+  // never touch wallpapers should not pay that on startup, so it is injected as a module script on
+  // first use. It is the only ESM entry allowed in this list (js/features/<name>/index.js); the
+  // entry mounts its public API on window when first loaded. It still has to be registered here.
   const lazyModulePaths = [
-    'js/modules/07-fx/03-wallpaper-engine-library.js',
+    'js/features/wallpaper/index.js',
   ];
 
-  // 惰性加载运行时：注入到最后，与模块共享同一个全局作用域。
+  // 惰性加载运行时（已外置为 js/legacy/runtime-lazy.js，见下），与模块共享同一个全局作用域。
   // 它做三件事：
   //   1. 提供 __mineradioEnsureLazyModule()，用 <script src> 按需注入惰性模块并去重；
   //   2. 给 index.html 的内联 on* 入口放「转发桩」——第一次点击先加载，再由真函数接手
@@ -245,104 +254,7 @@
   //  2. index.html's inline on* handlers get forwarding stubs — the first click loads the module,
   //     then the real top-level function (which overwrites the global name) takes over;
   //  3. if a wallpaper was active last session, load immediately so it does not go missing.
-  const lazyRuntimeSource = `
-(function () {
-  'use strict';
-  var lazyFiles = ${JSON.stringify(lazyModulePaths)};
-  var lazyCacheBust = ${JSON.stringify(moduleCacheBust)};
-  var lazyLoaded = Object.create(null);
-  var lazyLoading = Object.create(null);
-  function isLazyFile(path) { return lazyFiles.indexOf(path) >= 0; }
-  window.__mineradioLazyModuleLoaded = function (path) {
-    return !!lazyLoaded[String(path || '')];
-  };
-  window.__mineradioEnsureLazyModule = function (path, reason) {
-    path = String(path || '');
-    if (!isLazyFile(path)) return Promise.resolve(false);
-    if (lazyLoaded[path]) return Promise.resolve(true);
-    if (lazyLoading[path]) return lazyLoading[path];
-    lazyLoading[path] = new Promise(function (resolve, reject) {
-      var el = document.createElement('script');
-      el.src = path + '?v=' + encodeURIComponent(lazyCacheBust);
-      el.async = true;
-      el.onload = function () {
-        lazyLoaded[path] = true;
-        lazyLoading[path] = null;
-        resolve(true);
-      };
-      el.onerror = function () {
-        lazyLoading[path] = null;
-        if (window.console && typeof console.error === 'function') {
-          console.error('[LazyModule] failed to load ' + path + ' (triggered by ' + (reason || 'unknown') + ')');
-        }
-        reject(new Error('LAZY_MODULE_LOAD_FAILED'));
-      };
-      document.body.appendChild(el);
-    });
-    return lazyLoading[path];
-  };
-
-  var WALLPAPER_ENGINE_MODULE = ${JSON.stringify(lazyModulePaths[0] || '')};
-  var WALLPAPER_ENGINE_SELECTION_KEY = 'mineradio-wallpaper-engine-selection-v1';
-  // 与 wallpapers 模块里 normalizeWallpaperEngineSelection 的 active 判据保持一致：
-  // active 必须为 true，且 id 归一化后正好 24 位 hex。
-  // Mirrors the module's own active test: active === true and a 24-char hex id after normalising.
-  function wallpaperEngineLooksActive() {
-    try {
-      var raw = JSON.parse(localStorage.getItem(WALLPAPER_ENGINE_SELECTION_KEY) || '{}');
-      var id = String((raw && raw.id) || '').replace(/[^a-f0-9]/gi, '').slice(0, 24);
-      return !!(raw && raw.active === true && id.length === 24);
-    } catch (e) {
-      return false;
-    }
-  }
-  var wallpaperEntries = ${JSON.stringify([
-    'chooseWallpaperEngineDirectory',
-    'chooseWallpaperEngineProjectFile',
-    'closeWallpaperEngineLibrary',
-    'closeWallpaperEngineProjectDetails',
-    'deactivateWallpaperEngineBackground',
-    'launchWallpaperEngineProjectDetails',
-    'openWallpaperEngineLibrary',
-    'refreshWallpaperEngineLibrary',
-    'restoreHiddenWallpaperEngineItems',
-    'retryWallpaperEngineNativeRun',
-    'scheduleWallpaperEngineLibraryRender',
-    'setWallpaperEngineVisualSetting'
-  ])};
-  wallpaperEntries.forEach(function (name) {
-    if (typeof window[name] === 'function') return;
-    var stub = function () {
-      var self = this;
-      var args = arguments;
-      return window.__mineradioEnsureLazyModule(WALLPAPER_ENGINE_MODULE, name).then(function () {
-        var fn = window[name];
-        if (typeof fn === 'function' && !fn.__mineradioLazyStub) return fn.apply(self, args);
-        return undefined;
-      }).catch(function () { return undefined; });
-    };
-    stub.__mineradioLazyStub = true;
-    window[name] = stub;
-  });
-  // 自动恢复探测必须等镜像水合：壁纸选择键由 00d-user-prefs-mirror.js 在模块顶层从
-  // user-prefs.json 回填，而这段惰性运行时在模块执行前就已经同步跑完了——直接读
-  // localStorage 永远读到未水合的状态，自动恢复因此从不触发。
-  // 把探测登记进 boot 钩子：最后一个模块跑完（localStorage 已水合）再查一次，命中才预载 WPE 模块。
-  // The restore probe must wait for the prefs mirror: the selection key is hydrated from
-  // user-prefs.json at the top of 00d-user-prefs-mirror.js, which has not run when this inline
-  // runtime executes. Reading localStorage here always missed, so auto-restore never fired.
-  // Defer the probe to the boot hooks; only preload the WPE module when the hydrated key is active.
-  var probeWallpaperEngineLazyRestore = function () {
-    try {
-      if (WALLPAPER_ENGINE_MODULE && wallpaperEngineLooksActive()) {
-        window.__mineradioEnsureLazyModule(WALLPAPER_ENGINE_MODULE, 'restore-active-selection').catch(function () { });
-      }
-    } catch (error) { }
-  };
-  if (typeof window.__mineradioDefer === 'function') window.__mineradioDefer(probeWallpaperEngineLazyRestore);
-  else window.setTimeout(probeWallpaperEngineLazyRestore, 0);
-})();
-`;
+  // 惰性运行时已外置为 js/legacy/runtime-lazy.js（内联 <script> 会被 CSP script-src 拦）。
 
   // ── 注入 ────────────────────────────────────────────────────────────────────
   // 只保留分文件注入：每个模块一个 URL，报错栈直接指向 js/modules/xxx.js，不必靠行号映射反查。
@@ -372,26 +284,6 @@
   // panel's lazy scrolling plus the backdrop close were silently dead (the list stopped updating
   // while scrolling and left a blank block at the bottom). Hence load, immediate when already
   // complete, and __mineradioDefer runs late registrations directly.
-  function bootRunSource() {
-    return String.raw`
-;(function () {
-  window.__mineradioRunBootHooks = function () {
-    // 钩子里可能又登记（例如被它调起的模块），跑完一轮再看一眼，最多三轮，避免互相激活死循环。
-    for (var round = 0; round < 3; round++) {
-      var hooks = window.__mineradioBootHooks || [];
-      if (!hooks.length) break;
-      window.__mineradioBootHooks = [];
-      for (var i = 0; i < hooks.length; i++) {
-        try { hooks[i](); } catch (error) { console.error("[Boot] hook failed: " + (error && error.message || error)); }
-      }
-    }
-    window.__mineradioBootFlushed = true;
-  };
-  if (document.readyState === "complete") window.__mineradioRunBootHooks();
-  else window.addEventListener("load", window.__mineradioRunBootHooks, { once: true });
-})();
-`;
-  }
   function injectSplitModules() {
     const host = document.currentScript.parentNode;
     // 每个新节点都要插在「上一个刚插入的节点」之后，否则后插的会跑到前面，顺序整个反掉。
@@ -402,8 +294,12 @@
     };
     // 地基要先于第一个模块：模块顶层就会调 __mineradioDefer。
     // The foundation goes in before the first module: modules call __mineradioDefer at top level.
+    window.__mineradioModuleCacheBust = moduleCacheBust;
+    // boot 钩子地基与惰性运行时都是外部脚本：CSP script-src 'self' 会拦动态内联 <script>，
+    // 之前用 el.text 注入导致 __mineradioRunBootHooks 从未定义、boot hooks 全部失效。
     const boot = document.createElement('script');
-    boot.text = bootHooksSource();
+    boot.async = false;
+    boot.src = moduleUrl('js/legacy/boot-hooks.js');
     appendAfter(boot);
     // 最后一个模块的 load（脚本执行完之后才触发）就是钩子最早的安全时机：此刻所有模块的
     // 顶层都跑过了。别等 window 的 load —— 播放器首屏有壁纸和封面，那个事件可能晚好几秒，
@@ -432,32 +328,12 @@
     });
     // 惰性运行时与模块共享同一个全局作用域，必须排在所有模块之后。
     const runtime = document.createElement('script');
-    runtime.text = bootRunSource() + lazyRuntimeSource;
+    runtime.async = false;
+    runtime.src = moduleUrl('js/legacy/runtime-lazy.js');
     appendAfter(runtime);
   }
 
-  // boot 钩子表 + 它的注册器。它**必须比任何模块先执行**，因为模块会在顶层调用
-  // `window.__mineradioDefer(...)`。这也是拆掉跨文件函数提升之后的地基：模块不再能指望
-  // 「后面文件里的函数此刻已经存在」，需要等的就登记到这里，由 bootRunSource() 统一跑。
-  // The boot hook list and its register. It has to run BEFORE any module, because modules call
-  // __mineradioDefer at top level. It is also the foundation for living without cross-file
-  // hoisting: a module can no longer assume a later file's function already exists, so whatever it
-  // needs to wait for gets registered here and is run by bootRunSource().
-  function bootHooksSource() {
-    return ';(function () {\n'
-      + '  window.__mineradioBootHooks = window.__mineradioBootHooks || [];\n'
-      + '  window.__mineradioDefer = function (fn) {\n'
-      + '    if (typeof fn !== "function") return;\n'
-      // boot 已经跑过还来登记，说明是之后才注入的模块：直接执行，不要再往一个没人
-      // 再读的数组里塞（那正是「滚动列表永远不刷新」的成因）。
-      + '    if (window.__mineradioBootFlushed) {\n'
-      + '      try { fn(); } catch (error) { console.error("[Boot] deferred call failed: " + (error && error.message || error)); }\n'
-      + '      return;\n'
-      + '    }\n'
-      + '    window.__mineradioBootHooks.push(fn);\n'
-      + '  };\n'
-      + '})();\n';
-  }
+  // boot 钩子表与它的注册器已外置为 js/legacy/boot-hooks.js（排在首个模块前）。
 
   injectSplitModules();
 })();

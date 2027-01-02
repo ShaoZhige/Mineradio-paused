@@ -10,6 +10,10 @@
   <script src="vendor/music-tempo.min.js"></script>
   <script src="vendor/gsap.min.js"></script>
   <script src="js/preload-mode.js"></script>
+  <!-- 内联事件委托分发器：index.html 与各模块模板的 data-on-* 属性都靠它接管
+       （原来是 on* 内联属性，CSP 收紧后必须走委托）。必须在任何会生成/静态
+       含 data-on-* 内容的脚本之前加载。 -->
+  <script src="js/legacy/inline-actions.js"></script>
   <link rel="stylesheet" href="css/core.css?v=20260716-we-continuity-vsync">
   <link rel="stylesheet" href="css/fonts.css?v=20260716-we-continuity-vsync">
   <link rel="stylesheet" href="css/background.css?v=20260716-we-continuity-vsync">
@@ -48,14 +52,14 @@
         <div class="desktop-app-title" aria-hidden="true"></div>
       </div>
       <div class="desktop-window-controls">
-        <button id="visual-guide-btn" class="icon-btn" type="button" onclick="startVisualGuide({ manual: true })"
+        <button id="visual-guide-btn" class="icon-btn" type="button" data-on-click="startVisualGuide({ manual: true })"
           title="查看使用引导" aria-label="查看使用引导" data-i18n="btn_guide" data-i18n-attr="aria-label" data-i18n-title="btn_guide">?</button>
         <!-- 语言切换已移入 DIY 视觉控制台（#fx-lang-row）：标题栏那一排太挤，主界面只留
              引导 / 更新 / 热键 / DIY 四个入口。语言是低频设置，藏在设置面板里更合适。
              The language switcher now lives in the DIY visual console (#fx-lang-row): the
              title bar row was getting crowded, so the main UI keeps only guide / update /
              hotkey / DIY. Language is a low-frequency setting and belongs in a panel. -->
-        <button id="update-entry" class="update-entry" type="button" onclick="openUpdatePanel()" title="发现新版本"
+        <button id="update-entry" class="update-entry" type="button" data-on-click="openUpdatePanel()" title="发现新版本"
           aria-label="发现新版本" data-i18n="btn_update" data-i18n-attr="aria-label" data-i18n-title="btn_update">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <circle class="update-ring" cx="12" cy="12" r="8.8"></circle>
@@ -70,10 +74,10 @@
              Hotkey settings, sitting between "?" and DIY. Uses .desktop-mode-btn's pill shape
              rather than .icon-btn's 44px circle: 「热键」 is two CJK characters and would be
              squeezed flat in a circle. -->
-        <button id="hotkey-settings-btn" class="desktop-mode-btn" type="button" onclick="openHotkeySettings()"
+        <button id="hotkey-settings-btn" class="desktop-mode-btn" type="button" data-on-click="openHotkeySettings()"
           title="热键设置" aria-label="热键设置" data-i18n="fx_hotkey_settings" data-i18n-attr="aria-label"
           data-i18n-title="fx_hotkey_settings">键</button>
-        <button id="diy-mode-btn" class="desktop-mode-btn" type="button" onclick="toggleDiyMode()" title="开启 DIY 玩家模式"
+        <button id="diy-mode-btn" class="desktop-mode-btn" type="button" data-on-click="toggleDiyMode()" title="开启 DIY 玩家模式"
           aria-label="开启 DIY 玩家模式" aria-pressed="false" data-i18n="btn_diy_mode" data-i18n-attr="aria-label" data-i18n-title="btn_diy_mode">DIY</button>
         <button class="desktop-window-btn" data-window-action="minimize" title="最小化" aria-label="最小化" data-i18n="btn_minimize" data-i18n-attr="aria-label" data-i18n-title="btn_minimize">
           <svg viewBox="0 0 16 16">
@@ -157,47 +161,47 @@
           <input id="search-input" type="text" placeholder="搜索歌曲、歌手..." autocomplete="off" spellcheck="false" data-i18n-placeholder="search_placeholder">
         </div>
         <div id="search-mode-tabs" class="search-mode-tabs" role="tablist" aria-label="Search mode">
-          <button id="search-mode-song" class="active" type="button" onclick="setSearchMode('song')"
+          <button id="search-mode-song" class="active" type="button" data-on-click="setSearchMode('song')"
             aria-selected="true">All</button>
-          <button id="search-mode-netease" type="button" onclick="setSearchMode('netease')"
+          <button id="search-mode-netease" type="button" data-on-click="setSearchMode('netease')"
             aria-selected="false">NE</button>
-          <button id="search-mode-qq" type="button" onclick="setSearchMode('qq')" aria-selected="false">QQ</button>
-          <button id="search-mode-kugou" type="button" onclick="setSearchMode('kugou')" aria-selected="false">KG</button>
-          <button id="search-mode-qishui" type="button" onclick="setSearchMode('qishui')" aria-selected="false">QS</button>
-          <button id="search-mode-podcast" type="button" onclick="setSearchMode('podcast')"
+          <button id="search-mode-qq" type="button" data-on-click="setSearchMode('qq')" aria-selected="false">QQ</button>
+          <button id="search-mode-kugou" type="button" data-on-click="setSearchMode('kugou')" aria-selected="false">KG</button>
+          <button id="search-mode-qishui" type="button" data-on-click="setSearchMode('qishui')" aria-selected="false">QS</button>
+          <button id="search-mode-podcast" type="button" data-on-click="setSearchMode('podcast')"
             aria-selected="false">Podcast</button>
         </div>
         <div id="search-results"></div>
       </div>
       <div id="upload-actions">
-        <button id="upload-btn" class="icon-btn" onclick="toggleUploadPanel(event)" title="导入音乐或封面" data-i18n-title="btn_upload">
+        <button id="upload-btn" class="icon-btn" data-on-click="toggleUploadPanel(event)" title="导入音乐或封面" data-i18n-title="btn_upload">
           <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
             <polyline points="17 8 12 3 7 8" />
             <line x1="12" y1="3" x2="12" y2="15" />
           </svg>
         </button>
-        <button id="clear-cover-btn" class="icon-btn" onclick="clearCustomCoverForCurrent()" title="取消自定义封面"
+        <button id="clear-cover-btn" class="icon-btn" data-on-click="clearCustomCoverForCurrent()" title="取消自定义封面"
           aria-label="取消自定义封面" data-i18n="btn_clear_cover" data-i18n-attr="aria-label" data-i18n-title="btn_clear_cover">×</button>
         <!-- 洛雪自定义音源入口：按钮短标签接 custom_source_short，完整名走 title/aria-label（btn_custom_source）。
              弹窗内容由 20-custom-source.js 渲染，逻辑齐全，只差这个入口。
              LX custom-source entry: short label via custom_source_short, full name via title/aria-label
              (btn_custom_source). The modal body is rendered by 20-custom-source.js. -->
-        <button id="custom-source-btn" class="icon-btn" type="button" onclick="openCustomSourceModal()" data-i18n="custom_source_short" data-i18n-title="btn_custom_source" data-i18n-attr="aria-label" aria-label="洛雪自定义音源">源</button>
-        <div id="upload-panel" class="upload-panel" onclick="event.stopPropagation()" aria-label="导入面板" data-i18n="im_panel_label" data-i18n-attr="aria-label">
-          <button class="upload-choice" type="button" onclick="triggerUploadInput('cover')"><svg viewBox="0 0 24 24"
+        <button id="custom-source-btn" class="icon-btn" type="button" data-on-click="openCustomSourceModal()" data-i18n="custom_source_short" data-i18n-title="btn_custom_source" data-i18n-attr="aria-label" aria-label="洛雪自定义音源">源</button>
+        <div id="upload-panel" class="upload-panel" data-on-click="event.stopPropagation()" aria-label="导入面板" data-i18n="im_panel_label" data-i18n-attr="aria-label">
+          <button class="upload-choice" type="button" data-on-click="triggerUploadInput('cover')"><svg viewBox="0 0 24 24"
               fill="none" stroke-width="2">
               <rect x="3" y="4" width="18" height="16" rx="3" />
               <circle cx="8.5" cy="9.5" r="1.5" />
               <path d="M21 16l-5.4-5.4a2 2 0 0 0-2.8 0L5 18" />
             </svg><span><strong data-i18n="im_cover_image">封面图片</strong><small data-i18n="im_cover_hint">给当前歌曲换封面</small></span></button>
-          <button class="upload-choice" type="button" onclick="triggerUploadInput('audio')"><svg viewBox="0 0 24 24"
+          <button class="upload-choice" type="button" data-on-click="triggerUploadInput('audio')"><svg viewBox="0 0 24 24"
               fill="none" stroke-width="2">
               <path d="M9 18V5l12-2v13" />
               <circle cx="6" cy="18" r="3" />
               <circle cx="18" cy="16" r="3" />
             </svg><span><strong data-i18n="im_single_file">单曲文件</strong><small data-i18n="im_single_hint">导入并立即播放</small></span></button>
-          <button class="upload-choice" type="button" onclick="triggerUploadInput('folder')"><svg viewBox="0 0 24 24"
+          <button class="upload-choice" type="button" data-on-click="triggerUploadInput('folder')"><svg viewBox="0 0 24 24"
               fill="none" stroke-width="2">
               <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
               <path d="M8 13h8" />
@@ -205,7 +209,7 @@
             </svg><span><strong data-i18n="im_folder">多曲文件夹</strong><small data-i18n="im_folder_hint">批量导入到队列</small></span></button>
         </div>
         <div id="upload-tip" role="status" aria-live="polite">
-          <button class="upload-tip-close" onclick="closeUploadTip(true)" aria-label="关闭提示" data-i18n="im_close_tip" data-i18n-attr="aria-label">×</button>
+          <button class="upload-tip-close" data-on-click="closeUploadTip(true)" aria-label="关闭提示" data-i18n="im_close_tip" data-i18n-attr="aria-label">×</button>
           <span class="upload-tip-title" data-i18n="upload_tip_title">导入入口</span>
           <span data-i18n="upload_tip_body">这里支持上传歌曲，也可以给当前曲目换自定义封面。</span>
         </div>
@@ -222,10 +226,10 @@
             <div class="daily-review-quote" data-i18n="home_quote">“让今天的声音，从你喜欢的地方开始。”</div>
             <div class="daily-review-source">— Mineradio</div>
             <div class="daily-review-actions">
-              <button type="button" onclick="homeDashboardNextReview()" data-i18n="home_next_review">换一条</button>
-              <button id="home-dashboard-video-choose" type="button" onclick="openHomeDashboardVideoPicker()" data-i18n="dash_choose_mp4">选择 MP4</button>
-              <button id="home-dashboard-video-clear" type="button" onclick="clearHomeDashboardVideo()" hidden data-i18n="home_remove_video">移除视频</button>
-              <button type="button" onclick="openHomePlayerConsole()" data-i18n="expand_console">展开播放器控制台</button>
+              <button type="button" data-on-click="homeDashboardNextReview()" data-i18n="home_next_review">换一条</button>
+              <button id="home-dashboard-video-choose" type="button" data-on-click="openHomeDashboardVideoPicker()" data-i18n="dash_choose_mp4">选择 MP4</button>
+              <button id="home-dashboard-video-clear" type="button" data-on-click="clearHomeDashboardVideo()" hidden data-i18n="home_remove_video">移除视频</button>
+              <button type="button" data-on-click="openHomePlayerConsole()" data-i18n="expand_console">展开播放器控制台</button>
             </div>
           </div>
           <input id="home-dashboard-video-input" type="file" accept=".mp4,video/mp4" hidden aria-hidden="true">
@@ -233,28 +237,28 @@
 
         <div class="home-grid home-quick-grid" aria-label="常用音乐入口" data-i18n="home_quick_aria" data-i18n-attr="aria-label">
           <button class="home-card home-card-featured" data-home-tone="search" type="button"
-            onclick="resumeHomeDashboardPlayback()">
+            data-on-click="resumeHomeDashboardPlayback()">
             <div class="home-card-label">CONTINUE</div>
             <div class="home-card-title" data-i18n="home_continue">继续播放</div>
             <div class="home-card-sub" data-i18n="home_continue_sub">从当前队列或最近播放继续</div>
             <div class="home-card-art"></div>
           </button>
           <button class="home-card home-card-quick" data-home-tone="playlist" type="button"
-            onclick="playHomeRecent()">
+            data-on-click="playHomeRecent()">
             <div class="home-card-label">RECENT</div>
             <div class="home-card-title" data-i18n="home_recent">最近播放</div>
             <div class="home-card-sub" data-i18n="home_recent_sub">播放过的歌曲会出现在这里</div>
             <div class="home-card-art"></div>
           </button>
           <button class="home-card home-card-quick" data-home-tone="library" type="button"
-            onclick="openHomeDashboardLibrary()">
+            data-on-click="openHomeDashboardLibrary()">
             <div class="home-card-label">LIBRARY</div>
             <div class="home-card-title" data-i18n="home_library">音乐库</div>
             <div class="home-card-sub" data-i18n="dash_playlists_local_platforms">歌单、本地音乐和已登录平台</div>
             <div class="home-card-art"></div>
           </button>
           <button class="home-card home-card-quick" data-home-tone="mix" type="button"
-            onclick="playHomeDaily()">
+            data-on-click="playHomeDaily()">
             <div class="home-card-label">DAILY MIX</div>
             <div class="home-card-title" data-i18n="home_daily">每日推荐</div>
             <div class="home-card-sub" data-i18n="home_daily_sub">使用当前 Mineradio 推荐数据</div>
@@ -268,8 +272,8 @@
               <div class="home-insight-head">
                 <div id="home-listen-heading" class="home-insight-kicker" data-i18n="home_listening_kicker">LISTENING TODAY · 今日聆听</div>
                 <span class="home-insight-links">
-                  <button class="home-insight-link" type="button" onclick="openHomeInsight()" data-i18n="home_view_prefs">查看偏好</button>
-                  <button class="home-insight-link listen-stats-entry" type="button" onclick="openListenStatsPanel()" data-i18n="listen_stats_entry">收听统计</button>
+                  <button class="home-insight-link" type="button" data-on-click="openHomeInsight()" data-i18n="home_view_prefs">查看偏好</button>
+                  <button class="home-insight-link listen-stats-entry" type="button" data-on-click="openListenStatsPanel()" data-i18n="listen_stats_entry">收听统计</button>
                 </span>
               </div>
               <div class="home-listen-metrics">
@@ -283,7 +287,7 @@
             </section>
 
             <button id="home-next-card" class="home-insight-card home-next-card" type="button"
-              onclick="playHomeNextFromDock()" aria-label="播放下一首" data-i18n="home_play_next_aria" data-i18n-attr="aria-label">
+              data-on-click="playHomeNextFromDock()" aria-label="播放下一首" data-i18n="home_play_next_aria" data-i18n-attr="aria-label">
               <span id="home-next-cover" class="home-next-cover" aria-hidden="true"></span>
               <span class="home-next-copy">
                 <span class="home-insight-kicker" data-i18n="home_next_kicker">NEXT UP · 接下来播放</span>
@@ -302,7 +306,7 @@
               <div id="home-discovery-list" class="home-discovery-list" aria-live="polite"></div>
             </section>
 
-            <button class="home-insight-card home-ranking-entry" type="button" onclick="openHomeDashboardCharts()"
+            <button class="home-insight-card home-ranking-entry" type="button" data-on-click="openHomeDashboardCharts()"
               aria-label="打开音乐发现" data-i18n="home_discover_aria" data-i18n-attr="aria-label">
               <span class="home-ranking-entry-copy">
                 <span class="home-insight-kicker" data-i18n="home_discover_kicker">DISCOVER · 音乐发现</span>
@@ -314,7 +318,7 @@
             </button>
 
             <button class="home-insight-card home-ranking-entry home-radio-entry" type="button"
-              onclick="openHomeDashboardRadio()" aria-label="打开平台推荐" data-i18n="home_platform_aria" data-i18n-attr="aria-label">
+              data-on-click="openHomeDashboardRadio()" aria-label="打开平台推荐" data-i18n="home_platform_aria" data-i18n-attr="aria-label">
               <span class="home-ranking-entry-copy">
                 <span class="home-insight-kicker" data-i18n="home_platform_kicker">PLATFORM PICKS · 平台推荐</span>
                 <span class="home-ranking-entry-title" data-i18n="home_platform_title">推荐电台 / 歌单</span>
@@ -366,15 +370,15 @@
     <!-- 顶部右侧 (只保留用户) -->
     <div id="top-right">
       <button id="user-capsule-hide-btn" class="user-capsule-hide-btn" type="button"
-        onclick="toggleUserCapsuleAutoHide(event)" title="自动隐藏账号胶囊" data-i18n-title="auto_hide_capsule">‹</button>
-      <button id="home-btn" class="icon-btn" onclick="goHome()" title="回到 Home" aria-label="回到 Home" data-i18n="go_home" data-i18n-attr="aria-label" data-i18n-title="go_home">
+        data-on-click="toggleUserCapsuleAutoHide(event)" title="自动隐藏账号胶囊" data-i18n-title="auto_hide_capsule">‹</button>
+      <button id="home-btn" class="icon-btn" data-on-click="goHome()" title="回到 Home" aria-label="回到 Home" data-i18n="go_home" data-i18n-attr="aria-label" data-i18n-title="go_home">
         <svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
           <path d="M3 10.8 12 3l9 7.8" />
           <path d="M5 10v10h14V10" />
           <path d="M9.5 20v-5h5v5" />
         </svg>
       </button>
-      <button id="user-btn" class="icon-btn logged-out login-eye-avatar" onclick="onUserBtnClick()" title="登录账号" data-i18n-title="login_account">
+      <button id="user-btn" class="icon-btn logged-out login-eye-avatar" data-on-click="onUserBtnClick()" title="登录账号" data-i18n-title="login_account">
         <span class="login-easter-eyes compact" aria-hidden="true">
           <i class="login-easter-eye login-easter-eye-big"></i>
           <i class="login-easter-eye login-easter-eye-small"></i>
@@ -392,7 +396,7 @@
         <circle cx="10" cy="17" r="2" />
       </svg>
     </button>
-    <button id="fx-fab-hide-btn" type="button" onclick="toggleFxFabAutoHide(event)" title="自动隐藏视觉控制台" data-i18n-title="auto_hide_visual">‹</button>
+    <button id="fx-fab-hide-btn" type="button" data-on-click="toggleFxFabAutoHide(event)" title="自动隐藏视觉控制台" data-i18n-title="auto_hide_visual">‹</button>
 
     <!-- 控制台 (右侧贴边自动显示, 无关闭按钮) -->
     <div id="fx-panel">
@@ -454,21 +458,21 @@
       <div class="lyric-color-row">
         <input id="ui-accent-picker" class="lyric-color-picker" type="color" value="#ffffff" title="界面高亮色" data-i18n-title="ui_accent">
         <div class="fx-color-row-label"><span data-i18n="ui_accent_label">界面高亮</span><small id="ui-accent-value">#FFFFFF</small></div>
-        <button class="fx-mini-btn ghost" type="button" onclick="resetUiAccentColor()" data-i18n="btn_default">默认</button>
+        <button class="fx-mini-btn ghost" type="button" data-on-click="resetUiAccentColor()" data-i18n="btn_default">默认</button>
       </div>
       <div class="lyric-color-row visual-tint-row">
         <input id="visual-tint-picker" class="lyric-color-picker" type="color" value="#9db8cf" title="视觉主色" data-i18n-title="visual_main_color">
         <div class="fx-color-row-label"><span data-i18n="visual_main_color">视觉主色</span><small id="visual-tint-value" data-i18n="cover_pick_color">封面取色</small></div>
         <button class="fx-mini-btn ghost" id="visual-tint-auto-btn" type="button"
-          onclick="openCoverColorPicker('visualTint')" data-i18n="btn_cover">封面</button>
-        <button class="fx-mini-btn ghost" type="button" onclick="resetVisualTintColor()" data-i18n="btn_default">默认</button>
+          data-on-click="openCoverColorPicker('visualTint')" data-i18n="btn_cover">封面</button>
+        <button class="fx-mini-btn ghost" type="button" data-on-click="resetVisualTintColor()" data-i18n="btn_default">默认</button>
       </div>
       <div class="cover-color-pop" id="cover-color-pop">
         <div class="cover-color-head"><span>Cover Picker</span><button class="cover-color-close" type="button"
-            onclick="closeCoverColorPicker()">×</button></div>
+            data-on-click="closeCoverColorPicker()">×</button></div>
         <div class="cover-color-body">
-          <div class="cover-color-art" id="cover-color-art" onclick="pickCoverColorFromArt(event)"
-            onmousemove="moveCoverColorLoupe(event)" onmouseleave="hideCoverColorLoupe()"></div>
+          <div class="cover-color-art" id="cover-color-art" data-on-click="pickCoverColorFromArt(event)"
+            data-on-mousemove="moveCoverColorLoupe(event)" data-on-mouseleave="hideCoverColorLoupe()"></div>
           <div class="cover-color-side">
             <div class="cover-color-preview" id="cover-color-preview"></div>
             <div class="cover-color-hint" id="cover-color-hint" data-i18n="cover_pick_hint">点击专辑封面任意位置取色，或使用下方推荐色。</div>
@@ -478,7 +482,7 @@
       </div>
       <div class="color-lab-pop" id="color-lab-pop">
         <div class="color-lab-head"><span id="color-lab-title">Color</span><button class="color-lab-close" type="button"
-            onclick="closeColorLab()">×</button></div>
+            data-on-click="closeColorLab()">×</button></div>
         <div class="color-lab-sv" id="color-lab-sv">
           <div class="color-lab-cursor" id="color-lab-cursor"></div>
         </div>
@@ -493,53 +497,53 @@
       <div class="lyric-color-row">
         <input id="home-accent-picker" class="lyric-color-picker" type="color" value="#00f5d4" title="Home 填充色" data-i18n-title="home_fill_color">
         <div class="fx-color-row-label"><span data-i18n="home_fill_label">Home 填充</span><small id="home-accent-value">#00F5D4</small></div>
-        <button class="fx-mini-btn ghost" type="button" onclick="resetHomeAccentColor()" data-i18n="btn_default">默认</button>
+        <button class="fx-mini-btn ghost" type="button" data-on-click="resetHomeAccentColor()" data-i18n="btn_default">默认</button>
       </div>
       <div class="lyric-color-row">
         <input id="home-icon-picker" class="lyric-color-picker" type="color" value="#f4d28a" title="主页图标" data-i18n-title="home_icon_color">
         <div class="fx-color-row-label"><span data-i18n="home_icon_color">主页图标</span><small id="home-icon-value">#F4D28A</small></div>
-        <button class="fx-mini-btn ghost" type="button" onclick="resetHomeIconColor()" data-i18n="btn_default">默认</button>
+        <button class="fx-mini-btn ghost" type="button" data-on-click="resetHomeIconColor()" data-i18n="btn_default">默认</button>
       </div>
       <div class="lyric-color-row">
         <input id="visual-icon-picker" class="lyric-color-picker" type="color" value="#7fd8ff" title="视觉图标" data-i18n-title="visual_icon_color">
         <div class="fx-color-row-label"><span data-i18n="visual_icon_color">视觉图标</span><small id="visual-icon-value">#7FD8FF</small></div>
-        <button class="fx-mini-btn ghost" type="button" onclick="resetVisualIconColor()" data-i18n="btn_default">默认</button>
+        <button class="fx-mini-btn ghost" type="button" data-on-click="resetVisualIconColor()" data-i18n="btn_default">默认</button>
       </div>
       <div class="lyric-color-row">
         <input id="bg-color-picker" class="lyric-color-picker" type="color" value="#000000" title="背景颜色" data-i18n-title="bg_color">
         <div class="fx-color-row-label"><span data-i18n="bg_color_label">背景颜色</span><small id="bg-color-value">#000000</small></div>
-        <button class="fx-mini-btn ghost" type="button" onclick="resetCustomBackgroundColor()" data-i18n="btn_cover">&#23553;&#38754;</button>
+        <button class="fx-mini-btn ghost" type="button" data-on-click="resetCustomBackgroundColor()" data-i18n="btn_cover">&#23553;&#38754;</button>
       </div>
       <div class="lyric-color-row image-pick-row bg-media-row">
         <div class="bg-media-preview" id="bg-media-preview" aria-hidden="true"></div>
         <div class="fx-color-row-label"><span data-i18n="bg_media">背景媒体</span><small id="bg-image-value" data-i18n="bg_media_unset">未设置</small></div>
         <div class="bg-media-actions">
           <button class="fx-mini-btn ghost" id="bg-album-toggle-btn" type="button" title="使用当前封面原图"
-            onclick="toggleCustomBackgroundAlbumCover()" data-i18n-title="bg_use_cover_title" data-i18n="btn_cover">&#23553;&#38754;</button>
+            data-on-click="toggleCustomBackgroundAlbumCover()" data-i18n-title="bg_use_cover_title" data-i18n="btn_cover">&#23553;&#38754;</button>
           <button class="fx-mini-btn ghost" type="button"
-            onclick="document.getElementById('background-image-input').click()" data-i18n="btn_select">选择</button>
+            data-on-click="document.getElementById('background-image-input').click()" data-i18n="btn_select">选择</button>
           <button class="fx-mini-btn ghost" id="bg-media-crop-btn" type="button"
-            onclick="openCustomBackgroundCropModal()" data-i18n="bg_crop">裁切</button>
-          <button class="fx-mini-btn ghost" type="button" onclick="clearCustomBackgroundImage()" data-i18n="btn_clear">清除</button>
+            data-on-click="openCustomBackgroundCropModal()" data-i18n="bg_crop">裁切</button>
+          <button class="fx-mini-btn ghost" type="button" data-on-click="clearCustomBackgroundImage()" data-i18n="btn_clear">清除</button>
         </div>
       </div>
       <div class="lyric-color-row image-pick-row wallpaper-engine-row">
         <div class="wallpaper-engine-mark" aria-hidden="true">WE</div>
         <div class="fx-color-row-label">Wallpaper Engine<small id="wallpaper-engine-value" data-i18n="bg_we_disabled">未启用 · 原背景保留</small></div>
         <div class="wallpaper-engine-actions">
-          <button class="fx-mini-btn ghost" type="button" onclick="openWallpaperEngineLibrary()" data-i18n="bg_we_identify">识别 / 导入</button>
+          <button class="fx-mini-btn ghost" type="button" data-on-click="openWallpaperEngineLibrary()" data-i18n="bg_we_identify">识别 / 导入</button>
           <button class="fx-mini-btn ghost" id="wallpaper-engine-retry-btn" type="button"
-            onclick="retryWallpaperEngineNativeRun()" disabled
+            data-on-click="retryWallpaperEngineNativeRun()" disabled
             title="当前显示的可能是项目预览（工程目录里的封面图）而不是动态壁纸；点击会重新按原生引擎拉起一次" data-i18n="bg_we_retry" data-i18n-title="bg_we_retry_title">重试原生运行</button>
           <button class="fx-mini-btn ghost" id="wallpaper-engine-restore-btn" type="button"
-            onclick="deactivateWallpaperEngineBackground()" disabled data-i18n="bg_we_restore">恢复原背景</button>
+            data-on-click="deactivateWallpaperEngineBackground()" disabled data-i18n="bg_we_restore">恢复原背景</button>
         </div>
       </div>
       <div class="wallpaper-engine-visual-controls">
-        <div class="fx-slider"><label data-i18n="bg_we_opacity">WE 壁纸透明度</label><input id="wallpaper-engine-opacity" type="range" min="0.15" max="1" step="0.01" oninput="setWallpaperEngineVisualSetting('opacity', this.value)"><output></output></div>
-        <div class="fx-slider"><label data-i18n="bg_we_pos_x">WE 水平位置</label><input id="wallpaper-engine-position-x" type="range" min="-50" max="50" step="1" oninput="setWallpaperEngineVisualSetting('positionX', this.value)"><output></output></div>
-        <div class="fx-slider"><label data-i18n="bg_we_pos_y">WE 垂直位置</label><input id="wallpaper-engine-position-y" type="range" min="-50" max="50" step="1" oninput="setWallpaperEngineVisualSetting('positionY', this.value)"><output></output></div>
-        <div class="fx-slider"><label data-i18n="bg_we_scale">WE 壁纸缩放</label><input id="wallpaper-engine-scale" type="range" min="1" max="1.6" step="0.01" oninput="setWallpaperEngineVisualSetting('scale', this.value)"><output></output></div>
+        <div class="fx-slider"><label data-i18n="bg_we_opacity">WE 壁纸透明度</label><input id="wallpaper-engine-opacity" type="range" min="0.15" max="1" step="0.01" data-on-input="setWallpaperEngineVisualSetting('opacity', this.value)"><output></output></div>
+        <div class="fx-slider"><label data-i18n="bg_we_pos_x">WE 水平位置</label><input id="wallpaper-engine-position-x" type="range" min="-50" max="50" step="1" data-on-input="setWallpaperEngineVisualSetting('positionX', this.value)"><output></output></div>
+        <div class="fx-slider"><label data-i18n="bg_we_pos_y">WE 垂直位置</label><input id="wallpaper-engine-position-y" type="range" min="-50" max="50" step="1" data-on-input="setWallpaperEngineVisualSetting('positionY', this.value)"><output></output></div>
+        <div class="fx-slider"><label data-i18n="bg_we_scale">WE 壁纸缩放</label><input id="wallpaper-engine-scale" type="range" min="1" max="1.6" step="0.01" data-on-input="setWallpaperEngineVisualSetting('scale', this.value)"><output></output></div>
       </div>
       <div class="fx-slider"><label data-i18n="bg_opacity">背景透明度</label><input id="fx-bgopacity" type="range" min="0" max="1"
           step="0.01"><output></output></div>
@@ -597,10 +601,10 @@
           step="1"><output></output></div>
       <div class="fx-section-label" id="fx-sonic-audio-section" data-i18n="fx_sonic_spectrum">音域频谱</div>
       <div class="fx-toggle-grid sonic-audio-toggle-grid" id="sonic-audio-toggle-grid">
-        <div class="fx-toggle" id="t-sonicAudioMonitorEnabled" onclick="toggleFx('sonicAudioMonitorEnabled')">
+        <div class="fx-toggle" id="t-sonicAudioMonitorEnabled" data-on-click="toggleFx('sonicAudioMonitorEnabled')">
           <span data-i18n="fx_realtime_spectrum">实时频谱</span><span class="dot"></span>
         </div>
-        <div class="fx-toggle" id="t-sonicAudioAutoTrack" onclick="toggleFx('sonicAudioAutoTrack')">
+        <div class="fx-toggle" id="t-sonicAudioAutoTrack" data-on-click="toggleFx('sonicAudioAutoTrack')">
           <span data-i18n="fx_kick_auto">Kick 自动</span><span class="dot"></span>
         </div>
       </div>
@@ -644,28 +648,28 @@
       <div class="lyric-color-row" id="sonic-ground-base-row">
         <input id="sonic-ground-base-picker" class="lyric-color-picker" type="color" value="#05070c" title="地形暗部" data-i18n-title="fx_terrain_dark">
         <div class="fx-color-row-label"><span data-i18n="fx_terrain_dark">地形暗部</span><small id="sonic-ground-base-value">#05070C</small></div>
-        <button class="fx-mini-btn ghost" type="button" onclick="resetSonicGroundColor('sonicGroundBaseColor')" data-i18n="btn_default">默认</button>
+        <button class="fx-mini-btn ghost" type="button" data-on-click="resetSonicGroundColor('sonicGroundBaseColor')" data-i18n="btn_default">默认</button>
       </div>
       <div class="lyric-color-row" id="sonic-ground-cool-row">
         <input id="sonic-ground-cool-picker" class="lyric-color-picker" type="color" value="#0066ff" title="冷色峰值" data-i18n-title="fx_cool_peak">
         <div class="fx-color-row-label"><span data-i18n="fx_cool_peak">冷色峰值</span><small id="sonic-ground-cool-value">#0066FF</small></div>
-        <button class="fx-mini-btn ghost" type="button" onclick="resetSonicGroundColor('sonicGroundCoolColor')" data-i18n="btn_default">默认</button>
+        <button class="fx-mini-btn ghost" type="button" data-on-click="resetSonicGroundColor('sonicGroundCoolColor')" data-i18n="btn_default">默认</button>
       </div>
       <div class="lyric-color-row" id="sonic-ground-warm-row">
         <input id="sonic-ground-warm-picker" class="lyric-color-picker" type="color" value="#ff3c19" title="暖色峰值" data-i18n-title="fx_warm_peak">
         <div class="fx-color-row-label"><span data-i18n="fx_warm_peak">暖色峰值</span><small id="sonic-ground-warm-value">#FF3C19</small></div>
-        <button class="fx-mini-btn ghost" type="button" onclick="resetSonicGroundColor('sonicGroundWarmColor')" data-i18n="btn_default">默认</button>
+        <button class="fx-mini-btn ghost" type="button" data-on-click="resetSonicGroundColor('sonicGroundWarmColor')" data-i18n="btn_default">默认</button>
       </div>
       <div class="lyric-color-row" id="sonic-ground-accent-row">
         <input id="sonic-ground-accent-picker" class="lyric-color-picker" type="color" value="#33e6ff" title="涟漪高光" data-i18n-title="fx_ripple_highlight">
         <div class="fx-color-row-label"><span data-i18n="fx_ripple_highlight">涟漪高光</span><small id="sonic-ground-accent-value">#33E6FF</small></div>
-        <button class="fx-mini-btn ghost" type="button" onclick="resetSonicGroundColor('sonicGroundAccentColor')" data-i18n="btn_default">默认</button>
+        <button class="fx-mini-btn ghost" type="button" data-on-click="resetSonicGroundColor('sonicGroundAccentColor')" data-i18n="btn_default">默认</button>
       </div>
       <div class="fx-slider"><label data-i18n="fx_sonic_glow">音域光强</label><input id="fx-sonicglow" type="range" min="0" max="100"
           step="1"><output></output></div>
       <div class="fx-section-label" id="fx-sonic-floating-section" data-i18n="fx_sonic_blocks">音域方块</div>
       <div class="fx-toggle-grid" id="sonic-floating-toggle-grid">
-        <div class="fx-toggle" id="t-sonicGroundFloatingEnabled" onclick="toggleFx('sonicGroundFloatingEnabled')">
+        <div class="fx-toggle" id="t-sonicGroundFloatingEnabled" data-on-click="toggleFx('sonicGroundFloatingEnabled')">
           <span data-i18n="fx_floating_blocks">浮空方块</span><span class="dot"></span>
         </div>
       </div>
@@ -693,48 +697,48 @@
         <input id="sonic-workshop-cover-picker" class="lyric-color-picker" type="color" value="#cb6c89" title="WE theme color">
         <div class="fx-color-row-label"><span data-i18n="fx_we_theme_base">WE &#x4e3b;&#x9898;&#x57fa;&#x8272;</span><small id="sonic-workshop-theme-value" data-i18n="cover_pick_color">&#x5c01;&#x9762;&#x53d6;&#x8272;</small></div>
         <button class="fx-mini-btn ghost" id="sonic-workshop-cover-btn" type="button"
-          onclick="setSonicWorkshopRegionColorMode('theme','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
+          data-on-click="setSonicWorkshopRegionColorMode('theme','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
       </div>
       <div class="lyric-color-row" id="sonic-workshop-base-row">
         <input id="sonic-workshop-base-picker" class="lyric-color-picker" type="color" value="#16060f" title="WE terrain base">
         <div class="fx-color-row-label"><span data-i18n="fx_we_terrain_base">&#x5730;&#x5f62;&#x5e95;&#x8272;</span><small id="sonic-workshop-base-value" data-i18n="cover_pick_color">&#x5c01;&#x9762;&#x53d6;&#x8272;</small></div>
         <button class="fx-mini-btn ghost" id="sonic-workshop-base-btn" type="button"
-          onclick="setSonicWorkshopRegionColorMode('base','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
+          data-on-click="setSonicWorkshopRegionColorMode('base','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
       </div>
       <div class="lyric-color-row" id="sonic-workshop-warm-row">
         <input id="sonic-workshop-warm-picker" class="lyric-color-picker" type="color" value="#cb6c89" title="WE warm body">
         <div class="fx-color-row-label"><span data-i18n="fx_we_warm_body">&#x6696;&#x8272;&#x4e3b;&#x4f53;</span><small id="sonic-workshop-warm-value" data-i18n="cover_pick_color">&#x5c01;&#x9762;&#x53d6;&#x8272;</small></div>
         <button class="fx-mini-btn ghost" id="sonic-workshop-warm-btn" type="button"
-          onclick="setSonicWorkshopRegionColorMode('warm','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
+          data-on-click="setSonicWorkshopRegionColorMode('warm','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
       </div>
       <div class="lyric-color-row" id="sonic-workshop-cool-row">
         <input id="sonic-workshop-cool-picker" class="lyric-color-picker" type="color" value="#99c4ff" title="WE upper highlight">
         <div class="fx-color-row-label"><span data-i18n="fx_we_upper_highlight">&#x4e0a;&#x5c42;&#x9ad8;&#x5149;</span><small id="sonic-workshop-cool-value" data-i18n="cover_pick_color">&#x5c01;&#x9762;&#x53d6;&#x8272;</small></div>
         <button class="fx-mini-btn ghost" id="sonic-workshop-cool-btn" type="button"
-          onclick="setSonicWorkshopRegionColorMode('cool','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
+          data-on-click="setSonicWorkshopRegionColorMode('cool','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
       </div>
       <div class="lyric-color-row" id="sonic-workshop-ripple-row">
         <input id="sonic-workshop-ripple-picker" class="lyric-color-picker" type="color" value="#f8d8ff" title="WE ripple light">
         <div class="fx-color-row-label"><span data-i18n="fx_we_ripple_bright">&#x6ce2;&#x7eb9;&#x4eae;&#x533a;</span><small id="sonic-workshop-ripple-value" data-i18n="cover_pick_color">&#x5c01;&#x9762;&#x53d6;&#x8272;</small></div>
         <button class="fx-mini-btn ghost" id="sonic-workshop-ripple-btn" type="button"
-          onclick="setSonicWorkshopRegionColorMode('ripple','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
+          data-on-click="setSonicWorkshopRegionColorMode('ripple','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
       </div>
       <div class="lyric-color-row" id="sonic-workshop-peak-row">
         <input id="sonic-workshop-peak-picker" class="lyric-color-picker" type="color" value="#99c4ff" title="WE peak highlight">
         <div class="fx-color-row-label"><span data-i18n="fx_we_peak_highlight">&#x5cf0;&#x503c;&#x9ad8;&#x5149;</span><small id="sonic-workshop-peak-value" data-i18n="cover_pick_color">&#x5c01;&#x9762;&#x53d6;&#x8272;</small></div>
         <button class="fx-mini-btn ghost" id="sonic-workshop-peak-btn" type="button"
-          onclick="setSonicWorkshopRegionColorMode('peak','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
+          data-on-click="setSonicWorkshopRegionColorMode('peak','cover')" data-i18n="btn_cover">&#x5c01;&#x9762;</button>
       </div>
       <div class="fx-seg sonic-workshop-theme-seg" id="sonic-workshop-theme-seg">
-        <button data-sonic-workshop-theme="coral-mirage" onclick="setSonicWorkshopTheme('coral-mirage')" data-i18n="fx_theme_coral">珊瑚</button>
-        <button data-sonic-workshop-theme="ocean-deep" onclick="setSonicWorkshopTheme('ocean-deep')" data-i18n="fx_theme_ocean">深海</button>
-        <button data-sonic-workshop-theme="arctic-aurora" onclick="setSonicWorkshopTheme('arctic-aurora')" data-i18n="fx_theme_arctic">冰蓝</button>
-        <button data-sonic-workshop-theme="cyber-forest" onclick="setSonicWorkshopTheme('cyber-forest')" data-i18n="fx_theme_forest">翠绿</button>
-        <button data-sonic-workshop-theme="minimal-monochrome" onclick="setSonicWorkshopTheme('minimal-monochrome')" data-i18n="accent_minimal">极简</button>
+        <button data-sonic-workshop-theme="coral-mirage" data-on-click="setSonicWorkshopTheme('coral-mirage')" data-i18n="fx_theme_coral">珊瑚</button>
+        <button data-sonic-workshop-theme="ocean-deep" data-on-click="setSonicWorkshopTheme('ocean-deep')" data-i18n="fx_theme_ocean">深海</button>
+        <button data-sonic-workshop-theme="arctic-aurora" data-on-click="setSonicWorkshopTheme('arctic-aurora')" data-i18n="fx_theme_arctic">冰蓝</button>
+        <button data-sonic-workshop-theme="cyber-forest" data-on-click="setSonicWorkshopTheme('cyber-forest')" data-i18n="fx_theme_forest">翠绿</button>
+        <button data-sonic-workshop-theme="minimal-monochrome" data-on-click="setSonicWorkshopTheme('minimal-monochrome')" data-i18n="accent_minimal">极简</button>
       </div>
 
       <div class="fx-fold" id="fx-lyric-fold">
-        <div class="fx-fold-head" onclick="document.getElementById('fx-lyric-fold').classList.toggle('open')">
+        <div class="fx-fold-head" data-on-click="document.getElementById('fx-lyric-fold').classList.toggle('open')">
           <span class="fx-fold-title"><strong data-i18n="lyric_appearance">歌词外观</strong><small data-i18n="lyric_appearance_sub">颜色 / 来源 / 位置</small></span><span
             class="arrow">▶</span>
         </div>
@@ -745,74 +749,74 @@
             <input id="lyric-color-picker" class="lyric-color-picker" type="color" value="#a9b8c8" title="色轮取色" data-i18n-title="lyric_color_pick">
             <div class="lyric-color-value" id="lyric-color-value" data-i18n="cover_pick_color">封面取色</div>
             <button class="fx-mini-btn ghost" id="lyric-auto-btn" type="button"
-              onclick="setLyricColorAuto()" data-i18n="btn_cover">封面</button>
+              data-on-click="setLyricColorAuto()" data-i18n="btn_cover">封面</button>
           </div>
           <div class="fx-section-label" data-i18n="highlight_color">高亮颜色</div>
           <div class="lyric-color-row">
             <input id="lyric-highlight-picker" class="lyric-color-picker" type="color" value="#fff0b8" title="高亮取色" data-i18n-title="highlight_pick">
             <div class="lyric-color-value" id="lyric-highlight-value" data-i18n="highlight_follow">跟随歌词</div>
             <button class="fx-mini-btn ghost" id="lyric-highlight-auto-btn" type="button"
-              onclick="setLyricHighlightAuto()" data-i18n="btn_follow">跟随</button>
+              data-on-click="setLyricHighlightAuto()" data-i18n="btn_follow">跟随</button>
           </div>
           <div class="fx-section-label" data-i18n="glow_color">溢光颜色</div>
-          <div class="lyric-color-row linked" id="lyric-glow-row" onclick="handleLyricGlowRowClick(event)">
+          <div class="lyric-color-row linked" id="lyric-glow-row" data-on-click="handleLyricGlowRowClick(event)">
             <input id="lyric-glow-picker" class="lyric-color-picker" type="color" value="#9db8cf" title="溢光取色" data-i18n-title="glow_pick">
             <div class="lyric-color-value" id="lyric-glow-value" data-i18n="glow_follow_highlight">跟随高亮</div>
             <button class="fx-mini-btn ghost active" id="lyric-glow-link-btn" type="button"
-              onclick="toggleLyricGlowLink(event)" data-i18n="btn_link">链接</button>
+              data-on-click="toggleLyricGlowLink(event)" data-i18n="btn_link">链接</button>
           </div>
           <div class="lyric-glow-effect-row">
             <button class="fx-mini-btn ghost" id="lyric-glow-enable-btn" type="button"
-              onclick="toggleFx('lyricGlow')" data-i18n="fx_back_glow">后层溢光</button>
+              data-on-click="toggleFx('lyricGlow')" data-i18n="fx_back_glow">后层溢光</button>
             <button class="fx-mini-btn ghost" id="lyric-glow-beat-btn" type="button"
-              onclick="toggleFx('lyricGlowBeat')" data-i18n="fx_follow_beat">跟随鼓点</button>
+              data-on-click="toggleFx('lyricGlowBeat')" data-i18n="fx_follow_beat">跟随鼓点</button>
           </div>
           <div class="fx-section-label" data-i18n="lyric_source">歌词源</div>
           <div class="lyric-source-row">
             <div class="fx-seg lyric-source-seg" id="lyric-source-seg">
               <button id="lyric-source-original" type="button" class="active"
-                onclick="setLyricSourceMode('original')" data-i18n="lyric_source_original">原词</button>
-              <button id="lyric-source-custom" type="button" onclick="setLyricSourceMode('custom')" data-i18n="lyric_source_custom">自定义</button>
+                data-on-click="setLyricSourceMode('original')" data-i18n="lyric_source_original">原词</button>
+              <button id="lyric-source-custom" type="button" data-on-click="setLyricSourceMode('custom')" data-i18n="lyric_source_custom">自定义</button>
             </div>
           </div>
           <div class="fx-section-label" data-i18n="display_mode_section">歌词行数</div>
           <div class="fx-seg lyric-display-mode-seg" id="lyric-display-mode-seg">
-            <button type="button" data-mode="single" onclick="setLyricDisplayMode('single')" data-i18n="display_mode_single">单行</button>
-            <button type="button" data-mode="dual" onclick="setLyricDisplayMode('dual')" data-i18n="translation_dual">双行</button>
-            <button type="button" data-mode="triple" onclick="setLyricDisplayMode('triple')" data-i18n="display_mode_triple">三行</button>
-            <button type="button" data-mode="cinema" onclick="setLyricDisplayMode('cinema')" data-i18n="display_mode_cinema">沉浸</button>
-            <button type="button" data-mode="custom" onclick="setLyricDisplayMode('custom')" data-i18n="display_mode_custom">自定</button>
+            <button type="button" data-mode="single" data-on-click="setLyricDisplayMode('single')" data-i18n="display_mode_single">单行</button>
+            <button type="button" data-mode="dual" data-on-click="setLyricDisplayMode('dual')" data-i18n="translation_dual">双行</button>
+            <button type="button" data-mode="triple" data-on-click="setLyricDisplayMode('triple')" data-i18n="display_mode_triple">三行</button>
+            <button type="button" data-mode="cinema" data-on-click="setLyricDisplayMode('cinema')" data-i18n="display_mode_cinema">沉浸</button>
+            <button type="button" data-mode="custom" data-on-click="setLyricDisplayMode('custom')" data-i18n="display_mode_custom">自定</button>
           </div>
           <div class="fx-slider"><label data-i18n="fx_lyric_line_count">显示行数</label><input id="fx-lyriccustomlines" type="range" min="1" max="10"
               step="1"><output></output></div>
           <div class="fx-section-label" data-i18n="translation_section">双语翻译</div>
           <div class="fx-seg lyric-translation-mode-seg" id="lyric-translation-mode-seg">
-            <button type="button" data-translation="off" onclick="setLyricTranslationMode('off')" data-i18n="btn_close">关闭</button>
-            <button type="button" data-translation="current" onclick="setLyricTranslationMode('current')" data-i18n="translation_current">当前</button>
-            <button type="button" data-translation="dual" onclick="setLyricTranslationMode('dual')" data-i18n="translation_dual">双行</button>
-            <button type="button" data-translation="multi" onclick="setLyricTranslationMode('multi')" data-i18n="translation_multi">多行</button>
+            <button type="button" data-translation="off" data-on-click="setLyricTranslationMode('off')" data-i18n="btn_close">关闭</button>
+            <button type="button" data-translation="current" data-on-click="setLyricTranslationMode('current')" data-i18n="translation_current">当前</button>
+            <button type="button" data-translation="dual" data-on-click="setLyricTranslationMode('dual')" data-i18n="translation_dual">双行</button>
+            <button type="button" data-translation="multi" data-on-click="setLyricTranslationMode('multi')" data-i18n="translation_multi">多行</button>
           </div>
           <div class="fx-section-label" data-i18n="fx_cat_lyric_animation">歌词动画</div>
           <div class="fx-seg lyric-motion-style-seg" id="lyric-motion-style-seg">
-            <button type="button" data-motion="float" onclick="setLyricMotionStyle('float')" data-i18n="fx_float">漂浮</button>
-            <button type="button" data-motion="smooth" onclick="setLyricMotionStyle('smooth')" data-i18n="fx_smooth">柔滑</button>
-            <button type="button" data-motion="glass" onclick="setLyricMotionStyle('glass')" data-i18n="fx_glass">玻璃</button>
-            <button type="button" data-motion="shine" onclick="setLyricMotionStyle('shine')" data-i18n="fx_line_glow">线光</button>
-            <button type="button" data-motion="glitch" onclick="setLyricMotionStyle('glitch')" data-i18n="fx_glitch">故障</button>
+            <button type="button" data-motion="float" data-on-click="setLyricMotionStyle('float')" data-i18n="fx_float">漂浮</button>
+            <button type="button" data-motion="smooth" data-on-click="setLyricMotionStyle('smooth')" data-i18n="fx_smooth">柔滑</button>
+            <button type="button" data-motion="glass" data-on-click="setLyricMotionStyle('glass')" data-i18n="fx_glass">玻璃</button>
+            <button type="button" data-motion="shine" data-on-click="setLyricMotionStyle('shine')" data-i18n="fx_line_glow">线光</button>
+            <button type="button" data-motion="glitch" data-on-click="setLyricMotionStyle('glitch')" data-i18n="fx_glitch">故障</button>
           </div>
           <div class="fx-section-label" data-i18n="lyric_style_section">歌词样式</div>
           <div class="fx-seg lyric-style-seg" id="lyric-style-seg" role="group"
             data-i18n="lyric_style_section" data-i18n-attr="aria-label">
-            <button type="button" data-style="default" onclick="setLyricStyle('default')" class="active"
+            <button type="button" data-style="default" data-on-click="setLyricStyle('default')" class="active"
               data-i18n="lyric_style_default">默认</button>
-            <button type="button" data-style="classic" onclick="setLyricStyle('classic')"
+            <button type="button" data-style="classic" data-on-click="setLyricStyle('classic')"
               data-i18n="lyric_style_classic">流光</button>
-            <button type="button" data-style="sonnet" onclick="setLyricStyle('sonnet')"
+            <button type="button" data-style="sonnet" data-on-click="setLyricStyle('sonnet')"
               data-i18n="lyric_style_sonnet">商籁</button>
           </div>
           <div class="lyric-glitch-controls" id="lyric-glitch-controls">
             <button id="lyric-glitch-camera-bind" class="fx-mini-btn ghost lyric-glitch-bind" type="button"
-              onclick="toggleLyricGlitchCameraBind()" data-i18n="fx_glitch_follow">跟随鼓点故障</button>
+              data-on-click="toggleLyricGlitchCameraBind()" data-i18n="fx_glitch_follow">跟随鼓点故障</button>
             <div class="fx-slider"><label data-i18n="fx_glitch_strength">故障强度</label><input id="fx-lyricglitchintensity" type="range" min="0" max="1.5"
                 step="0.01"><output></output></div>
             <div class="fx-slider"><label data-i18n="fx_slice_amp">切片幅度</label><input id="fx-lyricglitchslice" type="range" min="0" max="1.4"
@@ -837,32 +841,32 @@
           <div class="fx-section-label" data-i18n="lyric_font">歌词字体</div>
           <div class="fx-seg lyric-texture-quality-seg" id="lyric-texture-quality-seg" role="group"
             aria-label="歌词纹理清晰度" data-i18n="fx_tex_quality_aria" data-i18n-attr="aria-label">
-            <button type="button" data-lyric-texture-clarity="1" onclick="setLyricTextureClarity(1)"
+            <button type="button" data-lyric-texture-clarity="1" data-on-click="setLyricTextureClarity(1)"
               title="1 倍基础纹理，节省显存，适合低配设备或超长歌词" data-i18n-title="fx_tex_1x_title"><span>1×</span><small data-i18n="fx_sd">标清</small></button>
-            <button type="button" data-lyric-texture-clarity="2" onclick="setLyricTextureClarity(2)"
+            <button type="button" data-lyric-texture-clarity="2" data-on-click="setLyricTextureClarity(2)"
               title="2 倍可见歌词纹理，兼顾清晰度与流畅度" data-i18n-title="fx_tex_2x_title"><span>2×</span><small data-i18n="fx_hd">高清</small></button>
-            <button type="button" data-lyric-texture-clarity="3" onclick="setLyricTextureClarity(3)"
+            <button type="button" data-lyric-texture-clarity="3" data-on-click="setLyricTextureClarity(3)"
               title="3 倍可见歌词纹理，适合大屏或歌词放大" data-i18n-title="fx_tex_3x_title"><span>3×</span><small data-i18n="fx_fhd">超清</small></button>
-            <button type="button" data-lyric-texture-clarity="4" onclick="setLyricTextureClarity(4)"
+            <button type="button" data-lyric-texture-clarity="4" data-on-click="setLyricTextureClarity(4)"
               title="4 倍可见歌词纹理，使用受控高清缓存以保护显存" data-i18n-title="fx_tex_4x_title"><span>4×</span><small data-i18n="fx_ultra">极致</small></button>
           </div>
           <div class="fx-font-grid expanded" id="lyric-font-grid">
-            <button type="button" data-font="sans" onclick="setLyricFont('sans')" data-i18n="font_default">默认</button>
-            <button type="button" data-font="hei" onclick="setLyricFont('hei')" data-i18n="font_hei">黑体</button>
-            <button type="button" data-font="harmony" onclick="setLyricFont('harmony')" data-i18n="font_harmony">鸿蒙黑体</button>
-            <button type="button" data-font="song" onclick="setLyricFont('song')" data-i18n="font_song">宋体</button>
-            <button type="button" data-font="bold-song" onclick="setLyricFont('bold-song')" data-i18n="font_bold_song">粗宋</button>
-            <button type="button" data-font="stone-song" onclick="setLyricFont('stone-song')" data-i18n="font_stone_song">石印宋</button>
-            <button type="button" data-font="kai-song" onclick="setLyricFont('kai-song')" data-i18n="font_kai_song">楷宋</button>
-            <button type="button" data-font="wenkai" onclick="setLyricFont('wenkai')" data-i18n="font_wenkai">霞鹜文楷</button>
-            <button type="button" data-font="serif-en" onclick="setLyricFont('serif-en')">Serif</button>
-            <button type="button" data-font="gothic" onclick="setLyricFont('gothic')">Gothic</button>
-            <button type="button" data-font="editorial" onclick="setLyricFont('editorial')">Editorial</button>
-            <button type="button" data-font="humanist" onclick="setLyricFont('humanist')">Humanist</button>
-            <button type="button" data-font="mono" onclick="setLyricFont('mono')" data-i18n="font_mono">等宽</button>
-            <button type="button" data-font="display" onclick="setLyricFont('display')" data-i18n="font_display">标题</button>
-            <button type="button" data-font="smiley" onclick="setLyricFont('smiley')" data-i18n="font_smiley">MR 俏皮黑体</button>
-            <button type="button" class="font-upload-btn" onclick="triggerLyricFontUpload()" data-i18n="fx_upload_font">上传字体</button>
+            <button type="button" data-font="sans" data-on-click="setLyricFont('sans')" data-i18n="font_default">默认</button>
+            <button type="button" data-font="hei" data-on-click="setLyricFont('hei')" data-i18n="font_hei">黑体</button>
+            <button type="button" data-font="harmony" data-on-click="setLyricFont('harmony')" data-i18n="font_harmony">鸿蒙黑体</button>
+            <button type="button" data-font="song" data-on-click="setLyricFont('song')" data-i18n="font_song">宋体</button>
+            <button type="button" data-font="bold-song" data-on-click="setLyricFont('bold-song')" data-i18n="font_bold_song">粗宋</button>
+            <button type="button" data-font="stone-song" data-on-click="setLyricFont('stone-song')" data-i18n="font_stone_song">石印宋</button>
+            <button type="button" data-font="kai-song" data-on-click="setLyricFont('kai-song')" data-i18n="font_kai_song">楷宋</button>
+            <button type="button" data-font="wenkai" data-on-click="setLyricFont('wenkai')" data-i18n="font_wenkai">霞鹜文楷</button>
+            <button type="button" data-font="serif-en" data-on-click="setLyricFont('serif-en')">Serif</button>
+            <button type="button" data-font="gothic" data-on-click="setLyricFont('gothic')">Gothic</button>
+            <button type="button" data-font="editorial" data-on-click="setLyricFont('editorial')">Editorial</button>
+            <button type="button" data-font="humanist" data-on-click="setLyricFont('humanist')">Humanist</button>
+            <button type="button" data-font="mono" data-on-click="setLyricFont('mono')" data-i18n="font_mono">等宽</button>
+            <button type="button" data-font="display" data-on-click="setLyricFont('display')" data-i18n="font_display">标题</button>
+            <button type="button" data-font="smiley" data-on-click="setLyricFont('smiley')" data-i18n="font_smiley">MR 俏皮黑体</button>
+            <button type="button" class="font-upload-btn" data-on-click="triggerLyricFontUpload()" data-i18n="fx_upload_font">上传字体</button>
           </div>
           <div class="fx-slider"><label data-i18n="lyric_spacing">字间距</label><input id="fx-lyricspacing" type="range" min="-0.04" max="0.18"
               step="0.005"><output></output></div>
@@ -887,69 +891,69 @@
       </div>
 
       <div class="fx-fold" id="fx-overlay-fold">
-        <div class="fx-fold-head" onclick="document.getElementById('fx-overlay-fold').classList.toggle('open')">
+        <div class="fx-fold-head" data-on-click="document.getElementById('fx-overlay-fold').classList.toggle('open')">
           <span class="fx-fold-title"><strong data-i18n="overlay_effects">叠加效果</strong><small data-i18n="overlay_effects_sub">粒子 / 镜头 / 溢光</small></span><span
             class="arrow">▶</span>
         </div>
         <div class="fx-fold-body">
           <div class="fx-toggle-grid">
-            <div class="fx-toggle" id="t-float" onclick="toggleFx('floatLayer')"><span data-i18n="toggle_float_layer">浮空粒子层</span><span
+            <div class="fx-toggle" id="t-float" data-on-click="toggleFx('floatLayer')"><span data-i18n="toggle_float_layer">浮空粒子层</span><span
                 class="dot"></span></div>
-            <div class="fx-toggle" id="t-cinema" onclick="toggleFx('cinema')"><span data-i18n="toggle_cinema">电影镜头</span><span class="dot"></span>
+            <div class="fx-toggle" id="t-cinema" data-on-click="toggleFx('cinema')"><span data-i18n="toggle_cinema">电影镜头</span><span class="dot"></span>
             </div>
             <!-- 背景星河是预设自带的背景层，不是歌词开关，所以留在画面级的这一段里，不跟着下面的歌词组走。 -->
             <!-- The background star river is a preset-owned background layer, so it stays with the scene
                  level switches above instead of moving with the lyric group below. -->
-            <div class="fx-toggle" id="t-backgroundStarRiver" onclick="toggleFx('backgroundStarRiver')">
+            <div class="fx-toggle" id="t-backgroundStarRiver" data-on-click="toggleFx('backgroundStarRiver')">
               <span data-i18n="fx_bg_galaxy">背景星河</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-lyricGlow" onclick="toggleFx('lyricGlow')"><span data-i18n="toggle_lyric_glow">歌词溢光</span><span
+            <div class="fx-toggle" id="t-lyricGlow" data-on-click="toggleFx('lyricGlow')"><span data-i18n="toggle_lyric_glow">歌词溢光</span><span
                 class="dot"></span></div>
-            <div class="fx-toggle" id="t-lyricGlowBeat" onclick="toggleFx('lyricGlowBeat')"><span data-i18n="toggle_beat_glow">鼓点溢光</span><span
+            <div class="fx-toggle" id="t-lyricGlowBeat" data-on-click="toggleFx('lyricGlowBeat')"><span data-i18n="toggle_beat_glow">鼓点溢光</span><span
                 class="dot"></span></div>
-            <div class="fx-toggle" id="t-lyricGlowParticles" onclick="toggleFx('lyricGlowParticles')">
+            <div class="fx-toggle" id="t-lyricGlowParticles" data-on-click="toggleFx('lyricGlowParticles')">
               <span data-i18n="toggle_lyric_glow_particles">歌词光粒</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-lyricVerticalFloat" onclick="toggleFx('lyricVerticalFloat')">
+            <div class="fx-toggle" id="t-lyricVerticalFloat" data-on-click="toggleFx('lyricVerticalFloat')">
               <span data-i18n="fx_lyric_float">歌词上下浮动</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-lyricPauseHold" onclick="toggleFx('lyricPauseHold')">
+            <div class="fx-toggle" id="t-lyricPauseHold" data-on-click="toggleFx('lyricPauseHold')">
               <span data-i18n="fx_pause_keep_lyric">暂停保留歌词</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-lyricCameraLock" onclick="toggleFx('lyricCameraLock')"><span data-i18n="toggle_lyric_camera_lock">歌词镜头绑定</span><span
+            <div class="fx-toggle" id="t-lyricCameraLock" data-on-click="toggleFx('lyricCameraLock')"><span data-i18n="toggle_lyric_camera_lock">歌词镜头绑定</span><span
                 class="dot"></span></div>
-            <div class="fx-toggle" id="t-bloom" onclick="toggleFx('bloom')"><span data-i18n="toggle_bloom">粒子溢光</span><span class="dot"></span>
+            <div class="fx-toggle" id="t-bloom" data-on-click="toggleFx('bloom')"><span data-i18n="toggle_bloom">粒子溢光</span><span class="dot"></span>
             </div>
-            <div class="fx-toggle" id="t-edge" onclick="toggleFx('edge')"><span data-i18n="toggle_edge">轮廓高亮</span><span class="dot"></span>
+            <div class="fx-toggle" id="t-edge" data-on-click="toggleFx('edge')"><span data-i18n="toggle_edge">轮廓高亮</span><span class="dot"></span>
             </div>
-            <div class="fx-toggle" id="t-desktopLyrics" onclick="toggleFx('desktopLyrics')" title="全屏幕置顶歌词" data-i18n-title="fx_desktop_lyrics_topmost">
+            <div class="fx-toggle" id="t-desktopLyrics" data-on-click="toggleFx('desktopLyrics')" title="全屏幕置顶歌词" data-i18n-title="fx_desktop_lyrics_topmost">
               <span data-i18n="toggle_desktop_lyrics">桌面歌词</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-desktopLyricsClickThrough" onclick="toggleFx('desktopLyricsClickThrough')"
+            <div class="fx-toggle" id="t-desktopLyricsClickThrough" data-on-click="toggleFx('desktopLyricsClickThrough')"
               title="锁定后防误触；鼠标移到桌面歌词上按中键可锁定/解锁" data-i18n-title="fx_lock_title"><span data-i18n="toggle_desktop_lyrics_lock">桌面歌词锁定</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-desktopLyricsCinema" onclick="toggleFx('desktopLyricsCinema')"
+            <div class="fx-toggle" id="t-desktopLyricsCinema" data-on-click="toggleFx('desktopLyricsCinema')"
               title="桌面歌词绑定鼓点电影震动，基础漂浮始终保留" data-i18n-title="fx_vibration_title"><span data-i18n="toggle_desktop_lyrics_cinema">桌面歌词电影震动</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-desktopLyricsHighlight" onclick="toggleFx('desktopLyricsHighlight')"
+            <div class="fx-toggle" id="t-desktopLyricsHighlight" data-on-click="toggleFx('desktopLyricsHighlight')"
               title="桌面歌词按播放进度高亮" data-i18n-title="fx_desktop_lyrics_progress_highlight"><span data-i18n="toggle_desktop_lyrics_highlight">桌面歌词高亮跟随</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-wallpaperMode" onclick="toggleFx('wallpaperMode')"
+            <div class="fx-toggle" id="t-wallpaperMode" data-on-click="toggleFx('wallpaperMode')"
               title="把当前完整 Mineradio 放到 Windows 桌面；右上控制器可显示、隐藏桌面图标，也可退出桌面模式" data-i18n-title="fx_fullscreen_title">
               <span><span data-i18n="toggle_wallpaper">完整桌面模式</span><em class="fx-dev-badge" data-i18n="dev_in_progress">试验</em></span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-desktopWallpaperBackdrop" onclick="toggleFx('desktopWallpaperBackdrop')"
+            <div class="fx-toggle" id="t-desktopWallpaperBackdrop" data-on-click="toggleFx('desktopWallpaperBackdrop')"
               title="完整桌面模式下透出系统桌面壁纸；想让 WE 壁纸出现，请在 Wallpaper Engine 里把它设为桌面壁纸" data-i18n-title="fx_desktop_backdrop_title">
               <span data-i18n="fx_desktop_backdrop">桌面壁纸作背景</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-wallpaperEngineSilentWindows" onclick="toggleFx('wallpaperEngineSilentWindows')"
+            <div class="fx-toggle" id="t-wallpaperEngineSilentWindows" data-on-click="toggleFx('wallpaperEngineSilentWindows')"
               title="把 Wallpaper Engine 的运行窗口从任务栏和 Alt+Tab 里隐藏，播放壁纸时不再弹任务栏提醒；只影响本程序拉起的窗口" data-i18n-title="fx_we_silent_title">
               <span data-i18n="fx_we_silent">WE 窗口静默</span><span class="dot"></span></div>
             <div class="fx-toggle" id="t-wallpaperEngineMuted" role="switch" aria-checked="true"
-              onclick="toggleWallpaperEngineAudioMuted()"
+              data-on-click="toggleWallpaperEngineAudioMuted()"
               title="默认静音 Wallpaper Engine 壁纸的声音；关闭后只让当前壁纸出声，并记住这张壁纸的选择"
               data-i18n-title="fx_we_mute_audio_title">
               <span data-i18n="fx_we_mute_audio">静音壁纸</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-wallpaperEngineGlassSampler" onclick="toggleFx('wallpaperEngineGlassSampler')"
+            <div class="fx-toggle" id="t-wallpaperEngineGlassSampler" data-on-click="toggleFx('wallpaperEngineGlassSampler')"
               title="抓壁纸真实像素给控制栏玻璃做底。Windows 10 无法关闭系统捕获黄框，因此默认关闭；手动打开后功能可用，但黄框会保留" data-i18n-title="fx_we_glass_title">
               <span data-i18n="fx_we_glass">WE 玻璃采样</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-wallpaperEngineCaptureRender" onclick="toggleFx('wallpaperEngineCaptureRender')"
+            <div class="fx-toggle" id="t-wallpaperEngineCaptureRender" data-on-click="toggleFx('wallpaperEngineCaptureRender')"
               title="把壁纸窗口抓成视频流、画在自己的窗口里，绕开 Windows 跨窗口合成，拖动和动画更跟手；只对需要合成的壁纸（Scene / Web）生效，MR 自己播的视频壁纸不受影响。默认关闭" data-i18n-title="fx_we_capture_render_title">
               <span><span data-i18n="fx_we_capture_render">WE 捕获渲染</span><em class="fx-dev-badge" data-i18n="dev_in_progress">试验</em></span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-windowsGameMode" onclick="toggleWindowsGameMode()"
+            <div class="fx-toggle" id="t-windowsGameMode" data-on-click="toggleWindowsGameMode()"
               title="把 Mineradio 登记为 Windows 游戏，系统游戏模式会给它更好的电源计划与调度优先级（整活功能，只写 HKCU 不需要管理员；关闭时按备份原样还原）" data-i18n-title="fx_game_mode_title">
               <span><span data-i18n="fx_game_mode">Windows 游戏模式</span><em class="fx-dev-badge" data-i18n="dev_in_progress">试验</em></span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-cuefieldAutoMix" onclick="toggleCuefieldAutoMix()"
+            <div class="fx-toggle" id="t-cuefieldAutoMix" data-on-click="toggleCuefieldAutoMix()"
               title="按节拍分析当前队列的下一首并自动过渡；默认关闭，只在当前播放队列内生效" data-i18n-title="cue_automix_desc">
               <span>Cuefield AutoMix<em class="fx-dev-badge" data-i18n="dev_in_progress">试验</em></span><span class="dot"></span></div>
           </div>
@@ -981,7 +985,7 @@
       </div>
 
       <div class="fx-fold" id="fx-stage-fold">
-        <div class="fx-fold-head" onclick="document.getElementById('fx-stage-fold').classList.toggle('open')">
+        <div class="fx-fold-head" data-on-click="document.getElementById('fx-stage-fold').classList.toggle('open')">
           <span class="fx-fold-title"><strong data-i18n="section_3d_gesture">3D / 手势</strong><small data-i18n="shelf_camera_sub">歌单架 / 摄像头交互</small></span><span
             class="arrow">▶</span>
         </div>
@@ -1005,16 +1009,16 @@
           </div>
           <div class="fx-section-label" data-i18n="shelf_content">歌单架内容</div>
           <div class="fx-toggle-grid">
-            <div class="fx-toggle" id="t-shelfShowPodcasts" onclick="toggleFx('shelfShowPodcasts')"
+            <div class="fx-toggle" id="t-shelfShowPodcasts" data-on-click="toggleFx('shelfShowPodcasts')"
               title="关闭后 3D 歌单架不显示播客收藏" data-i18n-title="fx_hide_podcast_title"><span data-i18n="toggle_show_podcasts">显示播客歌单</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-shelfMergeCollections" onclick="toggleFx('shelfMergeCollections')"
+            <div class="fx-toggle" id="t-shelfMergeCollections" data-on-click="toggleFx('shelfMergeCollections')"
               title="开启后我的歌单与收藏歌单按一条线连续滚动" data-i18n-title="fx_continuous_title"><span data-i18n="toggle_merge_collections">合并收藏歌单</span><span class="dot"></span></div>
           </div>
           <div class="fx-section-label" data-i18n="shelf_appearance">歌单架外观</div>
           <div class="lyric-color-row">
             <input id="shelf-accent-picker" class="lyric-color-picker" type="color" value="#f4d28a" title="歌单架颜色" data-i18n-title="shelf_color">
             <div class="fx-color-row-label"><span data-i18n="shelf_color">歌单架颜色</span><small id="shelf-accent-value">#F4D28A</small></div>
-            <button class="fx-mini-btn ghost" type="button" onclick="resetShelfAccentColor()" data-i18n="btn_default">默认</button>
+            <button class="fx-mini-btn ghost" type="button" data-on-click="resetShelfAccentColor()" data-i18n="btn_default">默认</button>
           </div>
           <div class="fx-slider"><label data-i18n="shelf_size">歌单架大小</label><input id="fx-shelfsize" type="range" min="0.65" max="1.45"
               step="0.01"><output></output></div>
@@ -1085,18 +1089,18 @@
               <span class="gesture-live-mark">CAM</span>
             </div>
             <div class="fx-toggle-grid gesture-toggle-grid">
-              <div class="fx-toggle on" id="t-gesturePlayerActions" onclick="toggleGesturePlayerActions()">
+              <div class="fx-toggle on" id="t-gesturePlayerActions" data-on-click="toggleGesturePlayerActions()">
                 <span data-i18n="fx_player_actions">播放器动作</span><span class="dot"></span>
               </div>
-              <div class="fx-toggle on" id="t-gestureHandOverlay" onclick="toggleGestureHandOverlay()">
+              <div class="fx-toggle on" id="t-gestureHandOverlay" data-on-click="toggleGestureHandOverlay()">
                 <span data-i18n="fx_hand_trail">手部光迹</span><span class="dot"></span>
               </div>
             </div>
             <div class="gesture-settings-subtitle" data-i18n="fx_gesture_sensitivity">识别灵敏度</div>
             <div class="fx-seg gesture-sensitivity-seg" id="gesture-sensitivity-seg">
-              <button data-gesture-sensitivity="steady" onclick="setGestureSensitivity('steady')" data-i18n="fx_robust">稳健</button>
-              <button data-gesture-sensitivity="balanced" class="active" onclick="setGestureSensitivity('balanced')" data-i18n="fx_balanced">均衡</button>
-              <button data-gesture-sensitivity="quick" onclick="setGestureSensitivity('quick')" data-i18n="fx_sensitive">灵敏</button>
+              <button data-gesture-sensitivity="steady" data-on-click="setGestureSensitivity('steady')" data-i18n="fx_robust">稳健</button>
+              <button data-gesture-sensitivity="balanced" class="active" data-on-click="setGestureSensitivity('balanced')" data-i18n="fx_balanced">均衡</button>
+              <button data-gesture-sensitivity="quick" data-on-click="setGestureSensitivity('quick')" data-i18n="fx_sensitive">灵敏</button>
             </div>
             <div class="gesture-command-grid">
               <div><b>✌</b><span data-i18n="fx_hold">保持</span><strong data-i18n="fx_play_pause">播放 / 暂停</strong></div>
@@ -1111,7 +1115,7 @@
       </div>
 
       <div class="fx-advanced" id="fx-advanced">
-        <div class="fx-advanced-head" onclick="document.getElementById('fx-advanced').classList.toggle('open')">
+        <div class="fx-advanced-head" data-on-click="document.getElementById('fx-advanced').classList.toggle('open')">
           <span data-i18n="section_advanced">高级参数</span><span class="arrow">▶</span>
         </div>
         <div class="fx-advanced-body">
@@ -1128,9 +1132,9 @@
           </div>
           <div class="fx-section-label" data-i18n="fx_start_play">启动播放</div>
           <div class="fx-toggle-grid">
-            <div class="fx-toggle" id="t-startupAutoplay" onclick="toggleStartupAutoplay()" title="打开软件后从上次保存进度自动继续播放" data-i18n-title="fx_autoplay_title">
+            <div class="fx-toggle" id="t-startupAutoplay" data-on-click="toggleStartupAutoplay()" title="打开软件后从上次保存进度自动继续播放" data-i18n-title="fx_autoplay_title">
               <span data-i18n="fx_autoplay">启动自动播放</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-startupFastSkip" onclick="toggleStartupFastSkip()" title="打开软件后直接进入主页，不等待启动动画" data-i18n-title="fx_skip_splash_title">
+            <div class="fx-toggle" id="t-startupFastSkip" data-on-click="toggleStartupFastSkip()" title="打开软件后直接进入主页，不等待启动动画" data-i18n-title="fx_skip_splash_title">
               <span data-i18n="fx_fast_skip">秒启动跳过启动页</span><span class="dot"></span></div>
           </div>
           <div class="fx-seg" id="startup-resume-mode-seg" title="控制恢复上次播放时从哪里开始" data-i18n-title="fx_resume_pos_title">
@@ -1145,7 +1149,7 @@
                container. Options are filled at runtime from the provider registry. -->
           <div class="fx-select-row" id="preferred-source-row">
             <span class="fx-select-row-label" data-i18n="settings_preferred_source">默认源</span>
-            <select id="preferred-source-select" class="fx-select" onchange="setPreferredSourceProvider(this.value)"
+            <select id="preferred-source-select" class="fx-select" data-on-change="setPreferredSourceProvider(this.value)"
               title="播放时优先到指定平台找同名歌曲，找不到就继续按顺序试其它平台" data-i18n-title="settings_preferred_source_sub"></select>
           </div>
           <div class="fx-section-label">Spotify</div>
@@ -1154,16 +1158,16 @@
                · 后台开启 SP —— 通道不在时由 MR 在后台把客户端带调试端口拉起来
                旧的「播放 Spotify 源唤起客户端（深链接 window.open）」已删除。 -->
           <div class="fx-toggle-grid">
-            <div class="fx-toggle" id="t-spotifySwitchSource" onclick="toggleSpotifySwitchSource()" title="本机客户端接管不了这首（未安装、未登录、切不过去）时，自动换成其他平台的同首歌；关掉后只认官方客户端，播不了就停下" data-i18n-title="settings_spotify_switch_source_sub">
+            <div class="fx-toggle" id="t-spotifySwitchSource" data-on-click="toggleSpotifySwitchSource()" title="本机客户端接管不了这首（未安装、未登录、切不过去）时，自动换成其他平台的同首歌；关掉后只认官方客户端，播不了就停下" data-i18n-title="settings_spotify_switch_source_sub">
               <span data-i18n="settings_spotify_switch_source_title">SP 换源其他</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-spotifyRemoteLaunch" onclick="toggleSpotifyRemoteLaunch()" title="播放 Spotify 源的歌曲时，在后台用调试端口启动本机客户端并让它播放这一首；关掉后不会自行打开客户端" data-i18n-title="settings_spotify_launch_sub">
+            <div class="fx-toggle" id="t-spotifyRemoteLaunch" data-on-click="toggleSpotifyRemoteLaunch()" title="播放 Spotify 源的歌曲时，在后台用调试端口启动本机客户端并让它播放这一首；关掉后不会自行打开客户端" data-i18n-title="settings_spotify_launch_sub">
               <span data-i18n="settings_spotify_launch_title">后台开启 SP</span><span class="dot"></span></div>
           </div>
           <div class="fx-section-label" data-i18n="fx_output">输出接口</div>
           <div class="audio-output-section" id="audio-output-panel">
             <div class="quality-output-head"><span data-i18n="fx_output_device">播放输出设备</span><span class="quality-output-actions"><button class="quality-output-refresh" type="button"
-                onclick="refreshAudioOutputDevices(true)" data-i18n="btn_refresh">刷新</button><button class="quality-output-refresh" type="button"
-                onclick="openAudioOutputWorkflowPanel()" data-i18n="fx_panel">面板</button></span></div>
+                data-on-click="refreshAudioOutputDevices(true)" data-i18n="btn_refresh">刷新</button><button class="quality-output-refresh" type="button"
+                data-on-click="openAudioOutputWorkflowPanel()" data-i18n="fx_panel">面板</button></span></div>
             <div id="audio-output-list" class="audio-output-list"></div>
           </div>
           <div class="fx-section-label" data-i18n="section_quality">画质档位</div>
@@ -1185,32 +1189,32 @@
           </div>
           <div class="fx-section-label" data-i18n="fx_realtime_perf">实时视觉性能</div>
           <div class="fx-toggle-grid" id="visual-performance-toggle-grid">
-            <div class="fx-toggle" id="t-lyricLiveViewportFit" onclick="toggleFx('lyricLiveViewportFit')"
+            <div class="fx-toggle" id="t-lyricLiveViewportFit" data-on-click="toggleFx('lyricLiveViewportFit')"
               title="逐帧读取歌词在屏幕两侧的真实余量；关闭后停止相机投影计算" data-i18n-title="fx_lyric_bound_title"><span data-i18n="fx_lyric_bound">歌词实时边界</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-lyricContextHighQuality" onclick="toggleFx('lyricContextHighQuality')"
+            <div class="fx-toggle" id="t-lyricContextHighQuality" data-on-click="toggleFx('lyricContextHighQuality')"
               title="为可见上下句和翻译预热高清纹理；关闭后只保留当前原文和当前翻译高清" data-i18n-title="fx_hd_tex_title"><span data-i18n="fx_hd_tex">上下句高清纹理</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-lyricBackdropAdapt" onclick="toggleFx('lyricBackdropAdapt')"
+            <div class="fx-toggle" id="t-lyricBackdropAdapt" data-on-click="toggleFx('lyricBackdropAdapt')"
               title="让所有可见歌词根据亮背景实时增强可读性；关闭后保留基础文字层" data-i18n-title="fx_global_avoid_title"><span data-i18n="fx_global_avoid">全局歌词避光</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-coverBackdropAdapt" onclick="toggleFx('coverBackdropAdapt')"
+            <div class="fx-toggle" id="t-coverBackdropAdapt" data-on-click="toggleFx('coverBackdropAdapt')"
               title="在封面粒子着色器中启用亮底避光；关闭后跳过对应片元增强" data-i18n-title="fx_cover_avoid_title"><span data-i18n="fx_cover_avoid">封面粒子避光</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-beatAnalysis" onclick="toggleFx('beatAnalysis')"
+            <div class="fx-toggle" id="t-beatAnalysis" data-on-click="toggleFx('beatAnalysis')"
               title="播放时自动分析节拍生成谱面，供视觉与电影镜头跟随；关闭后不再自动分析，已经存在的谱面（含手动分析过的）仍然会用" data-i18n-title="fx_beat_analysis_title"><span data-i18n="toggle_beat_analysis">自动节奏分析</span><span class="dot"></span></div>
           </div>
           <div class="fx-toggle-grid">
-            <div class="fx-toggle" id="t-liveBackgroundKeep" onclick="toggleFx('liveBackgroundKeep')"
+            <div class="fx-toggle" id="t-liveBackgroundKeep" data-on-click="toggleFx('liveBackgroundKeep')"
               title="开启后后台或最小化时保持视觉渲染，不进入低占用暂停" data-i18n-title="fx_mem_title"><span data-i18n="toggle_live_bg_keep">直播后台保持</span><span class="dot"></span></div>
           </div>
           <div class="fx-section-label" data-i18n="fx_mem_reduct">内存压缩 / Mem Reduct</div>
           <div class="memory-status-chip" id="memory-status-chip" data-i18n="fx_mem_reading">系统内存读取中...</div>
           <div class="fx-sub memory-status-sub" id="memory-status-sub" data-i18n="fx_mem_note">后台先压缩播放器进程；系统级释放可清工作集、修改页、待机页</div>
           <div class="fx-toggle-grid">
-            <div class="fx-toggle" id="t-memoryAutoTrimApp" onclick="toggleFx('memoryAutoTrimApp')"
+            <div class="fx-toggle" id="t-memoryAutoTrimApp" data-on-click="toggleFx('memoryAutoTrimApp')"
               title="最小化、托盘后台或深度后台时压缩 Mineradio / Electron 工作集" data-i18n-title="fx_mem_auto_title"><span data-i18n="fx_mem_auto">自动压缩播放器</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-memoryAutoTrimOnBackground" onclick="toggleFx('memoryAutoTrimOnBackground')"
+            <div class="fx-toggle" id="t-memoryAutoTrimOnBackground" data-on-click="toggleFx('memoryAutoTrimOnBackground')"
               title="只在最小化、隐藏或不可见后台触发自动压缩，前台播放不打断" data-i18n-title="fx_mem_bg_title"><span data-i18n="fx_mem_bg">后台触发压缩</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-memoryAutoSystemTrim" onclick="toggleFx('memoryAutoSystemTrim')"
+            <div class="fx-toggle" id="t-memoryAutoSystemTrim" data-on-click="toggleFx('memoryAutoSystemTrim')"
               title="按阈值和间隔启用系统级 Mem Reduct；默认不自动弹管理员权限" data-i18n-title="fx_mem_sys_title"><span data-i18n="fx_mem_sys">系统级定时释放</span><span class="dot"></span></div>
-            <div class="fx-toggle" id="t-memorySystemAutoElevate" onclick="toggleFx('memorySystemAutoElevate')"
+            <div class="fx-toggle" id="t-memorySystemAutoElevate" data-on-click="toggleFx('memorySystemAutoElevate')"
               title="完整释放工作集/修改页/待机页可能需要 UAC；关闭时只尝试当前权限可完成的部分" data-i18n-title="fx_mem_admin_title"><span data-i18n="fx_mem_admin">需要时请求管理员</span><span class="dot"></span></div>
           </div>
           <div class="fx-seg memory-mask-seg" id="memory-mask-seg" title="Mem Reduct 系统释放范围" data-i18n-title="fx_mem_scope_title">
@@ -1224,18 +1228,18 @@
           <div class="fx-slider"><label data-i18n="fx_usage_threshold">占用阈值(%)</label><input id="fx-memory-threshold" type="range" min="50" max="98"
               step="1"><output></output></div>
           <div class="memory-action-row">
-            <button class="fx-mini-btn ghost" type="button" onclick="runAppMemoryTrim('manual')" data-i18n="fx_compress_player">压缩播放器</button>
-            <button class="fx-mini-btn ghost" type="button" onclick="runSystemMemoryPurge(false)" data-i18n="fx_system_release">系统释放</button>
-            <button class="fx-mini-btn ghost" type="button" onclick="runSystemMemoryPurge(true)" data-i18n="fx_elevated_release">提权释放</button>
+            <button class="fx-mini-btn ghost" type="button" data-on-click="runAppMemoryTrim('manual')" data-i18n="fx_compress_player">压缩播放器</button>
+            <button class="fx-mini-btn ghost" type="button" data-on-click="runSystemMemoryPurge(false)" data-i18n="fx_system_release">系统释放</button>
+            <button class="fx-mini-btn ghost" type="button" data-on-click="runSystemMemoryPurge(true)" data-i18n="fx_elevated_release">提权释放</button>
           </div>
           <div class="fx-section-label" data-i18n="server_local_cache">本地缓存</div>
           <div class="cache-storage-panel" id="cache-storage-panel">
             <div class="cache-storage-head"><span data-i18n="fx_unified_cache">统一缓存目录</span><span id="cache-storage-total" data-i18n="fx_reading">读取中...</span></div>
             <code class="cache-storage-path" id="cache-storage-root" data-i18n="fx_read_on_start">桌面版启动后读取</code>
             <div class="cache-storage-actions">
-              <button class="fx-mini-btn ghost" type="button" onclick="chooseMineradioCacheRoot()" data-i18n="fx_change_dir">更改目录</button>
-              <button class="fx-mini-btn ghost" type="button" onclick="refreshMineradioCacheSettings()" data-i18n="fx_refresh_usage">刷新占用</button>
-              <button class="fx-mini-btn ghost" type="button" id="cache-storage-restart" onclick="restartMineradioForCachePath()" hidden data-i18n="patch_restart_effective">重启生效</button>
+              <button class="fx-mini-btn ghost" type="button" data-on-click="chooseMineradioCacheRoot()" data-i18n="fx_change_dir">更改目录</button>
+              <button class="fx-mini-btn ghost" type="button" data-on-click="refreshMineradioCacheSettings()" data-i18n="fx_refresh_usage">刷新占用</button>
+              <button class="fx-mini-btn ghost" type="button" id="cache-storage-restart" data-on-click="restartMineradioForCachePath()" hidden data-i18n="patch_restart_effective">重启生效</button>
             </div>
             <div class="cache-storage-row"><span data-i18n="fx_lyric_cache">歌词 / 译文缓存</span><b id="cache-storage-lyrics-size">—</b></div>
             <code class="cache-storage-path small" id="cache-storage-lyrics-path">—</code>
@@ -1267,7 +1271,7 @@
       </div>
 
       <div class="fx-actions" id="fx-reset-actions">
-        <button class="fx-mini-btn" onclick="resetFx()" data-i18n="btn_reset_default">恢复默认</button>
+        <button class="fx-mini-btn" data-on-click="resetFx()" data-i18n="btn_reset_default">恢复默认</button>
       </div>
     </div>
 
@@ -1283,7 +1287,7 @@
             <div class="fx-sub" data-i18n="queue_sub">QUEUE</div>
           </div>
           <!-- 标题行右侧三个图标按钮：图钉（实心字形斜 45°）、均衡器、桌面悬浮窗。后两者由
-               21-eq-controls.js / 23-music-widget-sync.js 动态追加。三者统一用播放栏 .ctrl-btn
+               21-eq-controls.js 动态追加（悬浮窗入口由 ESM 的 features/playback/music-widget-sync.js 注入）。三者统一用播放栏 .ctrl-btn
                的外观（30×30、圆角 11、无边框透明底、同款 hover/active），且图标视觉尺寸对齐。
                随机入口已移除：随机是队列排序的子功能，走排序菜单里的「随机」。
                Three header icons: pin (solid tilted glyph), EQ and music widget (both injected by
@@ -1291,7 +1295,7 @@
                The standalone shuffle button is gone — randomising the queue is a sort mode. -->
           <div class="queue-head-act">
             <button id="playlist-pin-btn" class="ctrl-btn playlist-pin-btn"
-              onclick="togglePlaylistPanelPinned()" title="常开歌单" aria-label="常开歌单" data-i18n="btn_pin_queue" data-i18n-attr="aria-label" data-i18n-title="btn_pin_queue"><svg
+              data-on-click="togglePlaylistPanelPinned()" title="常开歌单" aria-label="常开歌单" data-i18n="btn_pin_queue" data-i18n-attr="aria-label" data-i18n-title="btn_pin_queue"><svg
                 viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
                 <!-- 图钉斜 45° 摆放（针指向左下），跟"按在板上"的图钉一致；竖直摆放时在这个
                      尺寸下只剩一个正立的 T，看不出是图钉。旋转中心取 12,12 —— 正好是原
@@ -1307,9 +1311,9 @@
           </div>
         </div>
         <div class="panel-tabs">
-          <button id="tab-queue" class="panel-tab active" onclick="switchPlaylistTab('queue')" data-i18n="tab_queue">当前队列</button>
-          <button id="tab-pl" class="panel-tab" onclick="switchPlaylistTab('playlists')" data-i18n="tab_playlists" data-i18n-title="fx_mixable_all">我的歌单</button>
-          <button id="tab-podcast" class="panel-tab" onclick="switchPlaylistTab('podcasts')" data-i18n="tab_podcasts" data-i18n-title="podcast_hint">我的播客</button>
+          <button id="tab-queue" class="panel-tab active" data-on-click="switchPlaylistTab('queue')" data-i18n="tab_queue">当前队列</button>
+          <button id="tab-pl" class="panel-tab" data-on-click="switchPlaylistTab('playlists')" data-i18n="tab_playlists" data-i18n-title="fx_mixable_all">我的歌单</button>
+          <button id="tab-podcast" class="panel-tab" data-on-click="switchPlaylistTab('podcasts')" data-i18n="tab_podcasts" data-i18n-title="podcast_hint">我的播客</button>
         </div>
       </div>
       <!-- 三个页签的工具条统一放在滚动区外面：列表只负责滚行，行到顶会被滚动框的直边裁断。
@@ -1324,10 +1328,10 @@
              模式切换交给底栏播放模式按钮；点击排序不会触发重排。 -->
         <div id="queue-toolbar" class="queue-toolbar">
           <div class="queue-actions">
-            <button type="button" class="queue-action-btn" onclick="clearQueue()" data-i18n="btn_clear_queue">清空</button>
-            <button type="button" id="queue-multiselect-btn" class="queue-action-btn" onclick="playlistMultiToggle('queue')" data-i18n="ms_select">多选</button>
+            <button type="button" class="queue-action-btn" data-on-click="clearQueue()" data-i18n="btn_clear_queue">清空</button>
+            <button type="button" id="queue-multiselect-btn" class="queue-action-btn" data-on-click="playlistMultiToggle('queue')" data-i18n="ms_select">多选</button>
           </div>
-          <button type="button" id="queue-sort-btn" class="queue-sort-btn" onclick="toggleQueueSortMenu(event)"
+          <button type="button" id="queue-sort-btn" class="queue-sort-btn" data-on-click="toggleQueueSortMenu(event)"
             aria-haspopup="listbox" aria-expanded="false" aria-controls="queue-sort-menu"
             title="排序" data-i18n-title="queue_sort_label">
             <span id="queue-sort-btn-label" class="queue-sort-btn-label" data-i18n="queue_sort_default">默认</span>
@@ -1347,40 +1351,40 @@
              播客搜播客名。统一排在「动作行 → 小结」之后、紧贴列表。 -->
         <div id="queue-search" class="panel-search">
           <input id="queue-search-input" type="search" autocomplete="off" spellcheck="false"
-            data-queue-search="1" oninput="setQueueSearch(this.value, this)"
+            data-queue-search="1" data-on-input="setQueueSearch(this.value, this)"
             placeholder="搜索队列" data-i18n-placeholder="pl_search_queue"
             aria-label="搜索队列" data-i18n="pl_search_queue" data-i18n-attr="aria-label">
-          <button class="panel-search-clear" type="button" onclick="setQueueSearch('')"
+          <button class="panel-search-clear" type="button" data-on-click="setQueueSearch('')"
             title="清除" aria-label="清除" data-i18n-title="btn_clear" data-i18n="btn_clear" data-i18n-attr="aria-label">×</button>
         </div>
         <!-- 我的歌单：动作行在搜索上方；历史入口由脚本追加到本行右侧。 -->
         <div id="pl-toolbar" class="queue-toolbar" style="display:none">
           <div class="queue-actions">
-            <button type="button" class="queue-action-btn" onclick="importPlaylistFromFile()" data-i18n="pl_import_file">导入</button>
-            <button type="button" class="queue-action-btn" onclick="promptCreateBuiltInPlaylist()" data-i18n="fx_new_builtin">+ 新建内置</button>
-            <button type="button" class="queue-action-btn" onclick="refreshUserPlaylists(true)" data-i18n="btn_refresh">刷新</button>
+            <button type="button" class="queue-action-btn" data-on-click="importPlaylistFromFile()" data-i18n="pl_import_file">导入</button>
+            <button type="button" class="queue-action-btn" data-on-click="promptCreateBuiltInPlaylist()" data-i18n="fx_new_builtin">+ 新建内置</button>
+            <button type="button" class="queue-action-btn" data-on-click="refreshUserPlaylists(true)" data-i18n="btn_refresh">刷新</button>
           </div>
         </div>
         <div id="pl-search" class="panel-search" style="display:none">
           <input id="pl-search-input" type="search" autocomplete="off" spellcheck="false"
-            oninput="setPlaylistSearch(this.value, this)"
+            data-on-input="setPlaylistSearch(this.value, this)"
             placeholder="搜索歌单" data-i18n-placeholder="pl_search_playlists"
             aria-label="搜索歌单" data-i18n="pl_search_playlists" data-i18n-attr="aria-label">
-          <button class="panel-search-clear" type="button" onclick="setPlaylistSearch('')"
+          <button class="panel-search-clear" type="button" data-on-click="setPlaylistSearch('')"
             title="清除" aria-label="清除" data-i18n-title="btn_clear" data-i18n="btn_clear" data-i18n-attr="aria-label">×</button>
         </div>
         <!-- 我的播客：刷新动作行 + 搜索框，结构、显隐方式与歌单页签一致。 -->
         <div id="podcast-toolbar" class="queue-toolbar" style="display:none">
           <div class="queue-actions">
-            <button type="button" class="queue-action-btn" onclick="refreshUserPlaylists(true)" data-i18n="btn_refresh">刷新</button>
+            <button type="button" class="queue-action-btn" data-on-click="refreshUserPlaylists(true)" data-i18n="btn_refresh">刷新</button>
           </div>
         </div>
         <div id="podcast-search" class="panel-search" style="display:none">
           <input id="podcast-search-input" type="search" autocomplete="off" spellcheck="false"
-            data-podcast-search="1" oninput="setPodcastSearch(this.value, this)"
+            data-podcast-search="1" data-on-input="setPodcastSearch(this.value, this)"
             placeholder="搜索播客" data-i18n-placeholder="pl_search_podcasts"
             aria-label="搜索播客" data-i18n="pl_search_podcasts" data-i18n-attr="aria-label">
-          <button class="panel-search-clear" type="button" onclick="setPodcastSearch('')"
+          <button class="panel-search-clear" type="button" data-on-click="setPodcastSearch('')"
             title="清除" aria-label="清除" data-i18n-title="btn_clear" data-i18n="btn_clear" data-i18n-attr="aria-label">×</button>
         </div>
       </div>
@@ -1404,10 +1408,10 @@
         <div id="podcast-list"></div>
       </div>
       <div id="playlist-multiselect-bar" class="multiselect-bar">
-        <button id="ms-select-all" type="button" class="ms-btn" onclick="playlistMultiToggleAll()"></button>
+        <button id="ms-select-all" type="button" class="ms-btn" data-on-click="playlistMultiToggleAll()"></button>
         <span id="ms-count" class="ms-count"></span>
-        <button id="ms-add" type="button" class="ms-btn primary" onclick="playlistMultiOpenPicker()"></button>
-        <button id="ms-done" type="button" class="ms-btn ghost" onclick="playlistMultiExit()"></button>
+        <button id="ms-add" type="button" class="ms-btn primary" data-on-click="playlistMultiOpenPicker()"></button>
+        <button id="ms-done" type="button" class="ms-btn ghost" data-on-click="playlistMultiExit()"></button>
       </div>
       </div>
     </div>
@@ -1420,8 +1424,8 @@
         <line x1="12" y1="16" x2="12.01" y2="16" />
       </svg>
       <span id="trial-text" data-i18n="trial_only">仅播放试听片段</span>
-      <span id="trial-login-btn" class="login-link" onclick="showLoginModal()" data-i18n="btn_scan_login">扫码登录</span>
-      <span class="close" onclick="document.getElementById('trial-banner').classList.remove('show')">×</span>
+      <span id="trial-login-btn" class="login-link" data-on-click="showLoginModal()" data-i18n="btn_scan_login">扫码登录</span>
+      <span class="close" data-on-click="document.getElementById('trial-banner').classList.remove('show')">×</span>
     </div>
 
     <!-- AI 深度加载角标 -->
@@ -1448,11 +1452,11 @@
 
     <!-- 左下小封面 -->
     <div id="thumb-wrap">
-      <img id="thumb-cover" src="" alt="" role="button" tabindex="0" onclick="openTrackDetailModal('album')"
-        onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTrackDetailModal('album')}" title="专辑详情" data-i18n-title="dt_album_title">
+      <img id="thumb-cover" src="" alt="" role="button" tabindex="0" data-on-click="openTrackDetailModal('album')"
+        data-on-keydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTrackDetailModal('album')}" title="专辑详情" data-i18n-title="dt_album_title">
       <div id="thumb-info">
-        <div id="thumb-title" onclick="openTrackDetailModal('song')" title="歌曲详情" data-i18n-title="sd_song_details"></div>
-        <div id="thumb-artist" onclick="openTrackDetailModal('artist')" title="歌手详情" data-i18n-title="dt_artist_title"></div>
+        <div id="thumb-title" data-on-click="openTrackDetailModal('song')" title="歌曲详情" data-i18n-title="sd_song_details"></div>
+        <div id="thumb-artist" data-on-click="openTrackDetailModal('artist')" title="歌手详情" data-i18n-title="dt_artist_title"></div>
       </div>
     </div>
 
@@ -1550,18 +1554,18 @@
     </svg>
     <button id="bottom-handle" type="button" aria-label="展开播放器控制台" title="播放器控制台" data-i18n="expand_console" data-i18n-attr="aria-label" data-i18n-title="dt_console_title"><span></span></button>
     <div id="bottom-bar">
-      <div id="mini-queue-popover" class="mini-queue-popover" onclick="event.stopPropagation()">
+      <div id="mini-queue-popover" class="mini-queue-popover" data-on-click="event.stopPropagation()">
         <div class="mini-queue-head">
           <div>
             <div class="mini-queue-title" data-i18n="tab_queue">当前队列</div>
             <div id="mini-queue-count" class="mini-queue-count" data-i18n="home_0_tracks">0 首</div>
           </div>
-          <button class="fx-mini-btn ghost" onclick="closeMiniQueue()" title="关闭"
+          <button class="fx-mini-btn ghost" data-on-click="closeMiniQueue()" title="关闭"
             style="height:26px;padding:0 9px;font-size:13px" data-i18n-title="btn_close">×</button>
         </div>
         <div class="mini-queue-search">
           <input id="mini-queue-search-input" type="search" autocomplete="off" spellcheck="false"
-            data-queue-search="1" oninput="setQueueSearch(this.value, this)"
+            data-queue-search="1" data-on-input="setQueueSearch(this.value, this)"
             placeholder="搜索队列" data-i18n-placeholder="pl_search_queue"
             aria-label="搜索队列" data-i18n="pl_search_queue" data-i18n-attr="aria-label">
         </div>
@@ -1575,56 +1579,56 @@
         <div class="control-cluster actions">
           <div class="control-track">
             <div id="control-cover" class="control-cover cover-empty" role="button" tabindex="0" title="专辑详情"
-              aria-label="专辑详情" onclick="openTrackDetailModal('album')"
-              onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTrackDetailModal('album')}" data-i18n="dt_album_title" data-i18n-attr="aria-label" data-i18n-title="dt_album_title"></div>
+              aria-label="专辑详情" data-on-click="openTrackDetailModal('album')"
+              data-on-keydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openTrackDetailModal('album')}" data-i18n="dt_album_title" data-i18n-attr="aria-label" data-i18n-title="dt_album_title"></div>
             <div class="control-meta">
-              <div id="control-title" class="control-title" onclick="openTrackDetailModal('song')" title="歌曲详情" data-i18n-title="sd_song_details">
+              <div id="control-title" class="control-title" data-on-click="openTrackDetailModal('song')" title="歌曲详情" data-i18n-title="sd_song_details">
                 <span id="control-title-text" class="control-title-text"></span>
                 <span id="control-title-badges" class="control-title-badges"></span>
                 <div id="quality-control" class="quality-control control-quality-chip">
-                  <button id="quality-btn" class="ctrl-btn quality-pill" onclick="toggleQualityPanel(event)" title="Quality"><span
+                  <button id="quality-btn" class="ctrl-btn quality-pill" data-on-click="toggleQualityPanel(event)" title="Quality"><span
                       id="quality-btn-label">SQ</span></button>
-                  <div class="quality-popover" onclick="event.stopPropagation()">
+                  <div class="quality-popover" data-on-click="event.stopPropagation()">
                     <div id="quality-option-list" class="quality-option-list"></div>
                   </div>
                 </div>
               </div>
-              <div id="control-artist" class="control-artist" onclick="openTrackDetailModal('artist')" title="歌手详情" data-i18n-title="dt_artist_title">
+              <div id="control-artist" class="control-artist" data-on-click="openTrackDetailModal('artist')" title="歌手详情" data-i18n-title="dt_artist_title">
               </div>
             </div>
           </div>
-          <button id="heart-btn" class="ctrl-btn" onclick="toggleLikeCurrent()" title="红心喜欢" data-i18n-title="dt_like_title"><svg class="heart-svg"
+          <button id="heart-btn" class="ctrl-btn" data-on-click="toggleLikeCurrent()" title="红心喜欢" data-i18n-title="dt_like_title"><svg class="heart-svg"
               viewBox="0 0 24 24" aria-hidden="true">
               <path
                 d="M12 21.45c-.32 0-.62-.12-.86-.34l-1.23-1.12C5.54 16.03 2.25 13.05 2.25 8.9 2.25 5.48 4.88 2.9 8.28 2.9c1.7 0 3.35.72 4.52 1.96C13.97 3.62 15.62 2.9 17.32 2.9c3.4 0 6.03 2.58 6.03 6 0 4.15-3.29 7.13-7.66 11.09l-1.23 1.12c-.24.22-.54.34-.86.34z" />
             </svg></button>
-          <button id="collect-btn" class="ctrl-btn" onclick="openCollectModalForCurrent()" title="收藏到歌单" data-i18n-title="collect_to_playlist"><svg width="18"
+          <button id="collect-btn" class="ctrl-btn" data-on-click="openCollectModalForCurrent()" title="收藏到歌单" data-i18n-title="collect_to_playlist"><svg width="18"
               height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path d="M12 5v14" />
               <path d="M5 12h14" />
             </svg></button>
         </div>
         <div class="control-cluster transport">
-          <button id="play-mode-btn" class="ctrl-btn" onclick="cyclePlayMode()" title="播放顺序" data-i18n-title="dt_order_title"><svg id="play-mode-icon"
+          <button id="play-mode-btn" class="ctrl-btn" data-on-click="cyclePlayMode()" title="播放顺序" data-i18n-title="dt_order_title"><svg id="play-mode-icon"
               width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path d="M17 2l4 4-4 4" />
               <path d="M3 11V9a4 4 0 0 1 4-4h14" />
               <path d="M7 22l-4-4 4-4" />
               <path d="M21 13v2a4 4 0 0 1-4 4H3" />
             </svg></button>
-          <button id="prev-btn" class="ctrl-btn" onclick="prevTrack(true)" title="上一首" data-i18n-title="hotkey_prev_track"><svg width="18" height="18"
+          <button id="prev-btn" class="ctrl-btn" data-on-click="prevTrack(true)" title="上一首" data-i18n-title="hotkey_prev_track"><svg width="18" height="18"
               fill="currentColor" viewBox="0 0 24 24">
               <path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" />
             </svg></button>
-          <button id="play-btn" class="ctrl-btn" onclick="togglePlay()" title="播放/暂停" data-i18n-title="dt_play_title"><svg id="play-icon" width="20"
+          <button id="play-btn" class="ctrl-btn" data-on-click="togglePlay()" title="播放/暂停" data-i18n-title="dt_play_title"><svg id="play-icon" width="20"
               height="20" fill="currentColor" viewBox="0 0 24 24">
               <path d="M8 5v14l11-7z" />
             </svg></button>
-          <button id="next-btn" class="ctrl-btn" onclick="nextTrack(true)" title="下一首" data-i18n-title="hotkey_next_track"><svg width="18" height="18"
+          <button id="next-btn" class="ctrl-btn" data-on-click="nextTrack(true)" title="下一首" data-i18n-title="hotkey_next_track"><svg width="18" height="18"
               fill="currentColor" viewBox="0 0 24 24">
               <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
             </svg></button>
-          <button id="mini-queue-btn" class="ctrl-btn" onclick="toggleMiniQueue(event)" title="当前队列" data-i18n-title="tab_queue"><svg width="19"
+          <button id="mini-queue-btn" class="ctrl-btn" data-on-click="toggleMiniQueue(event)" title="当前队列" data-i18n-title="tab_queue"><svg width="19"
               height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path d="M8 6h13" />
               <path d="M8 12h13" />
@@ -1636,9 +1640,9 @@
         </div>
         <div class="control-cluster modes">
           <div id="lyric-timing-control" class="lyric-timing-control">
-            <button id="lyrics-toggle-btn" class="ctrl-btn lyrics-toggle-btn" onclick="toggleLyricsPanel()" title="歌词" data-i18n-title="dt_lyric_title"><span
+            <button id="lyrics-toggle-btn" class="ctrl-btn lyrics-toggle-btn" data-on-click="toggleLyricsPanel()" title="歌词" data-i18n-title="dt_lyric_title"><span
                 class="lyrics-word-icon" data-i18n="dt_lyric">词</span></button>
-            <div id="lyric-timing-popover" class="lyric-timing-popover" onclick="event.stopPropagation()">
+            <div id="lyric-timing-popover" class="lyric-timing-popover" data-on-click="event.stopPropagation()">
               <div class="lyric-timing-head">
                 <span data-i18n="dt_lyric_cal">歌词校准</span>
                 <strong id="lyric-timing-value">0.0s</strong>
@@ -1652,13 +1656,13 @@
             </div>
           </div>
           <div id="volume-control" class="volume-control">
-            <button id="volume-btn" class="ctrl-btn" onclick="toggleVolumePanel(event)" title="音量 / 静音" data-i18n-title="dt_volume_title"><svg
+            <button id="volume-btn" class="ctrl-btn" data-on-click="toggleVolumePanel(event)" title="音量 / 静音" data-i18n-title="dt_volume_title"><svg
                 id="volume-icon" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
                 viewBox="0 0 24 24">
                 <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
                 <path d="M15 9.5a4 4 0 0 1 0 5" />
               </svg></button>
-            <div class="volume-popover" onclick="event.stopPropagation()">
+            <div class="volume-popover" data-on-click="event.stopPropagation()">
               <div class="volume-main-row">
                 <input id="volume-slider" type="range" min="0" max="1" step="0.01" value="1" aria-label="音量" data-i18n="fx_volume" data-i18n-attr="aria-label">
                 <span id="volume-value">100%</span>
@@ -1675,13 +1679,13 @@
               </div>
             </div>
           </div>
-          <button id="controls-hide-btn" class="ctrl-btn active" onclick="toggleControlsAutoHide()" title="控制条自动隐藏" data-i18n-title="dt_autohide_title"><svg
+          <button id="controls-hide-btn" class="ctrl-btn active" data-on-click="toggleControlsAutoHide()" title="控制条自动隐藏" data-i18n-title="dt_autohide_title"><svg
               width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path d="M5 8h14" />
               <path d="M8 12h8" />
               <path d="M10 16h4" />
             </svg></button>
-          <button id="immersive-btn" class="ctrl-btn" onclick="toggleImmersiveMode()" title="全沉浸式" aria-label="全沉浸式"
+          <button id="immersive-btn" class="ctrl-btn" data-on-click="toggleImmersiveMode()" title="全沉浸式" aria-label="全沉浸式"
             aria-pressed="false" data-i18n="dt_immersive_title" data-i18n-attr="aria-label" data-i18n-title="dt_immersive_title"><svg width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9"
               viewBox="0 0 24 24">
               <path d="M4 9V5a1 1 0 0 1 1-1h4" />
@@ -1690,7 +1694,7 @@
               <path d="M9 20H5a1 1 0 0 1-1-1v-4" />
               <circle cx="12" cy="12" r="2.2" />
             </svg></button>
-          <button class="ctrl-btn fullscreen-toggle-btn" onclick="toggleFullscreen()" title="全屏 (F)" data-i18n-title="dt_fullscreen_title"><svg width="18"
+          <button class="ctrl-btn fullscreen-toggle-btn" data-on-click="toggleFullscreen()" title="全屏 (F)" data-i18n-title="dt_fullscreen_title"><svg width="18"
               height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path d="M3 7V3h4" />
               <path d="M21 7V3h-4" />
@@ -1728,17 +1732,17 @@
     <canvas id="login-guide-canvas" aria-hidden="true"></canvas>
 
     <!-- 登录模态 -->
-    <div id="login-modal" class="modal-mask">
-      <div class="modal dual-login-modal">
+    <div id="login-modal" class="modal-mask" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
+      <div class="modal dual-login-modal" tabindex="-1">
         <div class="login-panel-head">
           <div><b data-i18n="lg_login">登录接入</b><small data-i18n="lg_drag_port">拖接口端口到 MR</small></div>
           <button id="login-reset-all-btn" class="login-reset-all-btn" type="button"
-            onclick="logoutAllAccountsAndResetEasterEgg()" title="清除所有平台登录并重新锁定彩蛋" data-i18n="logout_sign_out" data-i18n-title="lg_clear_title">退出登录</button>
-          <button class="login-panel-close" type="button" onclick="closeLoginModal()">×</button>
+            data-on-click="logoutAllAccountsAndResetEasterEgg()" title="清除所有平台登录并重新锁定彩蛋" data-i18n="logout_sign_out" data-i18n-title="lg_clear_title">退出登录</button>
+          <button class="login-panel-close" type="button" data-on-click="closeLoginModal()">×</button>
         </div>
         <section id="login-easter-egg-gate" class="login-easter-egg-gate" aria-hidden="true">
           <button id="login-easter-eye-trigger" class="login-easter-eye-trigger" type="button"
-            onclick="handleLoginEasterEggTap()" data-i18n="egg_eye_tap_label" data-i18n-attr="aria-label">
+            data-on-click="handleLoginEasterEggTap()" data-i18n="egg_eye_tap_label" data-i18n-attr="aria-label">
             <span class="login-easter-eyes" aria-hidden="true">
               <i class="login-easter-eye login-easter-eye-big"></i>
               <i class="login-easter-eye login-easter-eye-small"></i>
@@ -1752,7 +1756,7 @@
                  chevron on purpose — it promises a list to choose from, and there is nothing to choose. -->
             <h1 data-i18n="egg_wish_title">心愿是</h1>
             <button id="login-easter-egg-choice" class="login-easter-select" type="button"
-              onclick="submitLoginEasterEggWish()" data-i18n="egg_wish_world_peace" data-i18n-attr="aria-label">
+              data-on-click="submitLoginEasterEggWish()" data-i18n="egg_wish_world_peace" data-i18n-attr="aria-label">
               <span class="login-easter-select-value" data-i18n="egg_wish_world_peace">世界和平</span>
             </button>
             <div id="login-easter-status" class="login-easter-status" aria-live="polite"></div>
@@ -1762,16 +1766,16 @@
           <svg id="login-workflow-svg" class="workflow-link-layer login-link-layer" aria-hidden="true"></svg>
           <div class="login-platform-tabs login-node-providers" id="login-platform-tabs">
             <button id="login-provider-netease" class="netease active workflow-node" type="button" data-login-provider="netease"
-              onclick="selectLoginProviderNode('netease')"><span class="provider-logo">NE</span><b data-i18n="login_netease">网易云</b><small data-i18n="lg_official_scan_cookie">官方扫码 / Cookie</small><span class="flow-port out" data-login-provider-output="netease" title="拖到 MR 接入口" data-i18n-title="lg_drag_to_mr_title"></span></button>
-            <button id="login-provider-qq" class="qq workflow-node" type="button" data-login-provider="qq" onclick="selectLoginProviderNode('qq')"><span
+              data-on-click="selectLoginProviderNode('netease')"><span class="provider-logo">NE</span><b data-i18n="login_netease">网易云</b><small data-i18n="lg_official_scan_cookie">官方扫码 / Cookie</small><span class="flow-port out" data-login-provider-output="netease" title="拖到 MR 接入口" data-i18n-title="lg_drag_to_mr_title"></span></button>
+            <button id="login-provider-qq" class="qq workflow-node" type="button" data-login-provider="qq" data-on-click="selectLoginProviderNode('qq')"><span
                 class="provider-logo">QQ</span><b data-i18n="login_qq">QQ 音乐</b><small data-i18n="lg_official_scan_cookie">官方扫码 / Cookie</small><span class="flow-port out" data-login-provider-output="qq" title="拖到 MR 接入口" data-i18n-title="lg_drag_to_mr_title"></span></button>
-            <button id="login-provider-kugou" class="kugou workflow-node" type="button" data-login-provider="kugou" onclick="selectLoginProviderNode('kugou')"><span
+            <button id="login-provider-kugou" class="kugou workflow-node" type="button" data-login-provider="kugou" data-on-click="selectLoginProviderNode('kugou')"><span
                 class="provider-logo">KG</span><b data-i18n="provider_kugou">酷狗音乐</b><small data-i18n="lg_official_cookie">官方窗口 / Cookie</small><span class="flow-port out" data-login-provider-output="kugou" title="拖到 MR 接入口" data-i18n-title="lg_drag_to_mr_title"></span></button>
-            <button id="login-provider-qishui" class="qishui workflow-node" type="button" data-login-provider="qishui" onclick="selectLoginProviderNode('qishui')"><span
+            <button id="login-provider-qishui" class="qishui workflow-node" type="button" data-login-provider="qishui" data-on-click="selectLoginProviderNode('qishui')"><span
                 class="provider-logo">QS</span><b data-i18n="provider_qishui">汽水音乐</b><small data-i18n="lg_official_douyin">官方扫码 / 汽水音乐确认</small><span class="flow-port out" data-login-provider-output="qishui" title="拖到 MR 接入口" data-i18n-title="lg_drag_to_mr_title"></span></button>
-            <button id="login-provider-spotify" class="spotify workflow-node" type="button" data-login-provider="spotify" onclick="selectLoginProviderNode('spotify')"><span
+            <button id="login-provider-spotify" class="spotify workflow-node" type="button" data-login-provider="spotify" data-on-click="selectLoginProviderNode('spotify')"><span
                 class="provider-logo">SP</span><b data-i18n="login_spotify">Spotify</b><small data-i18n="login_popup_spotify_window">OAuth</small><span class="flow-port out" data-login-provider-output="spotify" title="拖到 MR 接入口" data-i18n-title="lg_drag_to_mr_title"></span></button>
-            <button id="login-provider-applemusic" class="applemusic workflow-node" type="button" data-login-provider="applemusic" onclick="selectLoginProviderNode('applemusic')"><span
+            <button id="login-provider-applemusic" class="applemusic workflow-node" type="button" data-login-provider="applemusic" data-on-click="selectLoginProviderNode('applemusic')"><span
                 class="provider-logo">AM</span><b title="Apple Music">Apple Music</b><small data-i18n="lg_official_window">官方窗口</small><span class="flow-port out" data-login-provider-output="applemusic" title="拖到 MR 接入口" data-i18n-title="lg_drag_to_mr_title"></span></button>
           </div>
           <div class="login-node-hub workflow-node" data-login-node="mr">
@@ -1780,9 +1784,9 @@
             <div class="login-node-copy"><b>MR</b><small data-i18n="lg_waiting">等待接入</small></div>
             <div class="login-mode-nodes">
               <button id="login-mode-official" class="login-mode-node active workflow-node" type="button" data-login-mode="official"
-                onclick="selectLoginMode('official')"><span class="provider-logo">QR</span><b data-i18n="lg_scan">扫码</b><small data-i18n="lg_official_window">官方窗口</small></button>
+                data-on-click="selectLoginMode('official')"><span class="provider-logo">QR</span><b data-i18n="lg_scan">扫码</b><small data-i18n="lg_official_window">官方窗口</small></button>
               <button id="login-mode-cookie" class="login-mode-node workflow-node" type="button" data-login-mode="cookie"
-                onclick="selectLoginMode('cookie')"><span class="provider-logo">CK</span><b>Cookie</b><small data-i18n="lg_save_session">保存会话</small></button>
+                data-on-click="selectLoginMode('cookie')"><span class="provider-logo">CK</span><b>Cookie</b><small data-i18n="lg_save_session">保存会话</small></button>
             </div>
           </div>
         </div>
@@ -1802,14 +1806,14 @@
             <div class="apple-music-progress-foot">
               <span id="apple-music-progress-note" data-i18n="login_am_setup_waiting">等待 Apple Music 组件…</span>
               <button id="apple-music-progress-recheck" class="apple-music-recheck" type="button"
-                onclick="recheckAppleMusicSetup()" data-i18n="login_am_recheck">重新检测</button>
+                data-on-click="recheckAppleMusicSetup()" data-i18n="login_am_recheck">重新检测</button>
             </div>
           </div>
           <div class="login-auth-body">
             <div id="qr-shell" class="qr-shell">
               <img id="qr-img" src="" alt="">
               <button id="qq-web-login-card" class="qq-login-mark" type="button"
-                onclick="openProviderWebLogin()"><b>QQ</b><span data-i18n="login_open_qq_window">打开官方扫码窗口</span></button>
+                data-on-click="openProviderWebLogin()"><b>QQ</b><span data-i18n="login_open_qq_window">打开官方扫码窗口</span></button>
             </div>
             <div id="qq-cookie-panel" class="qq-cookie-panel">
               <textarea id="qq-cookie-input" class="qq-cookie-input" spellcheck="false" autocomplete="off"
@@ -1817,7 +1821,7 @@
               <div class="qq-cookie-actions">
                 <div class="qq-cookie-note" data-i18n="login_cookie_hint">从 y.qq.com 的登录会话导入。</div>
                 <button id="qq-cookie-save-btn" class="modal-btn primary" type="button"
-                  onclick="submitQQCookieLogin()" data-i18n="btn_save">保存</button>
+                  data-on-click="submitQQCookieLogin()" data-i18n="btn_save">保存</button>
               </div>
             </div>
           </div>
@@ -1847,16 +1851,16 @@
                   <p data-i18n="login_spotify_setup_step1_desc">在 Spotify 开发者后台创建应用后，把 Client ID 粘贴到下方并保存。</p>
                   <div class="spotify-setup-redirect-row">
                     <span data-i18n="login_spotify_setup_redirect_label">回调地址</span>
-                    <button type="button" class="spotify-guide-link" onclick="copySpotifyRedirectUri()"
+                    <button type="button" class="spotify-guide-link" data-on-click="copySpotifyRedirectUri()"
                       data-i18n="login_spotify_copy_callback">复制</button>
                     <code id="spotify-setup-redirect-hint">http://127.0.0.1:5588/login</code>
                   </div>
                   <label for="spotify-setup-client-id" data-i18n="login_spotify_setup_client_id_label">Client ID</label>
                   <input id="spotify-setup-client-id" type="text" spellcheck="false" autocomplete="off">
                   <div class="spotify-setup-card-actions">
-                    <button type="button" onclick="openSpotifyDeveloperDashboard()"
+                    <button type="button" data-on-click="openSpotifyDeveloperDashboard()"
                       data-i18n="login_spotify_open_dashboard">打开开发者后台</button>
-                    <button id="spotify-setup-save-client" class="primary" type="button" onclick="saveSpotifySetupClientId()"
+                    <button id="spotify-setup-save-client" class="primary" type="button" data-on-click="saveSpotifySetupClientId()"
                       data-i18n="login_spotify_setup_save">保存 Client ID</button>
                   </div>
                 </div>
@@ -1869,7 +1873,7 @@
                   <p data-i18n="login_spotify_setup_step2_desc">把回调地址登记到应用白名单，然后检测本机回调端口是否可用。</p>
                   <span id="spotify-setup-redirect-uri">http://127.0.0.1:5588/login</span>
                   <div class="spotify-setup-card-actions">
-                    <button id="spotify-setup-check-callback" type="button" onclick="verifySpotifySetupCallback(false)"
+                    <button id="spotify-setup-check-callback" type="button" data-on-click="verifySpotifySetupCallback(false)"
                       data-i18n="login_spotify_setup_check_callback">检测回调</button>
                   </div>
                 </div>
@@ -1881,16 +1885,16 @@
                   <b data-i18n="login_spotify_setup_step3">授权登录</b>
                   <p data-i18n="login_spotify_setup_step3_desc">打开系统浏览器完成 Spotify 授权，授权后会自动回到这里。</p>
                   <div class="spotify-setup-card-actions">
-                    <button id="spotify-setup-authorize" class="primary wide" type="button" onclick="openSpotifyWebLogin()"
+                    <button id="spotify-setup-authorize" class="primary wide" type="button" data-on-click="openSpotifyWebLogin()"
                       data-i18n="login_spotify_setup_authorize">打开浏览器授权</button>
                   </div>
                   <div id="spotify-setup-auth-url" class="spotify-setup-auth-url" hidden>
                     <p data-i18n="login_spotify_auth_url_hint">浏览器没有弹出？复制下面的地址到浏览器打开，或点“重新打开浏览器”。</p>
-                    <code id="spotify-setup-auth-url-text" onclick="copySpotifySetupAuthUrl()"></code>
+                    <code id="spotify-setup-auth-url-text" data-on-click="copySpotifySetupAuthUrl()"></code>
                     <div class="spotify-setup-auth-url-actions">
-                      <button type="button" id="spotify-setup-copy-auth-url" class="primary" onclick="copySpotifySetupAuthUrl()"
+                      <button type="button" id="spotify-setup-copy-auth-url" class="primary" data-on-click="copySpotifySetupAuthUrl()"
                         data-i18n="login_spotify_auth_url_copy">复制链接</button>
-                      <button type="button" id="spotify-setup-reopen-authorize" onclick="reopenSpotifySetupAuth()"
+                      <button type="button" id="spotify-setup-reopen-authorize" data-on-click="reopenSpotifySetupAuth()"
                         data-i18n="login_spotify_auth_url_reopen">重新打开浏览器</button>
                     </div>
                   </div>
@@ -1904,7 +1908,7 @@
                   <p data-i18n="login_spotify_setup_step4_desc">登录完成后自检账号、权限、歌单等接口是否可用。</p>
                   <div id="spotify-setup-check-list" class="spotify-setup-check-list"></div>
                   <div class="spotify-setup-card-actions">
-                    <button id="spotify-setup-diagnose" type="button" onclick="runSpotifySetupDiagnostics(true)"
+                    <button id="spotify-setup-diagnose" type="button" data-on-click="runSpotifySetupDiagnostics(true)"
                       data-i18n="login_spotify_setup_diagnose">重新自检</button>
                   </div>
                 </div>
@@ -1914,10 +1918,10 @@
             <div id="spotify-setup-overall" class="spotify-setup-overall" data-i18n="login_spotify_auto_detect_hint">按当前步骤继续，Mineradio 会自动检测。</div>
           </div>
           <div class="btn-row login-auth-actions">
-            <button class="modal-btn" onclick="skipLoginAndFocusSearch()" data-i18n="login_skip_search">先搜索一首歌</button>
+            <button class="modal-btn" data-on-click="skipLoginAndFocusSearch()" data-i18n="login_skip_search">先搜索一首歌</button>
             <button id="qq-cookie-toggle-btn" class="modal-btn" type="button"
-              onclick="toggleQQCookiePanel()" data-i18n="login_manual_import">手动导入</button>
-            <button id="refresh-qr-btn" class="modal-btn primary" onclick="startSelectedLoginConnection()" data-i18n="lg_start">开始登录</button>
+              data-on-click="toggleQQCookiePanel()" data-i18n="login_manual_import">手动导入</button>
+            <button id="refresh-qr-btn" class="modal-btn primary" data-on-click="startSelectedLoginConnection()" data-i18n="lg_start">开始登录</button>
           </div>
         </div>
       </div>
@@ -1925,8 +1929,8 @@
 
     <div id="login-easter-unlock-cinematic" class="login-easter-unlock-cinematic" role="button" tabindex="-1"
       aria-hidden="true" data-i18n="egg_cinematic_continue" data-i18n-attr="aria-label"
-      onclick="dismissLoginEasterEggCinematic()">
-      <!-- 逐字浮动的字样由 00-login-easter-egg.js 按当前语言的许愿词现算。 / Built from the localized wish at runtime. -->
+      data-on-click="dismissLoginEasterEggCinematic()">
+      <!-- 逐字浮动的字样由 features/account/easter-egg.js 按当前语言的许愿词现算。 / Built from the localized wish at runtime. -->
       <div id="login-easter-unlock-phrase" class="login-easter-unlock-phrase" aria-hidden="true"></div>
       <!-- 唯一可见的关闭提示：整屏都可点，但玩家得先知道这件事。 / The only visible affordance: the whole screen dismisses, but players have to know that. -->
       <span id="login-easter-unlock-hint" class="login-easter-unlock-hint" aria-hidden="true"
@@ -1952,7 +1956,7 @@
       <div class="modal audio-output-workflow-modal">
         <div class="login-panel-head">
           <div><b data-i18n="ar_audio_route">音频路由</b><small>Patch Bay</small></div>
-          <button class="login-panel-close" type="button" onclick="closeAudioOutputWorkflowPanel()">×</button>
+          <button class="login-panel-close" type="button" data-on-click="closeAudioOutputWorkflowPanel()">×</button>
         </div>
         <div class="audio-output-workflow-title">
           <b data-i18n="ar_audio_route">音频路由</b>
@@ -1960,8 +1964,8 @@
         </div>
         <div id="audio-output-workflow-body" class="audio-output-workflow-body"></div>
         <div class="btn-row audio-output-workflow-actions">
-          <button class="modal-btn" type="button" onclick="setAudioOutputDevice('', true)" data-i18n="out_system_default">系统默认</button>
-          <button class="modal-btn primary" type="button" onclick="refreshAudioOutputDevices(true)" data-i18n="ar_refresh">刷新接口</button>
+          <button class="modal-btn" type="button" data-on-click="setAudioOutputDevice('', true)" data-i18n="out_system_default">系统默认</button>
+          <button class="modal-btn primary" type="button" data-on-click="refreshAudioOutputDevices(true)" data-i18n="ar_refresh">刷新接口</button>
         </div>
       </div>
     </div>
@@ -1983,8 +1987,8 @@
           </div>
         </div>
         <div class="btn-row">
-          <button class="modal-btn" onclick="closeCoverCropModal()" data-i18n="btn_cancel">取消</button>
-          <button class="modal-btn primary" onclick="commitCoverCrop()" data-i18n="cover_crop_use">使用封面</button>
+          <button class="modal-btn" data-on-click="closeCoverCropModal()" data-i18n="btn_cancel">取消</button>
+          <button class="modal-btn primary" data-on-click="commitCoverCrop()" data-i18n="cover_crop_use">使用封面</button>
         </div>
       </div>
     </div>
@@ -2010,15 +2014,15 @@
           </div>
         </div>
         <div class="btn-row">
-          <button class="modal-btn" onclick="cancelCustomBackgroundCropModal()" data-i18n="btn_cancel">取消</button>
-          <button class="modal-btn" onclick="resetCustomBackgroundCropInModal()" data-i18n="crop_reset">复位</button>
-          <button class="modal-btn primary" onclick="commitCustomBackgroundCropModal()" data-i18n="crop_use">使用裁切</button>
+          <button class="modal-btn" data-on-click="cancelCustomBackgroundCropModal()" data-i18n="btn_cancel">取消</button>
+          <button class="modal-btn" data-on-click="resetCustomBackgroundCropInModal()" data-i18n="crop_reset">复位</button>
+          <button class="modal-btn primary" data-on-click="commitCustomBackgroundCropModal()" data-i18n="crop_use">使用裁切</button>
         </div>
       </div>
     </div>
 
     <div id="wallpaper-engine-modal" class="modal-mask" role="dialog" aria-modal="true"
-      aria-labelledby="wallpaper-engine-modal-title" onclick="if(event.target===this)closeWallpaperEngineLibrary()">
+      aria-labelledby="wallpaper-engine-modal-title" data-on-click="if(event.target===this)closeWallpaperEngineLibrary()">
       <div class="modal wallpaper-engine-library-modal">
         <div class="wallpaper-engine-library-head">
           <div>
@@ -2026,36 +2030,36 @@
             <h2 id="wallpaper-engine-modal-title" data-i18n="we_import_title">Wallpaper Engine 壁纸导入</h2>
             <p data-i18n="we_import_note">只建立本地索引，不复制大型项目；Video 直接播放，Scene 项目与有效 PKGV 场景包由本机 Wallpaper Engine 原生引擎实时运行。</p>
           </div>
-          <button class="wallpaper-engine-close" type="button" onclick="closeWallpaperEngineLibrary()" aria-label="关闭" data-i18n="btn_close" data-i18n-attr="aria-label">×</button>
+          <button class="wallpaper-engine-close" type="button" data-on-click="closeWallpaperEngineLibrary()" aria-label="关闭" data-i18n="btn_close" data-i18n-attr="aria-label">×</button>
         </div>
         <div class="wallpaper-engine-toolbar">
           <input id="wallpaper-engine-search" type="search" placeholder="搜索壁纸名称" autocomplete="off"
-            oninput="scheduleWallpaperEngineLibraryRender()" data-i18n-placeholder="we_search_placeholder">
-          <button class="fx-mini-btn ghost" type="button" onclick="chooseWallpaperEngineProjectFile()" data-i18n="we_import_project">导入项目 / 场景包</button>
-          <button class="fx-mini-btn ghost" type="button" onclick="chooseWallpaperEngineDirectory()" data-i18n="we_import_dir">导入目录</button>
-          <button class="fx-mini-btn ghost" type="button" onclick="refreshWallpaperEngineLibrary()" data-i18n="we_refresh">刷新识别</button>
-          <button class="fx-mini-btn ghost" type="button" onclick="restoreHiddenWallpaperEngineItems()" data-i18n="we_restore_hidden">恢复隐藏</button>
+            data-on-input="scheduleWallpaperEngineLibraryRender()" data-i18n-placeholder="we_search_placeholder">
+          <button class="fx-mini-btn ghost" type="button" data-on-click="chooseWallpaperEngineProjectFile()" data-i18n="we_import_project">导入项目 / 场景包</button>
+          <button class="fx-mini-btn ghost" type="button" data-on-click="chooseWallpaperEngineDirectory()" data-i18n="we_import_dir">导入目录</button>
+          <button class="fx-mini-btn ghost" type="button" data-on-click="refreshWallpaperEngineLibrary()" data-i18n="we_refresh">刷新识别</button>
+          <button class="fx-mini-btn ghost" type="button" data-on-click="restoreHiddenWallpaperEngineItems()" data-i18n="we_restore_hidden">恢复隐藏</button>
         </div>
         <div id="wallpaper-engine-library-status" class="wallpaper-engine-library-status" data-i18n="we_waiting">等待识别本机 Wallpaper Engine 库</div>
         <div id="wallpaper-engine-manual-roots" class="wallpaper-engine-manual-roots"></div>
         <div id="wallpaper-engine-grid" class="wallpaper-engine-grid" aria-live="polite"></div>
         <div id="wallpaper-engine-details-drawer" class="wallpaper-engine-details-drawer" aria-hidden="true"
-          onclick="if(event.target===this)closeWallpaperEngineProjectDetails()">
+          data-on-click="if(event.target===this)closeWallpaperEngineProjectDetails()">
           <section class="wallpaper-engine-details-panel" aria-labelledby="wallpaper-engine-details-title">
             <div class="wallpaper-engine-details-head">
               <div>
                 <div class="wallpaper-engine-kicker">PROJECT PROPERTIES</div>
                 <h3 id="wallpaper-engine-details-title" data-i18n="we_project_settings">项目设置</h3>
               </div>
-              <button class="wallpaper-engine-close" type="button" onclick="closeWallpaperEngineProjectDetails()" aria-label="关闭项目设置" data-i18n="we_close_settings_aria" data-i18n-attr="aria-label">×</button>
+              <button class="wallpaper-engine-close" type="button" data-on-click="closeWallpaperEngineProjectDetails()" aria-label="关闭项目设置" data-i18n="we_close_settings_aria" data-i18n-attr="aria-label">×</button>
             </div>
             <p id="wallpaper-engine-details-summary" class="wallpaper-engine-details-summary"></p>
             <div id="wallpaper-engine-details-properties" class="wallpaper-engine-details-properties"></div>
             <div class="wallpaper-engine-details-actions">
               <button id="wallpaper-engine-details-we" class="fx-mini-btn" type="button"
-                onclick="launchWallpaperEngineProjectDetails('we')" data-i18n="we_open_settings">在 WE 中打开设置（实验）</button>
+                data-on-click="launchWallpaperEngineProjectDetails('we')" data-i18n="we_open_settings">在 WE 中打开设置（实验）</button>
               <button id="wallpaper-engine-details-workshop" class="fx-mini-btn ghost" type="button"
-                onclick="launchWallpaperEngineProjectDetails('workshop')" data-i18n="we_workshop">创意工坊详情</button>
+                data-on-click="launchWallpaperEngineProjectDetails('workshop')" data-i18n="we_workshop">创意工坊详情</button>
             </div>
             <small class="wallpaper-engine-details-note" data-i18n="we_auto_mute_note">每次载入自动应用静音值（音量 0 / 静音开启 / 音频关闭）；Scene 包只处理缓存副本，原文件不变。其他视觉设置仍由 Wallpaper Engine 管理。</small>
           </section>
@@ -2070,11 +2074,11 @@
         <div id="collect-current" class="collect-current"></div>
         <div class="collect-create">
           <input id="collect-new-name" type="text" placeholder="新建 Mineradio 内置歌单" autocomplete="off" maxlength="40" data-i18n-placeholder="bpl_create_title">
-          <button class="modal-btn primary" onclick="createPlaylistFromCollect()" data-i18n="collect_create_builtin">创建内置</button>
+          <button class="modal-btn primary" data-on-click="createPlaylistFromCollect()" data-i18n="collect_create_builtin">创建内置</button>
         </div>
         <div id="collect-list" class="collect-list"></div>
         <div class="btn-row">
-          <button class="modal-btn" onclick="closeCollectModal()" data-i18n="btn_close">关闭</button>
+          <button class="modal-btn" data-on-click="closeCollectModal()" data-i18n="btn_close">关闭</button>
         </div>
       </div>
     </div>
@@ -2086,11 +2090,11 @@
         <div id="bulk-playlist-current" class="collect-current"></div>
         <div class="collect-create">
           <input id="bulk-playlist-new-name" type="text" placeholder="新建 Mineradio 内置歌单" autocomplete="off" maxlength="40" data-i18n-placeholder="bpl_create_title">
-          <button class="modal-btn primary" onclick="playlistMultiCreateAndAdd()" data-i18n="collect_create_builtin">创建内置</button>
+          <button class="modal-btn primary" data-on-click="playlistMultiCreateAndAdd()" data-i18n="collect_create_builtin">创建内置</button>
         </div>
         <div id="bulk-playlist-list" class="collect-list"></div>
         <div class="btn-row">
-          <button class="modal-btn" onclick="playlistMultiClosePicker()" data-i18n="btn_close">关闭</button>
+          <button class="modal-btn" data-on-click="playlistMultiClosePicker()" data-i18n="btn_close">关闭</button>
         </div>
       </div>
     </div>
@@ -2104,10 +2108,10 @@
         </div>
         <div class="local-beat-tabs">
           <button id="local-beat-tab-mr" class="local-beat-tab active" type="button"
-            onclick="selectLocalBeatMode('mr')">
+            data-on-click="selectLocalBeatMode('mr')">
             <b data-i18n="ba_mr">MR 分析</b><span data-i18n="ba_mr_desc">日常电影视角</span>
           </button>
-          <button id="local-beat-tab-dj" class="local-beat-tab" type="button" onclick="selectLocalBeatMode('dj')">
+          <button id="local-beat-tab-dj" class="local-beat-tab" type="button" data-on-click="selectLocalBeatMode('dj')">
             <b data-i18n="ba_dj">DJ 分析</b><span data-i18n="ba_dj_desc">长混音/强节奏</span>
           </button>
         </div>
@@ -2118,15 +2122,15 @@
              Batch scope is the local songs in the current queue; cached ones are skipped. The count
              lives in its own <em> because bracket and measure-word differ per language. -->
         <button id="local-beat-batch-btn" class="local-beat-batch" type="button"
-          onclick="startLocalBeatBatchAnalysis()" style="display:none">
+          data-on-click="startLocalBeatBatchAnalysis()" style="display:none">
           <span data-i18n="beatcache_batch_btn">分析队列内全部本地歌曲</span>
           <em id="local-beat-batch-count"></em>
         </button>
         <div class="btn-row">
-          <button id="local-beat-later-btn" class="modal-btn" onclick="closeLocalBeatModal()" data-i18n="ba_skip">暂不分析</button>
-          <button id="local-beat-cancel-btn" class="modal-btn" onclick="cancelLocalBeatAnalysis()"
+          <button id="local-beat-later-btn" class="modal-btn" data-on-click="closeLocalBeatModal()" data-i18n="ba_skip">暂不分析</button>
+          <button id="local-beat-cancel-btn" class="modal-btn" data-on-click="cancelLocalBeatAnalysis()"
             style="display:none" data-i18n="btn_cancel">取消</button>
-          <button id="local-beat-start-btn" class="modal-btn primary" onclick="startLocalBeatAnalysis()" data-i18n="ba_start">开始分析</button>
+          <button id="local-beat-start-btn" class="modal-btn primary" data-on-click="startLocalBeatAnalysis()" data-i18n="ba_start">开始分析</button>
         </div>
       </div>
     </div>
@@ -2142,9 +2146,9 @@
           placeholder="[00:12.00] 第一行歌词&#10;[00:16.50] 第二行歌词&#10;&#10;没有时间轴也可以，每一行会按歌曲时长自动铺开" data-i18n-placeholder="cl_placeholder"></textarea>
         <div id="custom-lyric-status" class="custom-lyric-status"></div>
         <div class="btn-row">
-          <button class="modal-btn" onclick="deleteCustomLyricForCurrent()" data-i18n="custom_source_action_remove">删除</button>
-          <button class="modal-btn" onclick="closeCustomLyricModal()" data-i18n="btn_close">关闭</button>
-          <button class="modal-btn primary" onclick="saveCustomLyricForCurrent()" data-i18n="cl_save_use">保存使用</button>
+          <button class="modal-btn" data-on-click="deleteCustomLyricForCurrent()" data-i18n="custom_source_action_remove">删除</button>
+          <button class="modal-btn" data-on-click="closeCustomLyricModal()" data-i18n="btn_close">关闭</button>
+          <button class="modal-btn primary" data-on-click="saveCustomLyricForCurrent()" data-i18n="cl_save_use">保存使用</button>
         </div>
       </div>
     </div>
@@ -2154,7 +2158,7 @@
         <h2 id="track-detail-heading" data-i18n="sd_song_details">歌曲详情</h2>
         <div id="track-detail-body"></div>
         <div class="btn-row">
-          <button class="modal-btn" onclick="closeTrackDetailModal()" data-i18n="btn_close">关闭</button>
+          <button class="modal-btn" data-on-click="closeTrackDetailModal()" data-i18n="btn_close">关闭</button>
         </div>
       </div>
     </div>
@@ -2177,11 +2181,11 @@
             aria-label="下载线路" data-i18n="server_download_source" data-i18n-attr="aria-label"></div>
           <div class="update-actions">
             <button id="update-primary-btn" class="update-primary-btn" type="button"
-              onclick="startUpdatePreviewDownload()">
+              data-on-click="startUpdatePreviewDownload()">
               <span id="update-btn-fill" class="update-btn-fill"></span>
               <span id="update-btn-label" class="update-btn-label" data-i18n="sd_view_update">查看更新页面</span>
             </button>
-            <button class="update-secondary-btn" type="button" onclick="closeUpdatePanel()" data-i18n="btn_cancel">取消</button>
+            <button class="update-secondary-btn" type="button" data-on-click="closeUpdatePanel()" data-i18n="btn_cancel">取消</button>
           </div>
           <div id="update-footnote" class="update-footnote" data-i18n="sd_open_browser_note">将在浏览器打开下载页面，软件不会在本地下载或应用补丁。</div>
         </div>
@@ -2194,9 +2198,9 @@
       <div class="cuefield-feedback-title" data-i18n="cue_smooth_q">这次自动过渡顺滑吗？</div>
       <div id="cuefield-feedback-meta" class="cuefield-feedback-meta"></div>
       <div class="cuefield-feedback-actions">
-        <button type="button" onclick="submitCuefieldFeedback(1)" data-i18n="cue_smooth">顺滑</button>
-        <button type="button" onclick="submitCuefieldFeedback(2)" data-i18n="cue_stiff">生硬</button>
-        <button type="button" onclick="submitCuefieldFeedback(3)" data-i18n="cue_unsure">不确定</button>
+        <button type="button" data-on-click="submitCuefieldFeedback(1)" data-i18n="cue_smooth">顺滑</button>
+        <button type="button" data-on-click="submitCuefieldFeedback(2)" data-i18n="cue_stiff">生硬</button>
+        <button type="button" data-on-click="submitCuefieldFeedback(3)" data-i18n="cue_unsure">不确定</button>
       </div>
     </div>
     <div id="cookie-export-prompt" class="cookie-export-prompt" aria-live="polite">
@@ -2205,15 +2209,15 @@
         <div id="cookie-export-title" class="cookie-export-title" data-i18n="ck_export_q">是否导出登录 cookie？</div>
         <div id="cookie-export-desc" class="cookie-export-desc" data-i18n="ck_export_note">导出的文件会保存在软件目录内，用于备份当前平台登录态。</div>
         <div class="cookie-export-actions">
-          <button type="button" onclick="dismissCookieExportPrompt(false)" data-i18n="ck_skip">暂不导出</button>
-          <button class="primary" type="button" onclick="confirmCookieExportPrompt()" data-i18n="ck_export">导出</button>
+          <button type="button" data-on-click="dismissCookieExportPrompt(false)" data-i18n="ck_skip">暂不导出</button>
+          <button class="primary" type="button" data-on-click="confirmCookieExportPrompt()" data-i18n="ck_export">导出</button>
         </div>
       </div>
     </div>
     <div id="source-fallback-notice" aria-live="polite">
       <div class="source-fallback-head">
         <div id="source-fallback-title" class="source-fallback-title" data-i18n="as_auto_switch">自动换源</div>
-        <button class="source-fallback-close" type="button" onclick="closeSourceFallbackNotice()">×</button>
+        <button class="source-fallback-close" type="button" data-on-click="closeSourceFallbackNotice()">×</button>
       </div>
       <div id="source-fallback-body" class="source-fallback-body"></div>
     </div>
@@ -2231,9 +2235,9 @@
         <div id="visual-guide-body" class="visual-guide-body"></div>
         <div id="visual-guide-hint" class="visual-guide-hint" data-i18n="guide_hint_continue">点击空白处也可以继续</div>
         <div class="visual-guide-actions">
-          <button type="button" onclick="closeVisualGuide(true)" data-i18n="as_skip">跳过</button>
+          <button type="button" data-on-click="closeVisualGuide(true)" data-i18n="as_skip">跳过</button>
           <div id="visual-guide-progress" class="visual-guide-progress"></div>
-          <button id="visual-guide-next" class="primary" type="button" onclick="nextVisualGuideStep()" data-i18n="btn_next">下一步</button>
+          <button id="visual-guide-next" class="primary" type="button" data-on-click="nextVisualGuideStep()" data-i18n="btn_next">下一步</button>
         </div>
       </div>
     </div>
@@ -2284,13 +2288,13 @@
           <div id="custom-source-title" class="custom-source-title" data-i18n="custom_source_title">洛雪自定义音源</div>
           <div class="custom-source-sub" data-i18n="custom_source_sub">兼容 LX Music Desktop 2.0.0 · 一次启用一个脚本</div>
         </div>
-        <button class="custom-source-close" type="button" onclick="closeCustomSourceModal()" data-i18n="btn_close" data-i18n-attr="aria-label" data-i18n-title="btn_close" aria-label="关闭">×</button>
+        <button class="custom-source-close" type="button" data-on-click="closeCustomSourceModal()" data-i18n="btn_close" data-i18n-attr="aria-label" data-i18n-title="btn_close" aria-label="关闭">×</button>
       </header>
       <div class="custom-source-warning" data-i18n="custom_source_warning">第三方脚本可以向网络发送歌曲信息。仅导入你信任的脚本。</div>
       <div id="custom-source-list" class="custom-source-list"></div>
       <footer class="custom-source-footer">
-        <button type="button" onclick="deactivateCustomSource()" data-i18n="custom_source_action_deactivate">停用音源</button>
-        <button class="primary" type="button" onclick="importCustomSource()" data-i18n="custom_source_action_import">导入 .js 音源</button>
+        <button type="button" data-on-click="deactivateCustomSource()" data-i18n="custom_source_action_deactivate">停用音源</button>
+        <button class="primary" type="button" data-on-click="importCustomSource()" data-i18n="custom_source_action_import">导入 .js 音源</button>
       </footer>
     </section>
   </div>

@@ -156,9 +156,9 @@
     backend_qq_liked_needs_playback: '查看 QQ 音乐「我喜欢」需要先完成播放授权。'
   };
 
-  // 本模块要在 13-i18n.js 之后加载，但仍然不能假设它一定存在：
+  // 本模块要在 core/i18n.js（bridge 挂到 window.MineradioI18n）之后加载，但仍然不能假设它一定存在：
   // 测试沙箱单独求值模块时没有 window，词典也可能还没初始化完。
-  // Loaded after 13-i18n.js, but never assumed present: the test sandbox has no
+  // Loaded after core/i18n.js (via bridge), but never assumed present: the test sandbox has no
   // window, and the dictionary may still be initializing.
   function tr(key, fallback) {
     var i18n = root.MineradioI18n;

@@ -208,7 +208,7 @@ function playlistMultiRenderPicker() {
   }
   var rows = playlistMultiBuiltInRows().map(function (pl) {
     var thumb = pl.cover ? coverUrlWithSize(pl.cover, 80) : '';
-    return '<div class="collect-item" data-bulk-pid="' + escHtml(String(pl.id || '')) + '" onclick="playlistMultiAddToPlaylist(this.getAttribute(\'data-bulk-pid\'))">' +
+    return '<div class="collect-item" data-bulk-pid="' + escHtml(String(pl.id || '')) + '" data-on-click="playlistMultiAddToPlaylist(this.getAttribute(\'data-bulk-pid\'))">' +
       (thumb ? '<img src="' + thumb + '" alt="">' : '<div class="cover-placeholder built-in">MR</div>') +
       '<div style="min-width:0"><div class="collect-title">' + escHtml(pl.name || '') + '</div>' +
       '<div class="collect-sub">' + (pl.trackCount || 0) + '</div></div></div>';

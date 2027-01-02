@@ -1,6 +1,6 @@
 // Wallpaper Engine「燃烧殆尽」过渡 —— 主窗侧 helper（方案 A：独立覆盖层窗口 wpe-burn）。
 //
-// 切换壁纸由 `03-wallpaper-engine-library.js` 的 rotation 逻辑发起，本文件只提供全局契约：
+// 切换壁纸由 `js/features/wallpaper/rotation.js` 的 rotation 逻辑发起，本文件只提供全局契约：
 //   window.MineradioWpeBurn.prepare({durationMs}) → Promise
 //       截取主窗当前画面并盖上覆盖层；resolve 表示旧画面已被覆盖（此后可安全切换底层场景）。
 //       durationMs 是**之后 reveal 的揭晓动画时长**（400–8000ms，默认 2200），不是 prepare 的等待上限。

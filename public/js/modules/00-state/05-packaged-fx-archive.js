@@ -44,9 +44,6 @@ var PACKAGED_DEFAULT_FX_SNAPSHOT = Object.freeze(Object.assign({
 function clonePackagedDefaultFxSnapshot() {
   return Object.assign({}, PACKAGED_DEFAULT_FX_SNAPSHOT);
 }
-function packagedDefaultLyricLayoutRaw() {
-  return Object.assign({ desktopLyricsSchema: 'desktop-lyrics-v3' }, clonePackagedDefaultFxSnapshot(), {
-    // 首次启动的 raw 直接带上本机判定结果，避免 Win10 从打包快照继承到开启态而画出捕获黄框。
-    wallpaperEngineGlassSampler: wallpaperEngineBorderlessCaptureSupported()
-  });
-}
+// packagedDefaultLyricLayoutRaw() 已随读取层迁到 public/js/features/fx/save-read.js
+// （store/fx.js 的 FX_DEFAULTS + core/util.js 的纯函数），本文件只剩打包存档的文案/时间戳与克隆。
+// packagedDefaultLyricLayoutRaw() now lives in the ESM read layer (features/fx/save-read.js).

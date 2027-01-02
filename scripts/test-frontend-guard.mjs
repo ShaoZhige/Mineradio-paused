@@ -192,6 +192,81 @@ expectFail('语言包非法 JSON', makeCase('locale-bad-json', (dir) => {
   write(dir, 'public/locales/ru_ru.json', '{ broken');
 }), 'ru_ru.json: invalid JSON');
 
+// ── ESM 叶子模块规则（js/core、js/features/**…） ──────────────────────────────
+
+expectOk('ESM 合规模块与相对 import', makeCase('esm-ok', (dir) => {
+  write(dir, 'public/js/core/util.js', 'export function helper() { return 1; }\n');
+  write(dir, 'public/js/core/feature.js', "import { helper } from './util.js';\nexport const value = helper();\n");
+}));
+
+expectOk('ESM 可写 classic 已声明的共享全局状态', makeCase('esm-shared-state', (dir) => {
+  write(dir, 'public/js/core/state.js', 'export function clear() { window.shared = 0; }\n');
+}));
+
+expectOk('legacy 桥挂的 window 名算内联处理器实现方', makeCase('esm-bridge-implements', (dir) => {
+  write(dir, 'public/js/legacy/bridge.js', 'export function install() {}\nwindow.ghostBridge = install;\n');
+  write(dir, 'public/index.html', baseHtml + '\n<button onclick="ghostBridge()">b</button>');
+}));
+
+expectFail('ESM 缺 export', makeCase('esm-no-export', (dir) => {
+  write(dir, 'public/js/features/a/x.js', 'const x = 1;\n');
+}), '没有任何 export');
+
+expectFail('ESM 往 window 发布新全局', makeCase('esm-window-new', (dir) => {
+  write(dir, 'public/js/core/x.js', 'export function f() {}\nwindow.freshGlobal = f;\n');
+}), '不得往 window 发布新全局');
+
+expectFail('ESM 顶层 var', makeCase('esm-top-var', (dir) => {
+  write(dir, 'public/js/core/v.js', 'var legacy = 1;\nexport const v = legacy;\n');
+}), '顶层用了 var');
+
+expectFail('ESM import 缺 .js 后缀', makeCase('esm-import-no-ext', (dir) => {
+  write(dir, 'public/js/core/a.js', "import { x } from './b';\nexport const y = x;\n");
+}), '必须带 .js 后缀');
+
+expectFail('ESM import 目标不存在', makeCase('esm-import-missing', (dir) => {
+  write(dir, 'public/js/core/a.js', "import { x } from './missing.js';\nexport const y = x;\n");
+}), 'import 目标不存在');
+
+expectFail('ESM import 裸包名', makeCase('esm-import-bare', (dir) => {
+  write(dir, 'public/js/core/a.js', "import { x } from 'lodash';\nexport const y = x;\n");
+}), '必须是相对路径');
+
+expectFail('features 跨特性互相 import', makeCase('esm-cross-feature', (dir) => {
+  write(dir, 'public/js/features/a/x.js', 'export const a = 1;\n');
+  write(dir, 'public/js/features/b/y.js', "import { a } from '../a/x.js';\nexport const b = a;\n");
+}), '违反依赖方向');
+
+expectFail('core 反向依赖 features', makeCase('esm-core-to-feature', (dir) => {
+  write(dir, 'public/js/features/a/x.js', 'export const a = 1;\n');
+  write(dir, 'public/js/core/c.js', "import { a } from '../features/a/x.js';\nexport const c = a;\n");
+}), 'core 不得 import');
+
+expectOk('store 纯数据模块合规', makeCase('store-ok', (dir) => {
+  write(dir, 'public/js/store/playback.js', 'export const keys = ["playing"];\nexport function get() { return keys; }\n');
+}));
+
+expectFail('store 直接访问 window', makeCase('store-dom', (dir) => {
+  write(dir, 'public/js/store/bad.js', 'export function peek() { return window.playing; }\n');
+}), '不得直接使用 window');
+
+expectFail('store 直接访问 document', makeCase('store-document', (dir) => {
+  write(dir, 'public/js/store/bad.js', 'export function peek() { return document.title; }\n');
+}), '不得直接使用 document');
+
+expectOk('core/storage.js 是唯一允许直接访问 localStorage 的 core 模块', makeCase('core-storage-allowed', (dir) => {
+  write(dir, 'public/js/core/storage.js', 'export function readRaw(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }\n');
+  write(dir, 'public/js/core/other.js', "import { readRaw } from './storage.js';\nexport function peek() { return readRaw('k'); }\n");
+}));
+
+expectFail('core 其他模块直接访问 localStorage', makeCase('core-storage-forbidden', (dir) => {
+  write(dir, 'public/js/core/other.js', "export function peek() { return localStorage.getItem('k'); }\n");
+}), '不得直接使用 localStorage');
+
+expectFail('core 其他模块直接访问 sessionStorage', makeCase('core-session-forbidden', (dir) => {
+  write(dir, 'public/js/core/other.js', "export function peek() { return sessionStorage.getItem('k'); }\n");
+}), '不得直接使用 sessionStorage');
+
 expect('夹具清理前保留基线', fs.existsSync(BASE));
 
 if (failed > 0) {

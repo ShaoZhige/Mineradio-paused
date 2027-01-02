@@ -470,10 +470,34 @@ async fn sets_security_headers_and_blocks_foreign_origin() {
         csp.contains("frame-ancestors 'none'"),
         "CSP 缺 frame-ancestors：{csp}"
     );
+    // script-src 不得再放行内联脚本/事件（2027-01-02 已迁 data-on-* 委托，见 http.rs）。
+    // 回流会让内联事件重新生效，等于把去 'unsafe-inline' 的成果整个丢掉。
+    let script_src = csp
+        .split(';')
+        .map(str::trim)
+        .find(|d| d.starts_with("script-src "))
+        .unwrap_or_default();
+    assert!(
+        script_src.contains("'self'") && !script_src.contains("unsafe-inline"),
+        "script-src 缺 'self' 或又放行了 unsafe-inline：{script_src}"
+    );
     // 本地曲库回环媒体服务的端口必须在 img/media/connect 里逐个列出（见 http.rs 说明）。
     assert!(
         csp.contains("http://127.0.0.1:47840"),
         "CSP 缺回环媒体端口：{csp}"
+    );
+    // 封面 http 只按平台 CDN 白名单放行，不开全量 `http:`（矩阵断言见 csp_platform_resource_matrix）。
+    assert!(
+        !csp.split(';').any(|d| {
+            let s = d.trim();
+            s.starts_with("img-src ") && s.split_whitespace().any(|tok| tok == "http:")
+        }),
+        "img-src 不应放行全量 http:：{csp}"
+    );
+    // Tauri 2 在 WebView2 下的 IPC 通道必须显式放行（官方 CSP 指南）。
+    assert!(
+        csp.contains("http://ipc.localhost"),
+        "connect-src 缺 http://ipc.localhost（Tauri IPC）：{csp}"
     );
     assert_eq!(
         header_of(&headers, "x-content-type-options").as_deref(),
@@ -3624,4 +3648,261 @@ async fn listen_report_route_reports_rejections_like_js() {
 
     handle.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- CSP 平台资源矩阵测试（防止「只修一个平台、其他平台全挂」或粗放全量 http: 回流）----
+
+struct TestUrlParts {
+    scheme: String,
+    host: String,
+    port: u16,
+}
+
+fn parse_test_url(raw: &str) -> TestUrlParts {
+    let (scheme, rest) = if raw.starts_with("blob:") {
+        // blob:URL 的内层是 http(s)://...，匹配 `blob:` 源只看外层 scheme
+        ("blob", "")
+    } else {
+        match raw.split_once("://") {
+            Some((s, r)) => (s, r),
+            None => (raw.split_once(':').map(|(s, _)| s).unwrap_or(raw), ""),
+        }
+    };
+    let default_port = match scheme {
+        "http" => 80,
+        "https" => 443,
+        _ => 0,
+    };
+    if rest.is_empty() {
+        return TestUrlParts {
+            scheme: scheme.to_string(),
+            host: String::new(),
+            port: 0,
+        };
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) => {
+            (h.to_string(), p.parse().unwrap())
+        }
+        _ => (authority.to_string(), default_port),
+    };
+    TestUrlParts {
+        scheme: scheme.to_string(),
+        host: host.to_ascii_lowercase(),
+        port,
+    }
+}
+
+fn csp_source_matches(source: &str, page: &TestUrlParts, target: &TestUrlParts) -> bool {
+    if source == "'none'" {
+        return false;
+    }
+    if source == "'self'" {
+        return target.scheme == page.scheme
+            && target.host == page.host
+            && target.port == page.port;
+    }
+    if let Some(scheme) = source.strip_suffix(':') {
+        return target.scheme == scheme;
+    }
+    let (src_scheme, host_port) = match source.split_once("://") {
+        Some((s, hp)) => (Some(s), hp),
+        None => (None, source),
+    };
+    if let Some(s) = src_scheme {
+        if target.scheme != s {
+            return false;
+        }
+    }
+    // 端口三种形态：`*`（任意端口，None 内层）、具体数字、缺省（按 scheme 默认端口）。
+    let (src_host, src_port): (&str, Option<Option<u16>>) = match host_port.rsplit_once(':') {
+        Some((h, "*")) => (h, Some(None)),
+        Some((h, p)) => (h, p.parse::<u16>().ok().map(Some)),
+        None => (host_port, None),
+    };
+    let src_host = src_host.to_ascii_lowercase();
+    let host_ok = if let Some(suffix) = src_host.strip_prefix('*') {
+        // CSP 规范：*.example.com 匹配 a.example.com / a.b.example.com，不匹配裸域 example.com
+        target.host.len() > suffix.len() && target.host.ends_with(suffix)
+    } else {
+        target.host == src_host
+    };
+    if !host_ok {
+        return false;
+    }
+    match src_port {
+        Some(None) => true,
+        Some(Some(p)) => target.port == p,
+        None => {
+            target.port
+                == match target.scheme.as_str() {
+                    "http" => 80,
+                    "https" => 443,
+                    _ => 0,
+                }
+        }
+    }
+}
+
+fn csp_allows(csp: &str, directive: &str, url: &str) -> bool {
+    let prefix = format!("{directive} ");
+    let sources: Vec<&str> = csp
+        .split(';')
+        .map(str::trim)
+        .find_map(|d| d.strip_prefix(&prefix))
+        .unwrap_or("")
+        .split_whitespace()
+        .collect();
+    assert!(!sources.is_empty(), "CSP 缺少指令 {directive}");
+    let page = parse_test_url("http://127.0.0.1:3210");
+    let target = parse_test_url(url);
+    sources
+        .iter()
+        .any(|s| csp_source_matches(s, &page, &target))
+}
+
+#[test]
+fn csp_platform_resource_matrix() {
+    let csp = crate::http::content_security_policy(3210);
+
+    // 1) 封面 / 头像 / 背景图：5 大平台 + Apple + 本地曲库 + 壁纸，http 与 https 都要能显示。
+    let allowed_images = [
+        // 网易云（p1~p4 CDN、裸域头像）
+        "http://p1.music.126.net/abc/cover.jpg",
+        "http://p4.music.126.net/abc/cover.jpg",
+        "https://p3.music.126.net/abc/cover.jpg",
+        "http://music.126.net/avatar.jpg",
+        // QQ（专辑 y.gtimg.cn / 头像 q1~q4.qlogo.cn / thirdqq.qlogo.cn）
+        "http://y.gtimg.cn/music/photo_new/T002R300x300M000001.jpg",
+        "http://q1.qlogo.cn/g?b=qq&nk=123&s=100",
+        "http://thirdqq.qlogo.cn/g?b=oidb&k=abc",
+        "https://y.gtimg.cn/mediastyle/global/img/cover_like.png",
+        // 酷狗（封面 imge/imgessl/pic/img.kugou.com）
+        "http://imge.kugou.com/stdmusic/202401/abc.jpg",
+        "http://imgessl.kugou.com/softphone/abc.jpg",
+        "http://pic.kugou.com/wmv/abc.jpg",
+        "https://img.kugou.com/abc.jpg",
+        // 汽水（封面/头像 douyinpic.com 与 byteimg.com）
+        "http://p3.douyinpic.com/aweme/100x100/abc.jpeg",
+        "https://p3.byteimg.com/tos-cn-i-0000/abc~tplv.jpg",
+        // Spotify / Apple
+        "https://i.scdn.co/image/ab67616d0000b273",
+        "http://i.scdn.co/image/ab67616d0000b273",
+        "http://mosaic.scdn.co/640/ab1",
+        "https://image-cdn-ak.spotifycdn.com/image/ab67616d",
+        "https://is1-ssl.mzstatic.com/image/thumb/abc/300x300bb.jpg",
+        "http://is1.mzstatic.com/image/thumb/abc/300x300bb.jpg",
+        // 内联 / 本地回环曲库封面 / WPE 预览（两种协议形态）
+        "data:image/png;base64,iVBORw0KGgo=",
+        "blob:http://127.0.0.1:3210/uuid",
+        "http://127.0.0.1:47840/p3/media/cover/1",
+        // WPE 捕获渲染 worker 的随机回环端口（wpe_capture/mod.rs 绑 127.0.0.1:0，端口每次不同）
+        "http://127.0.0.1:61479/stream/0123456789abcdef",
+        "http://mineradio-wallpaper.preview/1?v=2",
+        "mineradio-wallpaper://preview/1",
+        // 同源
+        "http://127.0.0.1:3210/img/icon.png",
+    ];
+    for url in allowed_images {
+        assert!(
+            csp_allows(&csp, "img-src", url),
+            "img-src 误拦封面/头像: {url}"
+        );
+    }
+    for url in [
+        "http://evil.example.com/track.gif",
+        "http://192.168.1.1/router-admin",
+    ] {
+        assert!(
+            !csp_allows(&csp, "img-src", url),
+            "img-src 不应放行非白名单 http: {url}"
+        );
+    }
+
+    // 2) 音频流 / MV：各平台 http/https CDN + 本地回环 + 壁纸媒体。
+    let allowed_media = [
+        "http://m801.music.126.net/abc/song.mp3",
+        "http://m8.music.126.net/abc/song.flac",
+        "https://interface3.music.163.com/eapi/song/enhance",
+        "http://isure.stream.qqmusic.qq.com/C400abc.m4a",
+        "http://ws.stream.qqmusic.qq.com/M500abc.mp3",
+        "http://webfs.tx.kugou.com/20240101/abc/hash.mp3",
+        "http://webfs.hu.kugou.com/abc.mp3",
+        "http://track.kugou.com/download.mp3",
+        "https://v26.douyinvod.com/abc/audio.mp4",
+        "http://sf3-cdn-tos.douyin.com/obj/abc.m4a",
+        "https://api.qishui.com/luna/h5/v2/track/abc",
+        "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview/abc.m4a",
+        "http://is1.mzstatic.com/abc/preview.m4a",
+        "https://audio-fa.scdn.co/audio/abc.mp3",
+        "http://127.0.0.1:47843/p3/media/stream?p=1",
+        "http://mineradio-wallpaper.media/1?kind=media",
+        "mineradio-wallpaper://media/1",
+        "blob:http://127.0.0.1:3210/blob-audio",
+    ];
+    for url in allowed_media {
+        assert!(
+            csp_allows(&csp, "media-src", url),
+            "media-src 误拦音频/视频: {url}"
+        );
+    }
+    assert!(
+        !csp_allows(&csp, "media-src", "http://evil.example.com/a.mp3"),
+        "media-src 不应放行非白名单 http 音频"
+    );
+
+    // 3) 脚本：同源 + jsdelivr（AI 深度 / 手势），禁内联、禁 eval、禁任意 CDN。
+    assert!(csp_allows(
+        &csp,
+        "script-src",
+        "http://127.0.0.1:3210/js/main.js"
+    ));
+    assert!(csp_allows(
+        &csp,
+        "script-src",
+        "https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"
+    ));
+    assert!(csp_allows(
+        &csp,
+        "script-src",
+        "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2"
+    ));
+    assert!(!csp_allows(
+        &csp,
+        "script-src",
+        "https://evil.example.com/x.js"
+    ));
+    assert!(
+        !csp.contains("'unsafe-inline'")
+            || csp.split(';').all(|d| {
+                !d.trim().starts_with("script-src ") || !d.contains("'unsafe-inline'")
+            })
+    );
+    assert!(
+        !csp.contains("'unsafe-eval'"),
+        "script-src 不得放行 JS eval"
+    );
+
+    // 4) 连接与 Worker：Tauri IPC、AI wasm 与模型权重下载、拒绝任意外部 fetch。
+    for url in [
+        "http://127.0.0.1:3210/api/player/url",
+        "http://ipc.localhost/local_playlists_read",
+        "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/ort-wasm-simd.wasm",
+        "https://huggingface.co/Xenova/depth-anything-small-hf/resolve/main/onnx/model_quantized.onnx",
+        "https://cdn-lfs.hf.co/repos/abc",
+        "https://cas-bridge.xethub.hf.co/xet-bridge/abc",
+    ] {
+        assert!(csp_allows(&csp, "connect-src", url), "connect-src 误拦: {url}");
+    }
+    assert!(!csp_allows(
+        &csp,
+        "connect-src",
+        "https://evil.example.com/collect"
+    ));
+    assert!(csp_allows(
+        &csp,
+        "worker-src",
+        "blob:http://127.0.0.1:3210/worker"
+    ));
 }

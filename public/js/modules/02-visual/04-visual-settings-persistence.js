@@ -1,12 +1,16 @@
 // 视觉存档的**写入与持久化**层。
 //
-// 读取与归一化已经搬到 00-state/05a-fx-save-read.js：`fx` 必须在 06-fx-runtime-layout.js 里
-// 就拿到完整真值，而本文件的加载位置比那些消费者（01-scene/01、02-visual/00、10-shell/05）
-// 更晚。写回没有任何人需要提前，所以留在这里。
+// 读取与归一化已经搬到 ESM：public/js/features/fx/save-read.js（原 00-state/05a-fx-save-read.js）。
+// 写回没有任何人需要提前，所以留在这里；原来声明在 05a 的五个自动存档运行时变量随写入半部
+// 一起收拢到本文件顶部（它们只被这里的函数读写）。
 //
-// Write/persist side of the visual archive. Reading and normalisation moved to
-// 00-state/05a-fx-save-read.js, because `fx` has to be complete inside 06-fx-runtime-layout.js
-// while this file loads after its consumers. Nothing needs the write path early, so it stays.
+// Write/persist side of the visual archive. Reading and normalisation moved to the ESM module
+// features/fx/save-read.js; the five autosave runtime state vars moved here with the write half.
+var currentFxAutosaveDiskTimer = null;
+var currentFxAutosaveDiskPayload = null;
+var currentFxAutosaveBootAt = Date.now();
+var currentFxAutosaveUserDirty = false;
+var currentFxAutosaveLastUserReason = '';
 
 function persistCurrentFxAutosaveDisk(payload, syncDisk) {
   try {

@@ -107,9 +107,13 @@
   // 内存槽在服务端进程（mineradio-server 的 qishui_qr_slot），主服务已有
   // `/api/qishui/logout` 同时清槽 + 截文件，直接复用；服务端不可用时退回 Rust 纯文件截断。
   api.clearQishuiMusicLogin = function () {
+    // 写路径守卫（http.rs `guard`）：`/api` 的非 GET 请求必须带会话头，否则 403 bad-session
+    // 会一直落到下面的 Tauri 文件截断兜底（清不掉服务端二维码槽）。
+    var headers = { 'Content-Type': 'text/plain' };
+    if (window.__MINERADIO_SESSION__) headers['x-mineradio-session'] = window.__MINERADIO_SESSION__;
     return fetch('/api/qishui/logout', {
       method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
+      headers: headers,
       body: '',
     })
       .then(function (response) {

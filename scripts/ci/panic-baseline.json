@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2027-01-01",
+  "generatedAt": "2027-01-02",
   "files": {
     "crates/mineradio-core/src/apple_music_lyrics.rs": {
       "unwrap": 0,
@@ -16,11 +16,6 @@
       "unwrap": 0,
       "expect": 3,
       "unsafe": 0
-    },
-    "crates/mineradio-core/src/cuefield/recipe_planner/eligibility.rs": {
-      "unwrap": 0,
-      "expect": 0,
-      "unsafe": 9
     },
     "crates/mineradio-core/src/cuefield/section_candidates.rs": {
       "unwrap": 0,
@@ -225,7 +220,7 @@
     "crates/mineradio-server/src/http.rs": {
       "unwrap": 0,
       "expect": 1,
-      "unsafe": 3
+      "unsafe": 0
     },
     "crates/mineradio-server/src/spotify_partner_mod.rs": {
       "unwrap": 0,

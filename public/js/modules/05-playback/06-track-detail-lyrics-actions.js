@@ -159,7 +159,7 @@ function renderAlbumCollectionButton(song) {
   if (!config) return '';
   var key = albumCollectionKey(song);
   var collected = !!detailAlbumCollectionState[key];
-  return '<button id="album-collection-toggle" class="detail-action-toggle' + (collected ? ' on' : '') + '" type="button" onclick="toggleAlbumCollection()">' +
+  return '<button id="album-collection-toggle" class="detail-action-toggle' + (collected ? ' on' : '') + '" type="button" data-on-click="toggleAlbumCollection()">' +
     (collected ? trackActionText('track_album_collected') : trackActionText('track_collect_album')) +
     '</button>';
 }
@@ -220,7 +220,7 @@ async function toggleAlbumCollection() {
   }
 }
 function renderAlbumGaplessButton() {
-  return '<button id="album-gapless-toggle" class="detail-action-toggle' + (detailAlbumGaplessEnabled ? ' on' : '') + '" type="button" onclick="toggleAlbumGaplessPlayback()">' +
+  return '<button id="album-gapless-toggle" class="detail-action-toggle' + (detailAlbumGaplessEnabled ? ' on' : '') + '" type="button" data-on-click="toggleAlbumGaplessPlayback()">' +
     (detailAlbumGaplessEnabled ? trackActionText('track_gapless_on') : trackActionText('track_gapless_off')) +
     '</button>';
 }
@@ -253,12 +253,12 @@ function renderAlbumSongList(songs) {
   if (!detailAlbumSongs.length) return trackActionText('track_no_album_tracks_html');
   return '<div class="detail-scroll">' + detailAlbumSongs.map(function (s, i) {
     var cover = songCoverSrc(s, 80);
-    var coverHtml = cover ? '<img class="artist-song-cover" src="' + escHtml(cover) + '" alt="" onerror="this.style.opacity=0.18">' : '<div class="artist-song-cover"></div>';
+    var coverHtml = cover ? '<img class="artist-song-cover" src="' + escHtml(cover) + '" alt="" data-on-error="this.style.opacity=0.18">' : '<div class="artist-song-cover"></div>';
     var actionsHtml = '<div class="artist-song-actions">' +
       trackActionText('track_album_collect_btn_html') + i + ')">' + artistCollectTrayIconSvg() + '</button>' +
-      '<button class="artist-song-action next" type="button" title="' + escHtml(trackActionText('next_play', '下一首播放')) + '" aria-label="' + escHtml(trackActionText('next_play', '下一首播放')) + '" onclick="event.stopPropagation();queueAlbumDetailSongNext(' + i + ')">' + artistNextPlusIconSvg() + '</button>' +
+      '<button class="artist-song-action next" type="button" title="' + escHtml(trackActionText('next_play', '下一首播放')) + '" aria-label="' + escHtml(trackActionText('next_play', '下一首播放')) + '" data-on-click="event.stopPropagation();queueAlbumDetailSongNext(' + i + ')">' + artistNextPlusIconSvg() + '</button>' +
       '</div>';
-    return '<div class="artist-song-item" onclick="playAlbumDetailSong(' + i + ')">' +
+    return '<div class="artist-song-item" data-on-click="playAlbumDetailSong(' + i + ')">' +
       '<div class="artist-song-rank">' + String(i + 1).padStart(2, '0') + '</div>' +
       coverHtml +
       '<div class="artist-song-main"><div class="artist-song-name">' + escHtml(s.name || '') + '</div>' +
@@ -419,12 +419,12 @@ function renderArtistSongList(songs) {
   if (!detailArtistSongs.length) return trackActionText('track_no_hot_songs_html');
   return '<div class="detail-scroll">' + detailArtistSongs.map(function (s, i) {
     var cover = songCoverSrc(s, 80);
-    var coverHtml = cover ? '<img class="artist-song-cover" src="' + escHtml(cover) + '" alt="" onerror="this.style.opacity=0.18">' : '<div class="artist-song-cover"></div>';
+    var coverHtml = cover ? '<img class="artist-song-cover" src="' + escHtml(cover) + '" alt="" data-on-error="this.style.opacity=0.18">' : '<div class="artist-song-cover"></div>';
     var actionsHtml = '<div class="artist-song-actions">' +
       trackActionText('track_artist_collect_btn_html') + i + ')">' + artistCollectTrayIconSvg() + '</button>' +
-      '<button class="artist-song-action next" type="button" title="' + escHtml(trackActionText('next_play', '下一首播放')) + '" aria-label="' + escHtml(trackActionText('next_play', '下一首播放')) + '" onclick="event.stopPropagation();queueArtistDetailSongNext(' + i + ')">' + artistNextPlusIconSvg() + '</button>' +
+      '<button class="artist-song-action next" type="button" title="' + escHtml(trackActionText('next_play', '下一首播放')) + '" aria-label="' + escHtml(trackActionText('next_play', '下一首播放')) + '" data-on-click="event.stopPropagation();queueArtistDetailSongNext(' + i + ')">' + artistNextPlusIconSvg() + '</button>' +
       '</div>';
-    return '<div class="artist-song-item" onclick="playArtistDetailSong(' + i + ')">' +
+    return '<div class="artist-song-item" data-on-click="playArtistDetailSong(' + i + ')">' +
       '<div class="artist-song-rank">' + String(i + 1).padStart(2, '0') + '</div>' +
       coverHtml +
       '<div class="artist-song-main"><div class="artist-song-name">' + escHtml(s.name || '') + '</div>' +
@@ -1504,7 +1504,7 @@ function renderCollectModal() {
   var adapter = songAccountAdapter(provider);
   var localRows = (builtInPlaylists || []).map(function (pl) {
     var thumb = pl.cover ? coverUrlWithSize(pl.cover, 80) : '';
-    return '<div class="collect-item" data-collect-key="builtin:' + escHtml(String(pl.id || '')) + '" onclick="addCollectTargetToBuiltInPlaylist(this.getAttribute(\'data-built-in-pid\'))" data-built-in-pid="' + escHtml(String(pl.id || '')) + '">' +
+    return '<div class="collect-item" data-collect-key="builtin:' + escHtml(String(pl.id || '')) + '" data-on-click="addCollectTargetToBuiltInPlaylist(this.getAttribute(\'data-built-in-pid\'))" data-built-in-pid="' + escHtml(String(pl.id || '')) + '">' +
       (thumb ? '<img src="' + thumb + '" alt="">' : '<div class="cover-placeholder built-in">MR</div>') +
       '<div style="min-width:0"><div class="collect-title">' + escHtml(pl.name || '') + '</div><div class="collect-sub">' + (pl.trackCount || 0) + trackActionText('track_count_mixable_html') +
       '</div>';
@@ -1519,7 +1519,7 @@ function renderCollectModal() {
     if (mine.length) {
       html += trackActionText('track_sync_to_prefix_html') + escHtml(adapter.label) + trackActionText('track_write_account_html') + mine.map(function (pl) {
         var thumb = pl.cover ? coverUrlWithSize(pl.cover, 80) : '';
-        return '<div class="collect-item" data-collect-key="platform:' + escHtml(String(pl.id || '')) + '" data-collect-pid="' + escHtml(String(pl.id || '')) + '" onclick="addCollectTargetToPlaylist(this.getAttribute(\'data-collect-pid\'))">' +
+        return '<div class="collect-item" data-collect-key="platform:' + escHtml(String(pl.id || '')) + '" data-collect-pid="' + escHtml(String(pl.id || '')) + '" data-on-click="addCollectTargetToPlaylist(this.getAttribute(\'data-collect-pid\'))">' +
           (thumb ? '<img src="' + thumb + '" alt="">' : '<div class="cover-placeholder"></div>') +
           '<div style="min-width:0"><div class="collect-title">' + escHtml(pl.name || '') + '</div><div class="collect-sub">' + (pl.trackCount || 0) + trackActionText('track_count_suffix_html') +
           '</div>';

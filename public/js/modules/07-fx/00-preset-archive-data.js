@@ -1512,42 +1512,42 @@ function renderUserFxArchives() {
     '<div class="user-archive-toolbar">' +
     '<div class="user-archive-note">' + escHtml(packagedFxArchiveText('archive_note')) + '</div>' +
     '<div class="user-archive-tools">' +
-    '<button class="fx-mini-btn ghost" type="button" onclick="createUserFxArchive()">' + packagedFxArchiveText('archive_btn_new') + '</button>' +
-    '<button class="fx-mini-btn ghost" type="button" onclick="importUserFxArchiveFromShareCodePrompt()">' + packagedFxArchiveText('archive_btn_paste_code') + '</button>' +
-    '<button class="fx-mini-btn ghost" type="button" onclick="importUserFxArchiveFromDialog()">' + packagedFxArchiveText('archive_btn_import_json') + '</button>' +
+    '<button class="fx-mini-btn ghost" type="button" data-on-click="createUserFxArchive()">' + packagedFxArchiveText('archive_btn_new') + '</button>' +
+    '<button class="fx-mini-btn ghost" type="button" data-on-click="importUserFxArchiveFromShareCodePrompt()">' + packagedFxArchiveText('archive_btn_paste_code') + '</button>' +
+    '<button class="fx-mini-btn ghost" type="button" data-on-click="importUserFxArchiveFromDialog()">' + packagedFxArchiveText('archive_btn_import_json') + '</button>' +
     '</div>' +
     '</div>';
   var shareBox =
     '<div class="user-archive-share-panel">' +
-    '<textarea id="user-archive-share-input" class="user-archive-share-input" spellcheck="false" placeholder="' + escHtml(packagedFxArchiveText('archive_share_placeholder')) + '" oninput="updateUserFxArchiveShareDraft(this.value)" onkeydown="handleUserFxArchiveShareInputKey(event)">' + escHtml(userFxArchiveShareDraft) + '</textarea>' +
+    '<textarea id="user-archive-share-input" class="user-archive-share-input" spellcheck="false" placeholder="' + escHtml(packagedFxArchiveText('archive_share_placeholder')) + '" data-on-input="updateUserFxArchiveShareDraft(this.value)" data-on-keydown="handleUserFxArchiveShareInputKey(event)">' + escHtml(userFxArchiveShareDraft) + '</textarea>' +
     '<div class="user-archive-share-actions">' +
-    '<button type="button" onclick="pasteUserFxArchiveShareCodeToBox()">' + packagedFxArchiveText('archive_btn_paste_clipboard') + '</button>' +
-    '<button type="button" onclick="importUserFxArchiveShareCodeFromBox()">' + packagedFxArchiveText('archive_btn_import_code') + '</button>' +
-    '<button type="button" onclick="clearUserFxArchiveShareCodeBox()">' + packagedFxArchiveText('btn_clear_queue') + '</button>' +
+    '<button type="button" data-on-click="pasteUserFxArchiveShareCodeToBox()">' + packagedFxArchiveText('archive_btn_paste_clipboard') + '</button>' +
+    '<button type="button" data-on-click="importUserFxArchiveShareCodeFromBox()">' + packagedFxArchiveText('archive_btn_import_code') + '</button>' +
+    '<button type="button" data-on-click="clearUserFxArchiveShareCodeBox()">' + packagedFxArchiveText('btn_clear_queue') + '</button>' +
     '</div>' +
     '</div>';
   var cards = userFxArchives.map(function (slot, index) {
     var hasSave = !!slot.snapshot;
     var editing = userFxArchiveEditing === index;
     var nameHtml = editing
-      ? '<input class="user-archive-input" id="user-archive-input-' + index + '" type="text" maxlength="28" value="' + escHtml(slot.name) + '" onkeydown="handleUserFxArchiveRenameKey(event,' + index + ')">'
+      ? '<input class="user-archive-input" id="user-archive-input-' + index + '" type="text" maxlength="28" value="' + escHtml(slot.name) + '" data-on-keydown="handleUserFxArchiveRenameKey(event,' + index + ')">'
       : '<div class="user-archive-name" title="' + escHtml(slot.name) + '">' + escHtml(slot.name) + '</div>';
     var actionsHtml = editing
-      ? '<button type="button" onclick="commitUserFxArchiveRename(' + index + ')">' + g('btn_ok') + '</button>' +
-      '<button type="button" onclick="cancelUserFxArchiveRename()">' + packagedFxArchiveText('btn_cancel') + '</button>'
-      : '<button type="button" onclick="applyUserFxArchive(' + index + ')"' + (hasSave ? '' : ' disabled') + '>' + packagedFxArchiveText('fx_apply') + '</button>' +
-      '<button type="button" onclick="saveUserFxArchive(' + index + ')">' + packagedFxArchiveText('btn_save') + '</button>' +
-      '<button type="button" onclick="copyUserFxArchiveShareCode(' + index + ')"' + (hasSave ? '' : ' disabled') + '>' + packagedFxArchiveText('archive_btn_copy_code') + '</button>' +
-      '<button type="button" onclick="renameUserFxArchive(' + index + ')">' + packagedFxArchiveText('archive_btn_rename') + '</button>' +
-      '<button type="button" onclick="exportUserFxArchive(' + index + ')"' + (hasSave ? '' : ' disabled') + '>' + packagedFxArchiveText('archive_btn_file') + '</button>' +
-      '<button type="button" onclick="removeUserFxArchive(' + index + ')">' + packagedFxArchiveText('custom_source_action_remove') + '</button>';
+      ? '<button type="button" data-on-click="commitUserFxArchiveRename(' + index + ')">' + g('btn_ok') + '</button>' +
+      '<button type="button" data-on-click="cancelUserFxArchiveRename()">' + packagedFxArchiveText('btn_cancel') + '</button>'
+      : '<button type="button" data-on-click="applyUserFxArchive(' + index + ')"' + (hasSave ? '' : ' disabled') + '>' + packagedFxArchiveText('fx_apply') + '</button>' +
+      '<button type="button" data-on-click="saveUserFxArchive(' + index + ')">' + packagedFxArchiveText('btn_save') + '</button>' +
+      '<button type="button" data-on-click="copyUserFxArchiveShareCode(' + index + ')"' + (hasSave ? '' : ' disabled') + '>' + packagedFxArchiveText('archive_btn_copy_code') + '</button>' +
+      '<button type="button" data-on-click="renameUserFxArchive(' + index + ')">' + packagedFxArchiveText('archive_btn_rename') + '</button>' +
+      '<button type="button" data-on-click="exportUserFxArchive(' + index + ')"' + (hasSave ? '' : ' disabled') + '>' + packagedFxArchiveText('archive_btn_file') + '</button>' +
+      '<button type="button" data-on-click="removeUserFxArchive(' + index + ')">' + packagedFxArchiveText('custom_source_action_remove') + '</button>';
     return '<div class="user-archive-slot' + (hasSave ? ' has-save' : '') + '" data-slot="' + index + '">' +
       nameHtml +
       '<div class="user-archive-meta">' + (hasSave ? formatUserArchiveTime(slot.savedAt) : packagedFxArchiveText('archive_slot_empty_hint')) + '</div>' +
       '<div class="user-archive-actions">' + actionsHtml + '</div>' +
       '</div>';
   }).join('');
-  var addCard = '<button class="user-archive-slot is-new" type="button" onclick="createUserFxArchive()"><strong>' + packagedFxArchiveText('archive_new_blank') + '</strong><span class="user-archive-meta">' + packagedFxArchiveText('archive_new_blank_hint') + '</span></button>';
+  var addCard = '<button class="user-archive-slot is-new" type="button" data-on-click="createUserFxArchive()"><strong>' + packagedFxArchiveText('archive_new_blank') + '</strong><span class="user-archive-meta">' + packagedFxArchiveText('archive_new_blank_hint') + '</span></button>';
   grid.innerHTML = toolbar + shareBox + cards + addCard;
   bindUserFxArchiveDrop();
   if (userFxArchiveEditing >= 0) {

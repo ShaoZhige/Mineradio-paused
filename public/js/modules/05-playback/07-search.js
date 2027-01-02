@@ -329,7 +329,7 @@ function programMetaText(item) {
 }
 function searchThumbHtml(src) {
   return src
-    ? '<img src="' + coverUrlWithSize(src, 80) + '" alt="" loading="lazy" onerror="this.style.opacity=0.2">'
+    ? '<img src="' + coverUrlWithSize(src, 80) + '" alt="" loading="lazy" data-on-error="this.style.opacity=0.2">'
     : '<div style="width:40px;height:40px;border-radius:6px;background:rgba(255,255,255,0.06);flex-shrink:0"></div>';
 }
 function renderPodcastRadios(items, label) {
@@ -345,14 +345,14 @@ function renderPodcastRadios(items, label) {
   }
   $results.innerHTML = podcastResults.map(function (p, i) {
     return '<div class="search-result">' +
-      '<div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0" onclick="openPodcastPrograms(' + i + ')">' +
+      '<div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0" data-on-click="openPodcastPrograms(' + i + ')">' +
       searchThumbHtml(p.cover) +
       '<div class="search-result-info">' +
       '<div class="search-result-title">' + escHtml(p.name || '') + '<span class="tag-podcast">Podcast</span></div>' +
       '<div class="search-result-meta">' + escHtml(podcastMetaText(p) || label || 'NetEase Radio') + '</div>' +
       '</div>' +
       '</div>' +
-      '<button class="add-btn" title="Open" onclick="event.stopPropagation();openPodcastPrograms(' + i + ')">›</button>' +
+      '<button class="add-btn" title="Open" data-on-click="event.stopPropagation();openPodcastPrograms(' + i + ')">›</button>' +
       '</div>';
   }).join('');
   $results.classList.add('show');
@@ -408,26 +408,26 @@ function renderPodcastPrograms() {
   searchResultVirtualActive = false;
   var radio = podcastCurrentRadio || {};
   if (!podcastPrograms.length) {
-    $results.innerHTML = '<div class="podcast-result-head"><button class="podcast-back-btn" onclick="event.stopPropagation();renderPodcastRadios(podcastResults)">‹</button><div class="search-result-info"><div class="search-result-title">' + escHtml(radio.name || 'Podcast') + '</div><div class="search-result-meta">No playable episodes</div></div></div>';
+    $results.innerHTML = '<div class="podcast-result-head"><button class="podcast-back-btn" data-on-click="event.stopPropagation();renderPodcastRadios(podcastResults)">‹</button><div class="search-result-info"><div class="search-result-title">' + escHtml(radio.name || 'Podcast') + '</div><div class="search-result-meta">No playable episodes</div></div></div>';
     $results.classList.add('show');
     return;
   }
   $results.innerHTML =
     '<div class="podcast-result-head">' +
-    '<button class="podcast-back-btn" onclick="event.stopPropagation();renderPodcastRadios(podcastResults)">‹</button>' +
+    '<button class="podcast-back-btn" data-on-click="event.stopPropagation();renderPodcastRadios(podcastResults)">‹</button>' +
     searchThumbHtml(radio.cover) +
     '<div class="search-result-info"><div class="search-result-title">' + escHtml(radio.name || 'Podcast') + '<span class="tag-podcast">Podcast</span></div><div class="search-result-meta">' + escHtml(radio.djName || (podcastPrograms.length + ' episodes')) + '</div></div>' +
     '</div>' +
     podcastPrograms.map(function (p, i) {
       return '<div class="search-result">' +
-        '<div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0" onclick="playPodcastProgram(' + i + ')">' +
+        '<div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0" data-on-click="playPodcastProgram(' + i + ')">' +
         searchThumbHtml(p.cover) +
         '<div class="search-result-info">' +
         '<div class="search-result-title">' + escHtml(p.name || '') + '</div>' +
         '<div class="search-result-meta">' + escHtml(programMetaText(p)) + '</div>' +
         '</div>' +
         '</div>' +
-        '<button class="add-btn" title="' + escHtml(searchPanelText('next_play', '下一首播放')) + '" onclick="event.stopPropagation();queuePodcastProgram(' + i + ')">+</button>' +
+        '<button class="add-btn" title="' + escHtml(searchPanelText('next_play', '下一首播放')) + '" data-on-click="event.stopPropagation();queuePodcastProgram(' + i + ')">+</button>' +
         '</div>';
     }).join('');
   $results.classList.add('show');
@@ -630,7 +630,7 @@ function renderControlSourceSwitcher(matches) {
       var cleanStatus = active ? searchPanelText('source_state_active', '当前') : (providerLimited ? searchPanelText('source_state_limited', '匹配源') : (match ? searchPanelText('source_state_switchable', '可切换') : (controlSourceSwitcherState.loading ? searchPanelText('source_state_checking', '检测中') : controlSourceIssueLabel(issue))));
       var title = active ? searchPanelText('source_current_label', '当前音源') : (providerLimited ? (provider.title + ': ' + searchPanelText('source_auto_switch', '播放将自动换源')) : (match ? searchPanelText('source_switch_to', '切换到 {provider}', { provider: provider.title }) : (provider.title + ': ' + controlSourceIssueLabel(issue))));
       var status = active ? searchPanelText('source_state_active', '当前') : (providerLimited ? searchPanelText('source_state_limited', '匹配源') : (match ? searchPanelText('source_state_switchable', '可切换') : (controlSourceSwitcherState.loading ? searchPanelText('source_state_checking', '检测中') : searchPanelText('source_state_no_match', '无匹配'))));
-      return '<button type="button" class="control-source-option' + (active ? ' active' : '') + (!ready ? ' disabled' : '') + '" data-source-provider="' + provider.key + '" title="' + escHtml(title) + '" ' + (!ready ? 'disabled ' : '') + 'onclick="switchCurrentSongSource(\'' + provider.key + '\')">' +
+      return '<button type="button" class="control-source-option' + (active ? ' active' : '') + (!ready ? ' disabled' : '') + '" data-source-provider="' + provider.key + '" title="' + escHtml(title) + '" ' + (!ready ? 'disabled ' : '') + 'data-on-click="switchCurrentSongSource(\'' + provider.key + '\')">' +
         '<span class="tag-source ' + provider.key + '">' + provider.label + '</span>' +
         '<span class="control-source-option-title">' + provider.title + '</span>' +
         '<small>' + cleanStatus + '</small>' +
@@ -836,7 +836,7 @@ function searchResultMetaHtml(song, index) {
   if (songProviderKey(song) === 'spotify' && !song.playable) bits.push(searchPanelText('search_spotify_match_auto'));
   var tail = bits.length ? (' · ' + escHtml(bits.join('  ·  '))) : '';
   if (!artist) return escHtml(searchResultMetaText(song));
-  return '<button class="search-artist-link" type="button" onclick="event.stopPropagation();openSearchResultArtist(' + index + ')">' + escHtml(artist) + '</button>' + tail;
+  return '<button class="search-artist-link" type="button" data-on-click="event.stopPropagation();openSearchResultArtist(' + index + ')">' + escHtml(artist) + '</button>' + tail;
 }
 function openSearchResultArtist(index) {
   var song = playlist && playlist[index];
@@ -1217,19 +1217,19 @@ function searchSongResultHtml(s, i) {
     var sourceClass = songProviderKey(s) + '-source';
     var thumb = songCoverSrc(s, 80);
     var imgTag = thumb
-      ? '<img src="' + thumb + '" alt="" loading="lazy" onerror="this.style.opacity=0.2">'
+      ? '<img src="' + thumb + '" alt="" loading="lazy" data-on-error="this.style.opacity=0.2">'
       : '<div style="width:40px;height:40px;border-radius:6px;background:rgba(255,255,255,0.06);flex-shrink:0"></div>';
     return '<div class="search-result ' + sourceClass + '">' +
-      '<div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0" onclick="playSearchResult(' + i + ')">' +
+      '<div style="display:flex;align-items:center;gap:12px;flex:1;min-width:0" data-on-click="playSearchResult(' + i + ')">' +
       imgTag +
       '<div class="search-result-info">' +
       '<div class="search-result-title">' + escHtml(s.name) + sourceTag + vipTag + '</div>' +
       '<div class="search-result-meta">' + searchResultMetaHtml(s, i) + '</div>' +
       '</div>' +
       '</div>' +
-      '<button class="song-action-btn' + (isSongLiked(s) ? ' liked' : '') + '" data-like-index="' + i + '" title="' + (isSongLiked(s) ? searchPanelText('track_unheart') : searchPanelText('track_heart_like')) + '" onclick="event.stopPropagation();toggleLikeSearchResult(' + i + ')">' + heartIconSvg() + '</button>' +
+      '<button class="song-action-btn' + (isSongLiked(s) ? ' liked' : '') + '" data-like-index="' + i + '" title="' + (isSongLiked(s) ? searchPanelText('track_unheart') : searchPanelText('track_heart_like')) + '" data-on-click="event.stopPropagation();toggleLikeSearchResult(' + i + ')">' + heartIconSvg() + '</button>' +
       searchPanelText('search_collect_btn_html') + i + ')">' + playlistPlusIconSvg() + '</button>' +
-      '<button class="add-btn" title="' + escHtml(searchPanelText('next_play', '下一首播放')) + '" onclick="event.stopPropagation();queueSearchResult(' + i + ')">+</button>' +
+      '<button class="add-btn" title="' + escHtml(searchPanelText('next_play', '下一首播放')) + '" data-on-click="event.stopPropagation();queueSearchResult(' + i + ')">+</button>' +
       '</div>';
 }
 // 搜索结果原本是「只增不减」：首屏 18 条，滚到底再追加 14 条，最多累积到 180 行、

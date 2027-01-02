@@ -83,6 +83,23 @@ jobs:
       - name: Panic budget
         run: node scripts/lint-panic-budget.mjs
 
+      # 内联事件守卫：on*=" 不得回流（CSP script-src 已无 'unsafe-inline'），
+      # data-on-* 值必须能被 inline-actions.js 的委托解析器解析。
+      - name: Inline actions guard
+        run: node scripts/check-inline-actions.mjs
+
+      # 动态内联 <script>（el.text = ...）在 CSP script-src 'self' 下会被拦，禁止回流。
+      - name: No inline script injection guard
+        run: node scripts/check-no-inline-script.mjs
+
+      # boot 钩子时序回归：外置 boot-hooks.js / runtime-lazy.js 必须让 __mineradioDefer 生效。
+      - name: Boot hooks order test
+        run: node scripts/test-boot-hooks.mjs
+
+      # ESM 叶子模块行为：i18n 词表/插值/语言切换 + legacy/bridge 挂载契约（直接 import 真实模块）。
+      - name: ESM module tests
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-esm-modules.mjs
+
       # release 工具夹具回归：verify-release 的正反例（缺件、夹带、体积、x64 PE、SHA256）。
       - name: Release tool fixtures
         run: node scripts/test-release-tools.mjs
