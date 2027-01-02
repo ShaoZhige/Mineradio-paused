@@ -275,11 +275,11 @@ async fn start_inner(
 
     // `public/` 的上一级就是仓库根，`package.json` 在那里。
     let app_package = Arc::new(read_package_json(&public_dir));
-    // 宿主的 exe 在 `<仓库根>/build/apple-music-native/windows/` 下（开发树）或
-    // `<exe 同级>/resources/apple-music/windows/`（打包后）；profile 在宿主指定的
-    // data root 下（`<data>/apple-music-companion`）；裸跑/测试没设 data root 时
-    // 退回 `%APPDATA%\Mineradio\apple-music-companion`，与 Electron 版同一个目录。
-    // `public_dir` 在这里还没被 move 走，所以先算好。
+    // 宿主 exe：开发树 `<仓库根>/build/apple-music-native/windows/`，运行目录旁
+    // `<exe 同级>/apple-music/windows/`（Tauri resources 拷贝目标：开发 `target/<profile>/`、
+    // 安装后即安装根目录）；profile 在宿主指定的 data root 下（`<data>/apple-music-companion`）；
+    // 裸跑/测试没设 data root 时退回 `%APPDATA%\Mineradio\apple-music-companion`，与 Electron 版
+    // 同一个目录。`public_dir` 在这里还没被 move 走，所以先算好。
     let apple_music_paths = {
         let root = public_dir
             .parent()

@@ -107,48 +107,53 @@ pub struct HostPaths {
 }
 
 impl HostPaths {
-    /// 开发树与打包产物各自的候选位置（`nativePaths.cjs` 的同一条链）。
+    /// 开发树与打包产物各自的候选位置（`nativePaths.cjs` 的同一条链 + Tauri resources 布局）。
     ///
     /// - `MINERADIO_APPLE_MUSIC_NATIVE` 覆盖可执行文件（必须是绝对路径）；
-    /// - `MINERADIO_APPLE_MUSIC_PROFILE` 覆盖 profile（同样是绝对路径）。
+    /// - `MINERADIO_APPLE_MUSIC_PROFILE` 覆盖 profile（同样是绝对路径）；
+    /// - 开发树：`<project_root>/build/apple-music-native/windows/{,bin/Release/net48/}*.exe`；
+    /// - 运行目录旁（Tauri resources 拷贝目标：`target/<profile>/` 或安装目录）：
+    ///   `<exe 目录>/apple-music/windows/*.exe`，以及旧的 `<exe 目录>/resources/apple-music/windows/*.exe`。
+    ///
+    /// 注意 `project_root` 在开发态可能是 `target/debug`（`locate_public_dir()` 优先命中
+    /// Tauri 拷过去的 `target/debug/public`，其父目录不是仓库根），所以必须有 exe 旁的候选。
     pub fn resolve(project_root: &Path, user_data_dir: &Path) -> Self {
         let exe_name = "MineradioAppleMusicCompanion.exe";
-        let executable = std::env::var_os("MINERADIO_APPLE_MUSIC_NATIVE")
+        let windows = project_root
+            .join("build")
+            .join("apple-music-native")
+            .join("windows");
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(over) = std::env::var_os("MINERADIO_APPLE_MUSIC_NATIVE")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute() && path.is_file())
-            .or_else(|| {
-                let windows = project_root
-                    .join("build")
-                    .join("apple-music-native")
-                    .join("windows");
-                [
-                    windows.join(exe_name),
-                    windows
-                        .join("bin")
-                        .join("Release")
-                        .join("net48")
-                        .join(exe_name),
-                ]
-                .into_iter()
-                .find(|candidate| candidate.is_file())
-            })
-            .or_else(|| {
-                // 打包后：`<exe 同级>/resources/apple-music/windows/`（P5 的 beforePack 放进去）。
-                let beside_exe = std::env::current_exe()
-                    .ok()?
-                    .parent()?
-                    .join("resources")
+        {
+            candidates.push(over);
+        }
+        candidates.push(windows.join(exe_name));
+        candidates.push(
+            windows
+                .join("bin")
+                .join("Release")
+                .join("net48")
+                .join(exe_name),
+        );
+        if let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        {
+            candidates.push(dir.join("apple-music").join("windows").join(exe_name));
+            candidates.push(
+                dir.join("resources")
                     .join("apple-music")
-                    .join("windows");
-                Some(beside_exe.join(exe_name))
-            })
-            .unwrap_or_else(|| {
-                project_root
-                    .join("build")
-                    .join("apple-music-native")
                     .join("windows")
-                    .join(exe_name)
-            });
+                    .join(exe_name),
+            );
+        }
+        let executable = candidates
+            .into_iter()
+            .find(|candidate| candidate.is_file())
+            .unwrap_or_else(|| windows.join(exe_name));
 
         let profile = std::env::var_os("MINERADIO_APPLE_MUSIC_PROFILE")
             .map(PathBuf::from)

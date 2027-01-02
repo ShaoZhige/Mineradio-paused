@@ -15,7 +15,8 @@ use serde_json::Value;
 /// Apple Music 的六条路由。
 ///
 /// requester 是 [`mineradio_core::apple_music_host::Companion`]：宿主是**独立原生进程**
-/// （随安装包放在 `resources/apple-music/windows/`），走 stdin/stdout 的逐行 JSON。
+/// （随安装包放在 `<安装目录>/apple-music/windows/`，开发态在 `target/<profile>/apple-music/windows/`），
+/// 走 stdin/stdout 的逐行 JSON。
 /// 业务操作在父进程里被翻成**页内脚本** —— `companionRequests.cjs` 的
 /// `requestExpression` 把 `readFromPage` 等六个函数 `toString()` 嵌进表达式，那六个函数
 /// 的源码由 `scripts/gen-apple-music-expressions.js` 生成成 Rust 常量
