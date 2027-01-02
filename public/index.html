@@ -2309,7 +2309,11 @@
     </div>
   </div>
 
-  <script src="js/index-loader.js"></script>
+  <!-- ESM 入口（方案 02 §3.2）：module script 为 defer，在文档解析完、DOMContentLoaded
+       之前执行；它动态注入 js/index-loader.js 按原顺序装载全部 classic 模块。
+       执行时序与旧的 `<script src="js/index-loader.js">` 等价（那时也是 body 末尾、
+       DOM 已齐），所以模块对 DOM 的顶层访问不受影响。 -->
+  <script type="module" src="js/main.js"></script>
 </body>
 
 </html>

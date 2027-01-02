@@ -52,6 +52,23 @@ function main() {
   let heuristicInnerHtml = 0;
   let esmModules = 0;
 
+  // ESM 入口与 legacy/ 过渡层（js/main.js、js/legacy/*.js）：统计文件数与行数，
+  // 作为双轨迁移「legacy 清单缩短、ESM 侧增长」的曲线。
+  const esmEntryFiles = [];
+  const esmDirs = [path.join(root, 'public/js'), path.join(root, 'public/js/legacy')];
+  for (const dir of esmDirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.endsWith('.js')) continue;
+      const full = path.join(dir, name);
+      if (!fs.statSync(full).isFile()) continue;
+      // index-loader.js 是 classic（清空后由 legacy-manifest 接管），不计入 ESM。
+      if (name === 'index-loader.js' || name.startsWith('preload-')) continue;
+      esmEntryFiles.push({ relPath: path.relative(root, full).split(path.sep).join('/'), source: fs.readFileSync(full, 'utf8') });
+    }
+  }
+  const esmEntryCount = esmEntryFiles.filter((f) => /^\s*(import|export)\s/m.test(f.source)).length;
+
   for (const file of [...modules, ...presets]) {
     for (const decl of file.declarations) {
       if (decl.kind === 'function') topFunctions += 1;
@@ -96,6 +113,8 @@ function main() {
     'classic.modules_on_disk': modules.length,
     'classic.presets_on_disk': presets.length,
     'classic.esm_files': esmModules,
+    'esm.entry_files': esmEntryCount,
+    'esm.entry_lines': esmEntryFiles.reduce((acc, f) => acc + f.source.split('\n').length, 0),
     'js.module_lines': sumLines(modules),
     'js.preset_lines': sumLines(presets),
     'js.top_functions': topFunctions,
