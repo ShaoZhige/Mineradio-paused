@@ -62,7 +62,7 @@ jobs:
         run: node scripts/check-versions.mjs
 
       - name: JS guards
-        run: node scripts/test-js-guards.mjs
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/test-js-guards.mjs
 
       # 前端静态守卫：模块清单漏登记/重复、顶层全局重名、index.html 内联事件可达性、7 语言包一致性。
       - name: Frontend guard
@@ -103,6 +103,25 @@ jobs:
       # release 工具夹具回归：verify-release 的正反例（缺件、夹带、体积、x64 PE、SHA256）。
       - name: Release tool fixtures
         run: node scripts/test-release-tools.mjs
+
+      # Companion 必须先于任何 cargo 步骤构建并暂存：tauri.conf.json 的 resources 指向
+      # build/apple-music-native/stage/ 的 5 个文件（该目录被 .gitignore 忽略，只在 CI 现场生成），
+      # 而 mineradio-desktop 的 build.rs 会调 tauri-build 校验这些路径 —— 缺文件时 Clippy / 测试
+      # 阶段就会直接 panic。产物不依赖 Rust 构建，所以前置到 Rust 检查之前。
+      # Companion 的 .csproj 只编成 5 个运行文件；禁止把 bin/、源码和调试文件印进安装包。
+      - name: Build Apple Music companion
+        shell: pwsh
+        run: |
+          ./build/apple-music-native/windows/buildCompanion.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage and verify Apple Music companion
+        shell: pwsh
+        run: |
+          node scripts/stage-companion.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-release.mjs --stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Rust formatting
         run: cargo fmt --all -- --check
@@ -148,21 +167,6 @@ jobs:
       # 依赖变了没重新生成 NOTICE-RUST.txt 就直接红；元数据来自 cargo metadata，不靠手抄。
       - name: Rust dependency notice is up to date
         run: node scripts/gen-notice-rust.mjs --check
-
-      # Companion 的 .csproj 只编成 5 个运行文件；禁止把 bin/、源码和调试文件印进安装包。
-      - name: Build Apple Music companion
-        shell: pwsh
-        run: |
-          ./build/apple-music-native/windows/buildCompanion.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Stage and verify Apple Music companion
-        shell: pwsh
-        run: |
-          node scripts/stage-companion.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/verify-release.mjs --stage
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # 本地安装包用同一入口（package.json 的 build 脚本）；直接调 CLI 的入口文件，
       # 不走 npx 的 PowerShell shim（Windows runner 上 .ps1 shim 可能被执行策略拦）。
