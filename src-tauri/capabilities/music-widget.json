@@ -1,13 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "music-widget",
-  "description": "桌面悬浮窗能力：只允许悬浮窗自己的命令（拖动、钉住、控制、seek、关闭）。开关/更新悬浮窗与事件轮询属于主窗，不在这里。remote 只匹配本地服务的 music-widget.html。",
+  "description": "桌面悬浮窗能力：只允许悬浮窗自己的命令（拖动、钉住、控制、seek、关闭）。开关/更新悬浮窗与事件轮询属于主窗，不在这里。remote.urls 按 IPC Origin（scheme://host:port，不含路径）放行本地服务；页面隔离靠 windows + 最小权限 + nav_guard 导航白名单。",
   "windows": [
     "music-widget"
   ],
   "remote": {
     "urls": [
-      "http://127.0.0.1:*/music-widget.html"
+      "http://127.0.0.1:*/"
     ]
   },
   "permissions": [

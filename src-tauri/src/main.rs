@@ -313,8 +313,9 @@ fn main() {
         }
     };
 
-    // 路径带 `index.html` 而不只是 `/`：capabilities/main.json 的 remote.urls 用 URLPattern
-    // 精确匹配这一页，而 Tauri 解析 remote urls 时把 pathname 为 `/` 的模式当成"任意路径"。
+    // 主页面地址带 `index.html`：这是页面本身路径，导航白名单 `allow_local_page(port, "/index.html")`
+    // 只放行这一页。注意 capability 的 remote.urls 不能写成带路径的模式（IPC 用的是 Origin 头，
+    // 解析出来 pathname 恒为 `/`），那边按 origin 放行，见 `capabilities/main.json`。
     let url = format!("{}/index.html?startupAttempt=1", server.url());
     let shim = bridge::shim_for(
         server.addr.port(),

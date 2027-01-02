@@ -1,13 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "wpe-burn",
-  "description": "壁纸燃烧过渡覆盖层能力：只允许它自己的 3 条命令（取快照、就绪、结束）。prepare/reveal/cancel/status 由主窗调用，不在这里。remote 只匹配本地服务的 wpe-burn.html。",
+  "description": "壁纸燃烧过渡覆盖层能力：只允许它自己的 3 条命令（取快照、就绪、结束）。prepare/reveal/cancel/status 由主窗调用，不在这里。remote.urls 按 IPC Origin（scheme://host:port，不含路径）放行本地服务；页面隔离靠 windows + 最小权限 + nav_guard 导航白名单。",
   "windows": [
     "wpe-burn"
   ],
   "remote": {
     "urls": [
-      "http://127.0.0.1:*/wpe-burn.html"
+      "http://127.0.0.1:*/"
     ]
   },
   "permissions": [

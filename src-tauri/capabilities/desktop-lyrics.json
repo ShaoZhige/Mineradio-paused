@@ -1,13 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop-lyrics",
-  "description": "桌面歌词窗口能力：只允许它自己的 5 条命令（拖动、锁定、命中区、鼠标捕获、关闭）。不允许歌单写、登录、外链、文件 IO 等其他窗口的功能。remote 只匹配本地服务的 desktop-lyrics.html。",
+  "description": "桌面歌词窗口能力：只允许它自己的 5 条命令（拖动、锁定、命中区、鼠标捕获、关闭）。不允许歌单写、登录、外链、文件 IO 等其他窗口的功能。remote.urls 按 IPC Origin（scheme://host:port，不含路径）放行本地服务；页面隔离靠 windows + 最小权限 + nav_guard 导航白名单。",
   "windows": [
     "desktop-lyrics"
   ],
   "remote": {
     "urls": [
-      "http://127.0.0.1:*/desktop-lyrics.html"
+      "http://127.0.0.1:*/"
     ]
   },
   "permissions": [
