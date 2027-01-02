@@ -1,8 +1,18 @@
+// 歌词行层的构建与质量（纹理预算）管理（原 02-visual/12-lyrics-row-layers.js）。
+//
+// 每个歌词行由「可读性底 + 辉光 + 文本」若干层组成，按帧预算分阶段构建（begin/step/finish）；
+// quality 池按显存预算在 resident / pending 之间升降级。对 classic 侧导出 beginLyricRowLayerGroupBuild、
+// updateLyricRowLayers、invalidateLyricQualityTextures 等（见 index.js 与 legacy/bridge.js）。
+
+import { S } from './state.js';
+import { lyricVerticalFloatEnabled, stageLyricResidentDisplayedScrollOffset } from './stage-prewarm.js';
+
+const win = typeof window !== 'undefined' ? window : globalThis;
 
 function lyricRowVirtualIndex(entry, fallbackIndex) {
   entry = entry || {};
-  if (entry.translationLine && entry.parentIndex != null && isFinite(Number(entry.parentIndex))) return lyricTranslationVirtualIndex(entry.parentIndex);
-  if (entry.lineIndex != null && isFinite(Number(entry.lineIndex))) return lyricPrimaryVirtualIndex(entry.lineIndex);
+  if (entry.translationLine && entry.parentIndex != null && isFinite(Number(entry.parentIndex))) return win.lyricTranslationVirtualIndex(entry.parentIndex);
+  if (entry.lineIndex != null && isFinite(Number(entry.lineIndex))) return win.lyricPrimaryVirtualIndex(entry.lineIndex);
   if (entry.virtualIndex != null && isFinite(Number(entry.virtualIndex))) return Number(entry.virtualIndex);
   return Number(fallbackIndex) || 0;
 }
@@ -11,7 +21,7 @@ function lyricLayerVirtualIndex(entry, fallbackIndex, activeLine, usesTrack) {
   entry = entry || {};
   if (!usesTrack) {
     var localActive = activeLine != null && isFinite(Number(activeLine)) ? Number(activeLine) : 0;
-    if (entry.translationLine && entry.parentRole === 'current') return localActive + lyricTranslationVisualGapValue();
+    if (entry.translationLine && entry.parentRole === 'current') return localActive + win.lyricTranslationVisualGapValue();
     return Number(fallbackIndex) || 0;
   }
   return lyricRowVirtualIndex(entry, fallbackIndex);
@@ -22,9 +32,9 @@ function lyricTrackLineStepWorld(mask, worldH) {
   var h = Math.max(1, Number(mask.height) || 384);
   var lineHeight = Number(mask.lineHeight) || Number(mask.fontSize) || 128;
   var step = worldH * (lineHeight / h);
-  step *= clampRange(1 + (lyricContextSpreadValue() - 1) * 0.32, 0.86, 1.45);
-  if (lyricTranslationLayoutActive()) step *= 1.06;
-  return clampRange(step, 0.22, 0.94);
+  step *= win.clampRange(1 + (win.lyricContextSpreadValue() - 1) * 0.32, 0.86, 1.45);
+  if (win.lyricTranslationLayoutActive()) step *= 1.06;
+  return win.clampRange(step, 0.22, 0.94);
 }
 
 function lyricTranslationLineStepWorld(mask, worldH) {
@@ -32,8 +42,8 @@ function lyricTranslationLineStepWorld(mask, worldH) {
   var h = Math.max(1, Number(mask.height) || 384);
   var lineHeight = Number(mask.lineHeight) || Number(mask.fontSize) || 128;
   var step = worldH * (lineHeight / h);
-  if (lyricTranslationLayoutActive()) step *= 1.04;
-  return clampRange(step, 0.20, 0.78);
+  if (win.lyricTranslationLayoutActive()) step *= 1.04;
+  return win.clampRange(step, 0.20, 0.78);
 }
 
 function lyricTranslationAnchoredY(entry, fallbackIndex, activeLine, lineStepWorld, translationLineStepWorld, scrollOffset, rowDrift, currentTranslation, usesTrack) {
@@ -45,30 +55,30 @@ function lyricTranslationAnchoredY(entry, fallbackIndex, activeLine, lineStepWor
     var localOffset = scrollOffset == null || !isFinite(Number(scrollOffset)) ? activeLine : Number(scrollOffset);
     var localDelta = rowVirtualLocal - localOffset;
     var localSign = localDelta >= 0 ? 1 : -1;
-    var parentDeltaLocal = localDelta - localSign * lyricTranslationVisualGapValue();
+    var parentDeltaLocal = localDelta - localSign * win.lyricTranslationVisualGapValue();
     var parentAbsLocal = Math.abs(parentDeltaLocal);
-    var parentDriftLocal = currentTranslation ? 0 : ((Number(rowDrift) || 0) * clampRange(0.70 + parentAbsLocal * 0.10, 0.65, 1.20));
-    return -parentDeltaLocal * lineStepWorld + parentDriftLocal - localSign * lyricTranslationVisualGapValue() * translationLineStepWorld;
+    var parentDriftLocal = currentTranslation ? 0 : ((Number(rowDrift) || 0) * win.clampRange(0.70 + parentAbsLocal * 0.10, 0.65, 1.20));
+    return -parentDeltaLocal * lineStepWorld + parentDriftLocal - localSign * win.lyricTranslationVisualGapValue() * translationLineStepWorld;
   }
   var parentIndex = entry.parentIndex != null && isFinite(Number(entry.parentIndex))
     ? Number(entry.parentIndex)
     : (entry.lineIndex != null && isFinite(Number(entry.lineIndex)) ? Number(entry.lineIndex) : null);
-  var parentVirtual = parentIndex != null ? lyricPrimaryVirtualIndex(parentIndex) : activeLine;
+  var parentVirtual = parentIndex != null ? win.lyricPrimaryVirtualIndex(parentIndex) : activeLine;
   var rowVirtual = entry.virtualIndex != null && isFinite(Number(entry.virtualIndex))
     ? Number(entry.virtualIndex)
     : lyricLayerVirtualIndex(entry, fallbackIndex, activeLine, true);
   var baseOffset = scrollOffset == null || !isFinite(Number(scrollOffset)) ? activeLine : Number(scrollOffset);
   var parentDelta = parentVirtual - baseOffset;
   var parentAbs = Math.abs(parentDelta);
-  var parentDrift = currentTranslation ? 0 : ((Number(rowDrift) || 0) * clampRange(0.70 + parentAbs * 0.10, 0.65, 1.20));
+  var parentDrift = currentTranslation ? 0 : ((Number(rowDrift) || 0) * win.clampRange(0.70 + parentAbs * 0.10, 0.65, 1.20));
   var sign = rowVirtual >= parentVirtual ? 1 : -1;
-  return -parentDelta * lineStepWorld + parentDrift - sign * lyricTranslationVisualGapValue() * translationLineStepWorld;
+  return -parentDelta * lineStepWorld + parentDrift - sign * win.lyricTranslationVisualGapValue() * translationLineStepWorld;
 }
 
 function lyricLineAllowedForDisplayMode(lineIndex, targetLineIndex, mode) {
   if (lineIndex == null || !isFinite(Number(lineIndex))) return true;
   var delta = Math.round(Number(lineIndex) - Number(targetLineIndex || 0));
-  var offsets = lyricDisplayOffsetsForMode(mode);
+  var offsets = win.lyricDisplayOffsetsForMode(mode);
   for (var i = 0; i < offsets.length; i++) {
     if (Math.round(Number(offsets[i]) || 0) === delta) return true;
   }
@@ -76,25 +86,22 @@ function lyricLineAllowedForDisplayMode(lineIndex, targetLineIndex, mode) {
 }
 
 function lyricNearestPrimaryLineIndexForVirtual(virtualIndex, fallbackLineIndex) {
-  var count = typeof lyricsLines !== 'undefined' && lyricsLines ? lyricsLines.length : 0;
+  var count = typeof win.lyricsLines !== 'undefined' && win.lyricsLines ? win.lyricsLines.length : 0;
   if (!count || !isFinite(Number(virtualIndex))) return Math.max(0, Math.round(Number(fallbackLineIndex) || 0));
   var value = Number(virtualIndex);
   var low = 0;
   var high = count - 1;
   while (low < high) {
     var middle = Math.floor((low + high) / 2);
-    if (lyricPrimaryVirtualIndex(middle) < value) low = middle + 1;
+    if (win.lyricPrimaryVirtualIndex(middle) < value) low = middle + 1;
     else high = middle;
   }
   var upper = low;
   var lower = Math.max(0, upper - 1);
-  return Math.abs(lyricPrimaryVirtualIndex(lower) - value) <= Math.abs(lyricPrimaryVirtualIndex(upper) - value)
+  return Math.abs(win.lyricPrimaryVirtualIndex(lower) - value) <= Math.abs(win.lyricPrimaryVirtualIndex(upper) - value)
     ? lower
     : upper;
 }
-
-
-
 
 function makeLyricBackfaceReadableMaterial(opts) {
   opts = opts || {};
@@ -103,7 +110,7 @@ function makeLyricBackfaceReadableMaterial(opts) {
     uniforms: {
       uMap: { value: opts.map || null },
       uColor: { value: color },
-      uOpacity: { value: opts.opacity == null ? 0 : clampRange(Number(opts.opacity) || 0, 0, 1) }
+      uOpacity: { value: opts.opacity == null ? 0 : win.clampRange(Number(opts.opacity) || 0, 0, 1) }
     },
     vertexShader: [
       'varying vec2 vUv;',
@@ -131,48 +138,51 @@ function makeLyricBackfaceReadableMaterial(opts) {
     blending: opts.blending || THREE.NormalBlending
   });
 }
+
 function setLyricTextureMaterialOpacity(mat, value) {
-  value = clampRange(Number(value) || 0, 0, 1);
+  value = win.clampRange(Number(value) || 0, 0, 1);
   if (mat && mat.uniforms && mat.uniforms.uOpacity) mat.uniforms.uOpacity.value = value;
   else if (mat) mat.opacity = value;
 }
+
 function getLyricTextureMaterialOpacity(mat) {
   if (mat && mat.uniforms && mat.uniforms.uOpacity) return Number(mat.uniforms.uOpacity.value) || 0;
   return mat && isFinite(Number(mat.opacity)) ? Number(mat.opacity) : 0;
 }
+
 function setLyricTextureMaterialColor(mat, color) {
   if (!mat || !color) return;
   if (mat.uniforms && mat.uniforms.uColor && mat.uniforms.uColor.value && mat.uniforms.uColor.value.copy) mat.uniforms.uColor.value.copy(color);
   else if (mat.color && mat.color.copy) mat.color.copy(color);
 }
-var lyricReadabilityLightColor = null;
-var lyricReadabilityDarkColor = null;
-var lyricReadabilityMixColor = null;
+
 function lyricBackgroundAdaptStrengthValue() {
-  var fallback = fxDefaults && isFinite(Number(fxDefaults.lyricBackgroundAdapt)) ? Number(fxDefaults.lyricBackgroundAdapt) : 0;
-  var value = fx && fx.lyricBackgroundAdapt != null ? Number(fx.lyricBackgroundAdapt) : fallback;
-  return clampRange(value, 0, 1);
+  var fallback = win.fxDefaults && isFinite(Number(win.fxDefaults.lyricBackgroundAdapt)) ? Number(win.fxDefaults.lyricBackgroundAdapt) : 0;
+  var value = win.fx && win.fx.lyricBackgroundAdapt != null ? Number(win.fx.lyricBackgroundAdapt) : fallback;
+  return win.clampRange(value, 0, 1);
 }
+
 function lyricBackdropAdaptActive() {
-  return (!fx || fx.lyricBackdropAdapt !== false) && lyricBackgroundAdaptStrengthValue() > 0.001;
+  return (!win.fx || win.fx.lyricBackdropAdapt !== false) && lyricBackgroundAdaptStrengthValue() > 0.001;
 }
+
 function lyricReadabilityColorForBrightBackdrop(strength) {
   if (typeof THREE === 'undefined') return null;
-  if (!lyricReadabilityLightColor) lyricReadabilityLightColor = new THREE.Color(0xffffff);
-  if (!lyricReadabilityDarkColor) lyricReadabilityDarkColor = new THREE.Color(0x04070c);
-  if (!lyricReadabilityMixColor) lyricReadabilityMixColor = new THREE.Color(0xffffff);
-  return lyricReadabilityMixColor.copy(lyricReadabilityLightColor).lerp(lyricReadabilityDarkColor, clampRange(strength * 0.92, 0, 0.92));
+  if (!S.lyricReadabilityLightColor) S.lyricReadabilityLightColor = new THREE.Color(0xffffff);
+  if (!S.lyricReadabilityDarkColor) S.lyricReadabilityDarkColor = new THREE.Color(0x04070c);
+  if (!S.lyricReadabilityMixColor) S.lyricReadabilityMixColor = new THREE.Color(0xffffff);
+  return S.lyricReadabilityMixColor.copy(S.lyricReadabilityLightColor).lerp(S.lyricReadabilityDarkColor, win.clampRange(strength * 0.92, 0, 0.92));
 }
 
 function makeLyricLineMask(entry, baseMask, asActive) {
   entry = entry || {};
   var primaryLine = !entry.translationLine;
-  var drawEntry = cloneStageLyricEntryForLayer(entry, {
+  var drawEntry = win.cloneStageLyricEntryForLayer(entry, {
     role: asActive ? 'current' : (entry.role || 'context'),
     alpha: 1,
-    scale: primaryLine ? 1 : (entry.scale || lyricTranslationScaleValue())
+    scale: primaryLine ? 1 : (entry.scale || win.lyricTranslationScaleValue())
   });
-  return compactLyricLineMaskTexture(makeLyricMask({
+  return win.compactLyricLineMaskTexture(win.makeLyricMask({
     mode: 'single',
     key: 'line|' + (drawEntry.role || '') + '|' + Math.round((drawEntry.scale || 1) * 1000) + '|' + drawEntry.text,
     activeLine: 0,
@@ -185,11 +195,11 @@ function makeLyricLineMask(entry, baseMask, asActive) {
 
 function lyricTranslationMeshScale(entry) {
   if (!entry || !entry.translationLine) return 1;
-  var scale = isFinite(Number(entry.scale)) ? Number(entry.scale) : lyricTranslationScaleValue();
-  var defaultScale = fxDefaults && isFinite(Number(fxDefaults.lyricTranslationScale)) ? Number(fxDefaults.lyricTranslationScale) : 0.78;
+  var scale = isFinite(Number(entry.scale)) ? Number(entry.scale) : win.lyricTranslationScaleValue();
+  var defaultScale = win.fxDefaults && isFinite(Number(win.fxDefaults.lyricTranslationScale)) ? Number(win.fxDefaults.lyricTranslationScale) : 0.78;
   var roleBoost = entry.parentRole === 'current' ? 1.08 : 0.92;
-  var defaultEntryScale = clampRange(defaultScale * roleBoost, entry.parentRole === 'current' ? 0.70 : 0.50, entry.parentRole === 'current' ? 1.12 : 0.96);
-  return clampRange(scale / Math.max(0.01, defaultEntryScale), 0.72, 1.34);
+  var defaultEntryScale = win.clampRange(defaultScale * roleBoost, entry.parentRole === 'current' ? 0.70 : 0.50, entry.parentRole === 'current' ? 1.12 : 0.96);
+  return win.clampRange(scale / Math.max(0.01, defaultEntryScale), 0.72, 1.34);
 }
 
 function lyricRowLogicalWorldWidth(mask, baseWorldW) {
@@ -199,11 +209,11 @@ function lyricRowLogicalWorldWidth(mask, baseWorldW) {
   // 2048 is the visual-size baseline used by the original continuous track.
   // A larger logical canvas prevents clipping; it must widen the plane rather
   // than squeeze the same-size glyphs into the old plane.
-  return baseWorldW * clampRange(logicalWidth / 2048, 1, 3);
+  return baseWorldW * win.clampRange(logicalWidth / 2048, 1, 3);
 }
 
 function lyricViewportSafeMarginPx(viewportWidth) {
-  return clampRange(Math.max(1, Number(viewportWidth) || 1) * 0.045, 42, 92);
+  return win.clampRange(Math.max(1, Number(viewportWidth) || 1) * 0.045, 42, 92);
 }
 
 function lyricViewportFitRatio(viewportWidth, centerX, projectedUnitTextWidth, intendedScale, marginPx) {
@@ -211,7 +221,7 @@ function lyricViewportFitRatio(viewportWidth, centerX, projectedUnitTextWidth, i
   centerX = Number(centerX);
   projectedUnitTextWidth = Math.max(0, Number(projectedUnitTextWidth) || 0);
   intendedScale = Math.max(0.001, Number(intendedScale) || 1);
-  marginPx = clampRange(Number(marginPx) || lyricViewportSafeMarginPx(viewportWidth), 0, viewportWidth * 0.25);
+  marginPx = win.clampRange(Number(marginPx) || lyricViewportSafeMarginPx(viewportWidth), 0, viewportWidth * 0.25);
   if (!isFinite(centerX) || projectedUnitTextWidth <= 0.001) return 1;
   var leftSpace = Math.max(0, centerX - marginPx);
   var rightSpace = Math.max(0, viewportWidth - marginPx - centerX);
@@ -222,14 +232,11 @@ function lyricViewportFitRatio(viewportWidth, centerX, projectedUnitTextWidth, i
   var availableWidth = Math.max(1, Math.min(leftSpace, rightSpace) * 2);
   var intendedWidth = projectedUnitTextWidth * intendedScale;
   if (intendedWidth <= availableWidth) return 1;
-  return clampRange(availableWidth / intendedWidth, 0.22, 1);
+  return win.clampRange(availableWidth / intendedWidth, 0.22, 1);
 }
 
-var lyricViewportFitLeft = typeof THREE !== 'undefined' ? new THREE.Vector3() : null;
-var lyricViewportFitRight = typeof THREE !== 'undefined' ? new THREE.Vector3() : null;
-
 function lyricRowLiveViewportScale(row, intendedScale) {
-  if (!row || !row.mesh || !row.lineMask || !lyricViewportFitLeft || !lyricViewportFitRight || typeof camera === 'undefined' || !camera) return 1;
+  if (!row || !row.mesh || !row.lineMask || !S.lyricViewportFitLeft || !S.lyricViewportFitRight || typeof win.camera === 'undefined' || !win.camera) return 1;
   var documentWidth = typeof document !== 'undefined' && document.documentElement
     ? Number(document.documentElement.clientWidth) || 0
     : 0;
@@ -240,21 +247,21 @@ function lyricRowLiveViewportScale(row, intendedScale) {
   var currentScale = Math.max(0.001, Math.abs(Number(row.mesh.scale && row.mesh.scale.x) || 1));
   var maskWidth = Math.max(1, Number(row.lineMask.width) || 1);
   var textWidth = Math.max(1, Number(row.lineMask.activeTextWidth) || Number(row.lineMask.textWidth) || maskWidth);
-  var localTextWidth = Math.max(0.001, Number(row.lineWorldW) || 0.001) * clampRange(textWidth / maskWidth, 0.02, 1);
+  var localTextWidth = Math.max(0.001, Number(row.lineWorldW) || 0.001) * win.clampRange(textWidth / maskWidth, 0.02, 1);
   try {
     row.mesh.updateWorldMatrix(true, false);
-    lyricViewportFitLeft.set(-localTextWidth * 0.5, 0, 0);
-    lyricViewportFitRight.set(localTextWidth * 0.5, 0, 0);
-    row.mesh.localToWorld(lyricViewportFitLeft);
-    row.mesh.localToWorld(lyricViewportFitRight);
-    lyricViewportFitLeft.project(camera);
-    lyricViewportFitRight.project(camera);
+    S.lyricViewportFitLeft.set(-localTextWidth * 0.5, 0, 0);
+    S.lyricViewportFitRight.set(localTextWidth * 0.5, 0, 0);
+    row.mesh.localToWorld(S.lyricViewportFitLeft);
+    row.mesh.localToWorld(S.lyricViewportFitRight);
+    S.lyricViewportFitLeft.project(win.camera);
+    S.lyricViewportFitRight.project(win.camera);
   } catch (error) {
     return 1;
   }
-  if (!isFinite(lyricViewportFitLeft.x) || !isFinite(lyricViewportFitRight.x)) return 1;
-  var leftPx = (lyricViewportFitLeft.x + 1) * viewportWidth * 0.5;
-  var rightPx = (lyricViewportFitRight.x + 1) * viewportWidth * 0.5;
+  if (!isFinite(S.lyricViewportFitLeft.x) || !isFinite(S.lyricViewportFitRight.x)) return 1;
+  var leftPx = (S.lyricViewportFitLeft.x + 1) * viewportWidth * 0.5;
+  var rightPx = (S.lyricViewportFitRight.x + 1) * viewportWidth * 0.5;
   var centerX = (leftPx + rightPx) * 0.5;
   var currentProjectedWidth = Math.abs(rightPx - leftPx);
   var projectedUnitTextWidth = currentProjectedWidth / currentScale;
@@ -279,14 +286,14 @@ function makeLyricRowGlowMesh(row, pal, worldW, preparedGlowTexture) {
   var lineMask = row.lineMask;
   var lineWorldH = Math.max(0.05, Number(row.lineWorldH) || worldW * ((lineMask.height || 1) / Math.max(1, lineMask.width || 1)));
   var lineTextWorldW = worldW * ((lineMask.activeTextWidth || lineMask.textWidth || lineMask.width) / Math.max(1, lineMask.width || 1));
-  lineTextWorldW = clampRange(lineTextWorldW, worldW * 0.10, worldW * 1.00);
-  var glowRaster = lyricGlowRasterMetrics(lineMask);
-  var rowGlowTex = preparedGlowTexture || makeLyricGlowTexture(row.text || '', glowRaster.fontSize, glowRaster.textWidth, lineMask.lines, glowRaster.lineHeight, lineMask.fitScaleX, lineMask.entries, lineMask.activeLine, null, glowRaster.scale);
+  lineTextWorldW = win.clampRange(lineTextWorldW, worldW * 0.10, worldW * 1.00);
+  var glowRaster = win.lyricGlowRasterMetrics(lineMask);
+  var rowGlowTex = preparedGlowTexture || win.makeLyricGlowTexture(row.text || '', glowRaster.fontSize, glowRaster.textWidth, lineMask.lines, glowRaster.lineHeight, lineMask.fitScaleX, lineMask.entries, lineMask.activeLine, null, glowRaster.scale);
   var rowGlowMeta = rowGlowTex.userData || {};
   var rowGlowTextPx = Math.max(1, rowGlowMeta.textWidth || lineMask.activeTextWidth || lineMask.textWidth || lineMask.width || 1);
   var rowGlowTextureRatio = Math.max(1, (rowGlowMeta.width || rowGlowTextPx) / rowGlowTextPx);
   var rowGlowPad = lineWorldH * (row.isTranslation ? 0.42 : 0.62);
-  var rowGlowWorldW = clampRange(
+  var rowGlowWorldW = win.clampRange(
     Math.max(
       lineTextWorldW + rowGlowPad,
       lineTextWorldW * Math.max(rowGlowTextureRatio, row.isTranslation ? 1.04 : 1.08)
@@ -298,12 +305,12 @@ function makeLyricRowGlowMesh(row, pal, worldW, preparedGlowTexture) {
   // very wide lyric glow plane much too tall, so maximum strength turns long
   // lines into a thick scalloped band while short lines remain correct.
   var rowGlowAspect = Math.max(0.001, (rowGlowMeta.height || lineMask.height || 1) / Math.max(1, rowGlowMeta.width || lineMask.width || 1));
-  var rowGlowWorldH = clampRange(rowGlowWorldW * rowGlowAspect, lineWorldH * (row.isTranslation ? 0.56 : 0.66), lineWorldH * (row.isTranslation ? 1.12 : 1.36));
+  var rowGlowWorldH = win.clampRange(rowGlowWorldW * rowGlowAspect, lineWorldH * (row.isTranslation ? 0.56 : 0.66), lineWorldH * (row.isTranslation ? 1.12 : 1.36));
   var glowMat = makeLyricBackfaceReadableMaterial({
     map: rowGlowTex,
     opacity: 0,
     blending: THREE.AdditiveBlending,
-    color: lyricRowGlowThreeColor(pal, !!row.isTranslation)
+    color: win.lyricRowGlowThreeColor(pal, !!row.isTranslation)
   });
   var glowGeo = new THREE.PlaneGeometry(rowGlowWorldW, rowGlowWorldH, 1, 1);
   var glow = new THREE.Mesh(glowGeo, glowMat);
@@ -314,35 +321,35 @@ function makeLyricRowGlowMesh(row, pal, worldW, preparedGlowTexture) {
 }
 
 function beginLyricRowLayerGroupBuild(payload, mask, worldW, worldH, pal, motionProfile) {
-  payload = normalizeStageLyricPayload(payload);
-  var root = new THREE.Group();
-  root.renderOrder = 43;
+  payload = win.normalizeStageLyricPayload(payload);
+  var rowRoot = new THREE.Group();
+  rowRoot.renderOrder = 43;
   var contextGroup = new THREE.Group();
   var readabilityGroup = new THREE.Group();
   var rows = [];
   var usesTrack = !!(payload && payload.mode !== 'single' && Array.isArray(payload.trackEntries) && payload.trackEntries.length && payload.trackIndex != null && isFinite(Number(payload.trackIndex)));
   var activeLineIndex = usesTrack ? Number(payload.trackIndex) : (payload ? payload.activeLine : 0);
-  var activeLine = usesTrack ? lyricPrimaryVirtualIndex(activeLineIndex) : activeLineIndex;
+  var activeLine = usesTrack ? win.lyricPrimaryVirtualIndex(activeLineIndex) : activeLineIndex;
   var entries = usesTrack ? payload.trackEntries : (payload && payload.entries || []);
   var lineStepWorld = lyricTrackLineStepWorld(mask, worldH);
   var translationLineStepWorld = lyricTranslationLineStepWorld(mask, worldH);
-  var displayLineCount = lyricDisplayLineCountForMode(payload && payload.mode);
-  var visibleRadius = Math.max(0.85, displayLineCount * 0.50 * lyricPrimarySlotStepValue());
+  var displayLineCount = win.lyricDisplayLineCountForMode(payload && payload.mode);
+  var visibleRadius = Math.max(0.85, displayLineCount * 0.50 * win.lyricPrimarySlotStepValue());
   var textOnly = !!(payload && payload.trackTextOnly);
   var activeMesh = null;
   var activeMat = null;
   var activeWorldH = 0.72;
   var activeTargetLineIndex = activeLineIndex;
-  var readabilityPhaseCount = typeof LYRIC_READABILITY_BUILD_PHASES === 'number' ? LYRIC_READABILITY_BUILD_PHASES : 3;
-  var glowPhaseCount = typeof LYRIC_GLOW_BUILD_PHASES === 'number' ? LYRIC_GLOW_BUILD_PHASES : 6;
+  var readabilityPhaseCount = typeof win.LYRIC_READABILITY_BUILD_PHASES === 'number' ? win.LYRIC_READABILITY_BUILD_PHASES : 3;
+  var glowPhaseCount = typeof win.LYRIC_GLOW_BUILD_PHASES === 'number' ? win.LYRIC_GLOW_BUILD_PHASES : 6;
   var totalPhases = 0;
   for (var pi = 0; pi < entries.length; pi++) {
     var phaseEntry = entries[pi] || {};
     var phaseHasGlow = !phaseEntry.translationLine || phaseEntry.parentRole === 'current' || usesTrack;
     totalPhases += textOnly ? 1 : (1 + readabilityPhaseCount + (phaseHasGlow ? glowPhaseCount : 1));
   }
-  root.add(contextGroup);
-  root.add(readabilityGroup);
+  rowRoot.add(contextGroup);
+  rowRoot.add(readabilityGroup);
   return {
     payload: payload,
     mask: mask,
@@ -350,7 +357,7 @@ function beginLyricRowLayerGroupBuild(payload, mask, worldW, worldH, pal, motion
     worldH: worldH,
     pal: pal,
     motionProfile: motionProfile,
-    root: root,
+    root: rowRoot,
     contextGroup: contextGroup,
     readabilityGroup: readabilityGroup,
     rows: rows,
@@ -394,19 +401,19 @@ function beginLyricRowLayerBuildEntry(state) {
   var lineY = -delta * state.lineStepWorld;
   if (entry.translationLine) {
     var translationLayoutEntry = !state.usesTrack
-      ? cloneStageLyricEntryForLayer(entry, { virtualIndex: virtualIndex })
+      ? win.cloneStageLyricEntryForLayer(entry, { virtualIndex: virtualIndex })
       : entry;
     lineY = lyricTranslationAnchoredY(translationLayoutEntry, i, state.activeLine, state.lineStepWorld, state.translationLineStepWorld, state.activeLine, 0, Math.abs(delta) < 0.001, state.usesTrack);
   }
   var lineAbs = Math.min(5.5, Math.abs(delta));
   var lineZ = 0.055 - Math.pow(lineAbs, 1.06) * 0.145;
-  var lineScale = clampRange(1 - lineAbs * 0.026, 0.84, 1.02);
+  var lineScale = win.clampRange(1 - lineAbs * 0.026, 0.84, 1.02);
   var fontScale = lyricTranslationMeshScale(entry);
   if (entry.translationLine) lineScale *= fontScale;
   var lineGeo = new THREE.PlaneGeometry(lineWorldW, lineWorldH, 1, 1);
   var material;
   if (!entry.translationLine) {
-    material = makeLyricShaderMaterial(lineMask, state.pal, state.motionProfile);
+    material = win.makeLyricShaderMaterial(lineMask, state.pal, state.motionProfile);
     material.uniforms.uOpacity.value = 0;
     if (material.uniforms.uActiveMix) material.uniforms.uActiveMix.value = isActive ? 1 : 0;
   } else {
@@ -414,8 +421,8 @@ function beginLyricRowLayerBuildEntry(state) {
       map: lineMask.texture,
       opacity: 0,
       color: entry.translationLine
-        ? lyricThreeColor(state.pal.highlight || state.pal.primary, '#eaf6ff', 0.42)
-        : lyricThreeColor(state.pal.primary || state.pal.secondary, '#d6f8ff', 0.34)
+        ? win.lyricThreeColor(state.pal.highlight || state.pal.primary, '#eaf6ff', 0.42)
+        : win.lyricThreeColor(state.pal.primary || state.pal.secondary, '#d6f8ff', 0.34)
     });
   }
   var mesh = new THREE.Mesh(lineGeo, material);
@@ -426,7 +433,7 @@ function beginLyricRowLayerBuildEntry(state) {
   if (isActive) state.root.add(mesh);
   else state.contextGroup.add(mesh);
 
-  var targetAlpha = entry.alpha == null ? 1 : clampRange(Number(entry.alpha), 0, 1);
+  var targetAlpha = entry.alpha == null ? 1 : win.clampRange(Number(entry.alpha), 0, 1);
   if (isActive) targetAlpha = 1;
   state.pendingRow = {
     mesh: mesh,
@@ -501,12 +508,12 @@ function beginLyricRowLayerBuildEntry(state) {
 function appendLyricRowReadabilityLayer(state) {
   var row = state && state.pendingRow;
   if (!row || state.pendingPhase !== 'readability') return false;
-  if (!row.readabilityBuild) row.readabilityBuild = beginLyricReadabilityTextureBuild(row.lineMask);
-  var readabilityDone = stepLyricReadabilityTextureBuild(row.readabilityBuild);
+  if (!row.readabilityBuild) row.readabilityBuild = win.beginLyricReadabilityTextureBuild(row.lineMask);
+  var readabilityDone = win.stepLyricReadabilityTextureBuild(row.readabilityBuild);
   state.lastPhase = 'row-readability-' + (row.readabilityBuild.lastPhase || 'step');
   state.completedPhases += 1;
   if (!readabilityDone) return true;
-  var readabilityTex = finishLyricReadabilityTextureBuild(row.readabilityBuild);
+  var readabilityTex = win.finishLyricReadabilityTextureBuild(row.readabilityBuild);
   var readabilityMat = makeLyricBackfaceReadableMaterial({
     map: readabilityTex,
     opacity: 0,
@@ -533,14 +540,14 @@ function finishLyricRowLayerBuildEntry(state) {
   var shouldCreateRowGlow = !row.isTranslation || row.parentRole === 'current' || state.usesTrack;
   if (shouldCreateRowGlow) {
     if (!row.glowBuild) {
-      var glowRaster = lyricGlowRasterMetrics(row.lineMask);
-      row.glowBuild = beginLyricGlowTextureBuild(row.text || '', glowRaster.fontSize, glowRaster.textWidth, row.lineMask.lines, glowRaster.lineHeight, row.lineMask.fitScaleX, row.lineMask.entries, row.lineMask.activeLine, null, glowRaster.scale);
+      var glowRaster = win.lyricGlowRasterMetrics(row.lineMask);
+      row.glowBuild = win.beginLyricGlowTextureBuild(row.text || '', glowRaster.fontSize, glowRaster.textWidth, row.lineMask.lines, glowRaster.lineHeight, row.lineMask.fitScaleX, row.lineMask.entries, row.lineMask.activeLine, null, glowRaster.scale);
     }
-    var glowDone = stepLyricGlowTextureBuild(row.glowBuild);
+    var glowDone = win.stepLyricGlowTextureBuild(row.glowBuild);
     state.lastPhase = 'row-glow-' + (row.glowBuild.lastPhase || 'step');
     state.completedPhases += 1;
     if (!glowDone) return true;
-    var preparedGlowTexture = finishLyricGlowTextureBuild(row.glowBuild);
+    var preparedGlowTexture = win.finishLyricGlowTextureBuild(row.glowBuild);
     var rowGlow = makeLyricRowGlowMesh({
       text: row.text,
       lineMask: row.lineMask,
@@ -583,7 +590,6 @@ function appendLyricRowLayerBuildPhase(state) {
   if (state.pendingPhase === 'readability') return appendLyricRowReadabilityLayer(state);
   return finishLyricRowLayerBuildEntry(state);
 }
-
 
 function stepLyricRowLayerGroupBuild(state, maxPhases, budgetMs) {
   if (!state || state.done) return true;
@@ -655,7 +661,7 @@ function cancelLyricRowLayerGroupBuild(state) {
     pendingRow.readabilityBuild = null;
     pendingRow.glowBuild = null;
   }
-  if (state.root) disposeLyricMesh(state.root);
+  if (state.root) win.disposeLyricMesh(state.root);
   state.pendingRow = null;
   state.entries = null;
   state.rows = null;
@@ -671,31 +677,13 @@ function makeLyricRowLayerGroup(payload, mask, worldW, worldH, pal, motionProfil
   return finishLyricRowLayerGroupBuild(state);
 }
 
-var lyricRenderUploadFrameBudget = { frame: 0, remaining: 1, consumed: 0, maxConsumed: 0 };
-
-var lyricQualityState = {
-  queue: [],
-  timer: 0,
-  idle: 0,
-  generation: 1,
-  residents: [],
-  bytes: 0,
-  lastBuildMs: 0,
-  frameCandidates: [],
-  frameCommits: [],
-  selectionFrame: 0,
-  deferFinalize: false,
-  transitionBudgetUntil: 0,
-  transitionBaseBytes: 0
-};
-
 function lyricQualityNowMs() {
   return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
 }
 
 function lyricQualityDisposeTexture(texture) {
   if (!texture) return;
-  if (typeof disposeOwnedLyricTexture === 'function') disposeOwnedLyricTexture(texture);
+  if (typeof win.disposeOwnedLyricTexture === 'function') win.disposeOwnedLyricTexture(texture);
   else if (!texture.userData || !texture.userData.__mineradioDisposed) {
     texture.userData = texture.userData || {};
     texture.userData.__mineradioDisposed = true;
@@ -708,16 +696,16 @@ function lyricQualityDisposeTexture(texture) {
 }
 
 function lyricQualityResidentIndex(row) {
-  return lyricQualityState.residents.indexOf(row);
+  return S.lyricQualityState.residents.indexOf(row);
 }
 
 function lyricQualityRememberRow(row) {
-  if (row && lyricQualityResidentIndex(row) < 0) lyricQualityState.residents.push(row);
+  if (row && lyricQualityResidentIndex(row) < 0) S.lyricQualityState.residents.push(row);
 }
 
 function lyricQualityForgetRow(row) {
   var index = lyricQualityResidentIndex(row);
-  if (index >= 0) lyricQualityState.residents.splice(index, 1);
+  if (index >= 0) S.lyricQualityState.residents.splice(index, 1);
 }
 
 function lyricQualityOwnerActive(data, row) {
@@ -728,8 +716,8 @@ function lyricQualityOwnerActive(data, row) {
 }
 
 function lyricQualityHasPendingTexture() {
-  for (var i = 0; i < lyricQualityState.residents.length; i++) {
-    if (lyricQualityState.residents[i] && lyricQualityState.residents[i].qualityPendingTexture) return true;
+  for (var i = 0; i < S.lyricQualityState.residents.length; i++) {
+    if (S.lyricQualityState.residents[i] && S.lyricQualityState.residents[i].qualityPendingTexture) return true;
   }
   return false;
 }
@@ -749,15 +737,15 @@ function setLyricRowTextureMap(row, texture) {
 
 function lyricQualityRecount() {
   var bytes = 0;
-  for (var i = lyricQualityState.residents.length - 1; i >= 0; i--) {
-    var row = lyricQualityState.residents[i];
+  for (var i = S.lyricQualityState.residents.length - 1; i >= 0; i--) {
+    var row = S.lyricQualityState.residents[i];
     if (!row || (!row.qualityTexture && !row.qualityPendingTexture)) {
-      lyricQualityState.residents.splice(i, 1);
+      S.lyricQualityState.residents.splice(i, 1);
       continue;
     }
     bytes += Math.max(0, Number(row.qualityBytes) || 0) + Math.max(0, Number(row.qualityPendingBytes) || 0);
   }
-  lyricQualityState.bytes = bytes;
+  S.lyricQualityState.bytes = bytes;
   return bytes;
 }
 
@@ -766,20 +754,20 @@ function updateLyricQualityStats(tier) {
   if (typeof window === 'undefined') return;
   var pending = 0;
   var targetWidth = 0;
-  for (var i = 0; i < lyricQualityState.residents.length; i++) {
-    var row = lyricQualityState.residents[i];
+  for (var i = 0; i < S.lyricQualityState.residents.length; i++) {
+    var row = S.lyricQualityState.residents[i];
     if (row && row.qualityPendingTexture) pending += 1;
     var texture = row && (row.qualityPendingTexture || row.qualityTexture);
     if (texture && texture.image) targetWidth = Math.max(targetWidth, Number(texture.image.width) || 0);
   }
-  window.__mineradioLyricQualityStats = {
-    tier: clampRange(Math.round(Number(tier) || lyricTextureClarityScale()), 1, 4),
-    bytes: lyricQualityState.bytes,
-    budget: lyricQualityPoolBudgetBytes(tier || lyricTextureClarityScale()),
-    rows: lyricQualityState.residents.length,
-    pending: pending + lyricQualityState.queue.length,
+  S.lyricQualityStats = {
+    tier: win.clampRange(Math.round(Number(tier) || win.lyricTextureClarityScale()), 1, 4),
+    bytes: S.lyricQualityState.bytes,
+    budget: win.lyricQualityPoolBudgetBytes(tier || win.lyricTextureClarityScale()),
+    rows: S.lyricQualityState.residents.length,
+    pending: pending + S.lyricQualityState.queue.length,
     targetW: targetWidth,
-    lastBuildMs: Math.round(lyricQualityState.lastBuildMs * 100) / 100
+    lastBuildMs: Math.round(S.lyricQualityState.lastBuildMs * 100) / 100
   };
 }
 
@@ -824,24 +812,24 @@ function discardLyricRowPendingQuality(row) {
 function invalidateLyricQualityTextures(reason, options) {
   options = options || {};
   var releaseCommitted = options.release === true || /clear-stage-lyrics|hard-release/i.test(String(reason || ''));
-  lyricQualityState.generation += 1;
-  if (lyricQualityState.timer) {
-    clearTimeout(lyricQualityState.timer);
-    lyricQualityState.timer = 0;
+  S.lyricQualityState.generation += 1;
+  if (S.lyricQualityState.timer) {
+    clearTimeout(S.lyricQualityState.timer);
+    S.lyricQualityState.timer = 0;
   }
-  if (lyricQualityState.idle) {
-    if (typeof cancelIdleCallback === 'function') cancelIdleCallback(lyricQualityState.idle);
-    lyricQualityState.idle = 0;
+  if (S.lyricQualityState.idle) {
+    if (typeof cancelIdleCallback === 'function') cancelIdleCallback(S.lyricQualityState.idle);
+    S.lyricQualityState.idle = 0;
   }
-  for (var queuedIndex = 0; queuedIndex < lyricQualityState.queue.length; queuedIndex++) {
-    var queuedRow = lyricQualityState.queue[queuedIndex] && lyricQualityState.queue[queuedIndex].row;
+  for (var queuedIndex = 0; queuedIndex < S.lyricQualityState.queue.length; queuedIndex++) {
+    var queuedRow = S.lyricQualityState.queue[queuedIndex] && S.lyricQualityState.queue[queuedIndex].row;
     if (!queuedRow) continue;
     queuedRow.qualityGeneration = (Number(queuedRow.qualityGeneration) || 0) + 1;
     queuedRow.qualityQueuedKey = '';
     queuedRow.qualityWanted = false;
   }
-  lyricQualityState.queue.length = 0;
-  var rows = lyricQualityState.residents.slice();
+  S.lyricQualityState.queue.length = 0;
+  var rows = S.lyricQualityState.residents.slice();
   var fallbackHotUntil = lyricQualityNowMs() + 3200;
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i];
@@ -863,13 +851,13 @@ function invalidateLyricQualityTextures(reason, options) {
   }
   lyricQualityRecount();
   if (releaseCommitted) {
-    lyricQualityState.transitionBudgetUntil = 0;
-    lyricQualityState.transitionBaseBytes = 0;
+    S.lyricQualityState.transitionBudgetUntil = 0;
+    S.lyricQualityState.transitionBaseBytes = 0;
   } else {
-    lyricQualityState.transitionBudgetUntil = fallbackHotUntil;
-    lyricQualityState.transitionBaseBytes = lyricQualityState.bytes;
+    S.lyricQualityState.transitionBudgetUntil = fallbackHotUntil;
+    S.lyricQualityState.transitionBaseBytes = S.lyricQualityState.bytes;
   }
-  updateLyricQualityStats(lyricTextureClarityScale());
+  updateLyricQualityStats(win.lyricTextureClarityScale());
 }
 
 function lyricQualityInputPending() {
@@ -878,19 +866,19 @@ function lyricQualityInputPending() {
 }
 
 function lyricQualityEffectiveBudgetBytes(tier, oneReplacementBytes) {
-  var budget = lyricQualityPoolBudgetBytes(tier);
+  var budget = win.lyricQualityPoolBudgetBytes(tier);
   var now = lyricQualityNowMs();
-  if (Number(lyricQualityState.transitionBudgetUntil) > now) {
-    budget = Math.max(budget, Math.max(0, Number(lyricQualityState.transitionBaseBytes) || 0) + Math.max(0, Number(oneReplacementBytes) || 0));
-  } else if (lyricQualityState.transitionBudgetUntil) {
-    lyricQualityState.transitionBudgetUntil = 0;
-    lyricQualityState.transitionBaseBytes = 0;
+  if (Number(S.lyricQualityState.transitionBudgetUntil) > now) {
+    budget = Math.max(budget, Math.max(0, Number(S.lyricQualityState.transitionBaseBytes) || 0) + Math.max(0, Number(oneReplacementBytes) || 0));
+  } else if (S.lyricQualityState.transitionBudgetUntil) {
+    S.lyricQualityState.transitionBudgetUntil = 0;
+    S.lyricQualityState.transitionBaseBytes = 0;
   }
   return budget;
 }
 
 function lyricQualityEffectiveMaxRows() {
-  return lyricQualityMaxResidentRows() + (Number(lyricQualityState.transitionBudgetUntil) > lyricQualityNowMs() ? 1 : 0);
+  return win.lyricQualityMaxResidentRows() + (Number(S.lyricQualityState.transitionBudgetUntil) > lyricQualityNowMs() ? 1 : 0);
 }
 
 function lyricQualityEnsureCapacity(extraBytes, pinnedRow, tier) {
@@ -907,39 +895,39 @@ function lyricQualityEnsureCapacity(extraBytes, pinnedRow, tier) {
   var pinnedResident = lyricQualityResidentIndex(pinnedRow) >= 0;
   var atomicReplacement = !!(
     pinnedResident && pinnedRow && pinnedRow.qualityTexture &&
-    Number(pinnedRow.qualitySelectionFrame) === lyricQualityState.selectionFrame &&
+    Number(pinnedRow.qualitySelectionFrame) === S.lyricQualityState.selectionFrame &&
     Number(pinnedRow.qualityProjectedTier) === Number(tier) &&
     Number(pinnedRow.qualityProjectedPoolBytes) > 0
   );
-  var candidates = lyricQualityState.residents.filter(function (row) {
+  var candidates = S.lyricQualityState.residents.filter(function (row) {
     return row && row !== pinnedRow && row.qualityWanted !== true && Number(row.qualityFallbackUntil) <= now;
   });
   candidates.sort(function (a, b) {
     return (Number(a.qualityLastUsedAt) || 0) - (Number(b.qualityLastUsedAt) || 0);
   });
-  while ((lyricQualityState.bytes + extraBytes > budget || (!pinnedResident && lyricQualityState.residents.length >= maxRows)) && candidates.length) {
+  while ((S.lyricQualityState.bytes + extraBytes > budget || (!pinnedResident && S.lyricQualityState.residents.length >= maxRows)) && candidates.length) {
     releaseLyricRowQuality(candidates.shift(), true);
   }
   lyricQualityRecount();
   if (atomicReplacement) {
     return pinnedResident && Number(pinnedRow.qualityProjectedPoolBytes) <= budget;
   }
-  return lyricQualityState.bytes + extraBytes <= budget && (pinnedResident || lyricQualityState.residents.length < maxRows);
+  return S.lyricQualityState.bytes + extraBytes <= budget && (pinnedResident || S.lyricQualityState.residents.length < maxRows);
 }
 
 function scheduleLyricQualityBuild(delay) {
-  if (lyricQualityState.timer || lyricQualityState.idle || !lyricQualityState.queue.length) return;
+  if (S.lyricQualityState.timer || S.lyricQualityState.idle || !S.lyricQualityState.queue.length) return;
   if (delay > 0) {
-    lyricQualityState.timer = setTimeout(function () {
-      lyricQualityState.timer = 0;
+    S.lyricQualityState.timer = setTimeout(function () {
+      S.lyricQualityState.timer = 0;
       scheduleLyricQualityBuild(0);
     }, delay);
     return;
   }
   var run = function (deadline) {
-    lyricQualityState.idle = 0;
-    if (!lyricQualityState.queue.length) return;
-    if ((typeof isProgressDragPreviewActive === 'function' && isProgressDragPreviewActive()) || lyricQualityInputPending()) {
+    S.lyricQualityState.idle = 0;
+    if (!S.lyricQualityState.queue.length) return;
+    if ((typeof win.isProgressDragPreviewActive === 'function' && win.isProgressDragPreviewActive()) || lyricQualityInputPending()) {
       scheduleLyricQualityBuild(72);
       return;
     }
@@ -947,11 +935,11 @@ function scheduleLyricQualityBuild(delay) {
       scheduleLyricQualityBuild(24);
       return;
     }
-    lyricQualityState.queue.sort(function (a, b) { return a.priority - b.priority; });
-    var job = lyricQualityState.queue.shift();
+    S.lyricQualityState.queue.sort(function (a, b) { return a.priority - b.priority; });
+    var job = S.lyricQualityState.queue.shift();
     var row = job && job.row;
     var now = lyricQualityNowMs();
-    if (!row || job.globalGeneration !== lyricQualityState.generation || job.rowGeneration !== row.qualityGeneration || row.qualityQueuedKey !== job.key || row.qualityWanted !== true || Number(row.qualityHotUntil) <= now || !lyricQualityOwnerActive(job.data, row)) {
+    if (!row || job.globalGeneration !== S.lyricQualityState.generation || job.rowGeneration !== row.qualityGeneration || row.qualityQueuedKey !== job.key || row.qualityWanted !== true || Number(row.qualityHotUntil) <= now || !lyricQualityOwnerActive(job.data, row)) {
       if (row && row.qualityQueuedKey === (job && job.key)) row.qualityQueuedKey = '';
       scheduleLyricQualityBuild(0);
       return;
@@ -966,9 +954,9 @@ function scheduleLyricQualityBuild(delay) {
       return;
     }
     var startedAt = lyricQualityNowMs();
-    var built = makeLyricQualityTexture(row.lineMask, job.tier);
-    lyricQualityState.lastBuildMs = lyricQualityNowMs() - startedAt;
-    if (!built || job.globalGeneration !== lyricQualityState.generation || job.rowGeneration !== row.qualityGeneration || row.qualityWanted !== true || Number(row.qualityHotUntil) <= lyricQualityNowMs() || !lyricQualityOwnerActive(job.data, row)) {
+    var built = win.makeLyricQualityTexture(row.lineMask, job.tier);
+    S.lyricQualityState.lastBuildMs = lyricQualityNowMs() - startedAt;
+    if (!built || job.globalGeneration !== S.lyricQualityState.generation || job.rowGeneration !== row.qualityGeneration || row.qualityWanted !== true || Number(row.qualityHotUntil) <= lyricQualityNowMs() || !lyricQualityOwnerActive(job.data, row)) {
       if (built && built.texture) lyricQualityDisposeTexture(built.texture);
       scheduleLyricQualityBuild(0);
       return;
@@ -989,10 +977,10 @@ function scheduleLyricQualityBuild(delay) {
     scheduleLyricQualityBuild(0);
   };
   if (typeof requestIdleCallback === 'function') {
-    lyricQualityState.idle = requestIdleCallback(run, { timeout: 180 });
+    S.lyricQualityState.idle = requestIdleCallback(run, { timeout: 180 });
   } else {
-    lyricQualityState.timer = setTimeout(function () {
-      lyricQualityState.timer = 0;
+    S.lyricQualityState.timer = setTimeout(function () {
+      S.lyricQualityState.timer = 0;
       run({ didTimeout: true, timeRemaining: function () { return 8; } });
     }, 18);
   }
@@ -1000,13 +988,13 @@ function scheduleLyricQualityBuild(delay) {
 
 function queueLyricRowQuality(data, row, tier, priority) {
   if (!lyricQualityOwnerActive(data, row) || !row.lineMask || tier <= 1 || row.qualityWanted !== true || Number(row.qualityHotUntil) <= lyricQualityNowMs()) return;
-  var target = lyricQualityTargetMetrics(row.lineMask, tier);
+  var target = win.lyricQualityTargetMetrics(row.lineMask, tier);
   if (!target) return;
   var key = target.tier + 'x|' + target.width + 'x' + target.height + '|' + (Number(row.lineMask.stoneSeed) || 0);
   if ((row.qualityTexture && row.qualityTier === tier && row.qualityRasterKey === key) || (row.qualityPendingTexture && row.qualityPendingTier === tier && row.qualityPendingKey === key) || row.qualityQueuedKey === key) return;
   row.qualityGeneration = (Number(row.qualityGeneration) || 0) + 1;
   row.qualityQueuedKey = key;
-  lyricQualityState.queue.push({
+  S.lyricQualityState.queue.push({
     data: data,
     row: row,
     tier: tier,
@@ -1014,17 +1002,17 @@ function queueLyricRowQuality(data, row, tier, priority) {
     priority: Number(priority) || 50,
     bytes: target.bytes,
     rowGeneration: row.qualityGeneration,
-    globalGeneration: lyricQualityState.generation
+    globalGeneration: S.lyricQualityState.generation
   });
   scheduleLyricQualityBuild(0);
 }
 
 function pruneLyricQualityQueue(now) {
   now = Number(now) || lyricQualityNowMs();
-  if (!lyricQualityState.queue.length) return;
-  lyricQualityState.queue = lyricQualityState.queue.filter(function (job) {
+  if (!S.lyricQualityState.queue.length) return;
+  S.lyricQualityState.queue = S.lyricQualityState.queue.filter(function (job) {
     var row = job && job.row;
-    var valid = !!(row && job.globalGeneration === lyricQualityState.generation && job.rowGeneration === row.qualityGeneration && row.qualityQueuedKey === job.key && row.qualityWanted === true && Number(row.qualityHotUntil) > now && lyricQualityOwnerActive(job.data, row));
+    var valid = !!(row && job.globalGeneration === S.lyricQualityState.generation && job.rowGeneration === row.qualityGeneration && row.qualityQueuedKey === job.key && row.qualityWanted === true && Number(row.qualityHotUntil) > now && lyricQualityOwnerActive(job.data, row));
     if (!valid && row && row.qualityQueuedKey === (job && job.key)) row.qualityQueuedKey = '';
     return valid;
   });
@@ -1034,24 +1022,24 @@ function disposeLyricQualityOwner(data) {
   if (!data) return;
   data.__mineradioLyricQualityDisposed = true;
   var rows = Array.isArray(data.rowLayers) ? data.rowLayers.slice() : [];
-  lyricQualityState.frameCandidates = lyricQualityState.frameCandidates.filter(function (candidate) {
+  S.lyricQualityState.frameCandidates = S.lyricQualityState.frameCandidates.filter(function (candidate) {
     return candidate && candidate.data !== data && rows.indexOf(candidate.row) < 0;
   });
-  lyricQualityState.frameCommits = lyricQualityState.frameCommits.filter(function (candidate) {
+  S.lyricQualityState.frameCommits = S.lyricQualityState.frameCommits.filter(function (candidate) {
     return candidate && candidate.data !== data && rows.indexOf(candidate.row) < 0;
   });
-  lyricQualityState.queue = lyricQualityState.queue.filter(function (job) {
+  S.lyricQualityState.queue = S.lyricQualityState.queue.filter(function (job) {
     var remove = !!(job && (job.data === data || rows.indexOf(job.row) >= 0));
     if (remove && job.row && job.row.qualityQueuedKey === job.key) job.row.qualityQueuedKey = '';
     return !remove;
   });
   for (var i = 0; i < rows.length; i++) releaseLyricRowQuality(rows[i], true);
   pruneLyricQualityQueue(lyricQualityNowMs());
-  updateLyricQualityStats(lyricTextureClarityScale());
+  updateLyricQualityStats(win.lyricTextureClarityScale());
 }
 
 function commitLyricRowQuality(row) {
-  if (!row || lyricQualityState.deferFinalize || row.qualityWanted !== true) return false;
+  if (!row || S.lyricQualityState.deferFinalize || row.qualityWanted !== true) return false;
   if (row.qualityPendingTexture) {
     var previous = row.qualityTexture;
     row.qualityTexture = row.qualityPendingTexture;
@@ -1075,16 +1063,16 @@ function commitLyricRowQuality(row) {
 }
 
 function beginLyricQualitySelectionFrame(deferFinalize) {
-  lyricQualityState.selectionFrame += 1;
-  lyricQualityState.frameCandidates.length = 0;
-  lyricQualityState.frameCommits.length = 0;
-  lyricQualityState.deferFinalize = deferFinalize === true;
-  for (var residentIndex = 0; residentIndex < lyricQualityState.residents.length; residentIndex++) {
-    var residentRow = lyricQualityState.residents[residentIndex];
+  S.lyricQualityState.selectionFrame += 1;
+  S.lyricQualityState.frameCandidates.length = 0;
+  S.lyricQualityState.frameCommits.length = 0;
+  S.lyricQualityState.deferFinalize = deferFinalize === true;
+  for (var residentIndex = 0; residentIndex < S.lyricQualityState.residents.length; residentIndex++) {
+    var residentRow = S.lyricQualityState.residents[residentIndex];
     if (residentRow) residentRow.qualityWanted = false;
   }
-  for (var queueIndex = 0; queueIndex < lyricQualityState.queue.length; queueIndex++) {
-    var queuedRow = lyricQualityState.queue[queueIndex] && lyricQualityState.queue[queueIndex].row;
+  for (var queueIndex = 0; queueIndex < S.lyricQualityState.queue.length; queueIndex++) {
+    var queuedRow = S.lyricQualityState.queue[queueIndex] && S.lyricQualityState.queue[queueIndex].row;
     if (queuedRow) queuedRow.qualityWanted = false;
   }
 }
@@ -1095,7 +1083,7 @@ function registerLyricQualityCandidates(data, candidates, tier, rootPriority, bu
   for (var i = 0; i < candidates.length; i++) {
     var candidate = candidates[i];
     if (!candidate || !candidate.row) continue;
-    lyricQualityState.frameCandidates.push({
+    S.lyricQualityState.frameCandidates.push({
       data: data,
       row: candidate.row,
       tier: tier,
@@ -1108,7 +1096,7 @@ function registerLyricQualityCandidates(data, candidates, tier, rootPriority, bu
 
 function registerLyricQualityCommitCandidate(data, row, priority) {
   if (!lyricQualityOwnerActive(data, row) || !row || (!row.qualityPendingTexture && (!row.qualityTexture || lyricQualityCurrentMap(row) === row.qualityTexture))) return;
-  lyricQualityState.frameCommits.push({
+  S.lyricQualityState.frameCommits.push({
     data: data,
     row: row,
     priority: Number(priority) || 50
@@ -1116,8 +1104,8 @@ function registerLyricQualityCommitCandidate(data, row, priority) {
 }
 
 function commitDeferredLyricQualityRows() {
-  if (!lyricQualityState.frameCommits.length) return false;
-  var commits = lyricQualityState.frameCommits.slice().sort(function (a, b) { return a.priority - b.priority; });
+  if (!S.lyricQualityState.frameCommits.length) return false;
+  var commits = S.lyricQualityState.frameCommits.slice().sort(function (a, b) { return a.priority - b.priority; });
   var seen = [];
   for (var i = 0; i < commits.length; i++) {
     var candidate = commits[i];
@@ -1134,7 +1122,7 @@ function commitDeferredLyricQualityRows() {
 
 function lyricQualityCandidateTarget(candidate) {
   if (!candidate || !candidate.row || !candidate.row.lineMask) return null;
-  var target = lyricQualityTargetMetrics(candidate.row.lineMask, candidate.tier);
+  var target = win.lyricQualityTargetMetrics(candidate.row.lineMask, candidate.tier);
   if (!target) return null;
   return {
     metrics: target,
@@ -1153,17 +1141,17 @@ function lyricQualityRowMatchesTarget(row, targetInfo) {
 }
 
 function finalizeLyricQualitySelectionFrame() {
-  lyricQualityState.deferFinalize = false;
-  var tier = lyricTextureClarityScale();
+  S.lyricQualityState.deferFinalize = false;
+  var tier = win.lyricTextureClarityScale();
   var now = lyricQualityNowMs();
   if (tier <= 1) {
-    var baseRows = lyricQualityState.residents.slice();
+    var baseRows = S.lyricQualityState.residents.slice();
     for (var baseIndex = 0; baseIndex < baseRows.length; baseIndex++) releaseLyricRowQuality(baseRows[baseIndex], true);
     pruneLyricQualityQueue(now);
     updateLyricQualityStats(tier);
     return;
   }
-  var sorted = lyricQualityState.frameCandidates.slice().sort(function (a, b) { return a.priority - b.priority; });
+  var sorted = S.lyricQualityState.frameCandidates.slice().sort(function (a, b) { return a.priority - b.priority; });
   var candidates = [];
   var candidateRows = [];
   for (var sortedIndex = 0; sortedIndex < sorted.length; sortedIndex++) {
@@ -1188,7 +1176,7 @@ function finalizeLyricQualitySelectionFrame() {
     desiredProjectedBytes += safeProjectedBytes;
     return true;
   }
-  var fallbackRows = lyricQualityState.residents.filter(function (row) {
+  var fallbackRows = S.lyricQualityState.residents.filter(function (row) {
     return row && (row.qualityTexture || row.qualityPendingTexture) && Number(row.qualityFallbackUntil) > now;
   }).sort(function (a, b) {
     return (Number(b.qualityLastUsedAt) || 0) - (Number(a.qualityLastUsedAt) || 0);
@@ -1210,7 +1198,7 @@ function finalizeLyricQualitySelectionFrame() {
     if (desiredProjectedBytes + selectionBytes > lyricQualityEffectiveBudgetBytes(tier, nextLargestSelectionItem)) continue;
     if (rememberDesired(selectionCandidate.row, selectionBytes)) largestSelectionItem = nextLargestSelectionItem;
   }
-  var residentRows = lyricQualityState.residents.slice();
+  var residentRows = S.lyricQualityState.residents.slice();
   for (var releaseIndex = 0; releaseIndex < residentRows.length; releaseIndex++) {
     var releaseRow = residentRows[releaseIndex];
     if (desiredRows.indexOf(releaseRow) < 0) releaseLyricRowQuality(releaseRow, true);
@@ -1228,7 +1216,7 @@ function finalizeLyricQualitySelectionFrame() {
     var desiredRowIndex = desiredRows.indexOf(row);
     var selectedProjectedBytes = desiredRowIndex >= 0 ? desiredRowProjectedBytes[desiredRowIndex] : targetBytes;
     var replacementProjectedPoolBytes = Math.max(0, desiredProjectedBytes - selectedProjectedBytes + targetBytes);
-    row.qualitySelectionFrame = lyricQualityState.selectionFrame;
+    row.qualitySelectionFrame = S.lyricQualityState.selectionFrame;
     row.qualityProjectedPoolBytes = replacementProjectedPoolBytes;
     row.qualityProjectedTier = tier;
     if (lyricQualityRowMatchesTarget(row, candidate.targetInfo)) continue;
@@ -1251,31 +1239,31 @@ function finalizeLyricQualitySelectionFrame() {
 }
 
 function resetLyricRenderUploadFrameBudget(deferQualityFinalize) {
-  lyricRenderUploadFrameBudget.frame += 1;
-  lyricRenderUploadFrameBudget.remaining = 1;
-  lyricRenderUploadFrameBudget.consumed = 0;
+  S.lyricRenderUploadFrameBudget.frame += 1;
+  S.lyricRenderUploadFrameBudget.remaining = 1;
+  S.lyricRenderUploadFrameBudget.consumed = 0;
   beginLyricQualitySelectionFrame(deferQualityFinalize);
   if (typeof window !== 'undefined') {
-    window.__mineradioLyricUploadBudgetStats = {
-      frame: lyricRenderUploadFrameBudget.frame,
+    S.lyricUploadBudgetStats = {
+      frame: S.lyricRenderUploadFrameBudget.frame,
       consumed: 0,
       remaining: 1,
-      maxConsumed: lyricRenderUploadFrameBudget.maxConsumed
+      maxConsumed: S.lyricRenderUploadFrameBudget.maxConsumed
     };
   }
 }
 
 function consumeLyricRenderUploadFrameBudget() {
-  if (lyricRenderUploadFrameBudget.remaining <= 0) return false;
-  lyricRenderUploadFrameBudget.remaining -= 1;
-  lyricRenderUploadFrameBudget.consumed += 1;
-  lyricRenderUploadFrameBudget.maxConsumed = Math.max(lyricRenderUploadFrameBudget.maxConsumed, lyricRenderUploadFrameBudget.consumed);
+  if (S.lyricRenderUploadFrameBudget.remaining <= 0) return false;
+  S.lyricRenderUploadFrameBudget.remaining -= 1;
+  S.lyricRenderUploadFrameBudget.consumed += 1;
+  S.lyricRenderUploadFrameBudget.maxConsumed = Math.max(S.lyricRenderUploadFrameBudget.maxConsumed, S.lyricRenderUploadFrameBudget.consumed);
   if (typeof window !== 'undefined') {
-    window.__mineradioLyricUploadBudgetStats = {
-      frame: lyricRenderUploadFrameBudget.frame,
-      consumed: lyricRenderUploadFrameBudget.consumed,
-      remaining: lyricRenderUploadFrameBudget.remaining,
-      maxConsumed: lyricRenderUploadFrameBudget.maxConsumed
+    S.lyricUploadBudgetStats = {
+      frame: S.lyricRenderUploadFrameBudget.frame,
+      consumed: S.lyricRenderUploadFrameBudget.consumed,
+      remaining: S.lyricRenderUploadFrameBudget.remaining,
+      maxConsumed: S.lyricRenderUploadFrameBudget.maxConsumed
     };
   }
   return true;
@@ -1284,10 +1272,10 @@ function consumeLyricRenderUploadFrameBudget() {
 function updateLyricRowLayers(data, opts) {
   if (!data || !data.rowLayers || !data.rowLayers.length) return;
   opts = opts || {};
-  var opacity = clampRange(Number(opts.opacity) || 0, 0, 1);
-  var readability = clampRange(Number(opts.readability) || 0.58, 0, 1);
-  var contextIntro = opts.contextIntro == null ? 1 : clampRange(Number(opts.contextIntro) || 0, 0, 1);
-  var shownProgress = clampRange(Number(opts.shownProgress) || 0, 0, 1);
+  var opacity = win.clampRange(Number(opts.opacity) || 0, 0, 1);
+  var readability = win.clampRange(Number(opts.readability) || 0.58, 0, 1);
+  var contextIntro = opts.contextIntro == null ? 1 : win.clampRange(Number(opts.contextIntro) || 0, 0, 1);
+  var shownProgress = win.clampRange(Number(opts.shownProgress) || 0, 0, 1);
   var contextDrift = Number(opts.contextDrift) || 0;
   var style = opts.style || 'glass';
   var t = Number(opts.time) || 0;
@@ -1297,18 +1285,18 @@ function updateLyricRowLayers(data, opts) {
   if (data.rowLayerGroup) data.rowLayerGroup.renderOrder = renderBase;
   if (data.contextGroup) data.contextGroup.renderOrder = renderBase;
   if (data.readabilityGroup) data.readabilityGroup.renderOrder = renderBase;
-  var translationMode = normalizeLyricTranslationMode(fx && fx.lyricTranslationMode);
-  var displayMode = normalizeLyricDisplayMode(data.displayMode || (fx && fx.lyricDisplayMode));
+  var translationMode = win.normalizeLyricTranslationMode(win.fx && win.fx.lyricTranslationMode);
+  var displayMode = win.normalizeLyricDisplayMode(data.displayMode || (win.fx && win.fx.lyricDisplayMode));
   var singleLineStaticSwap = displayMode === 'single' && !data.usesTrack;
-  var currentTranslationOpacity = lyricTranslationOpacityValue();
+  var currentTranslationOpacity = win.lyricTranslationOpacityValue();
   var previewMotionLock = opts.previewMotionLock === true;
-  var motionBlend = previewMotionLock ? 0 : clampRange(opts.motionBlend == null ? 1 : Number(opts.motionBlend) || 0, 0, 1);
+  var motionBlend = previewMotionLock ? 0 : win.clampRange(opts.motionBlend == null ? 1 : Number(opts.motionBlend) || 0, 0, 1);
   var jitterX = (Number(opts.jitterX) || 0) * motionBlend;
   var jitterY = (Number(opts.jitterY) || 0) * motionBlend;
   var verticalFloatOn = !previewMotionLock && motionBlend > 0.001 && (typeof lyricVerticalFloatEnabled === 'function' ? lyricVerticalFloatEnabled() : true);
-  var baseEase = opts.ease == null ? 0.16 : clampRange(Number(opts.ease) || 0.16, 0.04, 1);
+  var baseEase = opts.ease == null ? 0.16 : win.clampRange(Number(opts.ease) || 0.16, 0.04, 1);
   var frameDelta = Number(opts.deltaTime);
-  var frameScale = isFinite(frameDelta) && frameDelta > 0 ? clampRange(frameDelta * 60, 0.25, 3) : 1;
+  var frameScale = isFinite(frameDelta) && frameDelta > 0 ? win.clampRange(frameDelta * 60, 0.25, 3) : 1;
   // Preserve the 60 Hz feel while keeping the same motion duration when a
   // low-spec machine briefly renders at 30/45 Hz.
   var ease = 1 - Math.pow(1 - baseEase, frameScale);
@@ -1325,11 +1313,11 @@ function updateLyricRowLayers(data, opts) {
       ? Number(opts.targetLineIndex)
       : (isFinite(Number(data.trackTargetLineIndex)) ? Number(data.trackTargetLineIndex) : 0));
   var targetIndex = pendingTargetLineIndex != null
-    ? lyricPrimaryVirtualIndex(targetLineIndex)
+    ? win.lyricPrimaryVirtualIndex(targetLineIndex)
     : (opts.targetVirtualIndex != null && isFinite(Number(opts.targetVirtualIndex))
       ? Number(opts.targetVirtualIndex)
-      : (isFinite(Number(data.trackTargetVirtualIndex)) ? Number(data.trackTargetVirtualIndex) : lyricPrimaryVirtualIndex(targetLineIndex)));
-  var baseTrackEase = opts.trackEase == null ? clampRange(baseEase * 1.16, 0.08, 0.34) : clampRange(Number(opts.trackEase) || 0.18, 0.04, 0.60);
+      : (isFinite(Number(data.trackTargetVirtualIndex)) ? Number(data.trackTargetVirtualIndex) : win.lyricPrimaryVirtualIndex(targetLineIndex)));
+  var baseTrackEase = opts.trackEase == null ? win.clampRange(baseEase * 1.16, 0.08, 0.34) : win.clampRange(Number(opts.trackEase) || 0.18, 0.04, 0.60);
   var trackEase = 1 - Math.pow(1 - baseTrackEase, frameScale);
   var nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
   var trackTargetJustCommitted = !!(data.trackPersistent && isFinite(Number(data.trackTargetCommittedAt)) && nowMs - Number(data.trackTargetCommittedAt) <= 34);
@@ -1345,11 +1333,11 @@ function updateLyricRowLayers(data, opts) {
   var persistentPrimedTrack = !!(data.trackPersistent && data.trackScrollPrimed);
   var continuousTrackSlotStep = 1;
   if (data.usesTrack && persistentPrimedTrack) {
-    var trackLineCount = typeof lyricsLines !== 'undefined' && lyricsLines ? lyricsLines.length : 0;
+    var trackLineCount = typeof win.lyricsLines !== 'undefined' && win.lyricsLines ? win.lyricsLines.length : 0;
     var neighborLineIndex = targetLineIndex < Math.max(0, trackLineCount - 1)
       ? targetLineIndex + 1
       : Math.max(0, targetLineIndex - 1);
-    continuousTrackSlotStep = Math.abs(lyricPrimaryVirtualIndex(neighborLineIndex) - lyricPrimaryVirtualIndex(targetLineIndex));
+    continuousTrackSlotStep = Math.abs(win.lyricPrimaryVirtualIndex(neighborLineIndex) - win.lyricPrimaryVirtualIndex(targetLineIndex));
     if (!isFinite(continuousTrackSlotStep) || continuousTrackSlotStep < 0.25) continuousTrackSlotStep = 1;
   }
   var needsScrollSnap = !isFinite(currentScrollOffset) || (!persistentPrimedTrack && !previewMotionLock && (
@@ -1367,13 +1355,13 @@ function updateLyricRowLayers(data, opts) {
       // easing keeps exactly the same timing as before.
       var continuousTrackMaxRowsPerFrame = 0.68;
       var continuousTrackMaxStep = continuousTrackSlotStep * continuousTrackMaxRowsPerFrame;
-      trackStep = clampRange(trackStep, -continuousTrackMaxStep, continuousTrackMaxStep);
+      trackStep = win.clampRange(trackStep, -continuousTrackMaxStep, continuousTrackMaxStep);
     }
     data.trackScrollOffset += trackStep;
   }
   var scrollOffset = data.trackScrollOffset;
-  var lineStepWorld = clampRange(Number(data.lineWorldStep) || 0.38, 0.20, 0.94);
-  var translationLineStepWorld = clampRange(Number(data.translationLineStepWorld) || lineStepWorld, 0.20, 0.78);
+  var lineStepWorld = win.clampRange(Number(data.lineWorldStep) || 0.38, 0.20, 0.94);
+  var translationLineStepWorld = win.clampRange(Number(data.translationLineStepWorld) || lineStepWorld, 0.20, 0.78);
   var displayedTrackOffset = typeof stageLyricResidentDisplayedScrollOffset === 'function'
     ? stageLyricResidentDisplayedScrollOffset(data, scrollOffset)
     : scrollOffset;
@@ -1384,22 +1372,22 @@ function updateLyricRowLayers(data, opts) {
   var presentationLineIndex = previewTrackCorridor
     ? lyricNearestPrimaryLineIndexForVirtual(displayedTrackOffset, targetLineIndex)
     : targetLineIndex;
-  var presentationIndex = previewTrackCorridor ? lyricPrimaryVirtualIndex(presentationLineIndex) : targetIndex;
+  var presentationIndex = previewTrackCorridor ? win.lyricPrimaryVirtualIndex(presentationLineIndex) : targetIndex;
   var visibilityScrollOffset = previewTrackCorridor ? Number(displayedTrackOffset) : scrollOffset;
   data.trackPreviewCorridorActive = previewTrackCorridor;
   data.trackPresentationLineIndex = presentationLineIndex;
   var rowDrift = previewMotionLock ? 0 : (0.5 - shownProgress) * contextDrift * motionBlend;
-  var rowGlow = clampRange(Number(opts.rowGlow) || 0, 0, 1);
-  var rowGlowBeat = clampRange(Number(opts.rowGlowBeat) || 0, 0, 1.5);
+  var rowGlow = win.clampRange(Number(opts.rowGlow) || 0, 0, 1);
+  var rowGlowBeat = win.clampRange(Number(opts.rowGlowBeat) || 0, 0, 1.5);
   var backdropAdapt = lyricBackdropAdaptActive() ? lyricBackgroundAdaptStrengthValue() : 0;
   var readabilityBackdropColor = backdropAdapt > 0.001 ? lyricReadabilityColorForBrightBackdrop(backdropAdapt) : null;
   var activeRow = null;
   var renderRevealCandidates = [];
-  var lyricQualityTier = lyricTextureClarityScale();
-  var contextHighQualityEnabled = !fx || fx.lyricContextHighQuality !== false;
-  var qualityBuildDeferred = typeof isProgressDragPreviewActive === 'function' && isProgressDragPreviewActive();
+  var lyricQualityTier = win.lyricTextureClarityScale();
+  var contextHighQualityEnabled = !win.fx || win.fx.lyricContextHighQuality !== false;
+  var qualityBuildDeferred = typeof win.isProgressDragPreviewActive === 'function' && win.isProgressDragPreviewActive();
   var lyricQualityCandidates = [];
-  var revealOffsets = lyricDisplayOffsetsForMode(displayMode);
+  var revealOffsets = win.lyricDisplayOffsetsForMode(displayMode);
   var revealPrewarmMinOffset = 0;
   var revealPrewarmMaxOffset = 0;
   for (var offsetIndex = 0; offsetIndex < revealOffsets.length; offsetIndex++) {
@@ -1421,8 +1409,8 @@ function updateLyricRowLayers(data, opts) {
     if (isActive) activeRow = row;
     var translationFocus = 0;
     var contextAlpha = row.isTranslation
-      ? clampRange(row.targetAlpha * (1 - Math.max(0, targetAbs - 0.65) * 0.12), 0.08, 0.62)
-      : clampRange(row.targetAlpha * (1 - Math.max(0, targetAbs - 0.25) * 0.070), 0.16, 0.92);
+      ? win.clampRange(row.targetAlpha * (1 - Math.max(0, targetAbs - 0.65) * 0.12), 0.08, 0.62)
+      : win.clampRange(row.targetAlpha * (1 - Math.max(0, targetAbs - 0.25) * 0.070), 0.16, 0.92);
     var parentIndex = null;
     var parentDistance = Infinity;
     var currentTranslation = false;
@@ -1431,11 +1419,11 @@ function updateLyricRowLayers(data, opts) {
     if (row.isTranslation) {
       parentIndex = row.parentIndex != null && isFinite(Number(row.parentIndex))
         ? Number(row.parentIndex)
-        : (row.virtualIndex != null ? Number(row.virtualIndex) - lyricTranslationVisualGapValue() : presentationLineIndex);
+        : (row.virtualIndex != null ? Number(row.virtualIndex) - win.lyricTranslationVisualGapValue() : presentationLineIndex);
       rowWindowLineIndex = parentIndex;
       parentDistance = Math.abs(parentIndex - presentationLineIndex);
       currentTranslation = parentDistance < 0.001;
-      var parentFade = clampRange((0.82 - parentDistance) / 0.34, 0, 1);
+      var parentFade = win.clampRange((0.82 - parentDistance) / 0.34, 0, 1);
       parentFade = parentFade * parentFade * (3 - 2 * parentFade);
       if (translationMode === 'dual') {
         var currentParent = Math.abs(parentIndex - presentationLineIndex) < 0.001;
@@ -1444,18 +1432,18 @@ function updateLyricRowLayers(data, opts) {
       }
       if (translationMode !== 'multi') {
         translationFocus = parentFade;
-        contextAlpha = clampRange(currentTranslationOpacity * parentFade, 0, currentTranslationOpacity);
+        contextAlpha = win.clampRange(currentTranslationOpacity * parentFade, 0, currentTranslationOpacity);
       } else {
         translationFocus = parentFade;
-        var contextTranslationAlpha = clampRange(row.targetAlpha * (1 - Math.max(0, parentDistance - 0.35) * 0.16), 0.08, 0.58);
-        contextAlpha = clampRange(
+        var contextTranslationAlpha = win.clampRange(row.targetAlpha * (1 - Math.max(0, parentDistance - 0.35) * 0.16), 0.08, 0.58);
+        contextAlpha = win.clampRange(
           contextTranslationAlpha * (1 - parentFade) + currentTranslationOpacity * parentFade,
           0.08,
           Math.max(0.58, currentTranslationOpacity)
         );
       }
       if (data.usesTrack && parentIndex != null && isFinite(Number(parentIndex))) {
-        var parentVirtualForVisibility = lyricPrimaryVirtualIndex(parentIndex);
+        var parentVirtualForVisibility = win.lyricPrimaryVirtualIndex(parentIndex);
         visibilityAbs = Math.abs(parentVirtualForVisibility - visibilityScrollOffset);
       } else if (currentTranslation || row.parentRole === 'current') {
         visibilityAbs = 0;
@@ -1479,7 +1467,7 @@ function updateLyricRowLayers(data, opts) {
     var motionAnchor = isActive || currentTranslation;
     var rowIntro = motionAnchor ? 1 : contextIntro;
     var visibleRadius = Math.max(0.85, Number(data.trackVisibleRadius) || 3);
-    var visibleFade = lineWindowAllowed ? (motionAnchor ? 1 : clampRange((visibleRadius + 1.10 - visibilityAbs) / 1.10, 0, 1)) : 0;
+    var visibleFade = lineWindowAllowed ? (motionAnchor ? 1 : win.clampRange((visibleRadius + 1.10 - visibilityAbs) / 1.10, 0, 1)) : 0;
     visibleFade = visibleFade * visibleFade * (3 - 2 * visibleFade);
     var renderWindowActive = !!(lineWindowAllowed && (motionAnchor || visibleFade > 0.002));
     if (renderWindowActive && !row.renderWindowActive) {
@@ -1555,8 +1543,8 @@ function updateLyricRowLayers(data, opts) {
       }
     }
     var target = opacity * (isActive ? 1 : contextAlpha) * rowIntro * visibleFade;
-    var depthFade = motionAnchor ? 1 : clampRange(1 - visibilityAbs * 0.055, 0.54, 1) * visibleFade;
-    var yTarget = -liveDelta * lineStepWorld + (motionAnchor ? 0 : rowDrift * clampRange(0.70 + abs * 0.10, 0.65, 1.20));
+    var depthFade = motionAnchor ? 1 : win.clampRange(1 - visibilityAbs * 0.055, 0.54, 1) * visibleFade;
+    var yTarget = -liveDelta * lineStepWorld + (motionAnchor ? 0 : rowDrift * win.clampRange(0.70 + abs * 0.10, 0.65, 1.20));
     if (row.isTranslation) {
       yTarget = singleLineTranslationSwap && isFinite(Number(row.baseY))
         ? Number(row.baseY)
@@ -1567,15 +1555,15 @@ function updateLyricRowLayers(data, opts) {
     // Keep the focused lyric at its authored size even while the scroll
     // offset is still easing toward the newly committed line.
     var scaleDistance = motionAnchor ? 0 : visibilityAbs;
-    var baseScale = clampRange(1 - Math.min(5.5, scaleDistance) * 0.026, 0.84, 1.02);
-    if (row.isTranslation) baseScale *= clampRange(Number(row.fontScale) || 1, 0.72, 1.34);
+    var baseScale = win.clampRange(1 - Math.min(5.5, scaleDistance) * 0.026, 0.84, 1.02);
+    if (row.isTranslation) baseScale *= win.clampRange(Number(row.fontScale) || 1, 0.72, 1.34);
     if (singleLineTranslationSwap) {
       if (isFinite(Number(row.baseZ))) zTarget = Number(row.baseZ);
       if (isFinite(Number(row.baseScale))) baseScale = Number(row.baseScale);
     } else {
       if (row.isTranslation) baseScale *= 1.00 + translationFocus * 0.16;
     }
-    if ((row.isPrimary || row.isTranslation) && renderWindowActive && (!fx || fx.lyricLiveViewportFit !== false)) {
+    if ((row.isPrimary || row.isTranslation) && renderWindowActive && (!win.fx || win.fx.lyricLiveViewportFit !== false)) {
       baseScale *= lyricRowLiveViewportScale(row, baseScale);
     } else if (row.viewportFitScale !== 1) {
       row.viewportFitScale = 1;
@@ -1592,7 +1580,7 @@ function updateLyricRowLayers(data, opts) {
       if (data.usesTrack && persistentPrimedTrack) {
         var continuousRowMaxRowsPerFrame = 0.66;
         var continuousRowMaxStepWorld = continuousTrackSlotStep * lineStepWorld * continuousRowMaxRowsPerFrame;
-        rowYStep = clampRange(rowYStep, -continuousRowMaxStepWorld, continuousRowMaxStepWorld);
+        rowYStep = win.clampRange(rowYStep, -continuousRowMaxStepWorld, continuousRowMaxStepWorld);
       }
       row.mesh.position.y += rowYStep;
       row.mesh.position.z += (zTarget - row.mesh.position.z) * ease;
@@ -1647,7 +1635,7 @@ function updateLyricRowLayers(data, opts) {
           : (0.60 + backdropAdapt * 0.12));
       }
       if (readabilityBackdropColor) setLyricTextureMaterialColor(row.readabilityMat, readabilityBackdropColor);
-      else if (lyricReadabilityLightColor) setLyricTextureMaterialColor(row.readabilityMat, lyricReadabilityLightColor);
+      else if (S.lyricReadabilityLightColor) setLyricTextureMaterialColor(row.readabilityMat, S.lyricReadabilityLightColor);
       var readabilityBoost = 1 + backdropAdapt * (row.isTranslation ? 0.66 : 0.78);
       var readabilityOpacity = getLyricTextureMaterialOpacity(row.readabilityMat);
       var readabilityOpacityTarget = !data.usesTrack || (readabilityLayerVisible && row.renderReadabilityUploaded)
@@ -1688,7 +1676,7 @@ function updateLyricRowLayers(data, opts) {
     }
   }
   registerLyricQualityCandidates(data, lyricQualityCandidates, lyricQualityTier, opts.qualityRootPriority, qualityBuildDeferred);
-  var deferQualityCommit = lyricQualityState.deferFinalize;
+  var deferQualityCommit = S.lyricQualityState.deferFinalize;
   if (deferQualityCommit && renderRevealCandidates.length) {
     for (var deferredRevealIndex = 0; deferredRevealIndex < renderRevealCandidates.length; deferredRevealIndex++) {
       var deferredReveal = renderRevealCandidates[deferredRevealIndex];
@@ -1745,3 +1733,5 @@ function updateLyricRowLayers(data, opts) {
     data.activeRowMesh = activeRow.mesh;
   }
 }
+
+export { appendLyricRowLayerBuildPhase, appendLyricRowReadabilityLayer, beginLyricQualitySelectionFrame, beginLyricRowLayerBuildEntry, beginLyricRowLayerGroupBuild, cancelLyricRowLayerGroupBuild, commitDeferredLyricQualityRows, commitLyricRowQuality, consumeLyricRenderUploadFrameBudget, discardLyricRowPendingQuality, disposeLyricQualityOwner, finalizeLyricQualitySelectionFrame, finishLyricRowLayerBuildEntry, finishLyricRowLayerGroupBuild, getLyricTextureMaterialOpacity, invalidateLyricQualityTextures, lyricBackdropAdaptActive, lyricBackgroundAdaptStrengthValue, lyricLayerVirtualIndex, lyricLineAllowedForDisplayMode, lyricNearestPrimaryLineIndexForVirtual, lyricQualityCandidateTarget, lyricQualityCurrentMap, lyricQualityDisposeTexture, lyricQualityEffectiveBudgetBytes, lyricQualityEffectiveMaxRows, lyricQualityEnsureCapacity, lyricQualityForgetRow, lyricQualityHasPendingTexture, lyricQualityInputPending, lyricQualityNowMs, lyricQualityOwnerActive, lyricQualityRecount, lyricQualityRememberRow, lyricQualityResidentIndex, lyricQualityRowMatchesTarget, lyricReadabilityColorForBrightBackdrop, lyricRowLiveViewportScale, lyricRowLogicalWorldWidth, lyricRowVirtualIndex, lyricTrackLineStepWorld, lyricTranslationAnchoredY, lyricTranslationLineStepWorld, lyricTranslationMeshScale, lyricViewportFitRatio, lyricViewportSafeMarginPx, makeLyricBackfaceReadableMaterial, makeLyricLineMask, makeLyricRowGlowMesh, makeLyricRowLayerGroup, pruneLyricQualityQueue, queueLyricRowQuality, registerLyricQualityCandidates, registerLyricQualityCommitCandidate, releaseLyricRowLayerBuildCanvas, releaseLyricRowQuality, resetLyricRenderUploadFrameBudget, scheduleLyricQualityBuild, setLyricRowTextureMap, setLyricTextureMaterialColor, setLyricTextureMaterialOpacity, stepLyricRowLayerGroupBuild, updateLyricQualityStats, updateLyricRowLayers };

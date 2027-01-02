@@ -177,14 +177,16 @@ panic 预算（`scripts/lint-panic-budget.mjs` + `scripts/ci/panic-baseline.json
 `js/features/shell/preferences-persistence.js`、`js/features/shell/preferences-panel.js`、
 `js/features/desktop-overlay/{state,icon-shield,dock,pointer-idle,mode-controls,lyrics-sync,wallpaper-sync,fullscreen}.js`
 （入口 `index.js`）、`js/ui/focus-trap.js`、
-`js/features/account/login-modal/{state,workflow-graph,node-graph,modal,apple-music,spotify,qr,providers,provider-ui,index}.js`
+`js/features/account/login-modal/{state,workflow-graph,node-graph,modal,apple-music,spotify,qr,providers,provider-ui,index}.js`、
+`js/features/lyrics/{state,row-layers,stage-prewarm,stage-track,stage-renderer,sonnet,index}.js`
 在 `bridge.js` 静态 import，模块顶层只做定义、**不写 window、不碰 DOM**，对 classic 全局的调用一律在调用时经
 `window.*` 取；桥接名与原顶层声明逐一对应（`MineradioI18n`、`MineradioSleepTimer` 及
 `sleepTimer*` 裸名、`MineradioMusicWidget`、`haloSync`、`handleLoginEasterEggTap` /
 `submitLoginEasterEggWish` / `prepareLoginEasterEggGate` / `requestLoginEasterEggReplayReset`、
 `readBooleanPreference` / `toggleDiyMode`、`bindFxPanel` / `toggleFx` / `resetFx`、
 `getDesktopWindowApi` / `toggleFullscreen` / `initDesktopOverlay`、
-`showLoginModal` / `closeLoginModal` / `updateLoginProviderUi` / `selectLoginProviderNode` 等 25 个登录弹窗入口）。
+`showLoginModal` / `closeLoginModal` / `updateLoginProviderUi` / `selectLoginProviderNode` 等 25 个登录弹窗入口、
+`updateStageLyrics3D` / `refreshCurrentLyricStyle` / `clearStageLyrics` / `makeLyricRowLayerGroup` 等 35 个歌词渲染入口）。
 `js/features/wallpaper/*.js`（9 个模块）是**懒加载特性**，不经 `bridge.js` 静态 import，由自己的入口
 在首次加载时挂回 window（见下文「壁纸引擎特性拆分」）。偏好域例外：原 `00-state/02-preferences-ui-modes.js`
 是 classic 模块，其读偏好代码依赖 00d 的磁盘镜像回填与 00-core 的 `*_STORE_KEY` 常量，因此保留
@@ -327,6 +329,33 @@ Esc 与带修饰键组合）、`release()` 解绑并归还触发元素；`modal.
 过滤 / Tab 循环 / Esc 与输入框豁免 / release 归还、state 常量与纯函数、patchAccount 写 store、入口重导出、
 `initLoginModal` 幂等、bridge 25 名与 `index.html` aria 文本断言），断言数 710 → 863；`frontend-guard` 通过
 （清单 125 条 / 顶层声明 3781 个 / 内联处理器 0 / 语言包 28389 项）。
+
+歌词渲染特性拆分（方案 02 Phase 3 第 5 项，期 8）：原 3 个 classic 歌词文件
+（`02-visual/12-lyrics-row-layers.js`、`14-stage-lyrics-rendering.js`、`18-folia-sonnet-lyrics.js`）删除，
+改为 `js/features/lyrics/` 下 7 个 ESM 模块：`state.js`（共享状态 `S` 32 键：12 的 7 个 + 14 的 20 个
+顶层 `var`，以及 5 个原直接写 `window.__mineradioLyric*Stats` / `__sonnetLastError` 的调试字段）、
+`row-layers.js`（原 12 的行层构建 / 纹理质量队列，64 个函数）、`stage-prewarm.js`（原 14 的单行预暖、
+全曲预暖、恢复预暖与常驻行管理，106 个函数）、`stage-track.js`（逐字卡拉 OK 进度、文本测量缓存、
+显示行 / 翻译行取词、track entries 与舞台 payload 装配、按秒查行，20 个函数）、`stage-renderer.js`
+（`showStageLine` / `refreshCurrentLyricStyle` / `clearStageLyrics` / `updateStageLyrics3D` /
+`tickLyricsParticles` 等舞台渲染入口，9 个函数）、`sonnet.js`（原 18 的商籁样式：纯函数板式/镜头/焦点
+计算 + DOM 渲染循环，47 个函数，AGPL-3.0）、`index.js`（装配并重导出 35 个入口函数 + `lyricState` +
+4 个商籁 QA 导出）。跨模块状态读写经 `S.xxx`；原 12/14 互相引用的 12 个函数改 ESM import（存在函数级
+循环依赖，依赖声明提升，顶层只做定义）；其余原 classic 全局按调用时经 `window.*` 取。`index-loader.js`
+删除 3 条 classic 登记并留注释；`bridge.js` 挂回 35 个被 classic（02-visual/03/07/08/11/13、00-state/08、
+05-playback、06-lyrics、07-fx、11-main-loop）按裸名调用的函数，`stageLyricPrewarm` 与 `stageLyricTrackCache`
+挂成转发到 `S` 的读写访问器（`07-lyrics-palette-text-utils.js` 读前者、`08-desktop-render-power.js` 读写后者），
+5 个调试钩子（`__mineradioLyricQualityStats` / `__mineradioLyricUploadBudgetStats` /
+`__mineradioLyricBuildStats` / `__mineradioLyricResidentStats` / `__sonnetLastError`）落为只读 getter，
+`__mineradioSonnetTick` / `__mineradioSonnetState` 常驻（`__mineradioSonnetPure` 仅在 `window.__MINERADIO_TEST__`
+下挂出）；商籁的 resize 监听、词典就绪回调与 rAF 循环收进 `initSonnetLyrics()`（幂等），由 `bridge.js`
+排进 `__mineradioBootHooks`（第 6 个 boot 钩子，等 classic 模块加载完再启动，与迁移前同序）。原 18 的
+顶层 `var root` 与 12 内 `beginLyricRowLayerGroupBuild` 的局部 `var root` 改名（`sonnetRoot` / `rowRoot`），
+避免被 `scanGlobalExports` 误判为全局发布。`test-esm-modules.mjs` 增第 10 节断言（35 个桥接函数、两个
+状态访问器的读写转发与还原、5 个只读调试钩子、`S` 32 键与默认值、`getLyricLineProgress` 普通/逐词两路、
+`findStageLyricIndexAtTime` 与 `stageLyricIndexForSeconds` 边界、`stageLyricCanPreserveSameRender`、
+`sonnetPure` 确定性与 `compileProgram` 产出、`sonnetState` 初值、原文件删除与接线文本），断言数
+863 → 1089；`frontend-guard` 通过（清单 122 条 / 顶层声明 3555 个 / 内联处理器 0 / 语言包 28190 项）。
 
 漏挂全局名一次性补修（2027-01-02）：用户反馈「壁纸加载不出来」，排查出直接根因是 CSP `img-src`
 未放行 WPE 捕获渲染 worker 的随机回环端口（见「运行时形态」）；同时以「git HEAD 顶层全局名基线

@@ -26,6 +26,7 @@ import * as musicWidget from '../features/playback/music-widget-sync.js';
 import * as halo from '../features/shell/halo-sync.js';
 import * as easterEgg from '../features/account/easter-egg.js';
 import * as loginModal from '../features/account/login-modal/index.js';
+import * as lyrics from '../features/lyrics/index.js';
 import * as preferencesPersistence from '../features/shell/preferences-persistence.js';
 import * as preferencesPanel from '../features/shell/preferences-panel.js';
 
@@ -306,4 +307,78 @@ export function installLegacyBridges() {
   window.toggleDiyMode = preferencesPanel.toggleDiyMode;
   // 下拉项文案由 JS 写、data-i18n 重扫够不到：切语言后重建选项（原 02 模块顶层的监听）。
   MineradioI18n.onLanguageChange(function () { preferencesPanel.applyPreferredSourceUi(); });
+
+  // ── 歌词渲染（原 02-visual/12-lyrics-row-layers.js、14-stage-lyrics-rendering.js、
+  // 18-folia-sonnet-lyrics.js；Phase 3 第 5 项）────────────────────────────────
+  // 拆成 features/lyrics/{state,row-layers,stage-prewarm,stage-track,stage-renderer,sonnet}.js。
+  // 挂回 12/14 原本被 classic 模块（02-visual/03/07/08/11/13、00-state/08、05-playback、
+  // 06-lyrics、07-fx、11-main-loop）按裸名调用的 35 个函数；外部读写的两个顶层状态
+  // （07-lyrics-palette-text-utils 读 stageLyricPrewarm、08-desktop-render-power 读写
+  // stageLyricTrackCache）挂成访问器转发到 S。
+  window.beginLyricRowLayerGroupBuild = lyrics.beginLyricRowLayerGroupBuild;
+  window.clearStageLyrics = lyrics.clearStageLyrics;
+  window.clearStaleStageLyricWarmup = lyrics.clearStaleStageLyricWarmup;
+  window.disposeLyricQualityOwner = lyrics.disposeLyricQualityOwner;
+  window.ensureStageLyricPersistentTrackRows = lyrics.ensureStageLyricPersistentTrackRows;
+  window.finishLyricRowLayerGroupBuild = lyrics.finishLyricRowLayerGroupBuild;
+  window.getLyricLineProgress = lyrics.getLyricLineProgress;
+  window.invalidateLyricQualityTextures = lyrics.invalidateLyricQualityTextures;
+  window.invalidateStageLyricPayloadForNewLyrics = lyrics.invalidateStageLyricPayloadForNewLyrics;
+  window.lyricLineTranslationTextAt = lyrics.lyricLineTranslationTextAt;
+  window.lyricQualityNowMs = lyrics.lyricQualityNowMs;
+  window.makeLyricRowLayerGroup = lyrics.makeLyricRowLayerGroup;
+  window.markStageLyricsPlaybackResume = lyrics.markStageLyricsPlaybackResume;
+  window.pruneLyricQualityQueue = lyrics.pruneLyricQualityQueue;
+  window.refreshCurrentLyricStyle = lyrics.refreshCurrentLyricStyle;
+  window.releaseLyricRowQuality = lyrics.releaseLyricRowQuality;
+  window.requestStageLyricRestoreWarmup = lyrics.requestStageLyricRestoreWarmup;
+  window.requestStageLyricWarmup = lyrics.requestStageLyricWarmup;
+  window.scheduleStageLyricFullTrackWarmup = lyrics.scheduleStageLyricFullTrackWarmup;
+  window.scheduleStageLyricPrewarm = lyrics.scheduleStageLyricPrewarm;
+  window.scheduleStageLyricPrewarmForIndex = lyrics.scheduleStageLyricPrewarmForIndex;
+  window.scheduleStageLyricRestorePrewarm = lyrics.scheduleStageLyricRestorePrewarm;
+  window.scheduleStageLyricSingleLineBootstrapPrewarm = lyrics.scheduleStageLyricSingleLineBootstrapPrewarm;
+  window.setLyricTextureMaterialOpacity = lyrics.setLyricTextureMaterialOpacity;
+  window.stageLyricCanPreserveSameRender = lyrics.stageLyricCanPreserveSameRender;
+  window.stageLyricIndexForSeconds = lyrics.stageLyricIndexForSeconds;
+  window.stageLyricMultiLineWarmupLoad = lyrics.stageLyricMultiLineWarmupLoad;
+  window.stageLyricPersistentTargetRowsReady = lyrics.stageLyricPersistentTargetRowsReady;
+  window.stageLyricProgressSeekVisualReady = lyrics.stageLyricProgressSeekVisualReady;
+  window.stageLyricRenderSignatureForCurrentState = lyrics.stageLyricRenderSignatureForCurrentState;
+  window.stageLyricRestoreWarmupSeconds = lyrics.stageLyricRestoreWarmupSeconds;
+  window.stepLyricRowLayerGroupBuild = lyrics.stepLyricRowLayerGroupBuild;
+  window.tickLyricsParticles = lyrics.tickLyricsParticles;
+  window.trimStageLyricPersistentTrackRows = lyrics.trimStageLyricPersistentTrackRows;
+  window.updateStageLyrics3D = lyrics.updateStageLyrics3D;
+  for (const key of ['stageLyricPrewarm', 'stageLyricTrackCache']) {
+    Object.defineProperty(window, key, {
+      configurable: true,
+      enumerable: true,
+      get() { return lyrics.lyricState[key]; },
+      set(value) { lyrics.lyricState[key] = value; },
+    });
+  }
+  // 调试 / QA 钩子：原模块直接写 window.__mineradioLyric*Stats 与 window.__sonnetLastError，
+  // 现在落到 S 的字段上，这里挂只读 getter（读到的对象引用与迁移前一致）。
+  for (const pair of [
+    ['lyricQualityStats', '__mineradioLyricQualityStats'],
+    ['lyricUploadBudgetStats', '__mineradioLyricUploadBudgetStats'],
+    ['lyricBuildStats', '__mineradioLyricBuildStats'],
+    ['lyricResidentStats', '__mineradioLyricResidentStats'],
+    ['sonnetLastError', '__sonnetLastError'],
+  ]) {
+    Object.defineProperty(window, pair[1], {
+      configurable: true,
+      enumerable: true,
+      get: function () { return lyrics.lyricState[pair[0]]; },
+    });
+  }
+  // 商籁样式的 QA 钩子（原 window.__mineradioSonnetTick / State / Pure）：
+  // Tick / State 常驻（隐藏窗口节流 rAF 时测试可同步推一帧），Pure 只在测试开关下挂出。
+  window.__mineradioSonnetTick = lyrics.sonnetTick;
+  window.__mineradioSonnetState = lyrics.sonnetState;
+  if (window.__MINERADIO_TEST__) window.__mineradioSonnetPure = lyrics.sonnetPure;
+  // 商籁的 rAF 循环 / resize 监听 / 词典就绪回调：原在 18 脚本求值时立即注册，
+  // 这里等 classic 模块全部加载完（cjkWordSegmenter 就绪）再启动。
+  queueBootHook(lyrics.initSonnetLyrics);
 }

@@ -108,13 +108,16 @@
     'js/modules/02-visual/09-lyrics-payloads.js',
     'js/modules/02-visual/10-lyrics-mask-textures.js',
     'js/modules/02-visual/11-lyrics-shaders.js',
-    'js/modules/02-visual/12-lyrics-row-layers.js',
+    // 歌词行层（12-lyrics-row-layers.js）已迁为 ESM：public/js/features/lyrics/row-layers.js，
+    // 与 14 / 18 一起由 js/legacy/bridge.js 把 35 个入口函数与两个状态访问器
+    //（stageLyricPrewarm / stageLyricTrackCache）挂回全局。
     'js/modules/02-visual/13-lyrics-mesh-build.js',
-    'js/modules/02-visual/14-stage-lyrics-rendering.js',
     'js/modules/02-visual/15-ripples-cover-depth.js',
     'js/modules/02-visual/17-cjk-word-segmenter.js',
     'js/modules/02-visual/16-folia-classic-lyrics.js',
-    'js/modules/02-visual/18-folia-sonnet-lyrics.js',
+    // 商籁歌词样式（18-folia-sonnet-lyrics.js）已迁为 ESM：public/js/features/lyrics/sonnet.js，
+    // 启动（resize 监听 / 词典就绪 / rAF 循环）改走 bridge 的 boot hook（initSonnetLyrics）。
+    // 舞台歌词渲染（14-stage-lyrics-rendering.js）拆到 features/lyrics/stage-{prewarm,track,renderer}.js。
     'sonic-topography-preset.js',
     'sonic-workshop-preset.js',
     'highway-drive-preset.js',

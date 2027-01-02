@@ -139,7 +139,7 @@ bridgeModule.installLegacyBridges();
 
 eq(window.MineradioI18n, i18n, 'bridge 把同一个 i18n 实例挂到 window');
 eq(window.__MINERADIO_BRIDGES_INSTALLED__, true, '装桥打标记');
-assert(Array.isArray(window.__mineradioBootHooks) && window.__mineradioBootHooks.length === 5, '排队 5 个 boot 钩子（睡眠/悬浮窗/Halo/彩蛋/登录弹窗）');
+assert(Array.isArray(window.__mineradioBootHooks) && window.__mineradioBootHooks.length === 6, '排队 6 个 boot 钩子（睡眠/悬浮窗/Halo/彩蛋/登录弹窗/商籁歌词）');
 assert(window.__mineradioBootHooks.every((fn) => typeof fn === 'function'), 'boot 钩子都是函数');
 
 // classic 侧按裸名读的 window 名。
@@ -1487,5 +1487,185 @@ assert(loaderSource.includes('features/account/login-modal/*'), 'index-loader.js
 assert(lmModal.ensureLoginModalFocusTrap && lmModal.releaseLoginModalFocusTrap, 'modal 导出焦点陷阱收放函数');
 assert(fs.readFileSync(path.join(PUBLIC, 'js/features/account/login-modal/modal.js'), 'utf8').includes('activateLoginModalFocusTrap(modal);'), 'showLoginModal 打开时激活焦点陷阱');
 assert(fs.readFileSync(path.join(PUBLIC, 'js/features/account/login-modal/modal.js'), 'utf8').includes('releaseLoginModalFocusTrap();'), 'closeLoginModal 关闭时释放焦点陷阱');
+
+// ── 10. 歌词渲染拆分（Phase 3 第 5 项）：features/lyrics/* ──────────────────────
+const lyricsIndex = await importPublic('js/features/lyrics/index.js');
+const lyricsStateMod = await importPublic('js/features/lyrics/state.js');
+const lyricsTrack = await importPublic('js/features/lyrics/stage-track.js');
+const lyricsPrewarm = await importPublic('js/features/lyrics/stage-prewarm.js');
+const lyricsRowLayers = await importPublic('js/features/lyrics/row-layers.js');
+const lyricsSonnet = await importPublic('js/features/lyrics/sonnet.js');
+
+// 10.1 bridge 挂回 35 个函数 + 两个状态访问器 + 调试钩子 + 第 6 个 boot 钩子
+const LYRICS_BRIDGE_NAMES = [
+  'beginLyricRowLayerGroupBuild', 'clearStageLyrics', 'clearStaleStageLyricWarmup',
+  'disposeLyricQualityOwner', 'ensureStageLyricPersistentTrackRows', 'finishLyricRowLayerGroupBuild',
+  'getLyricLineProgress', 'invalidateLyricQualityTextures', 'invalidateStageLyricPayloadForNewLyrics',
+  'lyricLineTranslationTextAt', 'lyricQualityNowMs', 'makeLyricRowLayerGroup',
+  'markStageLyricsPlaybackResume', 'pruneLyricQualityQueue', 'refreshCurrentLyricStyle',
+  'releaseLyricRowQuality', 'requestStageLyricRestoreWarmup', 'requestStageLyricWarmup',
+  'scheduleStageLyricFullTrackWarmup', 'scheduleStageLyricPrewarm', 'scheduleStageLyricPrewarmForIndex',
+  'scheduleStageLyricRestorePrewarm', 'scheduleStageLyricSingleLineBootstrapPrewarm',
+  'setLyricTextureMaterialOpacity', 'stageLyricCanPreserveSameRender', 'stageLyricIndexForSeconds',
+  'stageLyricMultiLineWarmupLoad', 'stageLyricPersistentTargetRowsReady', 'stageLyricProgressSeekVisualReady',
+  'stageLyricRenderSignatureForCurrentState', 'stageLyricRestoreWarmupSeconds', 'stepLyricRowLayerGroupBuild',
+  'tickLyricsParticles', 'trimStageLyricPersistentTrackRows', 'updateStageLyrics3D',
+];
+for (const name of LYRICS_BRIDGE_NAMES) {
+  eq(typeof lyricsIndex[name], 'function', `lyrics 入口导出 ${name}`);
+  eq(window[name], lyricsIndex[name], `window.${name} 指向 lyrics.${name}`);
+  assert(bridgeSource.includes(`window.${name} = lyrics.${name};`), `bridge.js 挂回 window.${name}`);
+}
+assert(bridgeSource.includes("import * as lyrics from '../features/lyrics/index.js';"), 'bridge.js import 歌词渲染入口');
+assert(bridgeSource.includes('queueBootHook(lyrics.initSonnetLyrics)'), 'bridge.js 把 initSonnetLyrics 排进 boot hook');
+assert(bridgeSource.includes('Object.defineProperty(window, key, {'), 'bridge.js 用访问器转发 stageLyricPrewarm / stageLyricTrackCache');
+eq(lyricsIndex.lyricState, lyricsStateMod.S, 'lyricState 即 state.js 的 S');
+eq(window.stageLyricPrewarm, lyricsStateMod.S.stageLyricPrewarm, 'window.stageLyricPrewarm 转发到 S.stageLyricPrewarm');
+const savedTrackCache = lyricsStateMod.S.stageLyricTrackCache;
+const probeTrackCache = { key: 'probe', entries: null, lineMap: null, start: 0, end: 42 };
+window.stageLyricTrackCache = probeTrackCache;
+eq(lyricsStateMod.S.stageLyricTrackCache, probeTrackCache, '写 window.stageLyricTrackCache 落到 S');
+window.stageLyricTrackCache = savedTrackCache;
+eq(lyricsStateMod.S.stageLyricTrackCache, savedTrackCache, '还原 stageLyricTrackCache');
+
+for (const [field, hook] of [
+  ['lyricQualityStats', '__mineradioLyricQualityStats'],
+  ['lyricUploadBudgetStats', '__mineradioLyricUploadBudgetStats'],
+  ['lyricBuildStats', '__mineradioLyricBuildStats'],
+  ['lyricResidentStats', '__mineradioLyricResidentStats'],
+  ['sonnetLastError', '__sonnetLastError'],
+]) {
+  const desc = Object.getOwnPropertyDescriptor(window, hook);
+  assert(desc && typeof desc.get === 'function', `window.${hook} 是访问器`);
+  eq(desc.set, undefined, `window.${hook} 只读（无 setter）`);
+  eq(window[hook], lyricsStateMod.S[field], `window.${hook} 读 S.${field}`);
+}
+eq(window.__mineradioLyricQualityStats, null, '__mineradioLyricQualityStats 初值 null');
+eq(window.__sonnetLastError, '', '__sonnetLastError 初值空串');
+eq(window.__mineradioSonnetTick, lyricsSonnet.sonnetTick, '__mineradioSonnetTick 指向 sonnetTick');
+eq(window.__mineradioSonnetState, lyricsSonnet.sonnetState, '__mineradioSonnetState 指向 sonnetState');
+assert(!('__mineradioSonnetPure' in window), '未开 __MINERADIO_TEST__ 时不挂 __mineradioSonnetPure');
+
+// 10.2 state.js：27 个原顶层 var 收拢到 S + 5 个调试字段
+for (const key of [
+  'lyricReadabilityLightColor', 'lyricReadabilityDarkColor', 'lyricReadabilityMixColor',
+  'lyricViewportFitLeft', 'lyricViewportFitRight', 'lyricRenderUploadFrameBudget', 'lyricQualityState',
+  'stageLyricPrewarm', 'stageLyricSingleLinePrewarm', 'stageLyricWarmup', 'stageLyricRestoreWarmup',
+  'stageLyricFullTrackWarmupTimer', 'stageLyricFullTrackWarmupTargetAt', 'stageLyricFullTrackWarmupIdle',
+  'stageLyricPlaybackWarmupLastAt', 'stageLyricPlaybackWarmupLastIndex', 'stageLyricResumeWarmupLastAt',
+  'stageLyricResumeWarmupLastIndex', 'stageLyricResumeUpgradeDeferUntil', 'stageLyricLightweightUpgradeLastAt',
+  'stageLyricTextLoadCache', 'stageLyricTrackSwitchBootstrapUntil', 'stageLyricResidentBuild',
+  'stageLyricResidentDemand', 'stageLyricTrackGeneration', 'lyricKaraokeMeasureCanvas', 'stageLyricTrackCache',
+  'lyricQualityStats', 'lyricUploadBudgetStats', 'lyricBuildStats', 'lyricResidentStats', 'sonnetLastError',
+]) {
+  assert(key in lyricsStateMod.S, `S 含状态键 ${key}`);
+}
+eq(Object.keys(lyricsStateMod.S).length, 32, 'S 共 32 个键（27 状态 + 5 调试字段）');
+eq(lyricsStateMod.S.lyricViewportFitLeft, null, '无 THREE 时 lyricViewportFitLeft 为 null');
+eq(lyricsStateMod.S.lyricQualityState.generation, 1, 'lyricQualityState.generation 初值 1');
+eq(lyricsStateMod.S.stageLyricSingleLinePrewarm.max, 10, 'stageLyricSingleLinePrewarm.max 初值 10');
+eq(lyricsStateMod.S.stageLyricResidentDemand.targetIndex, -1, 'stageLyricResidentDemand.targetIndex 初值 -1');
+eq(lyricsStateMod.S.stageLyricPlaybackWarmupLastIndex, -1, 'stageLyricPlaybackWarmupLastIndex 初值 -1');
+
+// 10.3 纯函数：逐行进度、行号查找、同帧复用判定、商籁程序编译
+eq(typeof lyricsRowLayers.lyricQualityNowMs(), 'number', 'lyricQualityNowMs 返回数字');
+eq(lyricsIndex.getLyricLineProgress(null, null, 1), 0, '空行进度为 0');
+const plainLine = { t: 10, duration: 4, text: 'hello world' };
+const nextPlain = { t: 14 };
+const plainStart = lyricsIndex.getLyricLineProgress(plainLine, nextPlain, 10);
+const plainMid = lyricsIndex.getLyricLineProgress(plainLine, nextPlain, 12);
+const plainEnd = lyricsIndex.getLyricLineProgress(plainLine, nextPlain, 14);
+assert(plainStart >= 0 && plainStart < 0.001, `非卡拉 OK 行起点进度≈0（实际 ${plainStart}）`);
+assert(plainMid > plainStart && plainMid < 1, `非卡拉 OK 行中途进度在 (0,1)（实际 ${plainMid}）`);
+eq(plainEnd, 1, '非卡拉 OK 行到下一行时间进度为 1');
+eq(lyricsIndex.getLyricLineProgress(plainLine, nextPlain, 99), 1, '非卡拉 OK 行超出结束时间仍为 1');
+
+const savedMeasureCanvas = lyricsStateMod.S.lyricKaraokeMeasureCanvas;
+const savedFontKeyFn = window.normalizeLyricFontKey;
+const savedFontWeightFn = window.lyricFontWeightValue;
+const savedMeasureFn = window.lyricMeasureTextAtSize;
+const savedClampRangeFn = window.clampRange;
+lyricsStateMod.S.lyricKaraokeMeasureCanvas = { getContext() { return {}; } };
+window.normalizeLyricFontKey = (font) => String(font || '');
+window.lyricFontWeightValue = () => 700;
+window.lyricMeasureTextAtSize = (ctx, text) => String(text || '').length * 10;
+window.clampRange = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const karaokeLine = { t: 0, text: 'abcd', charCount: 4, words: [{ t: 0, d: 1, c0: 0, c1: 4 }] };
+assert(lyricsTrack.lyricLineHasNativeKaraoke(karaokeLine), 'lyricLineHasNativeKaraoke 识别逐词行');
+assert(!lyricsTrack.lyricLineHasNativeKaraoke(plainLine), 'lyricLineHasNativeKaraoke 对无 words 行为 false');
+eq(lyricsIndex.getLyricLineProgress(karaokeLine, null, 0), 0, '逐词行 now=0 进度 0');
+eq(lyricsIndex.getLyricLineProgress(karaokeLine, null, 0.5), 0.5, '逐词行 now=0.5（d=1）进度 0.5');
+eq(lyricsIndex.getLyricLineProgress(karaokeLine, null, 2), 1, '逐词行唱完进度 1');
+lyricsStateMod.S.lyricKaraokeMeasureCanvas = savedMeasureCanvas;
+if (savedFontKeyFn === undefined) delete window.normalizeLyricFontKey; else window.normalizeLyricFontKey = savedFontKeyFn;
+if (savedFontWeightFn === undefined) delete window.lyricFontWeightValue; else window.lyricFontWeightValue = savedFontWeightFn;
+if (savedMeasureFn === undefined) delete window.lyricMeasureTextAtSize; else window.lyricMeasureTextAtSize = savedMeasureFn;
+if (savedClampRangeFn === undefined) delete window.clampRange; else window.clampRange = savedClampRangeFn;
+
+const savedLyricsLines = window.lyricsLines;
+window.lyricsLines = [{ t: 0 }, { t: 5 }, { t: 10 }];
+eq(lyricsTrack.findStageLyricIndexAtTime(-1), -1, '早于首行返回 -1');
+eq(lyricsTrack.findStageLyricIndexAtTime(0), 0, 't=0 命中第 0 行');
+eq(lyricsTrack.findStageLyricIndexAtTime(4.9), 0, 't=4.9（+0.05 偏移不足 5）仍第 0 行');
+eq(lyricsTrack.findStageLyricIndexAtTime(5), 1, 't=5 命中第 1 行');
+eq(lyricsTrack.findStageLyricIndexAtTime(12), 2, '超出末行返回最后一行');
+eq(lyricsIndex.stageLyricIndexForSeconds(5), 1, 'stageLyricIndexForSeconds(5) → 1');
+eq(lyricsIndex.stageLyricIndexForSeconds(-100), 0, 'stageLyricIndexForSeconds 早于首行夹到 0');
+window.lyricsLines = [];
+eq(lyricsIndex.stageLyricIndexForSeconds(5), -1, '空歌词返回 -1');
+if (savedLyricsLines === undefined) delete window.lyricsLines; else window.lyricsLines = savedLyricsLines;
+
+const savedStageLyrics = window.stageLyrics;
+window.stageLyrics = { renderSignature: 'sig-a', current: null, currentPayload: null, currentDisplayKey: '' };
+assert(lyricsIndex.stageLyricCanPreserveSameRender('') === false, '空签名不复用渲染');
+assert(lyricsIndex.stageLyricCanPreserveSameRender('sig-a') === false, '签名相同但无当帧对象不复用');
+window.stageLyrics.current = { id: 1 };
+assert(lyricsIndex.stageLyricCanPreserveSameRender('sig-a') === true, '签名相同且有当帧对象可复用');
+assert(lyricsIndex.stageLyricCanPreserveSameRender('sig-b') === false, '签名不同不复用');
+if (savedStageLyrics === undefined) delete window.stageLyrics; else window.stageLyrics = savedStageLyrics;
+
+const sp = lyricsIndex.sonnetPure;
+eq(sp.SHOT_KINDS.length, 4, '商籁 4 种镜头版式');
+eq(sp.TRANSITIONS.length, 3, '商籁 3 种转场');
+eq(sp.SAFE.join(','), '0.16,0.84,0.16,0.76', '商籁安全区与 Folia 一致');
+eq(sp.hashUnit(0.25), sp.hashUnit(0.25), 'hashUnit 确定性');
+assert(sp.hashUnit(0.25) >= 0 && sp.hashUnit(0.25) < 1, 'hashUnit 落在 [0,1)');
+assert(sp.hashUnit(0.25) !== sp.hashUnit(0.75), 'hashUnit 不同输入不同输出');
+eq(sp.seedFrom('hello'), sp.seedFrom('hello'), 'seedFrom 确定性');
+assert(sp.seedFrom('hello') !== sp.seedFrom('hellp'), 'seedFrom 输入敏感');
+eq(sp.segmentWords('').length, 0, 'segmentWords 空串返回空数组');
+eq(sp.segmentWords('hello world').join('|'), 'hello world', '无分词器时整句作为一段');
+const sonnetInput = [{ t: 0, text: 'hello world' }, { t: 5, text: 'second line' }];
+const sonnetProgram = sp.compileProgram(sonnetInput, 0.3);
+assert(sonnetProgram.shots.length >= 1, 'compileProgram 产出至少一个镜头');
+eq(sonnetProgram.shots[0].units.length > 0, true, '镜头含版面单元');
+eq(JSON.stringify(sp.compileProgram(sonnetInput, 0.3)), JSON.stringify(sonnetProgram), 'compileProgram 同输入同输出');
+const ss = lyricsIndex.sonnetState();
+eq(ss.shown, false, 'sonnetState 初始未显示');
+eq(ss.shots, 0, 'sonnetState 初始无镜头');
+eq(ss.words, 0, 'sonnetState 初始无词节点');
+eq(ss.glyphs, 0, 'sonnetState 初始无字形');
+assert('shotIndex' in ss && 'kind' in ss && 'focus' in ss && 'tracking' in ss, 'sonnetState 字段齐全');
+
+// 10.4 源码文本断言：原 3 个 classic 文件已删除、loader 不再登记、入口/状态导出齐全
+for (const rel of [
+  'js/modules/02-visual/12-lyrics-row-layers.js',
+  'js/modules/02-visual/14-stage-lyrics-rendering.js',
+  'js/modules/02-visual/18-folia-sonnet-lyrics.js',
+]) {
+  assert(!fs.existsSync(path.join(PUBLIC, rel)), `原 classic ${path.basename(rel)} 已删除`);
+  assert(!loaderSource.includes(`'${rel}'`), `index-loader.js 不再登记 ${path.basename(rel)}`);
+}
+assert(loaderSource.includes('features/lyrics/row-layers.js'), 'index-loader.js 注释说明歌词行层已迁 ESM');
+assert(loaderSource.includes('features/lyrics/sonnet.js'), 'index-loader.js 注释说明商籁已迁 ESM');
+assert(loaderSource.includes('features/lyrics/stage-{prewarm,track,renderer}.js'), 'index-loader.js 注释说明舞台歌词已拆分');
+const lyricsIndexSource = fs.readFileSync(path.join(PUBLIC, 'js/features/lyrics/index.js'), 'utf8');
+assert(lyricsIndexSource.includes("export { S as lyricState } from './state.js';"), 'index.js 导出 lyricState');
+assert(fs.readFileSync(path.join(PUBLIC, 'js/features/lyrics/state.js'), 'utf8').includes('export const S = {'), 'state.js 导出 S');
+assert(fs.readFileSync(path.join(PUBLIC, 'js/features/lyrics/sonnet.js'), 'utf8').includes('export function initSonnetLyrics()'), 'sonnet.js 导出 initSonnetLyrics');
+assert(!fs.readFileSync(path.join(PUBLIC, 'js/features/lyrics/stage-prewarm.js'), 'utf8').includes('window.__mineradioLyricBuildStats'), 'stage-prewarm.js 不再直接写 window.__mineradioLyricBuildStats');
+assert(!fs.readFileSync(path.join(PUBLIC, 'js/features/lyrics/sonnet.js'), 'utf8').includes('window.__sonnetLastError ='), 'sonnet.js 不再直接写 window.__sonnetLastError');
+const sonnetSource = fs.readFileSync(path.join(PUBLIC, 'js/features/lyrics/sonnet.js'), 'utf8');
+assert(!sonnetSource.includes('window.__mineradioSonnetTick ='), 'sonnet.js 不再自己挂 __mineradioSonnetTick');
 
 console.log(`esm-modules: ${passed} assertions passed`);

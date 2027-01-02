@@ -239,7 +239,7 @@ Copyright (C) 2026 XxHuberrr 及 Mineradio-paused 贡献者。
 
 本项目整体以 **GPL-3.0** 发布，见 [LICENSE](LICENSE)。上游原作者的全部版权与署名均予保留；本仓库新增与修改部分的版权归相应贡献者所有。
 
-**例外：两个歌词样式模块按 AGPL-3.0 提供。** 「流光」（`public/js/modules/02-visual/16-folia-classic-lyrics.js`）与「商籁」（`public/js/modules/02-visual/18-folia-sonnet-lyrics.js`）参考了 [Folia](https://github.com/chthollyphile/folia-major)（`chthollyphile/folia-major`，**AGPL-3.0**）的视觉语言、镜头模型与时序参数，由本项目用 DOM + Canvas2D 独立重写，不含上游源码、着色器、字体或资源。这两个文件按 AGPL-3.0 提供，其余部分仍为 GPL-3.0，依据 **GPL-3.0 第 13 条**组合分发；AGPL-3.0 全文见 [docs/licenses/AGPL-3.0.txt](docs/licenses/AGPL-3.0.txt)，移植范围与改动见 [docs/THIRD_PARTY_PORTS.md](docs/THIRD_PARTY_PORTS.md)。
+**例外：两个歌词样式模块按 AGPL-3.0 提供。** 「流光」（`public/js/modules/02-visual/16-folia-classic-lyrics.js`）与「商籁」（`public/js/features/lyrics/sonnet.js`）参考了 [Folia](https://github.com/chthollyphile/folia-major)（`chthollyphile/folia-major`，**AGPL-3.0**）的视觉语言、镜头模型与时序参数，由本项目用 DOM + Canvas2D 独立重写，不含上游源码、着色器、字体或资源。这两个文件按 AGPL-3.0 提供，其余部分仍为 GPL-3.0，依据 **GPL-3.0 第 13 条**组合分发；AGPL-3.0 全文见 [docs/licenses/AGPL-3.0.txt](docs/licenses/AGPL-3.0.txt)，移植范围与改动见 [docs/THIRD_PARTY_PORTS.md](docs/THIRD_PARTY_PORTS.md)。
 
 - 内置歌词字体（`public/fonts/`）**不属于 GPL-3.0**，各自遵循 SIL OFL 1.1 或 HarmonyOS Sans 字体许可，许可证全文随字体一起分发，详见 [NOTICE.md](NOTICE.md#bundled-fonts)；
 - 第三方 Rust crate 的许可证清单由 `npm run notice` 生成到 [NOTICE-RUST.txt](NOTICE-RUST.txt)，其余第三方组件见 [NOTICE.md](NOTICE.md)。

@@ -198,7 +198,7 @@ machines:
 
 - `public/js/modules/02-visual/16-folia-classic-lyrics.js` — 「流光」: per-word layout,
   randomised per-line camera poses, the sung word blooming and drifting after it passes.
-- `public/js/modules/02-visual/18-folia-sonnet-lyrics.js` — 「商籁」: measured
+- `public/js/features/lyrics/sonnet.js` — 「商籁」: measured
   measure→pack layout, four-tier type roles, word-segment camera pivot, hard cuts
   between shots.
 
