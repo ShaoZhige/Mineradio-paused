@@ -148,7 +148,9 @@
     'js/modules/05-playback/08-audio-graph-controls.js',
     'js/modules/05-playback/09-queue-snapshot-autoplay.js',
     'js/modules/05-playback/10-queue-actions.js',
-    'js/modules/05-playback/11-provider-fallback.js',
+    // 平台回退（11-provider-fallback.js）已迁为 ESM：public/js/features/playback/provider-fallback.js，
+    // 由 js/legacy/bridge.js 挂回 28 个入口函数与 3 个状态访问器
+    //（firstPlayDone / activeSourceFallbackRecovery / sourceFallbackBudgetTimeoutResult）。
     'js/modules/05-playback/12-playback-switch-core.js',
     'js/modules/05-playback/13-playback-start-audio.js',
     'js/modules/05-playback/14-player-controls.js',

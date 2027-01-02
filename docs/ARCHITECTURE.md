@@ -178,7 +178,8 @@ panic 预算（`scripts/lint-panic-budget.mjs` + `scripts/ci/panic-baseline.json
 `js/features/desktop-overlay/{state,icon-shield,dock,pointer-idle,mode-controls,lyrics-sync,wallpaper-sync,fullscreen}.js`
 （入口 `index.js`）、`js/ui/focus-trap.js`、
 `js/features/account/login-modal/{state,workflow-graph,node-graph,modal,apple-music,spotify,qr,providers,provider-ui,index}.js`、
-`js/features/lyrics/{state,row-layers,stage-prewarm,stage-track,stage-renderer,sonnet,index}.js`
+`js/features/lyrics/{state,row-layers,stage-prewarm,stage-track,stage-renderer,sonnet,index}.js`、
+`js/features/playback/provider-fallback.js`
 在 `bridge.js` 静态 import，模块顶层只做定义、**不写 window、不碰 DOM**，对 classic 全局的调用一律在调用时经
 `window.*` 取；桥接名与原顶层声明逐一对应（`MineradioI18n`、`MineradioSleepTimer` 及
 `sleepTimer*` 裸名、`MineradioMusicWidget`、`haloSync`、`handleLoginEasterEggTap` /
@@ -186,7 +187,8 @@ panic 预算（`scripts/lint-panic-budget.mjs` + `scripts/ci/panic-baseline.json
 `readBooleanPreference` / `toggleDiyMode`、`bindFxPanel` / `toggleFx` / `resetFx`、
 `getDesktopWindowApi` / `toggleFullscreen` / `initDesktopOverlay`、
 `showLoginModal` / `closeLoginModal` / `updateLoginProviderUi` / `selectLoginProviderNode` 等 25 个登录弹窗入口、
-`updateStageLyrics3D` / `refreshCurrentLyricStyle` / `clearStageLyrics` / `makeLyricRowLayerGroup` 等 35 个歌词渲染入口）。
+`updateStageLyrics3D` / `refreshCurrentLyricStyle` / `clearStageLyrics` / `makeLyricRowLayerGroup` 等 35 个歌词渲染入口、
+`showSourceFallbackNotice` / `resolvePreferredSourceSong` / `tryAutoPlaybackFallback` / `handlePlaybackUnavailable` 等 28 个平台回退入口）。
 `js/features/wallpaper/*.js`（9 个模块）是**懒加载特性**，不经 `bridge.js` 静态 import，由自己的入口
 在首次加载时挂回 window（见下文「壁纸引擎特性拆分」）。偏好域例外：原 `00-state/02-preferences-ui-modes.js`
 是 classic 模块，其读偏好代码依赖 00d 的磁盘镜像回填与 00-core 的 `*_STORE_KEY` 常量，因此保留
@@ -356,6 +358,28 @@ Esc 与带修饰键组合）、`release()` 解绑并归还触发元素；`modal.
 `findStageLyricIndexAtTime` 与 `stageLyricIndexForSeconds` 边界、`stageLyricCanPreserveSameRender`、
 `sonnetPure` 确定性与 `compileProgram` 产出、`sonnetState` 初值、原文件删除与接线文本），断言数
 863 → 1089；`frontend-guard` 通过（清单 122 条 / 顶层声明 3555 个 / 内联处理器 0 / 语言包 28190 项）。
+
+平台回退特性拆分（方案 02 Phase 3 第 6 项，期 9）：原 classic `05-playback/11-provider-fallback.js`
+（1072 行，58 个顶层函数 + 14 个顶层 `var`）整体迁为单文件 ESM `js/features/playback/provider-fallback.js`：
+28 个被外部引用的函数在文件末尾 `export`，由 `bridge.js` 按原名挂回（`showSourceFallbackNotice`、
+`closeSourceFallbackNotice`（`index.html` `data-on-click`）、`resolvePreferredSourceSong`、
+`tryAutoPlaybackFallback`、`handlePlaybackUnavailable`、`preferredSourceLookupOrder`、
+`sourceFallbackRecovery*` 等）；3 个与 classic 共享的可变状态（`firstPlayDone`、`activeSourceFallbackRecovery`、
+`sourceFallbackBudgetTimeoutResult`）收进导出的 `pfState`，`bridge.js` 给前两个挂读写访问器、给哨兵对象
+`sourceFallbackBudgetTimeoutResult` 挂只读 getter（13-playback-start-audio.js 读写 `firstPlayDone` 并读哨兵对象、
+14-player-controls.js 读 `activeSourceFallbackRecovery`）；其余顶层 `var` 改顶层 `let`，classic 全局一律在调用时
+经 `win.*` 取；3 处播放域 store 键写入（`playToggleBusy = false`、`audioFadeSerial++`、`playing = false`）改走
+`store/playback.js` 的 `patchPlayback()`（`audioFadeSerial` 递增用 `getPlaybackState()` 取旧值 + 1）；
+`SOURCE_FALLBACK_DIRECT_PROVIDERS` 原在模块求值时调 `providerRegistryKeysWith('directFallback')`，ESM 早于
+classic 加载，改为首次使用时经 `sourceFallbackDirectProviders()` 懒算（注册表静态，结果等价）；
+`index-loader.js` 删除该 classic 条目留注释（eager 清单 122 → 121）。`scripts/test-js-guards.mjs` 由
+「正则切出 `^async function` + `vm` 沙盒」改为直接 `import` 该 ESM 模块、宿主依赖经 `globalThis.window`
+打桩，保留 issue #8 的 3 条回归断言（`js:test` 输出 `js-guards: 3 assertions passed`），并给 `js:test`
+入口加上 `--disable-warning=MODULE_TYPELESS_PACKAGE_JSON`（package.json / `scripts/gate.js` / CI `JS guards` 步）。
+`test-esm-modules.mjs` 增第 11 节断言（28 个桥接函数 + `pfState` 导出数、2 个读写访问器与 1 个只读哨兵
+getter 的转发与还原、`artistNameParts` / `isSameTitleArtist` / 恢复选项取值与身份判定、原文件删除与源码
+接线文本、js-guards 脚本文本），断言数 1089 → 1208；`frontend-guard` 通过（清单 121 条 / 顶层声明 3483 个 /
+内联处理器 0 / 语言包 28119 项）。
 
 漏挂全局名一次性补修（2027-01-02）：用户反馈「壁纸加载不出来」，排查出直接根因是 CSP `img-src`
 未放行 WPE 捕获渲染 worker 的随机回环端口（见「运行时形态」）；同时以「git HEAD 顶层全局名基线

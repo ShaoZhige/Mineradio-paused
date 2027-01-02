@@ -1668,4 +1668,78 @@ assert(!fs.readFileSync(path.join(PUBLIC, 'js/features/lyrics/sonnet.js'), 'utf8
 const sonnetSource = fs.readFileSync(path.join(PUBLIC, 'js/features/lyrics/sonnet.js'), 'utf8');
 assert(!sonnetSource.includes('window.__mineradioSonnetTick ='), 'sonnet.js 不再自己挂 __mineradioSonnetTick');
 
+// ── 11. 平台回退拆分（Phase 3 第 6 项）：features/playback/provider-fallback.js ──
+const pf = await importPublic('js/features/playback/provider-fallback.js');
+
+// 11.1 bridge 挂回 28 个函数 + 3 个状态访问器
+const PF_BRIDGE_NAMES = [
+  'playbackRestrictionNotice', 'qishuiVipClientHintText', 'bindQishuiSignatureAuthorizeButton',
+  'retryQQPlaybackWithCompatibleQuality', 'closeSourceFallbackNotice', 'showSourceFallbackNotice',
+  'artistNameParts', 'isSameTitleArtist', 'sourceFallbackRecoveryContentKey',
+  'sourceFallbackRecoveryFromOptions', 'sourceFallbackRecoveryIdentityActive',
+  'sourceFallbackRecoveryCanContinue', 'completeSourceFallbackRecovery',
+  'beginSourceFallbackPlaybackInvocation', 'ensureSourceFallbackRecovery',
+  'sourceFallbackRecoveryFailureOptions', 'settleExpiredSourceFallbackPlayback',
+  'awaitSourceFallbackBudget', 'preferredSourceLookupOrder', 'resolvePreferredSourceSong',
+  'searchAlternatePlatformSong', 'settleSourceFallbackTerminal', 'markQueueItemPlaybackFailed',
+  'nextUnblockedQueueIndex', 'isQueueItemRecentlyPlaybackFailed', 'skipFailedQueueItem',
+  'tryAutoPlaybackFallback', 'handlePlaybackUnavailable',
+];
+for (const name of PF_BRIDGE_NAMES) {
+  eq(typeof pf[name], 'function', `provider-fallback 导出 ${name}`);
+  eq(window[name], pf[name], `window.${name} 指向 provider-fallback.${name}`);
+  assert(bridgeSource.includes(`window.${name} = providerFallback.${name};`), `bridge.js 挂回 window.${name}（平台回退）`);
+}
+assert(bridgeSource.includes("import * as providerFallback from '../features/playback/provider-fallback.js';"), 'bridge.js import 平台回退入口');
+eq(Object.keys(pf).length, 29, 'provider-fallback 导出 29 项（28 函数 + pfState）');
+for (const key of ['firstPlayDone', 'activeSourceFallbackRecovery']) {
+  const desc = Object.getOwnPropertyDescriptor(window, key);
+  assert(desc && typeof desc.get === 'function' && typeof desc.set === 'function', `window.${key} 是读写访问器`);
+  eq(window[key], pf.pfState[key], `window.${key} 读 pfState.${key}`);
+}
+const savedFirstPlayDone = pf.pfState.firstPlayDone;
+window.firstPlayDone = true;
+eq(pf.pfState.firstPlayDone, true, '写 window.firstPlayDone 落到 pfState（classic 13 写）');
+window.firstPlayDone = savedFirstPlayDone;
+const savedRecoveryRef = pf.pfState.activeSourceFallbackRecovery;
+const recoveryProbe = { id: 'probe' };
+window.activeSourceFallbackRecovery = recoveryProbe;
+eq(pf.pfState.activeSourceFallbackRecovery, recoveryProbe, '写 window.activeSourceFallbackRecovery 落到 pfState');
+window.activeSourceFallbackRecovery = savedRecoveryRef;
+const budgetDesc = Object.getOwnPropertyDescriptor(window, 'sourceFallbackBudgetTimeoutResult');
+assert(budgetDesc && typeof budgetDesc.get === 'function', 'window.sourceFallbackBudgetTimeoutResult 是访问器');
+eq(budgetDesc.set, undefined, 'sourceFallbackBudgetTimeoutResult 只读（哨兵对象恒等）');
+eq(window.sourceFallbackBudgetTimeoutResult, pf.pfState.sourceFallbackBudgetTimeoutResult, '哨兵对象与 pfState 同一引用');
+eq(pf.pfState.firstPlayDone, false, 'pfState.firstPlayDone 初值 false');
+eq(pf.pfState.activeSourceFallbackRecovery, null, 'pfState.activeSourceFallbackRecovery 初值 null');
+assert(pf.pfState.sourceFallbackBudgetTimeoutResult && typeof pf.pfState.sourceFallbackBudgetTimeoutResult === 'object', 'pfState.sourceFallbackBudgetTimeoutResult 为哨兵对象');
+
+// 11.2 纯函数：艺人拆分、同名判定、恢复选项取值与身份判定
+eq(JSON.stringify(pf.artistNameParts({ artist: 'A / B ft. C' })), JSON.stringify(['a', 'b', 'c']), 'artistNameParts 按 / 与 ft. 拆艺人');
+assert(pf.isSameTitleArtist({ name: 'Hello', artist: 'Adele' }, { name: 'hello', artist: 'Adele' }), 'isSameTitleArtist 忽略大小写匹配');
+assert(!pf.isSameTitleArtist({ name: 'Hello', artist: 'Adele' }, { name: 'Hello', artist: 'Someone' }), 'isSameTitleArtist 艺人不同不匹配');
+assert(!pf.isSameTitleArtist({ name: 'Hello', artist: 'Adele' }, { name: 'Other', artist: 'Adele' }), 'isSameTitleArtist 曲名不同不匹配');
+eq(pf.sourceFallbackRecoveryFromOptions(null), null, 'sourceFallbackRecoveryFromOptions(null) → null');
+const recoveryOptProbe = { id: 'r1' };
+eq(pf.sourceFallbackRecoveryFromOptions({ sourceFallbackRecovery: recoveryOptProbe }), recoveryOptProbe, '优先取 opts.sourceFallbackRecovery');
+eq(pf.sourceFallbackRecoveryFromOptions({ playbackOpts: { sourceFallbackRecovery: recoveryOptProbe } }), recoveryOptProbe, '回退取 opts.playbackOpts.sourceFallbackRecovery');
+assert(!pf.sourceFallbackRecoveryIdentityActive(recoveryOptProbe), '身份判定：非当前活动恢复为 false');
+assert(!pf.sourceFallbackRecoveryIdentityActive(null), '身份判定：null 为 false');
+
+// 11.3 源码/接线文本断言：原 classic 文件已删、loader 不再登记、store 写入改走 patchPlayback、直连清单懒算
+assert(!fs.existsSync(path.join(PUBLIC, 'js/modules/05-playback/11-provider-fallback.js')), '原 classic 11-provider-fallback.js 已删除');
+assert(!loaderSource.includes("'js/modules/05-playback/11-provider-fallback.js'"), 'index-loader.js 不再登记 11-provider-fallback.js');
+assert(loaderSource.includes('features/playback/provider-fallback.js'), 'index-loader.js 注释说明平台回退已迁 ESM');
+const pfSource = fs.readFileSync(path.join(PUBLIC, 'js/features/playback/provider-fallback.js'), 'utf8');
+assert(pfSource.includes('export const pfState = {'), 'provider-fallback 导出 pfState');
+assert(pfSource.includes("import { getPlaybackState, patchPlayback } from '../../store/playback.js';"), '播放域 store 键写入走 patchPlayback');
+assert(!/\bplaying\s*=\s*false/.test(pfSource), '不再直接写全局 playing');
+assert(!/\bplayToggleBusy\s*=/.test(pfSource), '不再直接写全局 playToggleBusy');
+assert(!/audioFadeSerial\+\+/.test(pfSource), '不再直接自增全局 audioFadeSerial');
+assert(pfSource.includes('function sourceFallbackDirectProviders()'), '直连换源清单改为懒算');
+assert(!pfSource.includes('win.win.'), '无重复 win 前缀');
+const guardsSource = fs.readFileSync(path.join(ROOT, 'scripts/test-js-guards.mjs'), 'utf8');
+assert(guardsSource.includes('features/playback/provider-fallback.js'), 'test-js-guards 改为直接 import ESM 模块');
+assert(!guardsSource.includes('vm.runInContext'), 'test-js-guards 不再做正则切片 + vm');
+
 console.log(`esm-modules: ${passed} assertions passed`);

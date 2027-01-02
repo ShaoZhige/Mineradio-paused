@@ -23,6 +23,7 @@ import * as desktopOverlay from '../features/desktop-overlay/index.js';
 import { exposeStoreState } from './bridge-state.js';
 import * as sleepTimer from '../features/playback/sleep-timer.js';
 import * as musicWidget from '../features/playback/music-widget-sync.js';
+import * as providerFallback from '../features/playback/provider-fallback.js';
 import * as halo from '../features/shell/halo-sync.js';
 import * as easterEgg from '../features/account/easter-egg.js';
 import * as loginModal from '../features/account/login-modal/index.js';
@@ -381,4 +382,52 @@ export function installLegacyBridges() {
   // 商籁的 rAF 循环 / resize 监听 / 词典就绪回调：原在 18 脚本求值时立即注册，
   // 这里等 classic 模块全部加载完（cjkWordSegmenter 就绪）再启动。
   queueBootHook(lyrics.initSonnetLyrics);
+
+  // ── 平台回退 / 默认源优化 / 播放不可用提示（原 05-playback/11-provider-fallback.js；
+  // 方案 02 Phase 3 第 6 项）─────────────────────────────────────────────────
+  // 单文件 ESM features/playback/provider-fallback.js 的 28 个入口函数按原名挂回；
+  // 3 个与 classic 共享的状态挂成访问器转发到 pfState（13-playback-start-audio.js 读写
+  // firstPlayDone 并读 sourceFallbackBudgetTimeoutResult，14-player-controls.js 读
+  // activeSourceFallbackRecovery）。
+  window.playbackRestrictionNotice = providerFallback.playbackRestrictionNotice;
+  window.qishuiVipClientHintText = providerFallback.qishuiVipClientHintText;
+  window.bindQishuiSignatureAuthorizeButton = providerFallback.bindQishuiSignatureAuthorizeButton;
+  window.retryQQPlaybackWithCompatibleQuality = providerFallback.retryQQPlaybackWithCompatibleQuality;
+  window.closeSourceFallbackNotice = providerFallback.closeSourceFallbackNotice;
+  window.showSourceFallbackNotice = providerFallback.showSourceFallbackNotice;
+  window.artistNameParts = providerFallback.artistNameParts;
+  window.isSameTitleArtist = providerFallback.isSameTitleArtist;
+  window.sourceFallbackRecoveryContentKey = providerFallback.sourceFallbackRecoveryContentKey;
+  window.sourceFallbackRecoveryFromOptions = providerFallback.sourceFallbackRecoveryFromOptions;
+  window.sourceFallbackRecoveryIdentityActive = providerFallback.sourceFallbackRecoveryIdentityActive;
+  window.sourceFallbackRecoveryCanContinue = providerFallback.sourceFallbackRecoveryCanContinue;
+  window.completeSourceFallbackRecovery = providerFallback.completeSourceFallbackRecovery;
+  window.beginSourceFallbackPlaybackInvocation = providerFallback.beginSourceFallbackPlaybackInvocation;
+  window.ensureSourceFallbackRecovery = providerFallback.ensureSourceFallbackRecovery;
+  window.sourceFallbackRecoveryFailureOptions = providerFallback.sourceFallbackRecoveryFailureOptions;
+  window.settleExpiredSourceFallbackPlayback = providerFallback.settleExpiredSourceFallbackPlayback;
+  window.awaitSourceFallbackBudget = providerFallback.awaitSourceFallbackBudget;
+  window.preferredSourceLookupOrder = providerFallback.preferredSourceLookupOrder;
+  window.resolvePreferredSourceSong = providerFallback.resolvePreferredSourceSong;
+  window.searchAlternatePlatformSong = providerFallback.searchAlternatePlatformSong;
+  window.settleSourceFallbackTerminal = providerFallback.settleSourceFallbackTerminal;
+  window.markQueueItemPlaybackFailed = providerFallback.markQueueItemPlaybackFailed;
+  window.nextUnblockedQueueIndex = providerFallback.nextUnblockedQueueIndex;
+  window.isQueueItemRecentlyPlaybackFailed = providerFallback.isQueueItemRecentlyPlaybackFailed;
+  window.skipFailedQueueItem = providerFallback.skipFailedQueueItem;
+  window.tryAutoPlaybackFallback = providerFallback.tryAutoPlaybackFallback;
+  window.handlePlaybackUnavailable = providerFallback.handlePlaybackUnavailable;
+  for (const key of ['firstPlayDone', 'activeSourceFallbackRecovery']) {
+    Object.defineProperty(window, key, {
+      configurable: true,
+      enumerable: true,
+      get() { return providerFallback.pfState[key]; },
+      set(value) { providerFallback.pfState[key] = value; },
+    });
+  }
+  Object.defineProperty(window, 'sourceFallbackBudgetTimeoutResult', {
+    configurable: true,
+    enumerable: true,
+    get() { return providerFallback.pfState.sourceFallbackBudgetTimeoutResult; },
+  });
 }

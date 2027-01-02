@@ -1,7 +1,29 @@
-var firstPlayDone = false;
+// ============================================================================
+// 平台回退 / 默认源优化 / 播放不可用提示（原 classic 05-playback/11-provider-fallback.js，
+// 方案 02 Phase 3 第 6 项，期 9）。
+//
+// 单文件 ESM：对外 28 个函数在文件末尾 export，由 js/legacy/bridge.js 按原名挂回 window；
+// 3 个与 classic 共享的可变状态（firstPlayDone、activeSourceFallbackRecovery、
+// sourceFallbackBudgetTimeoutResult）收进导出的 pfState，bridge 为它们挂 window 访问器
+// （13-playback-start-audio.js 读写 firstPlayDone 并读 sourceFallbackBudgetTimeoutResult，
+// 14-player-controls.js 读 activeSourceFallbackRecovery）。
+// classic 全局一律在调用时经 win.* 取；播放域 store 键（playToggleBusy / audioFadeSerial /
+// playing）的写入走 store/playback.js 的 patchPlayback()；SOURCE_FALLBACK_DIRECT_PROVIDERS
+// 原在顶层读 providerRegistryKeysWith()，ESM 早于 classic 求值，改为首次使用时懒算。
+// scripts/test-js-guards.mjs 已从「正则切片 + vm」改为直接 import 本模块断言 3 条回归。
+// ============================================================================
+import { getPlaybackState, patchPlayback } from '../../store/playback.js';
 
+const win = typeof window !== 'undefined' ? window : globalThis;
+
+// 与 classic 共享的状态（bridge.js 挂成 window 访问器）
+export const pfState = {
+  firstPlayDone: false,
+  activeSourceFallbackRecovery: null,
+  sourceFallbackBudgetTimeoutResult: {},
+};
 function playbackProviderLabel(song) {
-  var provider = songProviderKey(song);
+  var provider = win.songProviderKey(song);
   if (provider === 'qq') return playbackI18nText('login_qq', 'QQ 音乐');
   if (provider === 'kugou') return playbackI18nText('provider_kugou');
   if (provider === 'qishui') return playbackI18nText('provider_qishui');
@@ -9,7 +31,7 @@ function playbackProviderLabel(song) {
   return playbackI18nText('login_netease', '网易云');
 }
 function playbackLoginProvider(song) {
-  return normalizePlaybackProvider(songProviderKey(song));
+  return win.normalizePlaybackProvider(win.songProviderKey(song));
 }
 function playbackRestrictionRawCategory(song, data) {
   data = data || {};
@@ -19,7 +41,7 @@ function playbackRestrictionRawCategory(song, data) {
 function playbackRestrictionLooksVipLocked(song, data) {
   data = data || {};
   var restriction = data.restriction || {};
-  if (typeof songRequiresVip === 'function' && songRequiresVip(Object.assign({}, song || {}, data || {}))) return true;
+  if (typeof win.songRequiresVip === 'function' && win.songRequiresVip(Object.assign({}, song || {}, data || {}))) return true;
   if (data.trial || data.needVip || data.need_vip || data.vipRequired || data.onlyVipPlayable || data.only_vip_playable) return true;
   var text = [
     data.error,
@@ -42,10 +64,10 @@ function playbackRestrictionMissingPlaybackKey(data) {
 function playbackRestrictionCategory(song, data) {
   var category = playbackRestrictionRawCategory(song, data);
   var provider = playbackLoginProvider(song);
-  var status = platformStatus(provider) || {};
+  var status = win.platformStatus(provider) || {};
   var mergedStatus = Object.assign({}, status, data || {}, data && data.restriction || {});
   var loggedIn = !!(status.loggedIn || data && data.loggedIn);
-  var vipLevel = typeof providerVipLevel === 'function' ? providerVipLevel(provider, mergedStatus) : 'none';
+  var vipLevel = typeof win.providerVipLevel === 'function' ? win.providerVipLevel(provider, mergedStatus) : 'none';
   var membershipUnknown = !!(
     provider === 'qq'
     && loggedIn
@@ -68,9 +90,9 @@ function playbackRestrictionCategory(song, data) {
   return category || 'url_unavailable';
 }
 function playbackProviderMembershipText(provider, data) {
-  var status = platformStatus(provider) || {};
+  var status = win.platformStatus(provider) || {};
   var mergedStatus = Object.assign({}, status, data || {}, data && data.restriction || {});
-  var level = typeof providerVipLevel === 'function' ? providerVipLevel(provider, mergedStatus) : 'none';
+  var level = typeof win.providerVipLevel === 'function' ? win.providerVipLevel(provider, mergedStatus) : 'none';
   if (level === 'svip') return 'SVIP';
   if (level === 'vip') return provider === 'spotify' ? 'Premium' : 'VIP';
   if (
@@ -91,7 +113,7 @@ function playbackRestrictionNotice(song, data) {
   var category = playbackRestrictionCategory(song, data);
   var provider = playbackProviderLabel(song);
   var providerKey = playbackLoginProvider(song);
-  var status = platformStatus(providerKey) || {};
+  var status = win.platformStatus(providerKey) || {};
   var loggedIn = !!(status.loggedIn || data.loggedIn);
   var membershipPending = !!(
     providerKey === 'qq'
@@ -199,8 +221,8 @@ function playbackRestrictionMessage(song, data) {
 // 会员曲在免签名的回退通路上只能拿到服务端裁剪的试听片段。若本机已装官方客户端但尚未授权，
 // 就把「打开客户端授权」的入口挂到试听横幅上；文案由词典负责，后端只提供机器可读的 reason。
 // ============================================================
-var qishuiSignatureAuthorizePending = false;
-var QISHUI_VIP_HINT_KEYS = {
+let qishuiSignatureAuthorizePending = false;
+let QISHUI_VIP_HINT_KEYS = {
   client_missing: 'qishui_vip_client_missing',
   client_not_authorized: 'qishui_vip_client_unauthorized',
   signature_unavailable: 'qishui_vip_signature_unavailable',
@@ -209,7 +231,7 @@ var QISHUI_VIP_HINT_KEYS = {
 // 文案统一走 i18n：缺键返回键名（不返回空串），params 同时喂给词典与兜底模板。
 // Copy goes through i18n; a missing key returns the key itself rather than an empty string.
 function playbackI18nText(key, fallback, params) {
-  var i18n = (typeof window !== 'undefined' && window.MineradioI18n) || null;
+  var i18n = (typeof win !== 'undefined' && win.MineradioI18n) || null;
   var text = i18n && typeof i18n.t === 'function' ? i18n.t(key, params) : '';
   if (text && text !== key) {
     if (params && typeof params === "object") {
@@ -234,14 +256,14 @@ function playbackI18nText(key, fallback, params) {
 // Assembled sentences take their terminator from here: CJK gets 「。」, other languages
 // get ".". It used to be a hardcoded '。', which made a Spanish UI print "...VIP。".
 function playbackSentenceEnd() {
-  var i18n = (typeof window !== 'undefined' && window.MineradioI18n) || null;
+  var i18n = (typeof win !== 'undefined' && win.MineradioI18n) || null;
   return i18n && typeof i18n.sentenceEnd === 'function' ? i18n.sentenceEnd() : '。';
 }
 
 // 平台列表的连接符也跟着语言走，别在西方语言里留下顿号。
 // Provider-list separator follows the UI language too; no ideographic commas in Latin copy.
 function playbackListSeparator() {
-  var i18n = (typeof window !== 'undefined' && window.MineradioI18n) || null;
+  var i18n = (typeof win !== 'undefined' && win.MineradioI18n) || null;
   return i18n && typeof i18n.listSeparator === 'function' ? i18n.listSeparator() : '、';
 }
 
@@ -265,7 +287,7 @@ function qishuiAuthorizeFailureText(result) {
   if (reason === 'signature_self_test_failed' || reason === 'empty_signature' || reason === 'sign_failed') {
     return playbackI18nText('qishui_authorize_fail_selftest', '签名自检失败，请确认已在官方客户端中登录与 Mineradio 相同的账号后重试。');
   }
-  return backendText(result, 'qishui_authorize_fail_generic', playbackI18nText('qishui_authorize_fail_generic', '授权未完成，请稍后重试。'));
+  return win.backendText(result, 'qishui_authorize_fail_generic', playbackI18nText('qishui_authorize_fail_generic', '授权未完成，请稍后重试。'));
 }
 function bindQishuiSignatureAuthorizeButton(hint) {
   var btn = document.getElementById('trial-client-btn');
@@ -286,7 +308,7 @@ function bindQishuiSignatureAuthorizeButton(hint) {
     btn.classList.add('busy');
     btn.textContent = playbackI18nText('qishui_authorize_btn_busy', '正在打开客户端…');
     try {
-      var result = await apiJson('/api/qishui/signature/authorize', { method: 'POST', timeoutMs: 20000 });
+      var result = await win.apiJson('/api/qishui/signature/authorize', { method: 'POST', timeoutMs: 20000 });
       if (result && result.ok) {
         showSourceFallbackNotice(
           playbackI18nText('qishui_authorize_done_title', '汽水音乐授权已完成'),
@@ -315,7 +337,7 @@ function bindQishuiSignatureAuthorizeButton(hint) {
   };
 }
 function qqPlaybackRetryQualities(requestedQuality, resolvedLevel) {
-  requestedQuality = normalizePlaybackQualityForProvider(requestedQuality || getProviderPlaybackQuality('qq'), 'qq');
+  requestedQuality = win.normalizePlaybackQualityForProvider(requestedQuality || win.getProviderPlaybackQuality('qq'), 'qq');
   resolvedLevel = String(resolvedLevel || '').toLowerCase();
   var pool = [];
   if (requestedQuality === 'jymaster' || requestedQuality === 'hires' || requestedQuality === 'lossless' || resolvedLevel === 'hires' || resolvedLevel === 'lossless') {
@@ -330,25 +352,25 @@ async function retryQQPlaybackWithCompatibleQuality(song, idx, token, opts, data
   if (playbackRestrictionCategory(song, data) === 'login_required' || playbackRestrictionMissingPlaybackKey(data)) return false;
   var tried = Array.isArray(opts.qqQualityTried) ? opts.qqQualityTried.slice() : [];
   [requestedQuality, data && data.level].forEach(function (q) {
-    q = normalizePlaybackQuality(q || '');
+    q = win.normalizePlaybackQuality(q || '');
     if (q && tried.indexOf(q) < 0) tried.push(q);
   });
   var candidates = qqPlaybackRetryQualities(requestedQuality, data && data.level).filter(function (q) { return tried.indexOf(q) < 0; });
-  if (!candidates.length || token !== trackSwitchToken) return false;
+  if (!candidates.length || token !== win.trackSwitchToken) return false;
   var nextQuality = candidates[0];
-  var resolvedQuality = normalizePlaybackQuality(data && data.level);
-  markPlaybackQualityRuntimeCap(song, 'qq', nextQuality, 'qq-url-unavailable');
-  if (!opts.startupAutoplay) showSourceFallbackNotice(playbackI18nText('pf_qq_quality_compat'), playbackI18nText('pf_quality_fail_switch_prefix') + playbackQualityLabel(nextQuality, 'qq') + playbackSentenceEnd());
+  var resolvedQuality = win.normalizePlaybackQuality(data && data.level);
+  win.markPlaybackQualityRuntimeCap(song, 'qq', nextQuality, 'qq-url-unavailable');
+  if (!opts.startupAutoplay) showSourceFallbackNotice(playbackI18nText('pf_qq_quality_compat'), playbackI18nText('pf_quality_fail_switch_prefix') + win.playbackQualityLabel(nextQuality, 'qq') + playbackSentenceEnd());
   var retryResumeAt = opts.resumeAt;
-  if (retryResumeAt == null && opts.startupAutoplay && pendingPlaybackResumeAt > 0) retryResumeAt = pendingPlaybackResumeAt;
-  var retryStarted = await playQueueAt(idx, Object.assign({}, opts, {
+  if (retryResumeAt == null && opts.startupAutoplay && win.pendingPlaybackResumeAt > 0) retryResumeAt = win.pendingPlaybackResumeAt;
+  var retryStarted = await win.playQueueAt(idx, Object.assign({}, opts, {
     qualityOverride: nextQuality,
     qqQualityTried: tried,
     resumeAt: retryResumeAt,
   }));
   return retryStarted === true;
 }
-var sourceFallbackNoticeTimer = null;
+let sourceFallbackNoticeTimer = null;
 function closeSourceFallbackNotice() {
   var notice = document.getElementById('source-fallback-notice');
   if (sourceFallbackNoticeTimer) { clearTimeout(sourceFallbackNoticeTimer); sourceFallbackNoticeTimer = null; }
@@ -435,17 +457,25 @@ function isSameTitleArtist(source, candidate) {
   if (!a.length || !b.length) return false;
   return a.some(function (name) { return b.indexOf(name) >= 0; });
 }
-var SOURCE_FALLBACK_SEARCH_TIMEOUT_MS = 6500;
+let SOURCE_FALLBACK_SEARCH_TIMEOUT_MS = 6500;
 // 能直接换过去的平台来自注册表的 directFallback 能力（Spotify 不返回可播放直链、汽水要签名，
 // 两者都不在其中）。原先这里手抄一份，新增平台时不会有人记得同步。
 // Platforms eligible for direct switching come from the registry's directFallback capability.
-var SOURCE_FALLBACK_DIRECT_PROVIDERS = providerRegistryKeysWith('directFallback');
-var SOURCE_FALLBACK_RECOVERY_TIMEOUT_MS = 20000;
-var SOURCE_FALLBACK_MAX_QUEUE_ADVANCES = 2;
-var SOURCE_FALLBACK_MAX_PROVIDER_ATTEMPTS = 4;
-var sourceFallbackRecoverySerial = 0;
-var activeSourceFallbackRecovery = null;
-var sourceFallbackBudgetTimeoutResult = {};
+// 原在模块求值时直接读 providerRegistryKeysWith('directFallback')；ESM 早于 classic 模块加载，
+// 改为首次使用时懒算（注册表是静态的，结果与原来一致）。
+let sourceFallbackDirectProvidersCache = null;
+function sourceFallbackDirectProviders() {
+  if (!sourceFallbackDirectProvidersCache) {
+    sourceFallbackDirectProvidersCache = typeof win.providerRegistryKeysWith === 'function'
+      ? win.providerRegistryKeysWith('directFallback')
+      : [];
+  }
+  return sourceFallbackDirectProvidersCache;
+}
+let SOURCE_FALLBACK_RECOVERY_TIMEOUT_MS = 20000;
+let SOURCE_FALLBACK_MAX_QUEUE_ADVANCES = 2;
+let SOURCE_FALLBACK_MAX_PROVIDER_ATTEMPTS = 4;
+let sourceFallbackRecoverySerial = 0;
 
 function sourceFallbackRecoveryContentKey(song) {
   if (!song) return '';
@@ -463,7 +493,7 @@ function sourceFallbackRecoveryFromOptions(opts) {
 function sourceFallbackRecoveryIdentityActive(recovery) {
   return !!(
     recovery
-    && activeSourceFallbackRecovery === recovery
+    && pfState.activeSourceFallbackRecovery === recovery
     && !recovery.terminal
     && !recovery.cancelled
     && !recovery.completed
@@ -477,17 +507,17 @@ function sourceFallbackRecoveryCanContinue(recovery) {
   return sourceFallbackRecoveryRemainingMs(recovery) > 0;
 }
 function cancelSourceFallbackRecovery(reason) {
-  var recovery = activeSourceFallbackRecovery;
+  var recovery = pfState.activeSourceFallbackRecovery;
   if (!recovery || recovery.terminal || recovery.completed) return false;
   recovery.cancelled = true;
   recovery.cancelReason = String(reason || 'superseded');
-  activeSourceFallbackRecovery = null;
+  pfState.activeSourceFallbackRecovery = null;
   return true;
 }
 function completeSourceFallbackRecovery(recovery) {
   if (!recovery || recovery.terminal || recovery.cancelled) return false;
   recovery.completed = true;
-  if (activeSourceFallbackRecovery === recovery) activeSourceFallbackRecovery = null;
+  if (pfState.activeSourceFallbackRecovery === recovery) pfState.activeSourceFallbackRecovery = null;
   return true;
 }
 function beginSourceFallbackPlaybackInvocation(opts) {
@@ -519,7 +549,7 @@ function ensureSourceFallbackRecovery(opts, song, idx, token) {
   };
   var songKey = sourceFallbackRecoveryContentKey(song);
   if (songKey) recovery.visitedSongKeys[songKey] = true;
-  activeSourceFallbackRecovery = recovery;
+  pfState.activeSourceFallbackRecovery = recovery;
   return recovery;
 }
 function sourceFallbackQueuePlaybackOptions(opts, recovery) {
@@ -550,14 +580,14 @@ function settleExpiredSourceFallbackPlayback(idx, token, opts, message) {
     restoreSourceFallbackQueueItem(idx, opts.fallbackOriginalSong, opts.fallbackCandidateSong, token);
   }
   return settleSourceFallbackTerminal(
-    currentIdx,
-    trackSwitchToken,
+    win.currentIdx,
+    win.trackSwitchToken,
     message || playbackI18nText('pf_auto_recover_timeout'),
     sourceFallbackRecoveryFailureOptions(opts) || { sourceFallbackRecovery: recovery }
   );
 }
 function sourceFallbackProviderAttemptKey(recovery, song, provider) {
-  return (sourceFallbackRecoveryContentKey(song) || sourceFallbackSongKey(song)) + '|' + normalizePlaybackProvider(provider);
+  return (sourceFallbackRecoveryContentKey(song) || sourceFallbackSongKey(song)) + '|' + win.normalizePlaybackProvider(provider);
 }
 function beginSourceFallbackProviderAttempt(recovery, song, provider) {
   if (!sourceFallbackRecoveryCanContinue(recovery)) return false;
@@ -571,13 +601,13 @@ function beginSourceFallbackProviderAttempt(recovery, song, provider) {
 function awaitSourceFallbackBudget(promise, recovery) {
   if (!recovery) return Promise.resolve(promise);
   var remaining = sourceFallbackRecoveryRemainingMs(recovery);
-  if (remaining <= 0) return Promise.resolve(sourceFallbackBudgetTimeoutResult);
+  if (remaining <= 0) return Promise.resolve(pfState.sourceFallbackBudgetTimeoutResult);
   return new Promise(function (resolve, reject) {
     var settled = false;
     var timer = setTimeout(function () {
       if (settled) return;
       settled = true;
-      resolve(sourceFallbackBudgetTimeoutResult);
+      resolve(pfState.sourceFallbackBudgetTimeoutResult);
     }, remaining);
     Promise.resolve(promise).then(function (value) {
       if (settled) return;
@@ -597,12 +627,12 @@ function sourceFallbackProviderTitle(provider) {
   // 与音源切换器用同一套短名（注册表的 compact 标题），换源提示与切换器里显示的名字才一致。
   // Shares the switcher's compact titles from the registry, so the fallback notice and the switcher
   // name the platform identically.
-  return providerRegistryCompactTitle(provider);
+  return win.providerRegistryCompactTitle(provider);
 }
 function sourceFallbackProviderReady(provider) {
-  provider = normalizePlaybackProvider(provider);
-  if (SOURCE_FALLBACK_DIRECT_PROVIDERS.indexOf(provider) < 0) return false;
-  var status = typeof platformStatus === 'function' ? platformStatus(provider) : null;
+  provider = win.normalizePlaybackProvider(provider);
+  if (sourceFallbackDirectProviders().indexOf(provider) < 0) return false;
+  var status = typeof win.platformStatus === 'function' ? win.platformStatus(provider) : null;
   if (!status || !status.loggedIn) return false;
   if (provider === 'qq' || provider === 'kugou') return status.playbackKeyReady === true;
   return true;
@@ -621,22 +651,22 @@ function sourceFallbackProviderReady(provider) {
 //    an option visible in the dropdown that can never take effect. (A test caught this: asserting the
 //    order is fully walked showed Qishui was never asked.)
 function preferredSourceProviderReady(provider) {
-  provider = normalizePlaybackProvider(provider);
-  if (!provider || !providerRegistryHasCapability(provider, 'preferred')) return false;
-  var status = typeof platformStatus === 'function' ? platformStatus(provider) : null;
+  provider = win.normalizePlaybackProvider(provider);
+  if (!provider || !win.providerRegistryHasCapability(provider, 'preferred')) return false;
+  var status = typeof win.platformStatus === 'function' ? win.platformStatus(provider) : null;
   if (!status || !status.loggedIn) return false;
   if (provider === 'qq' || provider === 'kugou') return status.playbackKeyReady === true;
   return true;
 }
 function alternatePlaybackProviders(song) {
-  var currentProvider = normalizePlaybackProvider(songProviderKey(song));
-  var ordered = typeof accountProviderOrder === 'function'
-    ? accountProviderOrder()
-    : SOURCE_FALLBACK_DIRECT_PROVIDERS.slice();
+  var currentProvider = win.normalizePlaybackProvider(win.songProviderKey(song));
+  var ordered = typeof win.accountProviderOrder === 'function'
+    ? win.accountProviderOrder()
+    : sourceFallbackDirectProviders().slice();
   var seen = {};
   var providers = [];
-  ordered.concat(SOURCE_FALLBACK_DIRECT_PROVIDERS).forEach(function (provider) {
-    provider = normalizePlaybackProvider(provider);
+  ordered.concat(sourceFallbackDirectProviders()).forEach(function (provider) {
+    provider = win.normalizePlaybackProvider(provider);
     if (seen[provider] || provider === currentProvider || !sourceFallbackProviderReady(provider)) return;
     seen[provider] = true;
     providers.push(provider);
@@ -658,19 +688,19 @@ function alternatePlaybackProvider(song) {
 // is needed. Other entries are searched for the same title and artist. Exhausting the order lands on
 // the same "play as-is", i.e. identical to not having the setting at all.
 function preferredSourceLookupOrder(song) {
-  var preferred = typeof preferredSourceProvider === 'function' ? preferredSourceProvider() : '';
-  var ordered = typeof accountProviderOrder === 'function' ? accountProviderOrder().slice() : [];
+  var preferred = typeof win.preferredSourceProvider === 'function' ? win.preferredSourceProvider() : '';
+  var ordered = typeof win.accountProviderOrder === 'function' ? win.accountProviderOrder().slice() : [];
   // 账号卡顺序里可能缺平台（用户从没登录过某个平台），补上注册表的直接换源清单。
-  SOURCE_FALLBACK_DIRECT_PROVIDERS.forEach(function (provider) {
+  sourceFallbackDirectProviders().forEach(function (provider) {
     if (ordered.indexOf(provider) < 0) ordered.push(provider);
   });
   // 歌曲自身的来源必须出现在顺序里，否则就失去了「走到它就播原曲」的终点。
-  var current = normalizePlaybackProvider(songProviderKey(song));
+  var current = win.normalizePlaybackProvider(win.songProviderKey(song));
   if (current && ordered.indexOf(current) < 0) ordered.push(current);
   var seen = {};
   var out = [];
   [preferred].concat(ordered).forEach(function (provider) {
-    provider = normalizePlaybackProvider(provider);
+    provider = win.normalizePlaybackProvider(provider);
     if (!provider || seen[provider]) return;
     seen[provider] = true;
     out.push(provider);
@@ -685,7 +715,7 @@ function preferredSourceLookupOrder(song) {
 // platforms" tries them SEQUENTIALLY, so the worst case could delay "press play to sound" by more
 // than ten seconds. The whole selection is therefore bounded; on expiry it plays the track as-is.
 // This runs before playback, so it must never make playback wait long.
-var PREFERRED_SOURCE_BUDGET_MS = 4000;
+let PREFERRED_SOURCE_BUDGET_MS = 4000;
 
 // 把一次搜索限制在剩余预算内。超时或出错都解析成 null（= 没命中），并记一条日志。
 // Bounds one search by the remaining budget; timeout and error both resolve to null (a miss).
@@ -728,15 +758,15 @@ async function resolvePreferredSourceSong(song, opts) {
   // Manual source switch: the user already named the target platform, so the preferred-source
   // optimisation must not later pull the track back to the default platform.
   if (opts.sourceSwitch) return null;
-  if (typeof preferredSourceProvider !== 'function') return null;
-  var preferred = preferredSourceProvider();
+  if (typeof win.preferredSourceProvider !== 'function') return null;
+  var preferred = win.preferredSourceProvider();
   if (!preferred) return null;
   // 本地/播客/无来源标识的歌没有"换到别的平台"的语义。
   if (!song || song.type === 'local' || song.type === 'podcast' || song.source === 'podcast' || song.localUrl) return null;
   // 换源重试与无缝接力已经在按自己的策略挑歌，这里再插一手会互相打架；
   // 音质重切同一首歌也不该重新选源。
   if (opts.fallbackDepth > 0 || opts.albumGaplessHandoff || opts.qualitySwitch) return null;
-  var current = normalizePlaybackProvider(songProviderKey(song));
+  var current = win.normalizePlaybackProvider(win.songProviderKey(song));
   if (!current) return null;
   // 已经是默认源，或者用户选了「不指定」，都无事可做（后者是最常见的零开销路径）。
   if (current === preferred) return null;
@@ -775,89 +805,89 @@ async function searchAlternatePlatformSong(song, requestedTarget, recovery) {
   var artist = artistNameParts(song)[0] || '';
   var query = [song.name || song.title || '', song.artist || artist].filter(Boolean).join(' ').trim();
   if (!query) return null;
-  var url = providerRegistrySearchUrl(target, query, target === 'netease' ? 12 : 8);
+  var url = win.providerRegistrySearchUrl(target, query, target === 'netease' ? 12 : 8);
   var data = await awaitSourceFallbackBudget(
-    apiJson(url, { timeoutMs: SOURCE_FALLBACK_SEARCH_TIMEOUT_MS }),
+    win.apiJson(url, { timeoutMs: SOURCE_FALLBACK_SEARCH_TIMEOUT_MS }),
     recovery
   );
-  if (data === sourceFallbackBudgetTimeoutResult || (recovery && !sourceFallbackRecoveryCanContinue(recovery))) return null;
+  if (data === pfState.sourceFallbackBudgetTimeoutResult || (recovery && !sourceFallbackRecoveryCanContinue(recovery))) return null;
   var list = data && (data.songs || data.result || []);
   for (var i = 0; i < list.length; i++) {
-    if (typeof sourceCandidateRejectReason === 'function' && sourceCandidateRejectReason(song, list[i], target)) continue;
-    if (isSameTitleArtist(song, list[i])) return cloneSong(list[i]);
+    if (typeof win.sourceCandidateRejectReason === 'function' && win.sourceCandidateRejectReason(song, list[i], target)) continue;
+    if (isSameTitleArtist(song, list[i])) return win.cloneSong(list[i]);
   }
   return null;
 }
 function sourceFallbackSongKey(song) {
   if (!song) return '';
-  if (typeof queueItemKey === 'function') return queueItemKey(song);
-  return [songProviderKey(song), song.id || song.mid || song.hash || '', song.name || song.title || '', song.artist || ''].join(':');
+  if (typeof win.queueItemKey === 'function') return win.queueItemKey(song);
+  return [win.songProviderKey(song), song.id || song.mid || song.hash || '', song.name || song.title || '', song.artist || ''].join(':');
 }
 function restoreSourceFallbackQueueItem(idx, originalSong, candidateSong, expectedToken) {
-  if (!originalSong || idx < 0 || idx >= playQueue.length) return false;
-  if (expectedToken != null && expectedToken !== trackSwitchToken) return false;
-  if (currentIdx !== idx || sourceFallbackSongKey(playQueue[idx]) !== sourceFallbackSongKey(candidateSong)) return false;
-  playQueue[idx] = hydrateCustomCover(originalSong);
-  if (typeof updateControlTrackInfo === 'function') updateControlTrackInfo(playQueue[idx]);
+  if (!originalSong || idx < 0 || idx >= win.playQueue.length) return false;
+  if (expectedToken != null && expectedToken !== win.trackSwitchToken) return false;
+  if (win.currentIdx !== idx || sourceFallbackSongKey(win.playQueue[idx]) !== sourceFallbackSongKey(candidateSong)) return false;
+  win.playQueue[idx] = win.hydrateCustomCover(originalSong);
+  if (typeof win.updateControlTrackInfo === 'function') win.updateControlTrackInfo(win.playQueue[idx]);
   var title = document.getElementById('thumb-title');
   var artist = document.getElementById('thumb-artist');
-  if (title) title.textContent = playQueue[idx].name || playQueue[idx].title || '';
-  if (artist) artist.textContent = playQueue[idx].artist || '';
-  safeRenderQueuePanel('source-fallback-rollback', { scrollCurrent: miniQueueOpen });
-  safeShelfRebuild('source-fallback-rollback');
+  if (title) title.textContent = win.playQueue[idx].name || win.playQueue[idx].title || '';
+  if (artist) artist.textContent = win.playQueue[idx].artist || '';
+  win.safeRenderQueuePanel('source-fallback-rollback', { scrollCurrent: win.miniQueueOpen });
+  win.safeShelfRebuild('source-fallback-rollback');
   return true;
 }
 function settleSourceFallbackTerminal(idx, token, message, opts) {
   opts = opts || {};
   var recovery = sourceFallbackRecoveryFromOptions(opts);
-  if (token !== trackSwitchToken || currentIdx !== idx) return false;
+  if (token !== win.trackSwitchToken || win.currentIdx !== idx) return false;
   if (recovery) {
     if (!sourceFallbackRecoveryIdentityActive(recovery)) return false;
     recovery.terminal = true;
     recovery.terminalAt = Date.now();
-    if (activeSourceFallbackRecovery === recovery) activeSourceFallbackRecovery = null;
+    if (pfState.activeSourceFallbackRecovery === recovery) pfState.activeSourceFallbackRecovery = null;
   }
-  hideLoading();
-  forcePlaybackControlsInteractive();
-  playToggleBusy = false;
+  win.hideLoading();
+  win.forcePlaybackControlsInteractive();
+  patchPlayback({ playToggleBusy: false });
   markQueueItemPlaybackFailed(idx, recovery);
-  if (typeof clearAlbumGaplessPreload === 'function') clearAlbumGaplessPreload('source-fallback-terminal');
-  if (typeof resetCuefieldAutoMix === 'function') resetCuefieldAutoMix('source-fallback-terminal');
-  if (typeof clearPlaybackResumeWatchdogs === 'function') clearPlaybackResumeWatchdogs();
-  if (typeof playbackResumeRecovery !== 'undefined' && playbackResumeRecovery) {
-    playbackResumeRecovery.serial = (Number(playbackResumeRecovery.serial) || 0) + 1;
-    playbackResumeRecovery.pending = false;
+  if (typeof win.clearAlbumGaplessPreload === 'function') win.clearAlbumGaplessPreload('source-fallback-terminal');
+  if (typeof win.resetCuefieldAutoMix === 'function') win.resetCuefieldAutoMix('source-fallback-terminal');
+  if (typeof win.clearPlaybackResumeWatchdogs === 'function') win.clearPlaybackResumeWatchdogs();
+  if (typeof win.playbackResumeRecovery !== 'undefined' && win.playbackResumeRecovery) {
+    win.playbackResumeRecovery.serial = (Number(win.playbackResumeRecovery.serial) || 0) + 1;
+    win.playbackResumeRecovery.pending = false;
   }
-  if (audio) {
+  if (win.audio) {
     try {
-      audioFadeSerial++;
-      clearAudioFadeTimers();
-      audio.onended = null;
-      audio.pause();
-      audio.removeAttribute('src');
-      audio.__mineradioQueueItemKey = '';
-      audio.__mineradioTrackSwitchToken = 0;
-      audio.load();
+      patchPlayback({ audioFadeSerial: (Number(getPlaybackState().audioFadeSerial) || 0) + 1 });
+      win.clearAudioFadeTimers();
+      win.audio.onended = null;
+      win.audio.pause();
+      win.audio.removeAttribute('src');
+      win.audio.__mineradioQueueItemKey = '';
+      win.audio.__mineradioTrackSwitchToken = 0;
+      win.audio.load();
     } catch (e) { }
   }
-  playing = false;
-  setPlayIcon(false);
-  if (typeof syncPlaybackStateFromAudioEvent === 'function') syncPlaybackStateFromAudioEvent('source-fallback-terminal');
+  patchPlayback({ playing: false });
+  win.setPlayIcon(false);
+  if (typeof win.syncPlaybackStateFromAudioEvent === 'function') win.syncPlaybackStateFromAudioEvent('source-fallback-terminal');
   if (!opts.silent) showSourceFallbackNotice(playbackI18nText('pf_no_source'), message || playbackI18nText('pf_unplayable_no_source'));
   return false;
 }
 function markQueueItemPlaybackFailed(idx, recovery) {
-  if (!playQueue[idx]) return;
-  playQueue[idx]._lastPlaybackFailAt = Date.now();
-  playQueue[idx]._lastPlaybackFailRecoveryId = recovery && recovery.id ? recovery.id : '';
+  if (!win.playQueue[idx]) return;
+  win.playQueue[idx]._lastPlaybackFailAt = Date.now();
+  win.playQueue[idx]._lastPlaybackFailRecoveryId = recovery && recovery.id ? recovery.id : '';
 }
-var MAX_RECENT_AUTO_QUEUE_FAILURES = 12;
+let MAX_RECENT_AUTO_QUEUE_FAILURES = 12;
 function recentQueuePlaybackFailureCount(recovery) {
   var now = Date.now();
   var count = 0;
-  for (var index = 0; index < playQueue.length; index++) {
-    var failedAt = Number(playQueue[index] && playQueue[index]._lastPlaybackFailAt) || 0;
-    if (recovery && playQueue[index] && playQueue[index]._lastPlaybackFailRecoveryId !== recovery.id) continue;
+  for (var index = 0; index < win.playQueue.length; index++) {
+    var failedAt = Number(win.playQueue[index] && win.playQueue[index]._lastPlaybackFailAt) || 0;
+    if (recovery && win.playQueue[index] && win.playQueue[index]._lastPlaybackFailRecoveryId !== recovery.id) continue;
     if (failedAt && now - failedAt <= 18000) {
       count++;
       if (count >= MAX_RECENT_AUTO_QUEUE_FAILURES) break;
@@ -867,38 +897,38 @@ function recentQueuePlaybackFailureCount(recovery) {
 }
 function nextUnblockedQueueIndex(idx, recovery) {
   var now = Date.now();
-  for (var step = 1; step < playQueue.length; step++) {
-    var nextIdx = (idx + step) % playQueue.length;
-    var failedAt = Number(playQueue[nextIdx] && playQueue[nextIdx]._lastPlaybackFailAt) || 0;
-    var recoveryKey = sourceFallbackRecoveryContentKey(playQueue[nextIdx]);
+  for (var step = 1; step < win.playQueue.length; step++) {
+    var nextIdx = (idx + step) % win.playQueue.length;
+    var failedAt = Number(win.playQueue[nextIdx] && win.playQueue[nextIdx]._lastPlaybackFailAt) || 0;
+    var recoveryKey = sourceFallbackRecoveryContentKey(win.playQueue[nextIdx]);
     if (recovery && recoveryKey && recovery.visitedSongKeys[recoveryKey]) continue;
     var failedInRecovery = !recovery
-      || (playQueue[nextIdx] && playQueue[nextIdx]._lastPlaybackFailRecoveryId === recovery.id);
+      || (win.playQueue[nextIdx] && win.playQueue[nextIdx]._lastPlaybackFailRecoveryId === recovery.id);
     if (!failedInRecovery || !failedAt || now - failedAt > 18000) return nextIdx;
   }
   return -1;
 }
 function isQueueItemRecentlyPlaybackFailed(idx) {
-  var failedAt = Number(playQueue[idx] && playQueue[idx]._lastPlaybackFailAt) || 0;
+  var failedAt = Number(win.playQueue[idx] && win.playQueue[idx]._lastPlaybackFailAt) || 0;
   return !!(failedAt && Date.now() - failedAt <= 18000);
 }
 async function skipFailedQueueItem(idx, token, message, opts) {
   opts = opts || {};
-  if (token !== trackSwitchToken) return false;
-  var recovery = ensureSourceFallbackRecovery(opts, playQueue[idx], idx, token);
+  if (token !== win.trackSwitchToken) return false;
+  var recovery = ensureSourceFallbackRecovery(opts, win.playQueue[idx], idx, token);
   if (!recovery) return false;
   var terminalOpts = Object.assign({}, opts, { sourceFallbackRecovery: recovery });
   if (!sourceFallbackRecoveryCanContinue(recovery)) {
     return settleSourceFallbackTerminal(idx, token, playbackI18nText('pf_auto_recover_timeout'), terminalOpts);
   }
-  hideLoading();
+  win.hideLoading();
   markQueueItemPlaybackFailed(idx, recovery);
-  var currentRecoveryKey = sourceFallbackRecoveryContentKey(playQueue[idx]);
+  var currentRecoveryKey = sourceFallbackRecoveryContentKey(win.playQueue[idx]);
   if (currentRecoveryKey) recovery.visitedSongKeys[currentRecoveryKey] = true;
-  if (playQueue.length <= 1) {
+  if (win.playQueue.length <= 1) {
     return settleSourceFallbackTerminal(idx, token, message || playbackI18nText('pf_unplayable_empty_queue'), terminalOpts);
   }
-  if (recentQueuePlaybackFailureCount(recovery) >= Math.min(MAX_RECENT_AUTO_QUEUE_FAILURES, playQueue.length)) {
+  if (recentQueuePlaybackFailureCount(recovery) >= Math.min(MAX_RECENT_AUTO_QUEUE_FAILURES, win.playQueue.length)) {
     return settleSourceFallbackTerminal(idx, token, '', terminalOpts);
   }
   if (recovery.queueAdvances >= SOURCE_FALLBACK_MAX_QUEUE_ADVANCES) {
@@ -910,17 +940,17 @@ async function skipFailedQueueItem(idx, token, message, opts) {
   }
   if (!opts.silent) showSourceFallbackNotice(playbackI18nText('pf_skipped_restricted'), message || playbackI18nText('pf_no_other_version'));
   recovery.queueAdvances++;
-  var nextRecoveryKey = sourceFallbackRecoveryContentKey(playQueue[nextIdx]);
+  var nextRecoveryKey = sourceFallbackRecoveryContentKey(win.playQueue[nextIdx]);
   if (nextRecoveryKey) recovery.visitedSongKeys[nextRecoveryKey] = true;
   var nextPlaybackOpts = Object.assign(
     {},
     sourceFallbackQueuePlaybackOptions(opts.playbackOpts || {}, recovery),
     { skipShuffleOrder: true }
   );
-  var nextStarted = await playQueueAt(nextIdx, nextPlaybackOpts);
+  var nextStarted = await win.playQueueAt(nextIdx, nextPlaybackOpts);
   if (nextStarted === true) completeSourceFallbackRecovery(recovery);
   else if (sourceFallbackRecoveryIdentityActive(recovery) && !sourceFallbackRecoveryCanContinue(recovery)) {
-    return settleSourceFallbackTerminal(currentIdx, trackSwitchToken, playbackI18nText('pf_auto_recover_timeout'), terminalOpts);
+    return settleSourceFallbackTerminal(win.currentIdx, win.trackSwitchToken, playbackI18nText('pf_auto_recover_timeout'), terminalOpts);
   }
   return nextStarted === true;
 }
@@ -983,25 +1013,25 @@ async function tryAutoPlaybackFallback(song, data, idx, token, opts) {
     var targetLabel = sourceFallbackProviderTitle(alternateProvider);
     try {
       var alternate = await searchAlternatePlatformSong(song, alternateProvider, recovery);
-      if (token !== trackSwitchToken) return false;
+      if (token !== win.trackSwitchToken) return false;
       if (!sourceFallbackRecoveryCanContinue(recovery)) {
         return settleSourceFallbackTerminal(idx, token, playbackI18nText('pf_auto_recover_timeout'), skipOpts);
       }
       if (!alternate) continue;
-      var alternateData = typeof resolveAlbumGaplessPlaybackData === 'function'
-        ? await awaitSourceFallbackBudget(resolveAlbumGaplessPlaybackData(alternate), recovery)
+      var alternateData = typeof win.resolveAlbumGaplessPlaybackData === 'function'
+        ? await awaitSourceFallbackBudget(win.resolveAlbumGaplessPlaybackData(alternate), recovery)
         : null;
-      if (token !== trackSwitchToken) return false;
-      if (alternateData === sourceFallbackBudgetTimeoutResult || !sourceFallbackRecoveryCanContinue(recovery)) {
+      if (token !== win.trackSwitchToken) return false;
+      if (alternateData === pfState.sourceFallbackBudgetTimeoutResult || !sourceFallbackRecoveryCanContinue(recovery)) {
         return settleSourceFallbackTerminal(idx, token, playbackI18nText('pf_auto_recover_timeout'), skipOpts);
       }
       if (!alternateData || !alternateData.url) continue;
-      var originalSong = playQueue[idx];
-      alternate.autoFallbackFrom = songProviderKey(song);
-      var committedCandidate = hydrateCustomCover(alternate);
-      playQueue[idx] = committedCandidate;
-      safeRenderQueuePanel('source-fallback-provisional', { scrollCurrent: miniQueueOpen });
-      safeShelfRebuild('source-fallback-provisional');
+      var originalSong = win.playQueue[idx];
+      alternate.autoFallbackFrom = win.songProviderKey(song);
+      var committedCandidate = win.hydrateCustomCover(alternate);
+      win.playQueue[idx] = committedCandidate;
+      win.safeRenderQueuePanel('source-fallback-provisional', { scrollCurrent: win.miniQueueOpen });
+      win.safeShelfRebuild('source-fallback-provisional');
       var fallbackPlaybackOpts = {
         fallbackDepth: 1,
         startupAutoplay: !!opts.startupAutoplay,
@@ -1014,10 +1044,10 @@ async function tryAutoPlaybackFallback(song, data, idx, token, opts) {
         qqQualityTried: ['hires', 'lossless', 'exhigh', 'standard']
       };
       if (opts.resumeAt != null) fallbackPlaybackOpts.resumeAt = opts.resumeAt;
-      var fallbackPromise = playQueueAt(idx, fallbackPlaybackOpts);
-      var fallbackToken = trackSwitchToken;
+      var fallbackPromise = win.playQueueAt(idx, fallbackPlaybackOpts);
+      var fallbackToken = win.trackSwitchToken;
       var fallbackStarted = await fallbackPromise;
-      if (fallbackToken !== trackSwitchToken) return false;
+      if (fallbackToken !== win.trackSwitchToken) return false;
       if (fallbackStarted === true) {
         completeSourceFallbackRecovery(recovery);
         if (!opts.startupAutoplay) showSourceFallbackNotice(playbackI18nText('pf_source_switched'), (song.name || playbackI18nText('track_current_song')) + playbackI18nText('pf_from_infix') + fromLabel + playbackI18nText('pf_switched_to_infix') + targetLabel + playbackSentenceEnd());
@@ -1029,7 +1059,7 @@ async function tryAutoPlaybackFallback(song, data, idx, token, opts) {
         return settleSourceFallbackTerminal(idx, token, playbackI18nText('pf_auto_recover_timeout'), skipOpts);
       }
     } catch (e) {
-      if (token !== trackSwitchToken) return false;
+      if (token !== win.trackSwitchToken) return false;
       if (!sourceFallbackRecoveryCanContinue(recovery)) {
         return settleSourceFallbackTerminal(idx, token, playbackI18nText('pf_auto_recover_timeout'), skipOpts);
       }
@@ -1042,10 +1072,10 @@ function handlePlaybackUnavailable(song, data) {
   // 所有平台（本地/网易云/QQ/酷狗/汽水/Spotify/Apple Music）的起播失败都会汇到这里，
   // 在这里记一条就覆盖了"某首歌放不出来"的整类问题。
   // Every provider funnels its playback failure through here; one record covers the whole class.
-  if (typeof logEvent === 'function') {
+  if (typeof win.logEvent === 'function') {
     var providerKey = '';
-    try { providerKey = typeof songProviderKey === 'function' ? String(songProviderKey(song) || '') : ''; } catch (e) { }
-    logEvent('playback', 'start-failed', {
+    try { providerKey = typeof win.songProviderKey === 'function' ? String(win.songProviderKey(song) || '') : ''; } catch (e) { }
+    win.logEvent('playback', 'start-failed', {
       provider: providerKey || String((song && (song.provider || song.source)) || ''),
       songId: String((song && (song.id || song.mid || song.hash || song.catalogId)) || '').slice(0, 40),
       error: String((data && (data.error || data.code)) || '').slice(0, 60),
@@ -1055,18 +1085,49 @@ function handlePlaybackUnavailable(song, data) {
       })(),
     }, 'error');
   }
-  hideLoading();
-  forcePlaybackControlsInteractive();
+  win.hideLoading();
+  win.forcePlaybackControlsInteractive();
   var provider = playbackLoginProvider(song);
   var notice = playbackRestrictionNotice(song, data);
   var category = notice.category;
-  showToast(notice.toast || notice.title || playbackRestrictionMessage(song, data));
+  win.showToast(notice.toast || notice.title || playbackRestrictionMessage(song, data));
   showSourceFallbackNotice(notice.title, notice.body);
   if (category === 'login_required') {
     setTimeout(function () {
       var modal = document.getElementById('login-modal');
       if (!modal || modal.classList.contains('show')) return;
-      openProviderLogin(provider);
+      win.openProviderLogin(provider);
     }, 520);
   }
 }
+
+export {
+  playbackRestrictionNotice,
+  qishuiVipClientHintText,
+  bindQishuiSignatureAuthorizeButton,
+  retryQQPlaybackWithCompatibleQuality,
+  closeSourceFallbackNotice,
+  showSourceFallbackNotice,
+  artistNameParts,
+  isSameTitleArtist,
+  sourceFallbackRecoveryContentKey,
+  sourceFallbackRecoveryFromOptions,
+  sourceFallbackRecoveryIdentityActive,
+  sourceFallbackRecoveryCanContinue,
+  completeSourceFallbackRecovery,
+  beginSourceFallbackPlaybackInvocation,
+  ensureSourceFallbackRecovery,
+  sourceFallbackRecoveryFailureOptions,
+  settleExpiredSourceFallbackPlayback,
+  awaitSourceFallbackBudget,
+  preferredSourceLookupOrder,
+  resolvePreferredSourceSong,
+  searchAlternatePlatformSong,
+  settleSourceFallbackTerminal,
+  markQueueItemPlaybackFailed,
+  nextUnblockedQueueIndex,
+  isQueueItemRecentlyPlaybackFailed,
+  skipFailedQueueItem,
+  tryAutoPlaybackFallback,
+  handlePlaybackUnavailable,
+};

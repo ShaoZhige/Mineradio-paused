@@ -44,7 +44,7 @@
 | **过渡时间线** | `16-cuefield-automix-core.js` 的 action 列表 | cuefield 导出的、带时间戳的播放/音量动作序列 | 「播放指令队列」 |
 | **甲板 A / B** | 时间线里的 `action.deck` | **仅** cuefield 过渡使用的两个虚拟唱盘 | 「主/备播放器」 |
 | **过渡桥** | `cuefield/bridge-planner.js`、`17a-cuefield-bridge-engine.js` | 两首歌之间那段被塑形的桥接 | 「交叉淡化」 |
-| **音源回退** | `11-provider-fallback.js`（函数见该模块） | 主源拿不到地址时按优先级换源 | 「重试」 |
+| **音源回退** | `features/playback/provider-fallback.js`（函数见该模块；原 `05-playback/11-provider-fallback.js` 已迁 ESM） | 主源拿不到地址时按优先级换源 | 「重试」 |
 | **自定义音源** | `20-custom-source.js` + `desktop/custom-source/**` | 洛雪兼容的 `.js` 音源脚本，见 `docs/LX_CUSTOM_SOURCE.md` | 「插件」 |
 
 ---
@@ -86,7 +86,7 @@ committed owner 分离、prepared handoff 一次性转移所有权。那套模�
 | `05-playback/08-audio-graph-controls.js` | primary audio、AudioContext/MediaElementSource、淡变定时器、媒体会话 |
 | `05-playback/12-playback-switch-core.js` | 切歌期的暂停/恢复位置、失败文案归类（不含切歌主流程） |
 | `05-playback/13-playback-start-audio.js` | 切歌主流程：取址、token、预载、落位、自动续播 |
-| `05-playback/11-provider-fallback.js` | 音源回退与地址解析策略 |
+| `features/playback/provider-fallback.js`（原 `05-playback/11-provider-fallback.js`） | 音源回退与地址解析策略 |
 | `05-playback/16-cuefield-automix-core.js` | 时间线数据结构与 A/B 甲板动作 |
 | `05-playback/17-cuefield-timeline-executor.js` | 时间线执行 |
 | `05-playback/17a-cuefield-bridge-engine.js` | 过渡桥 |
