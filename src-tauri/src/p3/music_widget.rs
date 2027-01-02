@@ -708,6 +708,7 @@ fn build_widget_window(app: &AppHandle, generation: u64) -> Result<WebviewWindow
     let shim = bridge::shim_for(
         main_url.port().unwrap_or(80),
         &crate::sysinfo::system_release(),
+        crate::bridge::session_token(),
     );
 
     let screens = collect_screens(app);

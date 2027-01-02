@@ -316,7 +316,15 @@ fn main() {
     // 路径带 `index.html` 而不只是 `/`：capabilities/main.json 的 remote.urls 用 URLPattern
     // 精确匹配这一页，而 Tauri 解析 remote urls 时把 pathname 为 `/` 的模式当成"任意路径"。
     let url = format!("{}/index.html?startupAttempt=1", server.url());
-    let shim = bridge::shim_for(server.addr.port(), &sysinfo::system_release());
+    let shim = bridge::shim_for(
+        server.addr.port(),
+        &sysinfo::system_release(),
+        &server.token,
+    );
+    // 会话 token 给覆盖层窗口的 shim 生成用（它们拿不到 ServerHandle）；
+    // 回环媒体服务（files.rs 47840+）的 CORS 只回显主页面源。两处越早写入越好。
+    bridge::store_session_token(&server.token);
+    crate::p3::files::set_main_page_port(server.addr.port());
     println!(
         "[mineradio] 本地服务 {url}（systemRelease={}）",
         sysinfo::system_release()

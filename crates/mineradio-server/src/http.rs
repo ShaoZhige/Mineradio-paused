@@ -89,6 +89,60 @@ pub(crate) async fn internal_ping(State(state): State<AppState>) -> Response {
     Json(json!({ "ok": true, "port": state.port })).into_response()
 }
 
+/// CSP 违规上报接收端（方案 04 §3.5）。
+///
+/// 免 token：`report-uri` 请求由浏览器自动发，带不了 `x-mineradio-token` 头。
+/// Host/Origin/Sec-Fetch-Site 的 guard 仍然生效；伪造报告只能污染日志（不执行、
+/// 不落任何状态），字段全部脱敏 + 截断后落盘，值得为可观测性接受这个口子。
+pub(crate) async fn internal_csp_report(State(state): State<AppState>, req: Request) -> Response {
+    // 上限 4 KiB：一份 csp-report 的 original-policy 可能很长，但 4 KiB 足够字段用。
+    let body = axum::body::to_bytes(req.into_body(), 4 * 1024).await;
+    let report: serde_json::Value = match body {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+        Err(_) => serde_json::Value::Null,
+    };
+    let entry = report.get("csp-report").cloned().unwrap_or_default();
+    let truncated = |value: &serde_json::Value| -> Option<String> {
+        value.as_str().map(|raw| raw.chars().take(256).collect())
+    };
+    let fields = Fields::new()
+        .str(
+            "directive",
+            entry
+                .get("effective-directive")
+                .or_else(|| entry.get("violated-directive"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown"),
+        )
+        .opt_str(
+            "blockedUri",
+            truncated(&entry.get("blocked-uri").cloned().unwrap_or_default()).as_deref(),
+        )
+        // document-uri 只记 path：query 里可能有 token/歌单 id，没有分析价值。
+        .str(
+            "documentUri",
+            entry
+                .get("document-uri")
+                .and_then(|v| v.as_str())
+                .map(|raw| raw.split('?').next().unwrap_or(raw))
+                .unwrap_or("unknown"),
+        )
+        .opt_str(
+            "sourceFile",
+            truncated(&entry.get("source-file").cloned().unwrap_or_default()).as_deref(),
+        )
+        .str(
+            "sample",
+            entry
+                .get("script-sample")
+                .and_then(|v| v.as_str())
+                .map(|s| s.chars().take(120).collect::<String>())
+                .unwrap_or_default(),
+        );
+    state.log(Level::Info, "csp-violation", fields);
+    StatusCode::NO_CONTENT.into_response()
+}
+
 /// 前置守卫：Host 必须是本机回环，跨站请求一律拒，`/internal/*` 还要 token。
 ///
 /// 这三条在 Electron 版里靠"只有自家窗口会访问"隐式成立；换成 WebView2 + 本地 HTTP 后
@@ -150,7 +204,7 @@ pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Nex
         }
     }
 
-    if req.uri().path().starts_with("/internal/") {
+    if req.uri().path().starts_with("/internal/") && req.uri().path() != "/internal/csp-report" {
         let token_ok = req
             .headers()
             .get("x-mineradio-token")
@@ -164,6 +218,34 @@ pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Nex
                 Fields::new().str("reason", "bad-token").str("path", &path),
             );
             return (StatusCode::FORBIDDEN, "bad token").into_response();
+        }
+    }
+
+    // `/api` 的非幂等请求（POST/PUT/DELETE/PATCH）要求会话头。GET/HEAD 不校验：
+    // `/api/audio`、`/api/cover` 是 `<audio>`/`<img>` 的 src，浏览器元素请求带不了
+    // 自定义头；读路径已有 Host/Origin/Sec-Fetch-Site 三层挡外面。写路径必须证明
+    // 请求来自注入了 token 的自家页面（shim 注入 `window.__MINERADIO_SESSION__`，
+    // 前端 `apiJson` 统一带头）——同机其它进程/网页猜到端口也写不进任何状态。
+    let method = req.method();
+    let method_write = method != axum::http::Method::GET
+        && method != axum::http::Method::HEAD
+        && method != axum::http::Method::OPTIONS;
+    if method_write && req.uri().path().starts_with("/api") {
+        let session_ok = req
+            .headers()
+            .get("x-mineradio-session")
+            .and_then(|v| v.to_str().ok())
+            .map(|got| constant_time_eq(got.as_bytes(), state.token.as_bytes()))
+            .unwrap_or(false);
+        if !session_ok {
+            state.log(
+                Level::Warn,
+                "guard-rejected",
+                Fields::new()
+                    .str("reason", "bad-session")
+                    .str("path", &path),
+            );
+            return (StatusCode::FORBIDDEN, "bad session").into_response();
         }
     }
 
@@ -192,9 +274,14 @@ pub(crate) async fn guard(State(state): State<AppState>, req: Request, next: Nex
             "camera=(self), microphone=(), geolocation=()",
         ));
     if is_html {
+        // CSP 里的 report-uri 必须是绝对 URL，端口运行时才知道，所以不能放进静态常量，
+        // 在这里按实例端口拼上（guard 前面已判过 is_html）。
+        let csp = format!(
+            "{CONTENT_SECURITY_POLICY}; report-uri http://127.0.0.1:{port}/internal/csp-report"
+        );
         headers
             .entry(header::CONTENT_SECURITY_POLICY)
-            .or_insert(HeaderValue::from_static(CONTENT_SECURITY_POLICY));
+            .or_insert_with(|| HeaderValue::from_str(&csp).expect("CSP 常量应为合法 ASCII 头值"));
     }
     res
 }

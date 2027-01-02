@@ -28,7 +28,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -3099,7 +3099,7 @@ fn status_text(status: u16) -> &'static str {
 
 fn cors_headers(origin: &str) -> Vec<(String, String)> {
     let mut headers = Vec::new();
-    if is_loopback_origin(origin) {
+    if is_loopback_origin(origin) && origin_port_allowed(origin) {
         headers.push((
             "Access-Control-Allow-Origin".to_string(),
             origin.to_string(),
@@ -3119,6 +3119,45 @@ fn cors_headers(origin: &str) -> Vec<(String, String)> {
         ));
     }
     headers
+}
+
+/// 主页面源端口：`main.rs` 起完本地服务立刻写入（方案 04 §3.4 第 4 条）。
+/// CORS 只回显这个源（+ 本回环服务自身，供同端口访问）；`0` 表示尚未写入
+/// （单元测试直接调 `handle_request` 的场景），此时退回"任意回环源反射"。
+static MAIN_PAGE_PORT: AtomicU16 = AtomicU16::new(0);
+
+pub(crate) fn set_main_page_port(port: u16) {
+    MAIN_PAGE_PORT.store(port, Ordering::Relaxed);
+}
+
+fn origin_port_allowed(origin: &str) -> bool {
+    let Ok(port) = origin
+        .strip_prefix("http://127.0.0.1:")
+        .unwrap_or("")
+        .parse::<u16>()
+    else {
+        return false;
+    };
+    let main = MAIN_PAGE_PORT.load(Ordering::Relaxed);
+    let loopback_port = LOOPBACK
+        .get()
+        .and_then(|info| info.as_ref().ok())
+        .map(|info| info.port);
+    origin_port_allowed_with(main, loopback_port, port)
+}
+
+/// 纯函数版判定（便于表驱动单测，不碰全局状态）。
+fn origin_port_allowed_with(main: u16, loopback_port: Option<u16>, port: u16) -> bool {
+    // 尚未写入主端口（单测直接调 handle_request）：退回旧行为，反射任意回环源。
+    if main == 0 {
+        return true;
+    }
+    if port == main {
+        return true;
+    }
+    // 本回环服务自己的端口（`<audio>`/`<img>` 的 src 导航不带 Origin，不会走到这；
+    // 列上只是让"从媒体服务自己发起的同源请求"也成立）。
+    loopback_port == Some(port)
 }
 
 fn is_loopback_origin(origin: &str) -> bool {
@@ -4403,6 +4442,17 @@ mod tests {
         );
         // 非对象内容不能覆盖已有存档。
         assert!(read_fx_autosave_at(&base).is_some());
+    }
+
+    #[test]
+    fn cors_origin_allowing_follows_the_main_page_port() {
+        // 未注入主端口：退回旧反射行为（单测直接调 handle_request 的兼容面）。
+        assert!(origin_port_allowed_with(0, Some(47840), 51234));
+        // 注入后：只放行主页面源与回环服务自身端口。
+        assert!(origin_port_allowed_with(41234, Some(47840), 41234));
+        assert!(origin_port_allowed_with(41234, Some(47840), 47840));
+        assert!(!origin_port_allowed_with(41234, Some(47840), 51234));
+        assert!(!origin_port_allowed_with(41234, None, 9999));
     }
 
     #[test]

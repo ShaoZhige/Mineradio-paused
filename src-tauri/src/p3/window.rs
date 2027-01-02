@@ -720,6 +720,7 @@ fn create_lyrics_window(app: &AppHandle) -> Result<bool, String> {
     let shim = bridge::shim_for(
         main_url.port().unwrap_or(80),
         &crate::sysinfo::system_release(),
+        crate::bridge::session_token(),
     );
     let bounds = lyrics_bounds(&main, &payload);
 

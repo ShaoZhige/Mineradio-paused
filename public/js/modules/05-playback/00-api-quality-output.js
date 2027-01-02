@@ -4,6 +4,15 @@ async function apiJson(url, opts) {
   var timeoutMs = Number(opts.timeoutMs) || 0;
   var fetchOpts = Object.assign({}, opts);
   delete fetchOpts.timeoutMs;
+  // 写路径守卫（方案 04 §3.4）：`/api` 的 POST/PUT/DELETE 要求会话头。
+  // token 由 Rust shim 注入到 `window.__MINERADIO_SESSION__`；普通页面（file:// 测试）
+  // 没有它就不带，服务端对 GET 不校验，所以读路径不受影响。
+  var sessionToken = window.__MINERADIO_SESSION__;
+  if (sessionToken) {
+    var headers = Object.assign({}, fetchOpts.headers || {});
+    headers['x-mineradio-session'] = sessionToken;
+    fetchOpts.headers = headers;
+  }
   var timer = null;
   if (timeoutMs && window.AbortController && !fetchOpts.signal) {
     var controller = new AbortController();

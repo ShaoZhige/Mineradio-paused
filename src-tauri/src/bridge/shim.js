@@ -3,6 +3,10 @@
 // P3 逐个替换成 tauri invoke 时，这张记账表就是"还有哪些没搬"的清单。
 (function () {
   'use strict';
+  // 会话 token 必须在提前 return **之前**写：窗口重载后 `window.desktopWindow` 已存在，
+  // shim 主体会跳过，但本地服务每次重启都换了新 token，`__MINERADIO_SESSION__` 要跟着换。
+  // 前端 `apiJson` 读这个全局，给写路径请求带 `x-mineradio-session` 头（方案 04 §3.4）。
+  window.__MINERADIO_SESSION__ = "__MINERADIO_SESSION_TOKEN__";
   if (window.desktopWindow) return;
 
   var PORT = __MINERADIO_PORT__;

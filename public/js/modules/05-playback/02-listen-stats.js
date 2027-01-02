@@ -146,9 +146,12 @@ function reportListenSession(record, session, durationMs) {
   }
   var controller = typeof AbortController === 'function' ? new AbortController() : null;
   var timeoutId = controller ? setTimeout(function () { controller.abort(); }, 3500) : null;
+  // 写路径要会话头（与 apiJson 同一套，token 由 Rust shim 注入）；keepalive 请求不走 apiJson。
+  var reportHeaders = { 'Content-Type': 'application/json' };
+  if (window.__MINERADIO_SESSION__) reportHeaders['x-mineradio-session'] = window.__MINERADIO_SESSION__;
   var options = {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: reportHeaders,
     body: body,
     keepalive: true,
   };

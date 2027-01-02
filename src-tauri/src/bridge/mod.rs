@@ -2,6 +2,8 @@
 //! `NOT_IMPLEMENTED`），`commands.js` 与 `commands_p3_*` 是手写补丁，拼在后面把已实现的
 //! 方法接到真通道。
 
+use std::sync::OnceLock;
+
 /// 基础桥：116 个顶层键、130 个桥项，未接的一律返回 `NOT_IMPLEMENTED`。
 pub const SHIM_JS: &str = include_str!("shim.js");
 
@@ -34,15 +36,35 @@ pub const COMMANDS_P3_MEDIA_KEYS_JS: &str = include_str!("commands_p3_media_keys
 
 const PORT_TOKEN: &str = "__MINERADIO_PORT__";
 const RELEASE_TOKEN: &str = "__MINERADIO_SYSTEM_RELEASE__";
+/// 本地服务 `/api` 写路径会话头（`x-mineradio-session`）的值，见 `shim.js` 顶部说明。
+const SESSION_TOKEN_TOKEN: &str = "__MINERADIO_SESSION_TOKEN__";
+
+/// 组合根（main.rs）起完本地服务后存一份会话 token，覆盖层窗口（桌面歌词/悬浮窗）
+/// 生成 shim 时从这里取 —— 它们拿不到 `ServerHandle`。
+static SESSION_TOKEN: OnceLock<String> = OnceLock::new();
+
+pub(crate) fn store_session_token(token: &str) {
+    let _ = SESSION_TOKEN.set(token.to_string());
+}
+
+pub(crate) fn session_token() -> &'static str {
+    // 没存（单测/极早期）：shim 里写空串，页面读到的 token 为空，写请求会被 403，
+    // 与"服务还没起来"的表现一致。
+    SESSION_TOKEN.get().map(String::as_str).unwrap_or("")
+}
 
 /// 把占位符换成真实值，再拼上手写补丁。`system_release` 由 `sysinfo::system_release()` 提供。
-pub fn shim_for(port: u16, system_release: &str) -> String {
+pub fn shim_for(port: u16, system_release: &str, session_token: &str) -> String {
     let header = SHIM_JS
         .replace(PORT_TOKEN, &port.to_string())
-        .replace(RELEASE_TOKEN, &js_escape(system_release));
+        .replace(RELEASE_TOKEN, &js_escape(system_release))
+        .replace(SESSION_TOKEN_TOKEN, &js_escape(session_token));
     debug_assert!(
-        !header.contains("__MINERADIO_"),
-        "shim 里还有没替换掉的占位符"
+        !header.contains(PORT_TOKEN)
+            && !header.contains(RELEASE_TOKEN)
+            && !header.contains(SESSION_TOKEN_TOKEN),
+        "shim 里还有没替换掉的占位符" // 不能检查 "__MINERADIO_" 前缀：注入后的运行时全局名
+                                      // `window.__MINERADIO_SESSION__` 本身就带这个前缀。
     );
     // 补丁必须排在后面：它覆写的是上一段刚定义的 `window.desktopWindow` 上的方法。
     format!(
@@ -73,18 +95,29 @@ mod tests {
 
     #[test]
     fn replaces_every_placeholder() {
-        let shim = shim_for(18765, "10.0.19045");
+        let shim = shim_for(18765, "10.0.19045", "session-tok");
         assert!(!shim.contains(PORT_TOKEN));
         assert!(!shim.contains(RELEASE_TOKEN));
+        assert!(!shim.contains(SESSION_TOKEN_TOKEN));
         assert!(shim.contains("var PORT = 18765;"), "端口没写进去");
         assert!(shim.contains("\"10.0.19045\""), "版本号没写进去");
+        // 会话 token 写在提前 return 之前，重载后也必须更新。
+        let write_at = shim
+            .find("window.__MINERADIO_SESSION__")
+            .expect("shim 没写会话 token");
+        let early_return_at = shim.find("if (window.desktopWindow) return;").unwrap();
+        assert!(write_at < early_return_at, "token 必须写在提前 return 之前");
+        assert!(
+            shim.contains("window.__MINERADIO_SESSION__ = \"session-tok\""),
+            "token 没替换进模板"
+        );
     }
 
     #[test]
     fn shim_declares_every_top_level_method() {
         // 关键回归点：shim 漏一个方法不会报错，只会让前端静默变成 undefined。
         // 这里锁住几个"入口级"方法，其余数量由 npm run shim:check 对契约兜底。
-        let shim = shim_for(1, "10.0.0.1");
+        let shim = shim_for(1, "10.0.0.1", "session-tok");
         for required in [
             "isDesktop: true",
             "systemRelease: SYSTEM_RELEASE",
@@ -101,7 +134,7 @@ mod tests {
 
     #[test]
     fn hand_written_patch_follows_the_generated_shim() {
-        let shim = shim_for(1, "10.0.0.1");
+        let shim = shim_for(1, "10.0.0.1", "session-tok");
         // 补丁必须在生成脚本**之后**：它覆写的是上一段定义的 desktopWindow 方法。
         let shim_at = shim
             .find("Object.defineProperty(window, 'desktopWindow'")
@@ -156,7 +189,7 @@ mod tests {
 
     #[test]
     fn media_keys_patch_is_wired_to_registered_commands() {
-        let shim = shim_for(1, "10.0.0.1");
+        let shim = shim_for(1, "10.0.0.1", "session-tok");
         for required in [
             "api.configureMediaKeys = function",
             "api.setThumbarPlaying = function",

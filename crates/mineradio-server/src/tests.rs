@@ -82,15 +82,18 @@ async fn request_method(
 }
 
 /// 带 body 的请求（目前只有 `/api/beatmap/cache` 的 POST 用得上）。
+/// 写路径现在要会话头（§3.4），所以 token 作为固定入参。
 async fn request_body(
     port: u16,
     host: &str,
     method: &str,
     path: &str,
     body: &str,
+    token: &str,
 ) -> (u16, Vec<(String, String)>, Vec<u8>) {
     let head = format!(
         "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
+         x-mineradio-session: {token}\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
@@ -206,7 +209,15 @@ async fn serves_index_and_stubs_api() {
 
     // /api/cuefield/transition 现在是真的编排；空体缺 fromKey/toKey → 400。
     let host = format!("127.0.0.1:{port}");
-    let (status, _, body) = request_body(port, &host, "POST", "/api/cuefield/transition", "").await;
+    let (status, _, body) = request_body(
+        port,
+        &host,
+        "POST",
+        "/api/cuefield/transition",
+        "",
+        &handle.token,
+    )
+    .await;
     assert_eq!(status, 400, "缺缓存键应 400");
     assert!(
         String::from_utf8_lossy(&body).contains("CUEFIELD_CACHE_KEYS_REQUIRED"),
@@ -232,7 +243,15 @@ async fn cuefield_transition_route_reports_cache_misses() {
     let host = format!("127.0.0.1:{port}");
 
     // 1) 缺 fromKey/toKey：编排层先拒（与 JS 的 CUEFIELD_CACHE_KEYS_REQUIRED 一致）。
-    let (status, _, body) = request_body(port, &host, "POST", "/api/cuefield/transition", "").await;
+    let (status, _, body) = request_body(
+        port,
+        &host,
+        "POST",
+        "/api/cuefield/transition",
+        "",
+        &handle.token,
+    )
+    .await;
     assert_eq!(status, 400, "缺键应 400");
     assert!(
         String::from_utf8_lossy(&body).contains("CUEFIELD_CACHE_KEYS_REQUIRED"),
@@ -242,8 +261,15 @@ async fn cuefield_transition_route_reports_cache_misses() {
 
     // 2) 键齐全但缓存空：BEATMAP_CACHE_MISS（key 只留在 message 里，不进应答）。
     let payload = r#"{"fromKey":"from-a","toKey":"to-b","exitBias":"early","maxEntryTime":999,"recentRecipes":[1,2,3]}"#;
-    let (status, _, body) =
-        request_body(port, &host, "POST", "/api/cuefield/transition", payload).await;
+    let (status, _, body) = request_body(
+        port,
+        &host,
+        "POST",
+        "/api/cuefield/transition",
+        payload,
+        &handle.token,
+    )
+    .await;
     assert_eq!(status, 400, "缓存缺失应 400");
     let text = String::from_utf8_lossy(&body);
     assert!(text.contains("\"ok\":false"), "{text}");
@@ -491,6 +517,44 @@ async fn sets_security_headers_and_blocks_foreign_origin() {
 }
 
 #[tokio::test]
+async fn api_write_requests_require_the_session_header() {
+    let dir = fixture_dir();
+    let handle = start_with_port(0, dir.clone()).await.unwrap();
+    let port = handle.addr.port();
+    let host = format!("127.0.0.1:{port}");
+
+    // 写路径（POST）没带会话头：403，且发生在路由分发之前。
+    let (status, _, _) = request_body(port, &host, "POST", "/api/listen/report", "{}", "").await;
+    assert_eq!(status, 403, "无 session 头的 POST 应 403");
+    let (status, _, _) =
+        request_body(port, &host, "POST", "/api/listen/report", "{}", "deadbeef").await;
+    assert_eq!(status, 403, "错 session 头的 POST 应 403");
+
+    // 带正确 token：进到 handler（listen/report 空对象返回 200 + 软失败说明）。
+    let (status, _, body) = request_body(
+        port,
+        &host,
+        "POST",
+        "/api/listen/report",
+        "{}",
+        &handle.token,
+    )
+    .await;
+    assert_eq!(status, 200, "带正确 token 的 POST 应放行");
+    assert!(String::from_utf8_lossy(&body).contains("accepted"));
+
+    // 读路径不校验会话头（`<audio>/<img>` 的 src 带不了自定义头）。
+    let (status, _, _) = request(port, &host, "/api/app/version", &[]).await;
+    assert_eq!(status, 200, "GET 不应要求 session 头");
+    // `/internal` 仍走 `x-mineradio-token`，不受本条影响。
+    let (status, _, _) = request(port, &host, "/internal/ping", &[]).await;
+    assert_eq!(status, 403, "internal 无 token 仍应 403");
+
+    handle.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn api_method_guard_returns_the_route_specific_405() {
     let dir = fixture_dir();
     let handle = start_with_port(0, dir.clone()).await.unwrap();
@@ -520,8 +584,14 @@ async fn api_method_guard_returns_the_route_specific_405() {
     );
 
     // 同一类分支的另一种形状：qishui 用 reason 而不是 error
-    let (status, _, body) =
-        request_method(port, &host, "PUT", "/api/qishui/signature/revoke", &[]).await;
+    let (status, _, body) = request_method(
+        port,
+        &host,
+        "PUT",
+        "/api/qishui/signature/revoke",
+        &[("x-mineradio-session", &handle.token)],
+    )
+    .await;
     assert_eq!(status, 405);
     assert_eq!(
         String::from_utf8_lossy(&body),
@@ -530,12 +600,26 @@ async fn api_method_guard_returns_the_route_specific_405() {
 
     // 方法对了就往下走到 handler：空体是「不满足上报条件」，200 + accepted:false
     // （与 JS 的 `validateListenReport({})` 一致），不再是 501 桩。
-    let (status, _, body) = request_method(port, &host, "POST", "/api/listen/report", &[]).await;
+    let (status, _, body) = request_method(
+        port,
+        &host,
+        "POST",
+        "/api/listen/report",
+        &[("x-mineradio-session", &handle.token)],
+    )
+    .await;
     assert_eq!(status, 200);
     assert!(String::from_utf8_lossy(&body).contains("\"reason\":\"LISTEN_REPORT_NOT_ELIGIBLE\""));
 
     // 没有守卫的路由 GET / POST 通吃，都往下走：酷狗歌词缺 hash → 400（不再是 501 桩）
-    let (status, _, body) = request_method(port, &host, "POST", "/api/kugou/lyric", &[]).await;
+    let (status, _, body) = request_method(
+        port,
+        &host,
+        "POST",
+        "/api/kugou/lyric",
+        &[("x-mineradio-session", &handle.token)],
+    )
+    .await;
     assert_eq!(status, 400, "没有方法守卫的路由 POST 也该往下走");
     assert!(
         String::from_utf8_lossy(&body).contains("Missing Kugou hash"),
@@ -617,7 +701,14 @@ async fn login_easter_egg_gate_locks_the_login_routes() {
     );
 
     // 3) 不受保护的路由不看门（POST 才过方法守卫，GET 是 405）
-    let (status, _, _) = request_method(port, &host, "POST", "/api/cuefield/transition", &[]).await;
+    let (status, _, _) = request_method(
+        port,
+        &host,
+        "POST",
+        "/api/cuefield/transition",
+        &[("x-mineradio-session", &handle.token)],
+    )
+    .await;
     assert_eq!(
         status, 400,
         "门只管 8 条登录路由（这条走到真 handler，缺键 400）"
@@ -670,8 +761,11 @@ async fn qq_login_routes_wire_the_cookie_file() {
     // 1) 只有 uin：缺播放票据，`partial: false`
     let payload = br#"{"cookie":"uin=123456789"}"#;
     let head = format!(
-        "POST /api/qq/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
+        "POST /api/qq/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-mineradio-session: {}\r\nConnection: close\r\n\r\n",
+
+        payload.len(),
+
+        handle.token
     );
     let (status, _, body) = raw_exchange(port, &head, payload).await;
     assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
@@ -684,8 +778,11 @@ async fn qq_login_routes_wire_the_cookie_file() {
     // 2) uin + p_skey：账号同步完成但播放票据没生成，`partial: true`
     let payload = br#"{"cookie":"p_uin=123456789; p_skey=P"}"#;
     let head = format!(
-        "POST /api/qq/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
+        "POST /api/qq/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-mineradio-session: {}\r\nConnection: close\r\n\r\n",
+
+        payload.len(),
+
+        handle.token
     );
     let (status, _, body) = raw_exchange(port, &head, payload).await;
     assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
@@ -834,8 +931,11 @@ async fn kugou_login_routes_wire_the_cookie_file() {
     // 1) 既没登录也没 kg_mid → 400，且不该落盘
     let payload = br#"{"cookie":"theme=dark"}"#;
     let head = format!(
-        "POST /api/kugou/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
+        "POST /api/kugou/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-mineradio-session: {}\r\nConnection: close\r\n\r\n",
+
+        payload.len(),
+
+        handle.token
     );
     let (status, _, body) = raw_exchange(port, &head, payload).await;
     assert_eq!(status, 400, "{}", String::from_utf8_lossy(&body));
@@ -848,8 +948,11 @@ async fn kugou_login_routes_wire_the_cookie_file() {
     // 2) 只有 kg_mid 也算放行（游客态设备 id），落盘且 `partial: false`
     let payload = br#"{"cookie":"kg_mid=abcdef0123456789abcdef0123456789"}"#;
     let head = format!(
-        "POST /api/kugou/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
+        "POST /api/kugou/login/cookie HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-mineradio-session: {}\r\nConnection: close\r\n\r\n",
+
+        payload.len(),
+
+        handle.token
     );
     let (status, _, body) = raw_exchange(port, &head, payload).await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -964,6 +1067,7 @@ async fn kugou_social_routes_early_return_without_cookie() {
         "POST",
         "/api/kugou/song/like",
         r#"{"song":{"hash":"aaa","name":"A"},"like":true}"#,
+        &handle.token,
     )
     .await;
     assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
@@ -978,6 +1082,7 @@ async fn kugou_social_routes_early_return_without_cookie() {
         "POST",
         "/api/kugou/playlist/add-song",
         r#"{"pid":"123","song":{"hash":"aaa","name":"A"}}"#,
+        &handle.token,
     )
     .await;
     assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
@@ -1007,7 +1112,14 @@ async fn kugou_song_url_route_returns_payload_for_guest() {
     assert_eq!(value["error"], serde_json::json!("MISSING_HASH"));
 
     // 酷狗一族在 JS 里没有方式守卫（守卫表 `guard: None`），POST 也直接进 handler。
-    let (status, _, body) = request_method(port, &host, "POST", "/api/kugou/song/url", &[]).await;
+    let (status, _, body) = request_method(
+        port,
+        &host,
+        "POST",
+        "/api/kugou/song/url",
+        &[("x-mineradio-session", &handle.token)],
+    )
+    .await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     assert_eq!(
         parse_body(&body)["error"],
@@ -1227,8 +1339,11 @@ async fn spotify_config_status_and_logout_share_the_credential_file() {
     let payload =
         br#"{"clientId":"0123456789abcdef","redirectUri":"http://127.0.0.1:43879/callback"}"#;
     let head = format!(
-        "POST /api/spotify/config HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
+        "POST /api/spotify/config HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-mineradio-session: {}\r\nConnection: close\r\n\r\n",
+
+        payload.len(),
+
+        handle.token
     );
     let (status, _, body) = raw_exchange(port, &head, payload).await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -1328,6 +1443,7 @@ async fn custom_source_route_forwards_to_the_injected_resolver() {
         "POST",
         "/api/custom-source/resolve",
         r#"{"song":{"title":"t"},"quality":"lossless"}"#,
+        &handle.token,
     )
     .await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -1344,6 +1460,7 @@ async fn custom_source_route_forwards_to_the_injected_resolver() {
         "POST",
         "/api/custom-source/resolve",
         r#"{"song":{"title":"夜曲"},"quality":"hires"}"#,
+        &handle.token,
     )
     .await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -1353,8 +1470,15 @@ async fn custom_source_route_forwards_to_the_injected_resolver() {
 
     // 解析器抛错 → 502，体是 {active:true,handled:true,url:"",error}。
     set_custom_source_resolver(Some(std::sync::Arc::new(Broken)));
-    let (status, _, body) =
-        request_body(port, &host, "POST", "/api/custom-source/resolve", "{}").await;
+    let (status, _, body) = request_body(
+        port,
+        &host,
+        "POST",
+        "/api/custom-source/resolve",
+        "{}",
+        &handle.token,
+    )
+    .await;
     assert_eq!(status, 502, "{}", String::from_utf8_lossy(&body));
     assert_eq!(
         parse_body(&body),
@@ -1402,8 +1526,14 @@ async fn spotify_setup_diagnostics_reports_local_checks_without_token() {
     assert_eq!(checks[3]["ok"], serde_json::json!(false));
 
     // 没有方法守卫：POST 也是 200（与 JS 一致）。
-    let (status, _, _) =
-        request_method(port, &host, "POST", "/api/spotify/setup/diagnostics", &[]).await;
+    let (status, _, _) = request_method(
+        port,
+        &host,
+        "POST",
+        "/api/spotify/setup/diagnostics",
+        &[("x-mineradio-session", &handle.token)],
+    )
+    .await;
     assert_eq!(status, 200);
 
     handle.shutdown().await;
@@ -1514,8 +1644,14 @@ async fn spotify_web_routes_degrade_without_a_token() {
     );
 
     // 带守卫的写路由：方法不对直接 405，体是路由级契约。
-    let (status, _, body) =
-        request_method(port, &host, "PUT", "/api/spotify/playlist/add-song", &[]).await;
+    let (status, _, body) = request_method(
+        port,
+        &host,
+        "PUT",
+        "/api/spotify/playlist/add-song",
+        &[("x-mineradio-session", &handle.token)],
+    )
+    .await;
     assert_eq!(status, 405, "{}", String::from_utf8_lossy(&body));
     let value = parse_body(&body);
     assert_eq!(value["provider"], serde_json::json!("spotify"));
@@ -1708,8 +1844,11 @@ async fn apple_music_routes_report_runtime_unavailable_without_a_host() {
     assert_eq!(status, 405);
     let payload = br#"{"operation":"accountStatus","params":{}}"#;
     let head = format!(
-        "POST /api/apple-music/request HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
+        "POST /api/apple-music/request HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-mineradio-session: {}\r\nConnection: close\r\n\r\n",
+
+        payload.len(),
+
+        handle.token
     );
     let (status, _, body) = raw_exchange(port, &head, payload).await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -1720,8 +1859,11 @@ async fn apple_music_routes_report_runtime_unavailable_without_a_host() {
     // 未知操作走的是新的校验分支（`invalid-request`），不是伴侣降级值。
     let payload = br#"{"operation":"nope","params":{}}"#;
     let head = format!(
-        "POST /api/apple-music/request HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        payload.len()
+        "POST /api/apple-music/request HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nx-mineradio-session: {}\r\nConnection: close\r\n\r\n",
+
+        payload.len(),
+
+        handle.token
     );
     let (status, _, body) = raw_exchange(port, &head, payload).await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -1912,6 +2054,7 @@ async fn playlist_edit_routes_require_login_first() {
         "POST",
         "/api/playlist/add-song",
         r#"{"pid":12,"id":34}"#,
+        &handle.token,
     )
     .await;
     assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
@@ -1925,6 +2068,7 @@ async fn playlist_edit_routes_require_login_first() {
         "POST",
         "/api/playlist/create",
         r#"{"name":"x"}"#,
+        &handle.token,
     )
     .await;
     assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
@@ -1966,6 +2110,7 @@ async fn song_comments_get_is_open_but_post_requires_login() {
         "POST",
         "/api/song/comments",
         r#"{"id":"1","content":"hi"}"#,
+        &handle.token,
     )
     .await;
     assert_eq!(status, 401, "{}", String::from_utf8_lossy(&body));
@@ -2156,7 +2301,8 @@ async fn subscribe_routes_require_login_first() {
         ("/api/playlist/subscribe", r#"{"id":2}"#),
         ("/api/song/comments/like", r#"{"id":22,"commentId":33}"#),
     ] {
-        let (status, _, body) = request_body(port, &host, "POST", path, body_text).await;
+        let (status, _, body) =
+            request_body(port, &host, "POST", path, body_text, &handle.token).await;
         assert_eq!(status, 401, "{path}：{}", String::from_utf8_lossy(&body));
         assert_eq!(parse_body(&body)["error"], login_required, "{path}");
     }
@@ -2462,7 +2608,15 @@ async fn beatmap_cache_round_trip_and_method_guard() {
 
     // 2) 写入
     let payload = r#"{"key":"netease:1234567","map":{"bpm":128,"beats":[1,2,3]},"provider":"netease","title":"测试曲","artist":"测试人","mode":"mr"}"#;
-    let (status, _, body) = request_body(port, &host, "POST", "/api/beatmap/cache", payload).await;
+    let (status, _, body) = request_body(
+        port,
+        &host,
+        "POST",
+        "/api/beatmap/cache",
+        payload,
+        &handle.token,
+    )
+    .await;
     assert_eq!(status, 200);
     let text = String::from_utf8_lossy(&body).to_string();
     assert!(text.contains("\"ok\":true"), "{text}");
@@ -2497,6 +2651,7 @@ async fn beatmap_cache_round_trip_and_method_guard() {
         "POST",
         "/api/beatmap/cache",
         r#"{"key":"netease:1"}"#,
+        &handle.token,
     )
     .await;
     assert_eq!(status, 200);
@@ -2504,7 +2659,14 @@ async fn beatmap_cache_round_trip_and_method_guard() {
     assert!(text.contains("INVALID_BEATMAP_CACHE_PAYLOAD"), "{text}");
 
     // 5) 方法守卫
-    let (status, _, body) = request_method(port, &host, "PUT", "/api/beatmap/cache", &[]).await;
+    let (status, _, body) = request_method(
+        port,
+        &host,
+        "PUT",
+        "/api/beatmap/cache",
+        &[("x-mineradio-session", &handle.token)],
+    )
+    .await;
     assert_eq!(status, 405);
     let text = String::from_utf8_lossy(&body).to_string();
     assert!(text.contains("METHOD_NOT_ALLOWED"), "{text}");
@@ -2528,8 +2690,14 @@ async fn beatmap_cache_status_answers_every_method() {
     let host = format!("127.0.0.1:{port}");
 
     for method in ["GET", "POST", "PUT", "DELETE", "HEAD"] {
+        // 写方法要带会话头（guard 在路由分发前 403）；读方法不带也能过。
+        let extra: &[(&str, &str)] = if method == "GET" || method == "HEAD" {
+            &[]
+        } else {
+            &[("x-mineradio-session", &handle.token)]
+        };
         let (status, _, body) =
-            request_method(port, &host, method, "/api/beatmap/cache/status", &[]).await;
+            request_method(port, &host, method, "/api/beatmap/cache/status", extra).await;
         assert_eq!(status, 200, "{method} 应当 200（无方式守卫）");
         if method == "HEAD" {
             continue; // HEAD 无响应体
@@ -2922,7 +3090,15 @@ async fn login_cookie_route_rejects_cookie_without_music_u() {
     let host = format!("127.0.0.1:{port}");
 
     for body in [r#"{"cookie":"__csrf=x"}"#, "csrf=x"] {
-        let (status, _, raw) = request_body(port, &host, "POST", "/api/login/cookie", body).await;
+        let (status, _, raw) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/login/cookie",
+            body,
+            &handle.token,
+        )
+        .await;
         let text = String::from_utf8_lossy(&raw).to_string();
         assert_eq!(status, 400, "body={body} 实际 {status}：{text}");
         let value = parse_body(&raw);
@@ -3208,8 +3384,15 @@ async fn cuefield_feedback_round_trip_and_method_guard() {
 
     // 2) 追加一条 rating=2（failed）
     let payload = r#"{"rating":2,"note":"太赶","pair":{"fromTitle":"晴天","toTitle":"稻香"},"transition":{"transitionRecipe":"crossfade","tier":"gold","risks":["tempo"]}}"#;
-    let (status, _, body) =
-        request_body(port, &host, "POST", "/api/cuefield/feedback", payload).await;
+    let (status, _, body) = request_body(
+        port,
+        &host,
+        "POST",
+        "/api/cuefield/feedback",
+        payload,
+        &handle.token,
+    )
+    .await;
     assert_eq!(status, 200);
     let text = String::from_utf8_lossy(&body).to_string();
     assert!(text.contains("\"ok\":true"), "{text}");
@@ -3223,7 +3406,15 @@ async fn cuefield_feedback_round_trip_and_method_guard() {
 
     // 3) 再追加一条 rating=1（passed），然后读统计
     let payload = r#"{"rating":1,"pair":{"fromTitle":"北京","toTitle":"上海"},"transition":{"transitionRecipe":"hard-cut","tier":"silver"}}"#;
-    let (status, _, _) = request_body(port, &host, "POST", "/api/cuefield/feedback", payload).await;
+    let (status, _, _) = request_body(
+        port,
+        &host,
+        "POST",
+        "/api/cuefield/feedback",
+        payload,
+        &handle.token,
+    )
+    .await;
     assert_eq!(status, 200);
 
     let (status, _, body) = request(port, &host, "/api/cuefield/feedback", &[]).await;
@@ -3244,6 +3435,7 @@ async fn cuefield_feedback_round_trip_and_method_guard() {
         "POST",
         "/api/cuefield/feedback",
         r#"{"rating":9}"#,
+        &handle.token,
     )
     .await;
     assert_eq!(status, 400);
@@ -3257,6 +3449,7 @@ async fn cuefield_feedback_round_trip_and_method_guard() {
         "POST",
         "/api/cuefield/feedback",
         r#"{"rating":1,"pair":null}"#,
+        &handle.token,
     )
     .await;
     assert_eq!(status, 400);
@@ -3264,8 +3457,15 @@ async fn cuefield_feedback_round_trip_and_method_guard() {
     assert!(text.contains("CUEFIELD_NULL_ARGUMENT"), "{text}");
 
     // 6) 坏 JSON 请求体 → 400
-    let (status, _, body) =
-        request_body(port, &host, "POST", "/api/cuefield/feedback", "{not json").await;
+    let (status, _, body) = request_body(
+        port,
+        &host,
+        "POST",
+        "/api/cuefield/feedback",
+        "{not json",
+        &handle.token,
+    )
+    .await;
     assert_eq!(status, 400);
     let text = String::from_utf8_lossy(&body).to_string();
     assert!(text.contains("CUEFIELD_FEEDBACK_SAVE_FAILED"), "{text}");
@@ -3274,10 +3474,16 @@ async fn cuefield_feedback_round_trip_and_method_guard() {
     let written = std::fs::read_to_string(&file).expect("反馈文件已建");
     assert_eq!(written.lines().count(), 2, "只应有两条成功记录：{written}");
 
-    // 8) PUT / DELETE → 405
+    // 8) PUT / DELETE → 405（先带会话头过 guard，再由方式守卫回 405）
     for method in ["PUT", "DELETE"] {
-        let (status, _, body) =
-            request_method(port, &host, method, "/api/cuefield/feedback", &[]).await;
+        let (status, _, body) = request_method(
+            port,
+            &host,
+            method,
+            "/api/cuefield/feedback",
+            &[("x-mineradio-session", &handle.token)],
+        )
+        .await;
         assert_eq!(status, 405, "{method} 应当 405");
         let text = String::from_utf8_lossy(&body).to_string();
         assert!(text.contains("METHOD_NOT_ALLOWED"), "{text}");
@@ -3335,7 +3541,7 @@ async fn listen_report_route_reports_rejections_like_js() {
         "POST",
         "/api/listen/report",
         r#"{"provider":"netease","song":{"id":123,"type":"song","source":"netease"},"sessionId":"session-aaaa","listenMs":150000,"durationMs":180000}"#,
-    )
+    &handle.token)
     .await;
     assert_eq!(status, 200, "未登录是软失败");
     assert_eq!(
@@ -3357,7 +3563,7 @@ async fn listen_report_route_reports_rejections_like_js() {
         "POST",
         "/api/listen/report",
         r#"{"provider":"qishui","song":{"id":"7123","type":"song","source":"qishui"},"sessionId":"session-bbbb","listenMs":150000,"durationMs":180000}"#,
-    )
+    &handle.token)
     .await;
     assert_eq!(status, 200);
     let text = String::from_utf8_lossy(&body).to_string();
@@ -3373,7 +3579,7 @@ async fn listen_report_route_reports_rejections_like_js() {
         "POST",
         "/api/listen/report",
         r#"{"provider":"spotify","song":{"id":"x","type":"song","source":"spotify"},"sessionId":"session-cccc","listenMs":150000,"durationMs":180000}"#,
-    )
+    &handle.token)
     .await;
     assert_eq!(status, 200);
     let text = String::from_utf8_lossy(&body).to_string();
@@ -3389,7 +3595,7 @@ async fn listen_report_route_reports_rejections_like_js() {
         "POST",
         "/api/listen/report",
         r#"{"provider":"netease","song":{"id":123,"type":"song"},"sessionId":"session-dddd","listenMs":1000,"durationMs":180000}"#,
-    )
+    &handle.token)
     .await;
     assert_eq!(status, 200);
     let text = String::from_utf8_lossy(&body).to_string();
@@ -3399,8 +3605,15 @@ async fn listen_report_route_reports_rejections_like_js() {
 
     // 5) 空体 / 非对象体都归一成 {}，走同一分支，不 500
     for payload in ["", "[]", "not-json"] {
-        let (status, _, body) =
-            request_body(port, &host, "POST", "/api/listen/report", payload).await;
+        let (status, _, body) = request_body(
+            port,
+            &host,
+            "POST",
+            "/api/listen/report",
+            payload,
+            &handle.token,
+        )
+        .await;
         assert_eq!(status, 200, "{payload}");
         let text = String::from_utf8_lossy(&body).to_string();
         assert!(text.contains("LISTEN_REPORT_NOT_ELIGIBLE"), "{text}");

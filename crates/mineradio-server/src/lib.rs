@@ -343,6 +343,7 @@ async fn start_inner(
         .route("/api", any(http::api_dispatch))
         .route("/api/{*rest}", any(http::api_dispatch))
         .route("/internal/ping", any(http::internal_ping))
+        .route("/internal/csp-report", any(http::internal_csp_report))
         .fallback(assets::static_handler)
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(state, http::guard));
@@ -372,16 +373,10 @@ async fn start_inner(
 }
 
 fn random_token() -> String {
-    // 不引 rand：用系统时间 + 进程号 + 计数器拼一个够用的 16 位十六进制串。
-    // 这个 token 只防"同机其它网页猜端口去调 /internal"，不承担密码学职责。
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id() as u64;
-    let mixed = nanos ^ (pid << 32) ^ seq.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    format!("{mixed:016x}{:08x}", (nanos >> 32) as u32)
+    // 用 OS 随机源取 32 字节 → 64 位 hex（方案 04 §3.4：原"时间+pid+计数器"拼法可被
+    // 同机进程按启动时间猜出，承担不了"会话 token"职责）。启动失败直接 panic：
+    // 拿不到熵意味着整个进程的随机性都不可信，带着弱 token 上线比起不来更糟。
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("OS RNG 不可用");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
